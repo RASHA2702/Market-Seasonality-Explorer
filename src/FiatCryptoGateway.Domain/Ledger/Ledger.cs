@@ -43,6 +43,11 @@ public sealed record LedgerAccount(string Code, AssetId Asset)
 
     public static LedgerAccount ServiceFees(AssetId asset) => new("revenue:service_fees", asset);
 
+    /// <summary>
+    /// GST charged on the service fee and owed to the tax authority: a liability, not revenue, and not customer money either.
+    /// </summary>
+    public static LedgerAccount GstPayable(AssetId asset) => new("liabilities:gst_payable", asset);
+
     public static LedgerAccount Spread(AssetId asset) => new("revenue:spread", asset);
 
     public static LedgerAccount NetworkFeeRecovery(AssetId asset) => new("revenue:network_fee_recovery", asset);
@@ -239,6 +244,8 @@ public static class OnRampPostings
         return new JournalEntryBuilder()
             .Debit(LedgerAccount.FundsHeldForCustomers(fiat), quote.ServiceFee)
             .Credit(LedgerAccount.ServiceFees(fiat), quote.ServiceFee)
+            .Debit(LedgerAccount.FundsHeldForCustomers(fiat), quote.Gst)
+            .Credit(LedgerAccount.GstPayable(fiat), quote.Gst)
             .Debit(LedgerAccount.FundsHeldForCustomers(fiat), quote.NetSourceAmount)
             .Credit(LedgerAccount.LiquidityPayable(execution.Provider, fiat), execution.FiatSpent)
             .Debit(LedgerAccount.HotWallet(custodian, crypto), execution.CryptoReceived)

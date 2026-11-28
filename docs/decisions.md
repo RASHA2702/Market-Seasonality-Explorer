@@ -292,6 +292,9 @@ wallet-screening interface.
   fee and its GST in the same period, with a credit-note record. 1% TDS under section 194S may arise on the crypto leg: a
   configurable ledger line, off in sandbox. **PROPOSED** default: the GST is added on top of the service fee (the merchant
   pays the fee plus GST) and does not apply to the spread.
+- Built (2026-11-28): the GST is charged as proposed, 18% of the service fee on top of it (`Gateway__Pricing__GstBasisPoints`),
+  taken from the amount converted and shown as its own figure on the quote and as its own ledger line (`gst_payable`, a
+  liability). The TDS line, credit notes and the month-end report are not built yet.
 - **[Accountant]** How fees, spread and any crypto movements are taxed and invoiced, including TDS on
   crypto transfers: who deducts the TDS in our flow, whether the GST goes on top of the fee or inside it, and whether it
   applies to the spread.

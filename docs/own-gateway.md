@@ -175,14 +175,15 @@ answers to questions 6, 17, 19, 22, 23, 25 and 27 are in [decisions.md](decision
   "funds held for customers".
 - **GST at 18% on our fees**, with the fee and the GST as separate lines on every settlement report and invoice. Interest
   or float income is treated as taxable service income, **to be confirmed**. **[Accountant]** Whether the GST is added on
-  top of the fee (my default, so the merchant pays the fee plus GST) or included in it, and whether it applies to the
-  spread as well as the service fee (my default: the service fee only).
+  top of the fee (my default, so the merchant pays the fee plus GST) or included in it, whether it applies to the
+  spread as well as the service fee (my default: the service fee only), and how it is rounded (my default: up to the
+  smallest unit).
 - **Refunds reverse the fee and its GST in the same period**, with a credit-note record.
 - **Immutable records for at least 8 years** (the accountant to confirm).
 - **A month-end reconciliation report** shows: customer funds in = merchant payable + fees + GST + refunds in flight.
 
-Building these into the ledger is under way: the two customer-money accounts are built (2026-11-28); the GST lines, credit
-notes and the month-end report follow. What is built and what is not is in the change log and in
+Building these into the ledger is under way: the two customer-money accounts and the GST lines are built (2026-11-28); the
+TDS line, credit notes and the month-end report follow. What is built and what is not is in the change log and in
 [compliance-backlog.md](compliance-backlog.md).
 
 ## The five assumptions: confirmed (2026-11-28)

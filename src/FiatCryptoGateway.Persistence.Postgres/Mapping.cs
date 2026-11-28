@@ -181,12 +181,12 @@ internal static class QuoteRows
         await using var command = new NpgsqlCommand(
             """
             INSERT INTO gateway.quote (
-                quote_id, client_id, source_asset_key, source_amount, service_fee, net_source_amount,
+                quote_id, client_id, source_asset_key, source_amount, service_fee, gst_amount, net_source_amount,
                 destination_asset_key, gross_destination_amount, network_fee, destination_amount,
                 market_rate, customer_rate, pivot_asset_key, pivot_amount, price_path, pricing_policy_version,
                 created_at, expires_at)
             VALUES (
-                @id, @client, @source_asset, @source_amount, @service_fee, @net_source_amount,
+                @id, @client, @source_asset, @source_amount, @service_fee, @gst_amount, @net_source_amount,
                 @destination_asset, @gross_destination_amount, @network_fee, @destination_amount,
                 @market_rate, @customer_rate, @pivot_asset, @pivot_amount, @price_path, @policy_version,
                 @created_at, @expires_at)
@@ -198,6 +198,7 @@ internal static class QuoteRows
             .With("source_asset", quote.SourceAmount.Asset.Id.ToString())
             .With("source_amount", quote.SourceAmount.Amount)
             .With("service_fee", quote.ServiceFee.Amount)
+            .With("gst_amount", quote.Gst.Amount)
             .With("net_source_amount", quote.NetSourceAmount.Amount)
             .With("destination_asset", quote.DestinationAmount.Asset.Id.ToString())
             .With("gross_destination_amount", quote.GrossDestinationAmount.Amount)
@@ -227,7 +228,7 @@ internal static class QuoteRows
                    trim_scale(net_source_amount), destination_asset_key, trim_scale(gross_destination_amount),
                    trim_scale(network_fee), trim_scale(destination_amount), market_rate, customer_rate,
                    pivot_asset_key, trim_scale(pivot_amount), price_path::text, pricing_policy_version,
-                   created_at, expires_at
+                   created_at, expires_at, trim_scale(gst_amount)
               FROM gateway.quote
              WHERE quote_id = @id
             """,
@@ -246,6 +247,7 @@ internal static class QuoteRows
             reader.GetString(0),
             mapper.Money(reader.GetDecimal(2), sourceAsset),
             mapper.Money(reader.GetDecimal(3), sourceAsset),
+            mapper.Money(reader.GetDecimal(17), sourceAsset),
             mapper.Money(reader.GetDecimal(4), sourceAsset),
             reader.GetDecimal(9),
             reader.GetDecimal(10),

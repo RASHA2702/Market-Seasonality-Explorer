@@ -66,8 +66,8 @@ Last updated: 2026-11-28.
 | ID | Launch blocker | Blocks | Owner | Status and next step |
 |----|----------------|--------|-------|----------------------|
 | D1 | **Client funds are a liability, never revenue; our revenue is only the fee.** Ledger accounts "funds held for customers" and "payable to merchants", kept apart from our own funds. | Real money | Accountant (signs off the chart of accounts); Engineering (build) | Built 2026-11-28: the two liability accounts replace the old single one, and a test checks that customer money reaches revenue only through the named fee lines. The accountant still signs off the chart of accounts. |
-| D2 | **GST at 18% on our fees,** the fee and the GST as separate lines on every settlement report and invoice. | Real money | Accountant (confirm the rate, the base, the invoice format and the registration); Engineering (settings and lines) | Not started; built after D1. Open: on top of the fee or inside it, and the spread. |
-| D3 | **Credit notes:** a refund reverses the fee and its GST in the same period, with a credit-note record. | Real money | Accountant; Engineering | Not started. |
+| D2 | **GST at 18% on our fees,** the fee and the GST as separate lines on every settlement report and invoice. | Real money | Accountant (confirm the rate, the base, the invoice format and the registration); Engineering (settings and lines) | Partly built 2026-11-28: the rate is a setting, and the quote and the ledger show the fee and the GST apart. Settlement reports and invoices are not built (merchant statements come with M4). Open: on top of the fee or inside it, the spread, and rounding. |
+| D3 | **Credit notes:** a refund reverses the fee and its GST in the same period, with a credit-note record. | Real money | Accountant; Engineering | Not started. Today a refund happens only before the purchase, when no fee or GST has been taken, so there is nothing to reverse; credit notes come with refunds after settlement (M3). |
 | D4 | **Interest or float income** treated as taxable service income, to be confirmed. | Real money, if we hold funds or earn interest | Accountant | The question is open. |
 | D5 | **Records kept immutable for at least 8 years** (the accountant to confirm). | Real money | Accountant (confirm the period and what immutable must mean); Engineering (archive and retention); You | Partly built: the ledger, order and attempt histories, review decisions and logs cannot be changed or deleted in the database. No archive, no retention setting, and backups on the server are deleted after 14 days. |
 | D6 | **Month-end reconciliation report:** customer funds in = merchant payable + fees + GST + refunds in flight. | Real money | Engineering (build); Accountant (format and sign-off) | Not started. The daily reconciliation against the processor's report exists. |
@@ -102,8 +102,8 @@ Last updated: 2026-11-28.
 **[Accountant]**
 
 1. Who deducts the 1% TDS under section 194S in our flow, when, and how is it filed?
-2. GST at 18% on our fees: on top of the fee or inside it? Does it apply to the spread? Which invoice format and
-   registration? How are credit notes shown?
+2. GST at 18% on our fees: on top of the fee or inside it? Does it apply to the spread? How is each invoice's GST rounded
+   (the gateway rounds up to the smallest unit)? Which invoice format and registration? How are credit notes shown?
 3. Is interest or float income taxable service income?
 4. How should customer money in transit and merchant payables appear in the books, and which chart of accounts for the two
    ledger accounts?

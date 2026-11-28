@@ -51,9 +51,15 @@ public sealed class PricingOptions
 {
     public const string SectionName = "Gateway:Pricing";
 
-    public string Version { get; set; } = "sandbox-1";
+    public string Version { get; set; } = "sandbox-2";
 
     public int ServiceFeeBasisPoints { get; set; } = 150;
+
+    /// <summary>
+    /// GST charged on the service fee, in basis points (1,800 = 18%). A working assumption pending the accountant: it is
+    /// charged on top of the fee, so the merchant pays the fee plus the GST. 0 charges none.
+    /// </summary>
+    public int GstBasisPoints { get; set; } = 1_800;
 
     public int SpreadBasisPoints { get; set; } = 50;
 
@@ -81,7 +87,8 @@ public sealed class PricingOptions
             TimeSpan.FromSeconds(MaximumPriceAgeSeconds),
             catalog.Get(AssetId.Fiat(PivotCurrency)),
             MinimumOrderAmount,
-            MaximumOrderAmount);
+            MaximumOrderAmount,
+            GstBasisPoints);
         policy.Validate();
         return policy;
     }

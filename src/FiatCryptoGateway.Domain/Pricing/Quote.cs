@@ -5,7 +5,7 @@ namespace FiatCryptoGateway.Domain.Pricing;
 /// <summary>
 /// A priced offer to convert a fiat amount into a crypto asset. Only <see cref="QuoteCalculator"/>
 /// creates quotes, so every quote's figures satisfy:
-/// SourceAmount = ServiceFee + NetSourceAmount, and GrossDestinationAmount = DestinationAmount + NetworkFee.
+/// SourceAmount = ServiceFee + Gst + NetSourceAmount, and GrossDestinationAmount = DestinationAmount + NetworkFee.
 /// </summary>
 public sealed class Quote
 {
@@ -14,6 +14,7 @@ public sealed class Quote
         string clientId,
         Money sourceAmount,
         Money serviceFee,
+        Money gst,
         Money netSourceAmount,
         decimal marketRate,
         decimal customerRate,
@@ -30,6 +31,7 @@ public sealed class Quote
         ClientId = clientId;
         SourceAmount = sourceAmount;
         ServiceFee = serviceFee;
+        Gst = gst;
         NetSourceAmount = netSourceAmount;
         MarketRate = marketRate;
         CustomerRate = customerRate;
@@ -52,6 +54,12 @@ public sealed class Quote
 
     /// <summary>Fiat kept as the gateway's service fee.</summary>
     public Money ServiceFee { get; }
+
+    /// <summary>
+    /// GST charged on the service fee, in the same fiat. It is charged on top of the fee, so it comes out of the amount
+    /// converted, and it is not the gateway's revenue: it is owed to the tax authority. Zero when the policy charges none.
+    /// </summary>
+    public Money Gst { get; }
 
     /// <summary>Fiat converted into crypto.</summary>
     public Money NetSourceAmount { get; }

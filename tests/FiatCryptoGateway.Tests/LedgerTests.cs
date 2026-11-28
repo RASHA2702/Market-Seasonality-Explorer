@@ -2,6 +2,7 @@ using FiatCryptoGateway.Domain;
 using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Domain.Ledger;
 using FiatCryptoGateway.Domain.Orders;
+using FiatCryptoGateway.Domain.Pricing;
 
 namespace FiatCryptoGateway.Tests;
 
@@ -170,6 +171,57 @@ public sealed class LedgerTests
         var credited = lines.Where(line => line.Side == EntrySide.Credit && line.Account.Code.StartsWith("revenue:", StringComparison.Ordinal))
             .Select(line => line.Account.Code).Distinct().Order().ToList();
         Assert.Equal(["revenue:network_fee_recovery", "revenue:service_fees", "revenue:spread"], credited);
+    }
+
+    [Fact]
+    public void Gst_IsPostedApartFromTheFee_AsALiabilityNotRevenue()
+    {
+        var quote = QuoteCalculator.Calculate(Fixtures.Inputs() with { Policy = Fixtures.Policy with { GstBasisPoints = 1_800 } });
+        var order = Fixtures.Order(quote);
+        var payment = Fixtures.Payment(order);
+        var execution = Fixtures.Execution(order) with { CryptoReceived = new Money(115.9114m, Fixtures.Usdc) }; // 9,823 x 0.0118
+        var transfer = Fixtures.Transfer(order);
+        order.RecordFiatPayment(payment, At);
+        order.ApplyCompliance(Fixtures.Decision(order), At);
+        order.RecordPurchase(execution, At);
+        order.RecordTransfer(transfer, At);
+        var purchase = OnRampPostings.CryptoPurchased(order, execution, "custody", At);
+
+        // The purchase entry shows the fee and the GST on it as lines of their own, and the converted amount as a third.
+        Assert.Equal(150m, Line(purchase, "revenue:service_fees", EntrySide.Credit).Amount);
+        Assert.Equal(27m, Line(purchase, "liabilities:gst_payable", EntrySide.Credit).Amount);
+        Assert.Equal(
+            [27m, 150m, 9_823m],
+            purchase.Lines
+                .Where(line => line.Account.Code == "liabilities:funds_held_for_customers" && line.Side == EntrySide.Debit)
+                .Select(line => line.Amount.Amount)
+                .Order());
+
+        var balances = LedgerBalances.Compute([OnRampPostings.FiatReceived(order, payment, At), purchase, OnRampPostings.CryptoSent(order, transfer, "custody", At)]);
+        foreach (var asset in balances.GroupBy(balance => balance.Asset))
+        {
+            Assert.Equal(0m, asset.Sum(balance => balance.DebitMinusCredit));
+        }
+
+        Assert.Equal(0m, Balance(balances, "liabilities:funds_held_for_customers", Fixtures.Inr.Id)); // the customer's 10,000 is fully accounted for
+        Assert.Equal(-27m, Balance(balances, "liabilities:gst_payable", Fixtures.Inr.Id));            // owed to the tax authority
+        Assert.Equal(-150m, Balance(balances, "revenue:service_fees", Fixtures.Inr.Id));              // revenue is the fee alone
+        Assert.DoesNotContain(balances, balance => balance.Account.StartsWith("revenue:", StringComparison.Ordinal) && balance.Account.Contains("gst", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void WithoutGst_NoGstLineIsPosted()
+    {
+        var order = Fixtures.Order();
+        var payment = Fixtures.Payment(order);
+        var execution = Fixtures.Execution(order);
+        order.RecordFiatPayment(payment, At);
+        order.ApplyCompliance(Fixtures.Decision(order), At);
+        order.RecordPurchase(execution, At);
+
+        var purchase = OnRampPostings.CryptoPurchased(order, execution, "custody", At);
+
+        Assert.DoesNotContain(purchase.Lines, line => line.Account.Code == "liabilities:gst_payable");
     }
 
     [Fact]

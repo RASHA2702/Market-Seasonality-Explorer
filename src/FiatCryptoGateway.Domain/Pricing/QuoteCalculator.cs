@@ -16,7 +16,8 @@ public sealed record QuoteInputs(
 /// Turns a fiat amount into a quote for a crypto asset. Steps, in order:
 /// 1. every price in the route must be available and fresh at quote time (no look-ahead, no stale prices);
 /// 2. limits are checked in the pivot currency;
-/// 3. the service fee is rounded up in the fiat currency;
+/// 3. the service fee is rounded up in the fiat currency, and the GST on the fee is added on top of it (also rounded up),
+///    so both come out of the amount converted;
 /// 4. the spread is applied to the market rate and the crypto amount is rounded down;
 /// 5. the network fee is deducted; the customer must receive a positive amount.
 /// </summary>
@@ -75,10 +76,11 @@ public static class QuoteCalculator
         }
 
         var serviceFee = Money.RoundUp(source.Amount * policy.ServiceFeeBasisPoints / BasisPointsPerUnit, source.Asset);
-        var netSource = source.Subtract(serviceFee);
+        var gst = Money.RoundUp(serviceFee.Amount * policy.GstBasisPoints / BasisPointsPerUnit, source.Asset);
+        var netSource = source.Subtract(serviceFee).Subtract(gst);
         if (!netSource.IsPositive)
         {
-            throw new GatewayRuleException("AMOUNT_TOO_SMALL", "The amount does not cover the service fee.");
+            throw new GatewayRuleException("AMOUNT_TOO_SMALL", "The amount does not cover the service fee and the GST on it.");
         }
 
         var customerRate = marketRate * (BasisPointsPerUnit - policy.SpreadBasisPoints) / BasisPointsPerUnit;
@@ -94,6 +96,7 @@ public static class QuoteCalculator
             inputs.ClientId,
             source,
             serviceFee,
+            gst,
             netSource,
             marketRate,
             customerRate,

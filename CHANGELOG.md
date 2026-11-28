@@ -1,5 +1,28 @@
 # Change log
 
+## 2026-11-28 — GST on the fee, shown apart from it
+
+- **GST is charged on the service fee, on top of it, and shown as its own figure.** The default is 18%
+  (`Gateway__Pricing__GstBasisPoints`, 1800; 0 charges none; at most 5000). For 10,000 INR: fee 150.00, GST 27.00, and
+  9,823.00 converted, where the merchant used to have 9,850.00 converted. The quote answers with `serviceFee`, `gst`
+  and `netSourceAmount`, and the figures always add up (paid = fee + GST + converted). The GST is rounded up to the
+  smallest unit and is not charged on the spread. Pricing policy version `sandbox-2` marks the new maths.
+- **The ledger posts it apart.** The purchase entry credits `service_fees` with the fee and a new liability account,
+  `gst_payable`, with the GST: the GST is owed to the tax authority, so it is neither the gateway's revenue nor customer
+  money. With no GST the line is not posted.
+- A small migration (015) gives each quote a `gst_amount` (none for quotes made before) and changes the database check
+  to paid = fee + GST + converted; three more database checks cover it.
+- These are your working assumptions on accounting treatment (GST at 18% on our fees, fee and GST as separate lines);
+  the accountant still decides whether the GST goes on top of the fee or inside it, whether it applies to the spread, and
+  how it is rounded (compliance backlog, item D2). Settlement reports and invoices are not built yet (merchant statements
+  come with milestone M4), and a refund today happens only before the fee is taken, so credit notes wait for refunds after
+  settlement (M3).
+- Checked with tests for the maths (the 150 / 27 / 9,823 example, rounding in rupees and in yen, the limits, the figures
+  always adding up), the ledger lines, the settings, the quote's answer and the database round trip; 16 deliberate
+  breakages are all caught. A real run (the actual API on PostgreSQL) priced an order, took the test payment and read back
+  the quote, the ledger lines and the stored figures: fee 150.00, GST 27.00 and 9,823.00 converted, with both customer
+  money accounts at zero afterwards and 27.00 sitting in `gst_payable`.
+
 ## 2026-11-28 — Customer money has its own ledger accounts
 
 - **Two liability accounts replace the single `customer_orders`.** `funds_held_for_customers` holds what a customer paid

@@ -64,16 +64,22 @@ Completed, Refunded and Failed are terminal. The same transitions are stored in
 
 ### Worked example (sandbox prices)
 
-10,000 INR into USDC on Ethereum, 1.5% fee, 0.5% spread, INR→USD 0.0118:
+10,000 INR into USDC on Ethereum, 1.5% fee, 18% GST on the fee, 0.5% spread, INR→USD 0.0118:
 
 | Step | Value |
 |---|---|
 | Service fee: 10,000 × 1.5%, rounded up to paise | 150.00 INR |
-| Converted | 9,850.00 INR |
+| GST on the fee: 150 × 18%, rounded up to paise, charged on top of the fee | 27.00 INR |
+| Converted: 10,000 − 150 − 27 | 9,823.00 INR |
 | Customer rate: 0.0118 × (1 − 0.5%) | 0.011741 USDC per INR |
-| Bought for the customer: 9,850 × 0.011741, rounded down to 6 decimals | 115.648850 USDC |
+| Bought for the customer: 9,823 × 0.011741, rounded down to 6 decimals | 115.331843 USDC |
 | Network fee charged | 1.500000 USDC |
-| Delivered | 114.148850 USDC |
+| Delivered | 113.831843 USDC |
+
+GST is a working assumption pending the accountant: 18% of the service fee (`Gateway:Pricing:GstBasisPoints`, 0 charges
+none), on top of the fee so the merchant pays the fee plus the GST, rounded up to the smallest unit, and not charged on the
+spread. The quote shows the fee and the GST as separate figures, and the figures always add up:
+paid = fee + GST + converted. Quotes made before this change carry no GST.
 
 ## Ledger postings for that order
 
@@ -81,15 +87,19 @@ Completed, Refunded and Failed are terminal. The same transitions are stored in
 |---|---|---|
 | FIAT_RECEIVED | psp_clearing 10,000.00 INR | funds_held_for_customers 10,000.00 INR |
 | CRYPTO_PURCHASED | funds_held_for_customers 150.00 INR | service_fees 150.00 INR |
-| | funds_held_for_customers 9,850.00 INR | liquidity_provider 9,850.00 INR |
-| | hot_wallet 116.230000 USDC | payable_to_merchants 115.648850 USDC |
-| | | spread 0.581150 USDC |
-| CRYPTO_SENT | payable_to_merchants 115.648850 USDC | hot_wallet 114.148850 USDC |
+| | funds_held_for_customers 27.00 INR | gst_payable 27.00 INR |
+| | funds_held_for_customers 9,823.00 INR | liquidity_provider 9,823.00 INR |
+| | hot_wallet 115.911400 USDC | payable_to_merchants 115.331843 USDC |
+| | | spread 0.579557 USDC |
+| CRYPTO_SENT | payable_to_merchants 115.331843 USDC | hot_wallet 113.831843 USDC |
 | | | network_fee_recovery 1.500000 USDC |
 | | network_fees 0.0004 ETH | hot_wallet 0.0004 ETH |
 
 Each entry balances per asset. After completion `funds_held_for_customers` is zero in INR and `payable_to_merchants` is
-zero in USDC.
+zero in USDC. `gst_payable` is a liability: the GST is owed to the tax authority, so it is neither the gateway's revenue
+nor customer money. With no GST the line is simply not posted. A refund happens only before the purchase, when no fee
+has been taken, so there is no fee or GST to reverse yet; reversing them with a credit note comes with refunds after
+settlement (milestone M3).
 
 **Customer money is kept apart from the company's own** (a working assumption pending the accountant). Two liability
 accounts hold it: `funds_held_for_customers`, what a customer paid in rupees until it is converted or refunded, and

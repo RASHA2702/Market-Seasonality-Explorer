@@ -371,8 +371,8 @@ public sealed class GatewayApiTests(GatewayApiFactory factory) : IClassFixture<G
         using var client = factory.CreateClientFor(GatewayApiFactory.ClientAKey);
 
         var quote = await CreateQuoteAsync(client);
-        Assert.Equal("150.00", quote.ServiceFee);
-        Assert.Equal("114.148850", quote.DestinationAmount);
+        Assert.Equal(("150.00", "27.00", "9823.00"), (quote.ServiceFee, quote.Gst, quote.NetSourceAmount)); // the fee, then the GST on it, apart
+        Assert.Equal("113.831843", quote.DestinationAmount);
 
         var order = await CreateOrderAsync(client, quote.QuoteId, Guid.NewGuid().ToString());
         Assert.Equal("AwaitingFiatPayment", order.Status);
@@ -385,6 +385,9 @@ public sealed class GatewayApiTests(GatewayApiFactory factory) : IClassFixture<G
 
         var ledger = await client.GetFromJsonAsync<List<LedgerEntryResponse>>($"/v1/orders/{order.OrderId}/ledger");
         Assert.Equal(["FIAT_RECEIVED", "CRYPTO_PURCHASED", "CRYPTO_SENT"], ledger!.Select(entry => entry.Kind));
+        var purchase = ledger!.Single(entry => entry.Kind == "CRYPTO_PURCHASED");
+        Assert.Contains(purchase.Lines, line => line is { Account: "revenue:service_fees", Side: "Credit", Amount: "150.00" });
+        Assert.Contains(purchase.Lines, line => line is { Account: "liabilities:gst_payable", Side: "Credit", Amount: "27.00" });
 
         using var reviewer = await factory.SignInReviewerAsync();
         var balances = await reviewer.GetFromJsonAsync<LedgerBalancesResponse>("/v1/review/ledger/balances");

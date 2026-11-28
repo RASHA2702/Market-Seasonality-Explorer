@@ -67,7 +67,8 @@ public sealed partial class PostgresStoreTests(PostgresFixture fixture)
         Assert.Equal(2, reloaded.ComplianceHistory.Count); // before payment and after payment
         Assert.Equal(quote.MarketRate, reloaded.Quote.MarketRate);
         Assert.Equal(quote.CustomerRate, reloaded.Quote.CustomerRate);
-        Assert.Equal("114.148850", reloaded.Quote.DestinationAmount.ToFixedString());
+        Assert.Equal("113.831843", reloaded.Quote.DestinationAmount.ToFixedString());
+        Assert.Equal(("150.00", "27.00", "9823.00"), (reloaded.Quote.ServiceFee.ToFixedString(), reloaded.Quote.Gst.ToFixedString(), reloaded.Quote.NetSourceAmount.ToFixedString()));
         Assert.Equal(quote.PricePath.Count, reloaded.Quote.PricePath.Count);
         Assert.Equal(sent.Transfer.TransactionHash, reloaded.Transfer!.TransactionHash);
         Assert.Equal(order.Quote.SourceAmount, reloaded.FiatPayment!.Amount);
