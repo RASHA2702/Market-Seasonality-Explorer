@@ -55,6 +55,14 @@ public static class OrderLockKeys
     public static Guid Payment(Guid orderId) =>
         new(SHA256.HashData(Encoding.UTF8.GetBytes($"payment\n{orderId:N}")).AsSpan(0, 16));
 
+    /// <summary>
+    /// One merchant's payments are judged by the risk rules, and saved as attempts, one at a time on every instance, so
+    /// two payments cannot both slip under a limit the other used. It is taken inside the order's payment lock and held
+    /// only for that, never while the payment network is asked.
+    /// </summary>
+    public static Guid Merchant(string clientId) =>
+        new(SHA256.HashData(Encoding.UTF8.GetBytes($"merchant\n{clientId}")).AsSpan(0, 16));
+
     /// <summary>One reconciliation of a provider's day at a time, on every instance.</summary>
     public static Guid Reconciliation(string provider, DateOnly day) =>
         new(SHA256.HashData(Encoding.UTF8.GetBytes($"reconciliation\n{provider}\n{day:yyyy-MM-dd}")).AsSpan(0, 16));

@@ -11,7 +11,7 @@ internal static class ApiFlows
     public const string Address = "0x1111111111111111111111111111111111111111";
 
     /// <summary>Makes <paramref name="wallet"/> the merchant's active Ethereum wallet, then creates a 10,000 INR order.</summary>
-    public static async Task<OrderResponse> CreateOrderAsync(HttpClient merchant, HttpClient? reviewer = null, string wallet = Address)
+    public static async Task<OrderResponse> CreateOrderAsync(HttpClient merchant, HttpClient? reviewer = null, string wallet = Address, string amount = "10000.00")
     {
         using (var registered = await merchant.PostAsJsonAsync(new Uri("/v1/settlement/wallets", UriKind.Relative), new { network = "ethereum", address = wallet }))
         {
@@ -25,7 +25,7 @@ internal static class ApiFlows
         }
 
         using var quoteResponse = await merchant.PostAsJsonAsync(
-            new Uri("/v1/quotes", UriKind.Relative), new { sourceCurrency = "INR", sourceAmount = "10000.00", destinationAsset = "USDC@ethereum" });
+            new Uri("/v1/quotes", UriKind.Relative), new { sourceCurrency = "INR", sourceAmount = amount, destinationAsset = "USDC@ethereum" });
         var quote = (await quoteResponse.Content.ReadFromJsonAsync<QuoteResponse>())!;
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/v1/orders", UriKind.Relative))
         {

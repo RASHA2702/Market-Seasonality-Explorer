@@ -51,16 +51,23 @@ public sealed class PostgresFixture : IAsyncLifetime
     /// A separate gateway instance: its own connection pool and its own sandbox providers. Most tests pay by the simulated
     /// partner's webhook, so that is the default; processor tests ask for <c>Processor</c>.
     /// </summary>
-    public ServiceProvider BuildServices(TimeProvider time, string fiatProvider = "SandboxPartner")
+    public ServiceProvider BuildServices(TimeProvider time, string fiatProvider = "SandboxPartner", IDictionary<string, string?>? settings = null)
     {
-        // New settlement wallets are usable at once here; the cooling-off period has its own tests.
-        var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["Gateway:Settlement:CoolingOffHours"] = "0",
-                ["Gateway:Fiat:Provider"] = fiatProvider,
-            })
-            .Build();
+        // New settlement wallets are usable at once here; the cooling-off period has its own tests. Every test shares one
+        // database and the sandbox accepts only a few test cards and UPI addresses, so the limit on tries with one card or
+        // address (counted across all merchants) is lifted here; the risk tests set their own.
+        var values = new Dictionary<string, string?>
+        {
+            ["Gateway:Settlement:CoolingOffHours"] = "0",
+            ["Gateway:Fiat:Provider"] = fiatProvider,
+            ["Gateway:Risk:MaxTriesPerInstrument"] = "10000",
+        };
+        foreach (var (key, value) in settings ?? new Dictionary<string, string?>())
+        {
+            values[key] = value;
+        }
+
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
         var services = new ServiceCollection();
         services.AddSingleton(time);
         services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));

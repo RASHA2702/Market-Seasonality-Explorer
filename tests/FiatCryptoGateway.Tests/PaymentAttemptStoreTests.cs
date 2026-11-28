@@ -180,6 +180,55 @@ public sealed class PaymentAttemptStoreTests
     }
 
     [Fact]
+    public async Task TheTriesWithACardOrAddress_AreCountedAcrossMerchants_FromTheStartOfTheWindow_ByMethodAndLabel()
+    {
+        var address = new PaymentInstrument(PaymentMethod.Upi, "a@sandbox");
+        await Made("merchant-x", address, 100m, Start);                                                       // a try, still waiting
+        await Made("merchant-y", address, 100m, Start.AddMinutes(10), decline: DeclineCodes.DoNotHonor);      // another merchant's, refused
+        await Made("merchant-x", address, 100m, Start.AddMinutes(20), failAuthentication: true);              // its authentication failed
+        await Made("merchant-x", new PaymentInstrument(PaymentMethod.Upi, "b@sandbox"), 100m, Start);          // another address
+        await Made("merchant-x", new PaymentInstrument(PaymentMethod.Card, "a@sandbox"), 100m, Start);         // the same label, but a card
+        await Made("merchant-x", address, 100m, Start.AddHours(-1));                                          // before the window
+
+        Assert.Equal(new InstrumentActivity(3, 2), await _store.GetInstrumentActivityAsync(PaymentMethod.Upi, "a@sandbox", Start, None));
+
+        // The window includes its start, and nothing earlier.
+        Assert.Equal(new InstrumentActivity(2, 2), await _store.GetInstrumentActivityAsync(PaymentMethod.Upi, "a@sandbox", Start.AddMinutes(10), None));
+        Assert.Equal(new InstrumentActivity(1, 1), await _store.GetInstrumentActivityAsync(PaymentMethod.Upi, "a@sandbox", Start.AddMinutes(10).AddTicks(1), None));
+        Assert.Equal(new InstrumentActivity(0, 0), await _store.GetInstrumentActivityAsync(PaymentMethod.Upi, "a@sandbox", Start.AddMinutes(21), None));
+        Assert.Equal(new InstrumentActivity(0, 0), await _store.GetInstrumentActivityAsync(PaymentMethod.Upi, "nobody@sandbox", Start.AddDays(-9), None));
+    }
+
+    [Fact]
+    public async Task AMerchantsActivity_CountsItsOwnTries_AndWhatIsTakenOrInProgress_InOneCurrency()
+    {
+        var upi = new PaymentInstrument(PaymentMethod.Upi, "a@sandbox");
+        await Made("merchant-x", upi, 10_000m, Start, finish: "captured");
+        await Made("merchant-x", upi, 5_000m, Start.AddHours(1), finish: "authorized");
+        await Made("merchant-x", upi, 2_000m, Start.AddHours(2), finish: "awaiting");
+        await Made("merchant-x", upi, 400m, Start.AddHours(2), finish: "started");                            // a try, but not yet money in progress
+        await Made("merchant-x", upi, 7_000m, Start.AddHours(3), decline: DeclineCodes.DoNotHonor);          // never taken
+        await Made("merchant-x", upi, 1_000m, Start.AddHours(3), finish: "refunded");                        // taken and given back
+        await Made("merchant-x", upi, 900m, Start.AddHours(3), finish: "expired");
+        await Made("merchant-x", upi, 800m, Start.AddHours(3), finish: "failed");
+        await Made("merchant-x", upi, 3_000m, Start.AddHours(-25), finish: "captured");                      // a day and an hour before
+        await Made("merchant-x", upi, 100m, Start.AddHours(3), finish: "captured", currency: Fixtures.Usd);  // another currency
+        await Made("merchant-y", upi, 50_000m, Start.AddHours(3), finish: "captured");                       // another merchant
+
+        // The day counts what is captured, approved or waiting for the bank, in the asked currency: 10,000 + 5,000 + 2,000.
+        Assert.Equal(new MerchantActivity(9, 17_000m), await _store.GetMerchantActivityAsync("merchant-x", Fixtures.Inr.Id, Start, Start, None));
+
+        // The two windows are separate: a short one for tries, a long one for the day.
+        Assert.Equal(new MerchantActivity(5, 20_000m), await _store.GetMerchantActivityAsync("merchant-x", Fixtures.Inr.Id, Start.AddHours(2).AddMinutes(30), Start.AddHours(-26), None));
+
+        // Created exactly at the start of a window counts, and a moment earlier does not.
+        Assert.Equal(new MerchantActivity(8, 7_000m), await _store.GetMerchantActivityAsync("merchant-x", Fixtures.Inr.Id, Start.AddHours(1), Start.AddHours(1), None));
+        Assert.Equal(new MerchantActivity(7, 2_000m), await _store.GetMerchantActivityAsync("merchant-x", Fixtures.Inr.Id, Start.AddHours(1).AddTicks(1), Start.AddHours(1).AddTicks(1), None));
+        Assert.Equal(new MerchantActivity(0, 0m), await _store.GetMerchantActivityAsync("merchant-x", Fixtures.Inr.Id, Start.AddDays(2), Start.AddDays(2), None));
+        Assert.Equal(new MerchantActivity(0, 0m), await _store.GetMerchantActivityAsync("nobody", Fixtures.Inr.Id, Start.AddDays(-9), Start.AddDays(-9), None));
+    }
+
+    [Fact]
     public async Task OnlyPendingAttempts_PastTheirTimeLimit_AreListedForExpiry()
     {
         var late = New(Guid.NewGuid(), Start);
@@ -226,6 +275,64 @@ public sealed class PaymentAttemptStoreTests
         PaymentAttempt.Start(
             Guid.NewGuid(), orderId, Fixtures.ClientId, new Money(10_000m, Fixtures.Inr),
             new PaymentInstrument(PaymentMethod.Upi, "success@sandbox"), at, Window);
+
+    /// <summary>An attempt of any merchant with any instrument, taken to the state asked for.</summary>
+    private async Task<PaymentAttempt> Made(
+        string clientId,
+        PaymentInstrument instrument,
+        decimal amount,
+        DateTimeOffset at,
+        string? decline = null,
+        bool failAuthentication = false,
+        string? finish = null,
+        Asset? currency = null)
+    {
+        var attempt = PaymentAttempt.Start(Guid.NewGuid(), Guid.NewGuid(), clientId, new Money(amount, currency ?? Fixtures.Inr), instrument, at, Window);
+        await _store.AddAsync(attempt, None);
+        if (decline is not null)
+        {
+            attempt.Decline(decline, at);
+        }
+        else if (failAuthentication)
+        {
+            attempt.RequireAuthentication("rail", ChallengeKind.Otp, 3, at);
+            attempt.FailAuthentication(DeclineCodes.AuthenticationFailed, at);
+        }
+        else
+        {
+            switch (finish)
+            {
+                case "awaiting":
+                    attempt.RequireAuthentication("rail", ChallengeKind.Otp, 3, at);
+                    break;
+                case "authorized":
+                    attempt.Authorize("rail", at);
+                    break;
+                case "captured":
+                case "refunded":
+                    attempt.Authorize("rail", at);
+                    attempt.Capture($"gp_pay_{attempt.AttemptId:N}", at);
+                    if (finish == "refunded")
+                    {
+                        attempt.MarkRecordedOnOrder(at);
+                        attempt.Refund($"gp_rfd_{attempt.AttemptId:N}", at);
+                    }
+
+                    break;
+                case "expired":
+                    attempt.Expire(DeclineCodes.TimedOut, at);
+                    break;
+                case "failed":
+                    attempt.Fail(DeclineCodes.RailUnavailable, at);
+                    break;
+                default:
+                    break; // still started
+            }
+        }
+
+        await _store.SaveAsync(attempt, None);
+        return attempt;
+    }
 
     private async Task<PaymentAttempt> Authorized(DateTimeOffset at)
     {

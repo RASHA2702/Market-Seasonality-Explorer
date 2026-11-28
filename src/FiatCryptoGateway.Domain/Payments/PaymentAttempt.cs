@@ -68,6 +68,24 @@ public static class DeclineCodes
     /// person to check the network's own report, since the gateway cannot be sure the customer was not charged.
     /// </summary>
     public const string AuthorizationLapsed = "AUTHORIZATION_LAPSED";
+
+    // The risk rules (PaymentRiskRules) judge a payment before the network is asked, so for each of these it is certain
+    // that nothing was charged.
+
+    /// <summary>The payment is in a currency the gateway does not accept.</summary>
+    public const string CurrencyNotAccepted = "CURRENCY_NOT_ACCEPTED";
+
+    /// <summary>The payment is more than one payment may be.</summary>
+    public const string AmountAboveLimit = "AMOUNT_ABOVE_LIMIT";
+
+    /// <summary>The merchant would pass its limit for a rolling 24 hours.</summary>
+    public const string MerchantDailyLimit = "MERCHANT_DAILY_LIMIT";
+
+    /// <summary>This card or UPI address has been tried too often.</summary>
+    public const string InstrumentVelocityLimit = "INSTRUMENT_VELOCITY_LIMIT";
+
+    /// <summary>The merchant's customers have tried to pay too often in a short time.</summary>
+    public const string MerchantVelocityLimit = "MERCHANT_VELOCITY_LIMIT";
 }
 
 /// <summary>

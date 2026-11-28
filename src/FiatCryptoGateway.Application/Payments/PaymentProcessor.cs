@@ -71,6 +71,7 @@ public sealed partial class PaymentProcessor(
     IOrderStore orders,
     OnRampService onRamp,
     PaymentRailSet rails,
+    PaymentRiskEvaluator risk,
     IOrderLocks locks,
     IOptions<ProcessorOptions> options,
     TimeProvider time,
@@ -124,21 +125,41 @@ public sealed partial class PaymentProcessor(
                 throw new GatewayRuleException("TOO_MANY_ATTEMPTS", "There have been too many payment attempts for this order. Please start again from the merchant.");
             }
 
-            // One live attempt per order: starting another ends the one still waiting.
-            foreach (var waiting in existing.Where(other => other.IsPending))
-            {
-                waiting.Expire(DeclineCodes.Superseded, now);
-                await attempts.SaveAsync(waiting, cancellationToken);
-            }
-
             var window = TimeSpan.FromMinutes(options.Value.AttemptWindowMinutes);
             var untilDeadline = order.PaymentDeadline - now;
-            attempt = PaymentAttempt.Start(
-                Guid.NewGuid(), orderId, order.ClientId, order.Quote.SourceAmount, check.Instrument!, now, untilDeadline < window ? untilDeadline : window);
-            await attempts.AddAsync(attempt, cancellationToken);
 
-            var response = await rail.StartAsync(new RailPaymentRequest(attempt.AttemptId, orderId, attempt.Amount, input), cancellationToken);
-            attempt = await ApplyAsync(attempt, rail, response, cancellationToken);
+            // The risk rules judge the payment before the network is asked, so a refusal always means nothing was charged.
+            // The merchant's lock makes its payments be judged and saved one at a time, so two of them cannot both slip
+            // under a limit the other used. It is let go before the network is asked.
+            await using (await locks.AcquireAsync(OrderLockKeys.Merchant(order.ClientId), cancellationToken))
+            {
+                var decision = await risk.EvaluateAsync(order, check.Instrument!, now, cancellationToken);
+                if (!decision.Declined)
+                {
+                    // One live attempt per order: starting another ends the one still waiting.
+                    foreach (var waiting in existing.Where(other => other.IsPending))
+                    {
+                        waiting.Expire(DeclineCodes.Superseded, now);
+                        await attempts.SaveAsync(waiting, cancellationToken);
+                    }
+                }
+
+                attempt = PaymentAttempt.Start(
+                    Guid.NewGuid(), orderId, order.ClientId, order.Quote.SourceAmount, check.Instrument!, now, untilDeadline < window ? untilDeadline : window);
+                if (decision.Declined)
+                {
+                    attempt.Decline(decision.DeclineCode!, now);
+                    LogRiskDeclined(logger, attempt.AttemptId, orderId, decision.DeclineCode!);
+                }
+
+                await attempts.AddAsync(attempt, cancellationToken);
+            }
+
+            if (attempt.Status != PaymentAttemptStatus.Declined)
+            {
+                var response = await rail.StartAsync(new RailPaymentRequest(attempt.AttemptId, orderId, attempt.Amount, input), cancellationToken);
+                attempt = await ApplyAsync(attempt, rail, response, cancellationToken);
+            }
         }
 
         await RecordAfterCaptureAsync(attempt, cancellationToken);
@@ -501,4 +522,7 @@ public sealed partial class PaymentProcessor(
 
     [LoggerMessage(Level = LogLevel.Error, Message = "The approved payment {AttemptId} could not be captured and was given up. Check the network's own report for it.")]
     private static partial void LogAuthorizationLapsed(ILogger logger, Guid attemptId);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Payment attempt {AttemptId} for order {OrderId} was declined by a risk rule ({Code}); the network was not asked.")]
+    private static partial void LogRiskDeclined(ILogger logger, Guid attemptId, Guid orderId, string code);
 }

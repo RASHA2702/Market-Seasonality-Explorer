@@ -42,7 +42,7 @@ public sealed class GatewayProcessorProviderTests : IDisposable
     public async Task RejectedMoney_IsRefundedThroughTheProcessor_OnlyAfterTheReview()
     {
         // A held order paid through the processor, rejected, reported, then released for refund.
-        var order = await _h.CreateOrderAsync(6_000m, "USD");
+        var order = await _h.CreateOrderAsync(address: SandboxWalletScreening.HighRiskAddress);
         var paid = await _h.Processor.PayWithTestUpiAsync(order.OrderId, None);
         Assert.True(paid.IsPaid);
         Assert.Equal(OrderStatus.ComplianceReview, (await _h.Orders.FindAsync(order.OrderId, None))!.Status);

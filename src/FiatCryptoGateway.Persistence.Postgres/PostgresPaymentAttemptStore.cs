@@ -144,6 +144,48 @@ public sealed class PostgresPaymentAttemptStore(NpgsqlDataSource dataSource, Ass
             command => command.With("since", since.Utc()),
             cancellationToken);
 
+    public async Task<InstrumentActivity> GetInstrumentActivityAsync(
+        PaymentMethod method, string instrumentLabel, DateTimeOffset since, CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(
+            """
+            SELECT count(*), count(*) FILTER (WHERE status IN ('DECLINED', 'AUTHENTICATION_FAILED'))
+              FROM gateway.payment_attempt
+             WHERE method = @method AND instrument_label = @label AND created_at >= @since
+            """,
+            connection);
+        command.With("method", DbNames.Of(method)).With("label", instrumentLabel).With("since", since.Utc());
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        await reader.ReadAsync(cancellationToken);
+        return new InstrumentActivity((int)reader.GetInt64(0), (int)reader.GetInt64(1));
+    }
+
+    public async Task<MerchantActivity> GetMerchantActivityAsync(
+        string clientId, AssetId amountAsset, DateTimeOffset triesSince, DateTimeOffset volumeSince, CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(
+            """
+            SELECT count(*) FILTER (WHERE created_at >= @tries_since),
+                   trim_scale(coalesce(sum(amount) FILTER (
+                       WHERE created_at >= @volume_since AND amount_asset_key = @asset
+                         AND status IN ('AWAITING_AUTHENTICATION', 'AUTHORIZED', 'CAPTURED')), 0))
+              FROM gateway.payment_attempt
+             WHERE client_id = @client AND created_at >= @earliest
+            """,
+            connection);
+        command
+            .With("client", clientId)
+            .With("asset", amountAsset.ToString())
+            .With("tries_since", triesSince.Utc())
+            .With("volume_since", volumeSince.Utc())
+            .With("earliest", (triesSince < volumeSince ? triesSince : volumeSince).Utc());
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        await reader.ReadAsync(cancellationToken);
+        return new MerchantActivity((int)reader.GetInt64(0), reader.GetDecimal(1));
+    }
+
     public Task<IReadOnlyList<PaymentAttempt>> ListPendingExpiredAsync(DateTimeOffset now, int limit, CancellationToken cancellationToken) =>
         QueryAsync(
             "WHERE status IN ('STARTED', 'AWAITING_AUTHENTICATION') AND expires_at <= @now",

@@ -354,6 +354,28 @@ public sealed class InMemoryPaymentAttemptStore : IPaymentAttemptStore
             attempt => attempt.UpdatedAt,
             limit));
 
+    public Task<InstrumentActivity> GetInstrumentActivityAsync(
+        PaymentMethod method, string instrumentLabel, DateTimeOffset since, CancellationToken cancellationToken) =>
+        Task.FromResult(Read(() =>
+        {
+            var tries = _attempts.Values.Where(attempt => attempt.Method == method && attempt.Instrument.Label == instrumentLabel && attempt.CreatedAt >= since).ToList();
+            return new InstrumentActivity(
+                tries.Count, tries.Count(attempt => attempt.Status is PaymentAttemptStatus.Declined or PaymentAttemptStatus.AuthenticationFailed));
+        }));
+
+    public Task<MerchantActivity> GetMerchantActivityAsync(
+        string clientId, AssetId amountAsset, DateTimeOffset triesSince, DateTimeOffset volumeSince, CancellationToken cancellationToken) =>
+        Task.FromResult(Read(() =>
+        {
+            var ours = _attempts.Values.Where(attempt => attempt.ClientId == clientId).ToList();
+            return new MerchantActivity(
+                ours.Count(attempt => attempt.CreatedAt >= triesSince),
+                ours.Where(attempt => attempt.CreatedAt >= volumeSince
+                        && attempt.Amount.Asset.Id == amountAsset
+                        && attempt.Status is PaymentAttemptStatus.AwaitingAuthentication or PaymentAttemptStatus.Authorized or PaymentAttemptStatus.Captured)
+                    .Sum(attempt => attempt.Amount.Amount));
+        }));
+
     public Task<IReadOnlyList<PaymentAttempt>> ListPendingExpiredAsync(DateTimeOffset now, int limit, CancellationToken cancellationToken) =>
         Task.FromResult(List(attempt => attempt.IsExpiredAt(now), attempt => attempt.ExpiresAt, limit));
 

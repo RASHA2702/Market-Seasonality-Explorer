@@ -153,6 +153,15 @@ public sealed class PaymentAttemptConcurrencyException : Exception
     }
 }
 
+/// <summary>How often a card or UPI address was tried since a time, and how many of those tries the bank or the customer ended.</summary>
+public sealed record InstrumentActivity(int Tries, int Declines);
+
+/// <summary>
+/// A merchant's recent activity: the tries since one time, and the amount taken or in progress since another (in one
+/// currency; declined, expired, failed and refunded attempts are not counted).
+/// </summary>
+public sealed record MerchantActivity(int Tries, decimal Volume);
+
 /// <summary>
 /// The processor's own records: every attempt, with its history. Nothing here can hold a card number.
 /// Saving fails in two different ways. <see cref="PaymentAttemptConcurrencyException"/> is a lost race (the attempt
@@ -187,6 +196,19 @@ public interface IPaymentAttemptStore
     /// <paramref name="since"/>, oldest first. The customer may have been debited, so a person checks each one.
     /// </summary>
     Task<IReadOnlyList<PaymentAttempt>> ListLapsedAsync(DateTimeOffset since, int limit, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// How often this card or UPI address was tried since <paramref name="since"/>, across every merchant and however the
+    /// tries ended, and how many of them the bank refused or the customer ended (declined, or failed authentication).
+    /// </summary>
+    Task<InstrumentActivity> GetInstrumentActivityAsync(PaymentMethod method, string instrumentLabel, DateTimeOffset since, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// A merchant's tries since <paramref name="triesSince"/>, and the amount in <paramref name="amountAsset"/> it has taken
+    /// or has in progress (waiting for the customer's bank, approved, or captured) since <paramref name="volumeSince"/>.
+    /// </summary>
+    Task<MerchantActivity> GetMerchantActivityAsync(
+        string clientId, AssetId amountAsset, DateTimeOffset triesSince, DateTimeOffset volumeSince, CancellationToken cancellationToken);
 
     /// <summary>Attempts still waiting that have passed their time limit, oldest first.</summary>
     Task<IReadOnlyList<PaymentAttempt>> ListPendingExpiredAsync(DateTimeOffset now, int limit, CancellationToken cancellationToken);

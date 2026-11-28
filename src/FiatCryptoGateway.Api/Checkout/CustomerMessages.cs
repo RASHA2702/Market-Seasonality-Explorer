@@ -36,6 +36,14 @@ public static class CustomerMessages
         [DeclineCodes.Superseded] = "A newer payment attempt replaced this one.",
         [DeclineCodes.OrderClosed] = "This payment can no longer be made. Ask the merchant for a new payment link.",
         [DeclineCodes.AuthorizationLapsed] = $"We could not complete this payment, so {CannotConfirmACharge} Contact the merchant if it has not been returned.",
+
+        // Refused by the gateway's own rules before the payment network was asked, so it is certain nothing was charged.
+        // None of these gives a limit away.
+        [DeclineCodes.CurrencyNotAccepted] = "Only payments in rupees can be made here, so nothing was charged. Ask the merchant for a new payment link.",
+        [DeclineCodes.AmountAboveLimit] = "This amount is more than can be paid this way for this merchant, so nothing was charged. Ask the merchant about other ways to pay.",
+        [DeclineCodes.MerchantDailyLimit] = "This merchant cannot take this payment right now, so nothing was charged. Please contact the merchant.",
+        [DeclineCodes.InstrumentVelocityLimit] = "This card or UPI address has been tried too many times, so nothing was charged. Wait a while, or use a different way to pay.",
+        [DeclineCodes.MerchantVelocityLimit] = "This merchant is receiving a lot of payments at once, so nothing was charged. Try again in a few minutes.",
     };
 
     private static readonly Dictionary<string, string> Refusals = new(StringComparer.Ordinal)

@@ -260,6 +260,55 @@ public sealed partial class CheckoutPaymentTests(GatewayApiFactory factory) : IC
         Assert.Contains("Pay with UPI", page, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task APaymentAboveTheCap_SaysSo_WithoutGivingTheLimitAway_AndTheFormsComeBack()
+    {
+        using var host = Host();
+        using var merchant = Merchant(host);
+        var order = await ApiFlows.CreateOrderAsync(merchant, amount: "30000.00");
+        using var browser = Browser(host);
+
+        using var response = await PostFormAsync(browser, order, "pay", new() { ["method"] = "upi", ["upi_address"] = "success@sandbox" });
+        var page = await browser.GetStringAsync(Path(order));
+        var status = await browser.GetFromJsonAsync<CheckoutStatusResponse>(new Uri(Path(order) + "/status", UriKind.Relative));
+
+        Assert.Equal(HttpStatusCode.SeeOther, response.StatusCode);
+        Assert.Contains("This amount is more than can be paid this way for this merchant, so nothing was charged.", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("25,000", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("25000", page, StringComparison.Ordinal);
+        Assert.Contains("Pay with UPI", page, StringComparison.Ordinal); // the customer can try another way
+        Assert.Equal("Declined", status!.Attempt);
+
+        // The shipped cap is exactly 25,000 rupees: a paisa more is refused, and that much goes through to the customer's bank.
+        var aPaisaOver = await ApiFlows.CreateOrderAsync(merchant, amount: "25000.01");
+        using var refused = await PostFormAsync(browser, aPaisaOver, "pay", new() { ["method"] = "upi", ["upi_address"] = "success@sandbox" });
+        Assert.Contains("so nothing was charged", await browser.GetStringAsync(Path(aPaisaOver)), StringComparison.Ordinal);
+        var atTheCap = await ApiFlows.CreateOrderAsync(merchant, amount: "25000.00");
+        using var allowed = await PostFormAsync(browser, atTheCap, "pay", new() { ["method"] = "upi", ["upi_address"] = "success@sandbox" });
+        Assert.Contains("Approve the request in your UPI app", await browser.GetStringAsync(Path(atTheCap)), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ACardTriedTooOften_IsTurnedAwayWithAMessage()
+    {
+        using var host = factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("Gateway:Fiat:Provider", "Processor");
+            builder.UseSetting("Gateway:Risk:MaxTriesPerInstrument", "1");
+        });
+        using var merchant = Merchant(host);
+        using var browser = Browser(host);
+        var first = await ApiFlows.CreateOrderAsync(merchant);
+        using var tried = await PostFormAsync(browser, first, "pay", Card("4242 4242 4242 4242"));
+        var second = await ApiFlows.CreateOrderAsync(merchant);
+
+        using var again = await PostFormAsync(browser, second, "pay", Card("4242 4242 4242 4242"));
+        var page = await browser.GetStringAsync(Path(second));
+
+        Assert.Contains("This card or UPI address has been tried too many times, so nothing was charged.", page, StringComparison.Ordinal);
+        Assert.Contains("Pay with a card", page, StringComparison.Ordinal); // another way to pay is still offered
+    }
+
     [Theory]
     [InlineData("invalid@sandbox", "That UPI address could not be found")]
     [InlineData("unavailable@sandbox", "We could not reach the payment network, so we could not confirm a charge")]
@@ -392,11 +441,15 @@ public sealed partial class CheckoutPaymentTests(GatewayApiFactory factory) : IC
         Assert.All(refusals, code => Assert.Contains(code, CustomerMessages.RefusalCodesWithMessages));
         Assert.All(codes.Select(CustomerMessages.ForDecline).Concat(refusals.Select(CustomerMessages.ForRefusal)), text => Assert.False(string.IsNullOrWhiteSpace(text)));
 
-        // "Nothing was charged" is said only where we know it is true: the customer said no, or the bank could not confirm it was them,
-        // so no money was ever asked for. Nowhere else.
+        // "Nothing was charged" is said only where we know it is true: the customer said no, the bank could not confirm it was them,
+        // or the gateway's own risk rules refused the payment before the network was asked, so no money was ever asked for. Nowhere else.
         var claimsNoCharge = codes.Where(code => CustomerMessages.ForDecline(code).Contains("nothing was charged", StringComparison.OrdinalIgnoreCase));
         Assert.Equal(
-            new[] { DeclineCodes.CustomerDeclined, DeclineCodes.AuthenticationFailed }.Order(),
+            new[]
+            {
+                DeclineCodes.CustomerDeclined, DeclineCodes.AuthenticationFailed, DeclineCodes.CurrencyNotAccepted, DeclineCodes.AmountAboveLimit,
+                DeclineCodes.MerchantDailyLimit, DeclineCodes.InstrumentVelocityLimit, DeclineCodes.MerchantVelocityLimit,
+            }.Order(),
             claimsNoCharge.Order());
 
         // Where the network may have acted without our hearing (unreachable, timed out, an approval given up), the customer is told

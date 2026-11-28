@@ -179,8 +179,20 @@ for its tests. Only the chosen one is the order flow's provider and the source r
 - **Books.** The provider publishes the daily settlement report from the processor's own records (payments and
   refunds, by their identifiers), which reconciliation compares with the ledger. A payment the processor took but the
   books do not have yet shows up as a difference until the sweep records it.
-- **Not yet.** Rails do not check currency (a real UPI rail takes rupees only), a payment the processor captured twice
-  at a real network would need a refund of the second, and an attempt stuck for long is logged but not yet emailed.
+- **Risk rules.** Before the network is asked, `PaymentRiskRules` judge the payment from settings under `Gateway:Risk`:
+  only the allowed currencies (rupees), a cap on one payment, a limit on what the merchant has taken or has in progress
+  over a rolling 24 hours, how often one card or UPI address may be tried (across all merchants, to slow card testing), and
+  how many tries a merchant's customers get in a short window. A merchant listed in `VerifiedMerchants` (full business
+  verification) gets the higher caps; nobody is verified by default. The first rule that fails declines the payment: it is
+  saved as a declined attempt with the rule's own code (so a person can see which), the network is never asked, nothing is
+  charged, and a waiting attempt of the same order is left alone. A merchant's payments are judged and saved one at a time
+  under a merchant lock, taken inside the order's payment lock and let go before the network is asked, so two payments
+  cannot both slip under a limit. The limit on tries with one card or address is counted across merchants and is not
+  locked, so tries at the same instant can pass it by a try or two. The look-ups use two indexes (migration 016). The figures are conservative placeholders
+  for the lawyer and accountant. The checkout page shows each decline in words that do not give a limit away.
+- **Not yet.** The rails themselves do not check currency (the risk rules do), a payment the processor captured twice at a
+  real network would need a refund of the second, and risky payments that are allowed through are not yet held for the
+  reviewer after they are taken, nor is the card's issuer country checked (both are the rest of milestone M2).
 
 ## Hosted checkout
 

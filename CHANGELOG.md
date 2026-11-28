@@ -1,5 +1,37 @@
 # Change log
 
+## 2026-11-28 — Milestone 2 begins: risk rules that decline a payment before the network is asked
+
+- **Every payment is checked against limits you can change, before the customer's bank is asked.** The first rule that
+  fails declines the payment: it is saved as a declined attempt with the rule's own reason (`CURRENCY_NOT_ACCEPTED`,
+  `AMOUNT_ABOVE_LIMIT`, `MERCHANT_DAILY_LIMIT`, `INSTRUMENT_VELOCITY_LIMIT` or `MERCHANT_VELOCITY_LIMIT`), the network
+  is never asked, and nothing is charged. A try that is refused does not end an attempt of the same order that is still
+  waiting.
+- **The rules, all settings under `Gateway__Risk__...` and conservative placeholders for your lawyer and accountant:** rupees
+  only; at most ₹25,000 for one payment; at most ₹100,000 taken or in progress per merchant over a rolling 24 hours; at most
+  5 tries with one card or UPI address in 60 minutes, counted across all merchants (slows card testing); at most 60 tries
+  by one merchant's customers in 10 minutes. A merchant you list in `VerifiedMerchants` (after full business verification)
+  gets ₹100,000 and ₹1,000,000. Nobody is verified by default. Settings are checked at startup: for example, a verified
+  merchant's caps may not be lower than anyone else's.
+- **Two payments of one merchant cannot both slip under a limit.** They are judged and saved one at a time under a
+  merchant lock, taken inside the order's payment lock and let go before the network is asked. A test makes two payments
+  overlap on purpose. The limit on tries with one card or address is counted across merchants and is not locked, so tries at
+  the same instant can pass it by a try or two.
+- **Customers see why, in words that do not give a limit away.** Because the network was never asked, those messages say
+  nothing was charged; a test pins that set. Two indexes (migration 016) keep the two look-ups cheap; the query planner was
+  checked to use them.
+- **A side effect:** a rupee order is now capped far below the compliance amount threshold (5,000 USD), so what holds a
+  payment for review today is the wallet screening and the customer limits, not its size. Tests that used a large dollar
+  order to get a hold now use a high-risk wallet.
+- **Not built yet in M2:** holding risky payments that are allowed through for the reviewer (a large amount, a success after
+  several declines on the same card or address), and a country rule for the card's issuer.
+- Checked with tests for each rule and its edge, the settings, the processor (nothing asked, nothing charged, the
+  waiting attempt kept, the race), both stores and the checkout page; 39 deliberate breakages of the rules, the settings,
+  the evaluator, the processor, both stores and the wording are all caught. A real run (the actual API on PostgreSQL)
+  refused a ₹30,000 payment with the customer's words, let ₹25,000 through to the bank's approval, allowed three tries with
+  one address and refused the fourth, took four ₹25,000 payments and refused a fifth, and the database kept every refusal
+  as a declined attempt with its reason and no trace of the network having been asked.
+
 ## 2026-11-28 — GST on the fee, shown apart from it
 
 - **GST is charged on the service fee, on top of it, and shown as its own figure.** The default is 18%

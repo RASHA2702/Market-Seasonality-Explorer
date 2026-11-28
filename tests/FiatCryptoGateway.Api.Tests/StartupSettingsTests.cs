@@ -70,6 +70,12 @@ public sealed class StartupSettingsTests
     [InlineData("Gateway:Processor:StuckAfterSeconds", "1")]
     [InlineData("Gateway:Processor:AuthorizationLapseHours", "0")]
     [InlineData("Gateway:Processor:SweepBatchSize", "0")]
+    [InlineData("Gateway:Risk:AllowedCurrencies", "rupees")]
+    [InlineData("Gateway:Risk:MaxPaymentAmount", "0")]
+    [InlineData("Gateway:Risk:VerifiedMaxPaymentAmount", "100")]  // lower than the cap for everyone else
+    [InlineData("Gateway:Risk:MerchantDailyLimit", "100")]        // lower than one payment may be
+    [InlineData("Gateway:Risk:MaxTriesPerInstrument", "0")]
+    [InlineData("Gateway:Risk:MerchantWindowMinutes", "1441")]
     [InlineData("Gateway:Pricing:GstBasisPoints", "-1")]
     [InlineData("Gateway:Pricing:GstBasisPoints", "5001")]
     [InlineData("Gateway:Alerts:StuckPaymentAfterMinutes", "4")]

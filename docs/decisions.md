@@ -279,6 +279,11 @@ wallet-screening interface.
   limit, and a higher tier only after full KYB. Every limit is a setting. The accountant and lawyer set the final numbers.
   The per-customer table above stays as it is; the merchant-side limits are built in milestone 2
   ([own-gateway.md](own-gateway.md)).
+- Built (2026-11-28, first slice of milestone 2): a cap on one payment (₹25,000), a daily limit per merchant (₹100,000), a
+  limit on tries with one card or UPI address (5 in an hour) and on a merchant's tries (60 in 10 minutes), and a higher tier
+  for merchants you list as verified after full business verification (₹100,000 and ₹1,000,000). Rupees only. Every figure is
+  a setting under `Gateway:Risk`, and every one is a placeholder for the lawyer and accountant to replace. A payment over a
+  limit is refused before the payment network is asked, so it says nothing was charged.
 
 ## Commercials
 

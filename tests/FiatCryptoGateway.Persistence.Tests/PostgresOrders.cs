@@ -35,6 +35,12 @@ internal static class PostgresOrders
             await settlement.ApproveAsync(registered.WalletId, "officer", "Test wallet, approved for this scenario.", CancellationToken.None);
         }
 
+        return await CreateForAsync(services, merchant, amount, currency);
+    }
+
+    /// <summary>Another order for a merchant that <see cref="CreateAsync"/> already made, with its approved wallet.</summary>
+    public static async Task<PaymentOrder> CreateForAsync(ServiceProvider services, string merchant, decimal amount = 10_000m, string currency = "INR")
+    {
         var onRamp = services.GetRequiredService<OnRampService>();
         var quote = await onRamp.CreateQuoteAsync(merchant, new CreateQuoteCommand(currency, amount, "USDC@ethereum"), CancellationToken.None);
         return await onRamp.CreateOrderAsync(merchant, new CreateOrderCommand(quote.QuoteId, SandboxCustomerDirectory.Verified), CancellationToken.None);

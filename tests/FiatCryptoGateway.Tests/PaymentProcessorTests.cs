@@ -17,7 +17,15 @@ public sealed class PaymentProcessorTests : IDisposable
 {
     private static readonly CancellationToken None = CancellationToken.None;
 
-    private readonly ProcessorHarness _h = new();
+    // Several tests here pay many orders of one merchant with one test card or UPI address; the limits on that have their own
+    // tests (PaymentRiskTests), so they are lifted here.
+    private readonly ProcessorHarness _h = new(new Dictionary<string, string?>
+    {
+        ["Gateway:Risk:MaxTriesPerInstrument"] = "10000",
+        ["Gateway:Risk:MaxTriesPerMerchant"] = "100000",
+        ["Gateway:Risk:MerchantDailyLimit"] = "1000000000",
+        ["Gateway:Risk:VerifiedMerchantDailyLimit"] = "1000000000",
+    });
 
     public void Dispose() => _h.Dispose();
 
@@ -581,7 +589,7 @@ public sealed class PaymentProcessorTests : IDisposable
         await _h.Processor.SweepAsync(None); // records it
 
         // The refund is asked for while the order's lock is held: the provider must not reach for the payment lock.
-        var held = await _h.CreateOrderAsync(6_000m, "USD");
+        var held = await _h.CreateOrderAsync(address: SandboxWalletScreening.HighRiskAddress);
         await _h.Processor.PayWithTestUpiAsync(held.OrderId, None);
         var reviews = _h.Services.GetRequiredService<FiatCryptoGateway.Application.Compliance.ComplianceReviewService>();
         await reviews.ReviewAsync(held.OrderId, ReviewActionKind.Reject, "analyst-1", "Source of funds not explained.", null, None);

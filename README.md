@@ -21,6 +21,7 @@ provider setting that looks live (a non-test environment or URL, or a live-looki
 | Compliance | KYC level with per-payment, rolling 24-hour and rolling 30-day limits per customer; a country allow-list (India only by default) or block-list; sanctions match; wallet screening. Fails closed: a screening outage means human review, never approval. A reviewer queue (with a 24-hour overdue flag) and an append-only log of every decision; money from rejected orders is frozen and reported, and refunded only after an explicit release. |
 | API | API-key auth (only SHA-256 hashes are stored), idempotent order creation, signed and deduplicated webhooks, per-client data isolation. |
 | Payment processor | The gateway collects rupees with its own processor, which takes cards and UPI. In the sandbox it talks to two simulated networks that accept **test numbers only**: any other card number, even a valid one, is refused, and nothing typed is ever stored or logged (an attempt keeps only the brand and last four digits, or the UPI address). Each try to pay is kept as a payment attempt with its full history, an order is charged once, and a background sweep finishes whatever a crash left half done. |
+| Risk rules | Before the payment network is asked, a payment is checked against settings: rupees only, a cap on one payment, a daily limit per merchant, and limits on tries with one card or UPI address and by one merchant. A merchant you list as verified gets higher caps. A payment over a limit is declined and recorded with its own reason, and nothing is charged. The numbers are placeholders for your lawyer and accountant. |
 | Hosted checkout | Every order comes with a signed link to a mobile-first page the gateway hosts. The customer sees the merchant, the amount in rupees and the deadline, and pays by UPI or card. The details go to the gateway's own processor; the page handles the bank's check (a one-time password, or approving a UPI request) and says in plain words why a payment did not go through, with the forms back to try again. Nothing typed is ever put back into a page or an address. Customers see only "waiting for payment", "payment received", "refund started", "refunded" or "expired": compliance holds look like any received payment. The page loads nothing from other sites and cannot be framed. |
 | Settlement wallets | Each merchant registers one wallet per network to be paid into. Every new wallet is screened: a clean one can receive payments only after a 24-hour cooling-off period, so a merchant can disable a wallet it did not add; a risky one, or one whose screening could not finish, waits for a reviewer; a sanctioned one can never be approved. Merchants see only neutral statuses. |
 | Reconciliation | Every morning (India time), each provider's settlement report for the previous day is compared with the books by the provider's own IDs. Movements missing on either side, different amounts and duplicates are recorded for a person to check; the books are never changed automatically. The day before is checked again, so a movement reported a day late clears. |
@@ -31,7 +32,7 @@ provider setting that looks live (a non-test environment or URL, or a live-looki
 | Containers and HTTPS | The API as a small container image (no shell, non-root, read-only), started with PostgreSQL behind an HTTPS proxy (Caddy) by one command. Caddy gets and renews certificates by itself: a local one for this machine, a public one for a real domain. The reviewer console and review API answer only from private networks (configurable), and per-client sign-in limits use the address the proxy saw, which clients cannot fake. Checked end to end in CI. |
 | Database backups | Every night (and at start), the database is dumped, restored into a scratch database and checked (the ledger balances, nothing is missing), then encrypted to a key you keep off the server. Old local copies are pruned; new ones can be copied off-site. A restore command recovers any backup into a new database, never over the live one. CI backs up, restores and compares on every push. |
 | Email alerts | Every 5 minutes the gateway checks for held payments and new wallets waiting long for review (and again when the 24-hour limit passes), payments stuck between the payment network and their order, reconciliation differences, notifications given up on, and failed or missing backups. Someone is emailed when something new appears, reminded while problems stay open, and told once when all is clear. Emails carry no customer details and link to the console. |
-| Tests and CI | 757 .NET tests (44 of them against a real PostgreSQL in Docker), 73 database constraint tests, a check of the whole container stack through the HTTPS proxy, and a secret scan, run on every push. |
+| Tests and CI | 818 .NET tests (46 of them against a real PostgreSQL in Docker), 73 database constraint tests, a check of the whole container stack through the HTTPS proxy, and a secret scan, run on every push. |
 
 What it does **not** do yet, and what is needed to get there, is in
 [docs/decisions.md](docs/decisions.md).
@@ -173,6 +174,28 @@ a cookie, and reloading or closing the page signs you out. After 30 minutes with
 page loads nothing from other sites, cannot be framed, and holds no data of its own.
 `Gateway__Review__ConsoleEnabled=false` stops serving it. In production, consider making `/review` (and the
 `/v1/review` API) reachable only from your internal network or a VPN.
+
+### Payment risk rules
+
+Before the payment network is asked, the gateway checks each payment a customer starts against limits you can change. The
+first one that fails declines the payment: it is recorded as a declined attempt with the rule's own reason, the customer sees
+a short message that does not give the limit away, and nothing is charged. The figures below are conservative placeholders;
+your lawyer and accountant set the real ones, and none is a statement of what the law requires.
+
+| Rule | Setting (`Gateway__Risk__...`) | Starts at |
+|---|---|---|
+| Currencies accepted | `AllowedCurrencies` | `INR` |
+| Most for one payment | `MaxPaymentAmount`; `VerifiedMaxPaymentAmount` | 25,000; 100,000 |
+| Most a merchant may take or have in progress in 24 hours | `MerchantDailyLimit`; `VerifiedMerchantDailyLimit` | 100,000; 1,000,000 |
+| Tries with one card or UPI address, across all merchants | `MaxTriesPerInstrument` in `InstrumentWindowMinutes` | 5 in 60 minutes |
+| Tries by one merchant's customers together | `MaxTriesPerMerchant` in `MerchantWindowMinutes` | 60 in 10 minutes |
+| Merchants with full business verification (higher caps) | `VerifiedMerchants`, merchant IDs separated by commas | nobody |
+
+A verified merchant is one you have checked yourself; until merchant onboarding is built, you name it in the setting. The
+settings are checked at startup (for example, a verified merchant's caps may not be lower than anyone else's). A refused
+payment appears in the order's attempt history with one of these reasons: `CURRENCY_NOT_ACCEPTED`, `AMOUNT_ABOVE_LIMIT`,
+`MERCHANT_DAILY_LIMIT`, `INSTRUMENT_VELOCITY_LIMIT` or `MERCHANT_VELOCITY_LIMIT`. Holding risky payments for the
+reviewer, and a country rule for the card's issuer, are still to come.
 
 ### Email alerts
 

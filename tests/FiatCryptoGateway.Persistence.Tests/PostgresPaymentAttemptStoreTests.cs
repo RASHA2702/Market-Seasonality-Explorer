@@ -1,4 +1,5 @@
 using FiatCryptoGateway.Application.Payments;
+using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Domain.Orders;
 using FiatCryptoGateway.Domain.Payments;
 using Microsoft.Extensions.DependencyInjection;
@@ -319,6 +320,74 @@ public sealed class PostgresPaymentAttemptStoreTests(PostgresFixture fixture)
     }
 
     [Fact]
+    public async Task TheTriesWithACardOrAddress_AreCountedAcrossMerchants_FromTheStartOfTheWindow_ByMethodAndLabel()
+    {
+        await using var services = fixture.BuildServices(TimeProvider.System);
+        var store = services.GetRequiredService<IPaymentAttemptStore>();
+        var t = new DateTimeOffset(2034, 3, 1, 9, 0, 0, TimeSpan.Zero); // far from any other test's times
+        var label = RandomLetters() + "@sandbox";                        // and an address nobody else uses
+        var address = new PaymentInstrument(PaymentMethod.Upi, label);
+        var x = await OrderAsync(services);
+        var y = await OrderAsync(services);
+
+        await MakeAsync(store, x, address, 100m, t);                                                                           // a try, still waiting
+        await MakeAsync(store, y, address, 100m, t.AddMinutes(10), decline: DeclineCodes.DoNotHonor);                          // another merchant's, refused
+        await MakeAsync(store, x, address, 100m, t.AddMinutes(20), failAuthentication: true);                                  // its authentication failed
+        await MakeAsync(store, x, new PaymentInstrument(PaymentMethod.Upi, RandomLetters() + "@sandbox"), 100m, t);            // another address
+        await MakeAsync(store, x, new PaymentInstrument(PaymentMethod.Card, label), 100m, t);                                  // the same label, but a card
+        await MakeAsync(store, x, address, 100m, t.AddHours(-1));                                                              // before the window
+
+        Assert.Equal(new InstrumentActivity(3, 2), await store.GetInstrumentActivityAsync(PaymentMethod.Upi, label, t, None));
+
+        // The window includes its start, and nothing earlier.
+        Assert.Equal(new InstrumentActivity(2, 2), await store.GetInstrumentActivityAsync(PaymentMethod.Upi, label, t.AddMinutes(10), None));
+        Assert.Equal(new InstrumentActivity(1, 1), await store.GetInstrumentActivityAsync(PaymentMethod.Upi, label, t.AddMinutes(10).AddMicroseconds(1), None));
+        Assert.Equal(new InstrumentActivity(0, 0), await store.GetInstrumentActivityAsync(PaymentMethod.Upi, label, t.AddMinutes(21), None));
+        Assert.Equal(new InstrumentActivity(1, 0), await store.GetInstrumentActivityAsync(PaymentMethod.Card, label, t, None));
+    }
+
+    [Fact]
+    public async Task AMerchantsActivity_CountsItsOwnTries_AndWhatIsTakenOrInProgress_InOneCurrency()
+    {
+        await using var services = fixture.BuildServices(TimeProvider.System);
+        var store = services.GetRequiredService<IPaymentAttemptStore>();
+        var usd = services.GetRequiredService<AssetCatalog>().Get(AssetId.Fiat("USD"));
+        var inr = services.GetRequiredService<AssetCatalog>().Get(AssetId.Fiat("INR"));
+        var t = new DateTimeOffset(2034, 3, 1, 9, 0, 0, TimeSpan.Zero);
+        var upi = new PaymentInstrument(PaymentMethod.Upi, RandomLetters() + "@sandbox");
+        var first = await OrderAsync(services);
+        var merchant = first.ClientId;
+        var other = await OrderAsync(services);
+
+        async Task<PaymentOrder> Next() => await PostgresOrders.CreateForAsync(services, merchant);
+        await MakeAsync(store, first, upi, 10_000m, t, finish: "captured");
+        await MakeAsync(store, await Next(), upi, 5_000m, t.AddHours(1), finish: "authorized");
+        await MakeAsync(store, await Next(), upi, 2_000m, t.AddHours(2), finish: "awaiting");
+        await MakeAsync(store, await Next(), upi, 400m, t.AddHours(2), finish: "started");
+        await MakeAsync(store, await Next(), upi, 7_000m, t.AddHours(3), decline: DeclineCodes.DoNotHonor);
+        await MakeAsync(store, await Next(), upi, 1_000m, t.AddHours(3), finish: "refunded");
+        await MakeAsync(store, await Next(), upi, 900m, t.AddHours(3), finish: "expired");
+        await MakeAsync(store, await Next(), upi, 800m, t.AddHours(3), finish: "failed");
+        await MakeAsync(store, await Next(), upi, 3_000m, t.AddHours(-25), finish: "captured");
+        await MakeAsync(store, await Next(), upi, 100m, t.AddHours(3), finish: "captured", currency: usd);
+        await MakeAsync(store, other, upi, 50_000m, t.AddHours(3), finish: "captured");
+
+        // The day counts what is captured, approved or waiting for the bank, in the asked currency: 10,000 + 5,000 + 2,000.
+        Assert.Equal(new MerchantActivity(9, 17_000m), await store.GetMerchantActivityAsync(merchant, inr.Id, t, t, None));
+
+        // The two windows are separate: a short one for tries, a long one for the day.
+        Assert.Equal(new MerchantActivity(5, 20_000m), await store.GetMerchantActivityAsync(merchant, inr.Id, t.AddHours(2).AddMinutes(30), t.AddHours(-26), None));
+
+        // Created exactly at the start of a window counts, and a moment earlier does not.
+        Assert.Equal(new MerchantActivity(8, 7_000m), await store.GetMerchantActivityAsync(merchant, inr.Id, t.AddHours(1), t.AddHours(1), None));
+        Assert.Equal(new MerchantActivity(7, 2_000m), await store.GetMerchantActivityAsync(merchant, inr.Id, t.AddHours(1).AddMicroseconds(1), t.AddHours(1).AddMicroseconds(1), None));
+        Assert.Equal(new MerchantActivity(0, 0m), await store.GetMerchantActivityAsync(merchant, inr.Id, t.AddDays(2), t.AddDays(2), None));
+
+        // Another currency is counted on its own: the tries are the same, the money is only the dollars.
+        Assert.Equal(new MerchantActivity(9, 100m), await store.GetMerchantActivityAsync(merchant, usd.Id, t, t, None));
+    }
+
+    [Fact]
     public async Task TheDatabase_RefusesAnythingThatLooksLikeACardNumber_EvenIfTheCodeSlips()
     {
         await using var services = fixture.BuildServices(TimeProvider.System);
@@ -342,6 +411,69 @@ public sealed class PostgresPaymentAttemptStoreTests(PostgresFixture fixture)
 
     /// <summary>Identifiers are unique in the database for good, and tests share one, so each test makes its own.</summary>
     private static string Unique(string prefix) => $"{prefix}_{Guid.NewGuid():N}";
+
+    /// <summary>A name made of letters only, so it can never look like a card number to the database's check.</summary>
+    private static string RandomLetters() => string.Concat(Enumerable.Range(0, 12).Select(_ => (char)('a' + Random.Shared.Next(26))));
+
+    /// <summary>An attempt of an order with any instrument and amount, taken to the state asked for.</summary>
+    private static async Task<PaymentAttempt> MakeAsync(
+        IPaymentAttemptStore store,
+        PaymentOrder order,
+        PaymentInstrument instrument,
+        decimal amount,
+        DateTimeOffset at,
+        string? decline = null,
+        bool failAuthentication = false,
+        string? finish = null,
+        Asset? currency = null)
+    {
+        var attempt = PaymentAttempt.Start(
+            Guid.NewGuid(), order.OrderId, order.ClientId, new Money(amount, currency ?? order.Quote.SourceAmount.Asset), instrument, at, Window);
+        await store.AddAsync(attempt, None);
+        if (decline is not null)
+        {
+            attempt.Decline(decline, at);
+        }
+        else if (failAuthentication)
+        {
+            attempt.RequireAuthentication("rail", ChallengeKind.Otp, 3, at);
+            attempt.FailAuthentication(DeclineCodes.AuthenticationFailed, at);
+        }
+        else
+        {
+            switch (finish)
+            {
+                case "awaiting":
+                    attempt.RequireAuthentication("rail", ChallengeKind.Otp, 3, at);
+                    break;
+                case "authorized":
+                    attempt.Authorize("rail", at);
+                    break;
+                case "captured":
+                case "refunded":
+                    attempt.Authorize("rail", at);
+                    attempt.Capture(Unique("gp_pay"), at);
+                    if (finish == "refunded")
+                    {
+                        attempt.MarkRecordedOnOrder(at);
+                        attempt.Refund(Unique("gp_rfd"), at);
+                    }
+
+                    break;
+                case "expired":
+                    attempt.Expire(DeclineCodes.TimedOut, at);
+                    break;
+                case "failed":
+                    attempt.Fail(DeclineCodes.RailUnavailable, at);
+                    break;
+                default:
+                    break; // still started
+            }
+        }
+
+        await store.SaveAsync(attempt, None);
+        return attempt;
+    }
 
     /// <summary>An attempt on the order that the network approved at <paramref name="at"/> and that was not captured.</summary>
     private static async Task<PaymentAttempt> ApprovedAsync(IPaymentAttemptStore store, PaymentOrder order, DateTimeOffset at)

@@ -87,7 +87,7 @@ and what depends on you.
 
 ### M1 result (built 2026-11-27, accepted 2026-11-28)
 
-M1 is built, tested and accepted; M2 is next. It was done in small commits, each with tests, mutation checks and a
+M1 is built, tested and accepted; M2 has started (below). It was done in small commits, each with tests, mutation checks and a
 real run.
 
 - **Payment attempts.** Every try to pay an order is kept with an append-only history in PostgreSQL. An order has one
@@ -105,10 +105,41 @@ real run.
 Left out on purpose, and where it goes:
 
 - Netbanking and bank transfer: M5.
-- A currency check on each rail (a real UPI rail takes rupees only): when the first real rail is built.
+- A currency check: the M2 risk rules now decline anything but rupees (2026-11-28); the rails themselves still do not check.
 - An email when a payment has been stuck for long: built 2026-11-28 (see the change log). Before, it was only logged.
 - Card details on their own isolated origin, like hosted card fields: a **hard launch blocker**. No real card number is
   accepted before it is done ([compliance-backlog.md](compliance-backlog.md)).
+
+### M2: risk rules and declines (started 2026-11-28)
+
+**WORKING ASSUMPTIONS:** the numbers below are conservative placeholders for the lawyer and the accountant to replace. Every
+one is a setting under `Gateway:Risk`, and none is a statement of what the law requires.
+
+The rules run when a customer starts a payment, before the payment network is asked, so a refusal always means nothing was
+charged.
+
+| Rule | What it does | Starting value (setting) |
+|---|---|---|
+| Currency | Only rupees are accepted. | INR (`AllowedCurrencies`) |
+| Cap on one payment | A payment above the cap is declined. | ₹25,000 (`MaxPaymentAmount`); ₹100,000 for a verified merchant (`VerifiedMaxPaymentAmount`) |
+| Daily limit per merchant | What the merchant has taken or has in progress over a rolling 24 hours, with this payment, may not pass the limit. | ₹100,000 (`MerchantDailyLimit`); ₹1,000,000 for a verified merchant (`VerifiedMerchantDailyLimit`) |
+| Velocity | One card or UPI address may be tried only so often, across all merchants (card testing), and so may one merchant's customers together. | 5 tries in 60 minutes (`MaxTriesPerInstrument`, `InstrumentWindowMinutes`); 60 tries in 10 minutes (`MaxTriesPerMerchant`, `MerchantWindowMinutes`) |
+
+- **Verified merchants.** The higher tier is for merchants that have passed full business verification (KYB). Until onboarding
+  is built (M6) you name them in `VerifiedMerchants`; nobody is verified by default.
+- **Decline reasons.** Each rule has its own code and its own customer wording, which says what to do next without giving
+  the limit away. Because the network was never asked, those messages may say nothing was charged. A person sees which rule
+  declined a payment in the attempt's history.
+- **Held payments are not built yet.** These caps keep a rupee order far below the compliance amount threshold (5,000 USD),
+  so what holds a payment for review today is the wallet screening and the customer limits, not its size.
+
+**Built (first slice):** the rules, their settings and the checks at startup, the declines recorded as attempts, the
+merchant lock that makes two payments of one merchant be judged one at a time, the customer wording, and two indexes for the
+look-ups.
+
+**Next in M2:** risky payments that are allowed through are held for the reviewer after they are taken, shown in the console
+and decided like any other held payment (a large amount, or a success after several declines on the same card or address),
+and a country rule for the card's issuer.
 
 ## Beyond the sample: for your lawyer and accountant
 

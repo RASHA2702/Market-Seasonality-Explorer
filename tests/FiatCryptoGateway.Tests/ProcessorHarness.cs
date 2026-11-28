@@ -150,6 +150,27 @@ public sealed class FlakyAttemptStore(IPaymentAttemptStore inner) : IPaymentAtte
     public Task<IReadOnlyList<PaymentAttempt>> ListLapsedAsync(DateTimeOffset since, int limit, CancellationToken cancellationToken) =>
         inner.ListLapsedAsync(since, limit, cancellationToken);
 
+    public Task<InstrumentActivity> GetInstrumentActivityAsync(PaymentMethod method, string instrumentLabel, DateTimeOffset since, CancellationToken cancellationToken) =>
+        inner.GetInstrumentActivityAsync(method, instrumentLabel, since, cancellationToken);
+
+    /// <summary>
+    /// Called after the processor has read what a merchant has been doing and before it acts on it, so a test can make two
+    /// payments overlap: both read the same day before either has saved its attempt.
+    /// </summary>
+    public Func<Task>? OnMerchantActivity { get; set; }
+
+    public async Task<MerchantActivity> GetMerchantActivityAsync(
+        string clientId, AssetId amountAsset, DateTimeOffset triesSince, DateTimeOffset volumeSince, CancellationToken cancellationToken)
+    {
+        var activity = await inner.GetMerchantActivityAsync(clientId, amountAsset, triesSince, volumeSince, cancellationToken);
+        if (OnMerchantActivity is { } hook)
+        {
+            await hook();
+        }
+
+        return activity;
+    }
+
     public Task<IReadOnlyList<PaymentAttempt>> ListPendingExpiredAsync(DateTimeOffset now, int limit, CancellationToken cancellationToken) =>
         inner.ListPendingExpiredAsync(now, limit, cancellationToken);
 

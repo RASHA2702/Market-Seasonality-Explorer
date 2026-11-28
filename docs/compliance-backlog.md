@@ -33,7 +33,7 @@ Last updated: 2026-11-28.
 | A4 | **Settlement timelines**, only if we hold funds ourselves: how soon merchants must be paid, and what we promise them. | Real money, if we hold funds | Lawyer (what the rules require); You (decide); Engineering (settings) | Not started. Payout scheduling is milestone M4. |
 | A5 | **Grievance officer.** A named person, with a published contact and response times, shown on the checkout page and in merchant documentation. | Real money | You (name the person); Lawyer (what must be published) | Not started. The checkout page shows no grievance contact today. |
 | A6 | **Incident reporting.** A written process: what counts as an incident, who is told (regulator, partner, merchants, customers), how fast, and a record of each. | Real money | You (name an incident lead); Lawyer (what, to whom, how fast) | Not started. Alerts email people about stuck payments (built 2026-11-28), failed backups and the like; that is detection, not reporting. |
-| A7 | **Merchant verification (KYB).** Business checks on every merchant before it takes real payments, with a higher limit tier only after full KYB. | Real merchants | You (policy); Engineering (tier settings in M2, onboarding in M6); a KYB vendor to choose (question 18) | Not started. |
+| A7 | **Merchant verification (KYB).** Business checks on every merchant before it takes real payments, with a higher limit tier only after full KYB. | Real merchants | You (policy); Engineering (tier settings in M2, onboarding in M6); a KYB vendor to choose (question 18) | Partly built 2026-11-28: the higher limit tier exists, and you mark a merchant verified by hand in a setting (`Gateway__Risk__VerifiedMerchants`); nobody is by default. No verification process yet (M6). |
 
 ## B. Crypto settlement (VDA)
 
@@ -60,6 +60,7 @@ Last updated: 2026-11-28.
 | C7 | **Encrypted off-site backups in India,** with the `age` private key held by two people. | Real money | You (name the two holders and choose the storage); Engineering (set up the off-site copy) | Partly built: nightly encrypted backups, each restored and checked before it is kept, with an optional off-site copy. No host, and no named key holders. |
 | C8 | **A restore test every quarter,** with a record of each. | Real money | You (name who runs it); Engineering (a record of drills) | Partly built: the restore command exists. Nothing is scheduled and no drill is recorded. |
 | C9 | **Review of customer-facing wording:** declines, holds, refunds, terms. | Public use | Lawyer | "Nothing was charged" is now said only where we know it is true (built 2026-11-28). The wording itself is for the lawyer to review. |
+| C10 | **Merchant limits** (question 19): the cap on one payment, the daily limit, the tries limits and the higher tier for verified merchants; the final numbers are set by the lawyer and the accountant. | Real money | Lawyer and Accountant (the numbers); You (decide); Engineering (settings) | Placeholder values built 2026-11-28; every one is a setting (`Gateway:Risk`). |
 
 ## D. Accounting and tax
 

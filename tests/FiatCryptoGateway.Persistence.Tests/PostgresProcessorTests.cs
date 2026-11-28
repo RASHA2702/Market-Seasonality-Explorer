@@ -124,7 +124,7 @@ public sealed class PostgresProcessorTests(PostgresFixture fixture)
     public async Task RejectedMoney_IsRefundedThroughTheProcessor_AfterTheReview()
     {
         await using var services = fixture.BuildServices(TimeProvider.System, Processor);
-        var order = await PostgresOrders.CreateAsync(services, 6_000m, "USD");
+        var order = await PostgresOrders.CreateAsync(services, wallet: SandboxWalletScreening.HighRiskAddress);
         var paid = await services.GetRequiredService<PaymentProcessor>().PayWithTestUpiAsync(order.OrderId, None);
         Assert.True(paid.IsPaid);
 
@@ -146,7 +146,7 @@ public sealed class PostgresProcessorTests(PostgresFixture fixture)
         var processor = services.GetRequiredService<PaymentProcessor>();
         var paid = await PostgresOrders.CreateAsync(services);
         await processor.PayWithTestUpiAsync(paid.OrderId, None);
-        var held = await PostgresOrders.CreateAsync(services, 6_000m, "USD");
+        var held = await PostgresOrders.CreateAsync(services, wallet: SandboxWalletScreening.HighRiskAddress);
         await processor.PayWithTestUpiAsync(held.OrderId, None);
         await ReviewAndReleaseAsync(services, held);
 

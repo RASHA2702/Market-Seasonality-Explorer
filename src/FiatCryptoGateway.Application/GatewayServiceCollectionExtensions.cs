@@ -74,6 +74,11 @@ public static class GatewayServiceCollectionExtensions
         services.AddOptions<Payments.ProcessorOptions>()
             .Bind(configuration.GetSection(Payments.ProcessorOptions.SectionName))
             .ValidateOnStart();
+        services.AddSingleton<IValidateOptions<Payments.RiskOptions>, Payments.RiskOptionsValidator>();
+        services.AddOptions<Payments.RiskOptions>()
+            .Bind(configuration.GetSection(Payments.RiskOptions.SectionName))
+            .ValidateOnStart();
+        services.AddSingleton<Payments.PaymentRiskEvaluator>();
         services.AddSingleton<Payments.PaymentRailSet>();
         services.AddSingleton<Payments.GatewayProcessorProvider>();
         services.AddSingleton<Payments.PaymentProcessor>();
