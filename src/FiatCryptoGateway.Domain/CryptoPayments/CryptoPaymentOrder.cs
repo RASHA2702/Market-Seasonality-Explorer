@@ -19,6 +19,15 @@ public enum CryptoPaymentStatus
     RefundPending,
     Refunded,
     Failed,
+
+    /// <summary>A merchant paid in rupees: the customer's stablecoin has been sold for rupees, and the payout has not started.</summary>
+    Sold,
+
+    /// <summary>A merchant paid in rupees: the payout has been sent over a payout network and not yet confirmed.</summary>
+    PayoutInitiated,
+
+    /// <summary>A merchant paid in rupees: the payout did not go through. It is tried again; the merchant is still owed the rupees.</summary>
+    PayoutFailed,
 }
 
 public sealed record CryptoPaymentEvent(int Sequence, CryptoPaymentStatus? From, CryptoPaymentStatus To, DateTimeOffset OccurredAt, string Reason);
@@ -51,6 +60,35 @@ public sealed record CryptoRefund(
     DateTimeOffset RefundedAt);
 
 /// <summary>
+/// The customer's stablecoin sold for rupees on an exchange. <see cref="Sold"/> is exactly what the customer paid;
+/// <see cref="Proceeds"/> is what the exchange paid for it, at <see cref="Rate"/> (rupees per unit of the stablecoin).
+/// </summary>
+public sealed record CryptoSale(
+    string Provider,
+    string ExecutionId,
+    Guid PaymentId,
+    Money Sold,
+    Money Proceeds,
+    decimal Rate,
+    DateTimeOffset ExecutedAt);
+
+/// <summary>
+/// A merchant's rupees sent to its bank account or UPI address over a payout network. <see cref="Reference"/> is the network's
+/// own number for the payout (a UTR, for example); <see cref="DestinationLabel"/> names where it went in words that never
+/// give a whole account number away. <see cref="CompletedAt"/> is set once the network confirms the payout.
+/// </summary>
+public sealed record RupeePayout(
+    string Provider,
+    string Reference,
+    Guid PaymentId,
+    PayoutRail Rail,
+    Money Amount,
+    Money NetworkFeePaid,
+    string DestinationLabel,
+    DateTimeOffset InitiatedAt,
+    DateTimeOffset? CompletedAt);
+
+/// <summary>
 /// A payment the customer makes in crypto: the merchant asked for a rupee price, the customer sends the equivalent amount of a
 /// stablecoin to a deposit address, and the merchant is paid as the quote's terms say. Every change goes through an explicit,
 /// recorded transition; anything not in the allowed list is refused. The deposit decides the payment: the first transfer seen
@@ -66,8 +104,12 @@ public sealed class CryptoPaymentOrder
         [CryptoPaymentStatus.Expired] = [CryptoPaymentStatus.Confirming],
         [CryptoPaymentStatus.Received] = [CryptoPaymentStatus.ReadyToSettle, CryptoPaymentStatus.ComplianceReview, CryptoPaymentStatus.ComplianceRejected],
         [CryptoPaymentStatus.ComplianceReview] = [CryptoPaymentStatus.ReadyToSettle, CryptoPaymentStatus.ComplianceRejected],
-        [CryptoPaymentStatus.ReadyToSettle] = [CryptoPaymentStatus.SettlementSent, CryptoPaymentStatus.Failed],
+        [CryptoPaymentStatus.ReadyToSettle] = [CryptoPaymentStatus.SettlementSent, CryptoPaymentStatus.Sold, CryptoPaymentStatus.Failed],
         [CryptoPaymentStatus.SettlementSent] = [CryptoPaymentStatus.Completed, CryptoPaymentStatus.Failed],
+        // A merchant paid in rupees: the stablecoin is sold, the payout is sent, and either confirmed or tried again.
+        [CryptoPaymentStatus.Sold] = [CryptoPaymentStatus.PayoutInitiated, CryptoPaymentStatus.Failed],
+        [CryptoPaymentStatus.PayoutInitiated] = [CryptoPaymentStatus.Completed, CryptoPaymentStatus.PayoutFailed],
+        [CryptoPaymentStatus.PayoutFailed] = [CryptoPaymentStatus.PayoutInitiated, CryptoPaymentStatus.Failed],
         // Rejected crypto is frozen and reported first; it can only be released by a later, reasoned decision.
         [CryptoPaymentStatus.ComplianceRejected] = [CryptoPaymentStatus.Frozen],
         [CryptoPaymentStatus.Frozen] = [CryptoPaymentStatus.RefundPending],
@@ -84,6 +126,7 @@ public sealed class CryptoPaymentOrder
         string customerId,
         CryptoPaymentQuote quote,
         string merchantAddress,
+        Guid? payoutDestinationId,
         DateTimeOffset createdAt)
     {
         PaymentId = paymentId;
@@ -91,6 +134,7 @@ public sealed class CryptoPaymentOrder
         CustomerId = customerId;
         Quote = quote;
         MerchantAddress = merchantAddress;
+        PayoutDestinationId = payoutDestinationId;
         CreatedAt = createdAt;
         UpdatedAt = createdAt;
     }
@@ -103,8 +147,11 @@ public sealed class CryptoPaymentOrder
 
     public CryptoPaymentQuote Quote { get; }
 
-    /// <summary>The merchant's settlement wallet the stablecoin is sent to.</summary>
+    /// <summary>The merchant's settlement wallet the stablecoin is sent to. Empty for a merchant paid in rupees.</summary>
     public string MerchantAddress { get; }
+
+    /// <summary>The merchant's payout destination (bank account or UPI address) the rupees are sent to. Null for a merchant paid in a stablecoin.</summary>
+    public Guid? PayoutDestinationId { get; }
 
     public DateTimeOffset CreatedAt { get; }
 
@@ -140,6 +187,15 @@ public sealed class CryptoPaymentOrder
 
     public CryptoRefund? Refund { get; private set; }
 
+    /// <summary>The sale of the customer's stablecoin for rupees (a merchant paid in rupees).</summary>
+    public CryptoSale? Sale { get; private set; }
+
+    /// <summary>The latest payout of the merchant's rupees; its history is in <see cref="Events"/>.</summary>
+    public RupeePayout? Payout { get; private set; }
+
+    /// <summary>How many times the payout has been sent, counting the first.</summary>
+    public int PayoutAttempts => _events.Count(step => step.To == CryptoPaymentStatus.PayoutInitiated);
+
     public IReadOnlyList<CryptoPaymentEvent> Events => _events.AsReadOnly();
 
     /// <summary>Persistence version, used by database stores to detect concurrent updates.</summary>
@@ -154,12 +210,39 @@ public sealed class CryptoPaymentOrder
         string customerId,
         CryptoPaymentQuote quote,
         string merchantAddress,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        Guid? payoutDestinationId = null)
     {
         ArgumentNullException.ThrowIfNull(quote);
         ArgumentException.ThrowIfNullOrWhiteSpace(clientId);
         ArgumentException.ThrowIfNullOrWhiteSpace(customerId);
-        ArgumentException.ThrowIfNullOrWhiteSpace(merchantAddress);
+
+        // Where the merchant is paid follows from how: a wallet for a stablecoin, a payout destination for rupees, never both.
+        switch (quote.Settlement)
+        {
+            case StablecoinTerms:
+                ArgumentException.ThrowIfNullOrWhiteSpace(merchantAddress);
+                if (payoutDestinationId is not null)
+                {
+                    throw new ArgumentException("A merchant paid in a stablecoin has no payout destination.", nameof(payoutDestinationId));
+                }
+
+                break;
+            case RupeeTerms:
+                if (payoutDestinationId is null || payoutDestinationId == Guid.Empty)
+                {
+                    throw new ArgumentException("A merchant paid in rupees needs a payout destination.", nameof(payoutDestinationId));
+                }
+
+                if (!string.IsNullOrEmpty(merchantAddress))
+                {
+                    throw new ArgumentException("A merchant paid in rupees has no settlement wallet.", nameof(merchantAddress));
+                }
+
+                break;
+            default:
+                throw new NotSupportedException("Payments settled this way cannot be created yet.");
+        }
 
         if (paymentId == Guid.Empty)
         {
@@ -176,7 +259,7 @@ public sealed class CryptoPaymentOrder
             throw new GatewayRuleException("QUOTE_EXPIRED", "The quote has expired; request a new one.");
         }
 
-        var payment = new CryptoPaymentOrder(paymentId, clientId, customerId, quote, merchantAddress, now);
+        var payment = new CryptoPaymentOrder(paymentId, clientId, customerId, quote, merchantAddress, payoutDestinationId, now);
         payment.Append(null, CryptoPaymentStatus.AwaitingDeposit, now, "PAYMENT_CREATED");
         return payment;
     }
@@ -328,6 +411,74 @@ public sealed class CryptoPaymentOrder
         }
     }
 
+    /// <summary>
+    /// Records that the customer's stablecoin was sold for rupees. It must be the whole amount the customer paid, sold for the
+    /// currency the merchant is paid in. What the merchant is owed does not depend on the price the exchange gave: it was fixed in
+    /// the quote.
+    /// </summary>
+    public void RecordSale(CryptoSale sale, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(sale);
+        EnsureSamePayment(sale.PaymentId);
+        EnsureStatus(CryptoPaymentStatus.ReadyToSettle);
+        var terms = Quote.Settlement as RupeeTerms ?? throw new InvalidOperationException("This payment is not settled in rupees.");
+        ArgumentException.ThrowIfNullOrWhiteSpace(sale.Provider);
+        ArgumentException.ThrowIfNullOrWhiteSpace(sale.ExecutionId);
+
+        if (sale.Sold != Quote.PayAmount || sale.Proceeds.Asset != terms.Amount.Asset || !sale.Proceeds.IsPositive || sale.Rate <= 0)
+        {
+            throw new GatewayRuleException("SALE_MISMATCH", "The sale must be of everything the customer paid, for the currency the merchant is paid in.");
+        }
+
+        Sale = sale;
+        MoveTo(CryptoPaymentStatus.Sold, now, "CRYPTO_SOLD");
+    }
+
+    /// <summary>
+    /// Records that the merchant's rupees were sent over a payout network: the first time after the sale, or again after a failure.
+    /// It must be exactly what the merchant is owed, over the network chosen in the quote.
+    /// </summary>
+    public void RecordPayoutInitiated(RupeePayout payout, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(payout);
+        EnsureSamePayment(payout.PaymentId);
+        EnsureStatus(CryptoPaymentStatus.Sold, CryptoPaymentStatus.PayoutFailed);
+        var terms = Quote.Settlement as RupeeTerms ?? throw new InvalidOperationException("This payment is not settled in rupees.");
+        ArgumentException.ThrowIfNullOrWhiteSpace(payout.Provider);
+        ArgumentException.ThrowIfNullOrWhiteSpace(payout.Reference);
+        ArgumentException.ThrowIfNullOrWhiteSpace(payout.DestinationLabel);
+
+        if (payout.Amount != terms.Amount || payout.Rail != terms.Rail || payout.NetworkFeePaid.Asset != terms.Amount.Asset || payout.NetworkFeePaid.IsNegative)
+        {
+            throw new GatewayRuleException("PAYOUT_MISMATCH", "The payout must be exactly what the merchant is owed, over the network chosen in the quote.");
+        }
+
+        var retry = Status == CryptoPaymentStatus.PayoutFailed;
+        Payout = payout with { CompletedAt = null };
+        MoveTo(CryptoPaymentStatus.PayoutInitiated, now, retry ? "PAYOUT_RETRIED" : "PAYOUT_INITIATED");
+    }
+
+    /// <summary>The payout network confirms that the merchant has the rupees. The payment is complete.</summary>
+    public void RecordPayoutCompleted(string reference, DateTimeOffset now)
+    {
+        EnsureStatus(CryptoPaymentStatus.PayoutInitiated);
+        if (Payout is null || !string.Equals(Payout.Reference, reference, StringComparison.Ordinal))
+        {
+            throw new GatewayRuleException("PAYOUT_MISMATCH", "The confirmation is for a different payout.");
+        }
+
+        Payout = Payout with { CompletedAt = now };
+        MoveTo(CryptoPaymentStatus.Completed, now, "PAYOUT_COMPLETED");
+    }
+
+    /// <summary>The payout did not go through. <paramref name="reason"/> is the network's own code. The merchant is still owed the rupees.</summary>
+    public void RecordPayoutFailed(string reason, DateTimeOffset now)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+        EnsureStatus(CryptoPaymentStatus.PayoutInitiated);
+        MoveTo(CryptoPaymentStatus.PayoutFailed, now, reason);
+    }
+
     /// <summary>Returns true when the payment expired because nothing was seen at the deposit address in time.</summary>
     public bool ExpireIfOverdue(DateTimeOffset now)
     {
@@ -438,9 +589,12 @@ public sealed class CryptoPaymentOrder
         IEnumerable<ComplianceDecision> complianceHistory,
         IEnumerable<ReviewAction> reviewActions,
         IEnumerable<CryptoPaymentEvent> events,
-        int version)
+        int version,
+        Guid? payoutDestinationId = null,
+        CryptoSale? sale = null,
+        RupeePayout? payout = null)
     {
-        var payment = new CryptoPaymentOrder(paymentId, clientId, customerId, quote, merchantAddress, createdAt)
+        var payment = new CryptoPaymentOrder(paymentId, clientId, customerId, quote, merchantAddress, payoutDestinationId, createdAt)
         {
             UpdatedAt = updatedAt,
             DepositProvider = depositProvider,
@@ -449,6 +603,8 @@ public sealed class CryptoPaymentOrder
             SettlementTransfer = settlementTransfer,
             SettlementConfirmations = settlementConfirmations,
             Refund = refund,
+            Sale = sale,
+            Payout = payout,
             Version = version,
         };
         payment._complianceHistory.AddRange(complianceHistory);

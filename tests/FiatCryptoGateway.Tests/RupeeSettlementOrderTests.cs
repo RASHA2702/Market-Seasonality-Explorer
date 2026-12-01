@@ -1,0 +1,275 @@
+using FiatCryptoGateway.Domain;
+using FiatCryptoGateway.Domain.Assets;
+using FiatCryptoGateway.Domain.CryptoPayments;
+using FiatCryptoGateway.Domain.Orders;
+
+namespace FiatCryptoGateway.Tests;
+
+/// <summary>A payment whose merchant is paid in rupees: the stablecoin is sold, the payout is sent, retried when it fails, and confirmed.</summary>
+public sealed class RupeeSettlementOrderTests
+{
+    private static readonly DateTimeOffset Later = Fixtures.Start.AddMinutes(10);
+
+    // ---- the whole journey ----
+
+    [Fact]
+    public void ARupeePayment_IsSoldThenPaidOutThenCompleted_EveryStepRecorded()
+    {
+        var payment = CryptoFixtures.RupeeReadyToSell();
+        var sale = CryptoFixtures.Sale(payment);
+        var payout = CryptoFixtures.Payout(payment);
+
+        payment.RecordSale(sale, Later);
+        payment.RecordPayoutInitiated(payout, Later.AddMinutes(1));
+        payment.RecordPayoutCompleted(payout.Reference, Later.AddMinutes(2));
+
+        Assert.Equal(CryptoPaymentStatus.Completed, payment.Status);
+        Assert.Equal(
+            ["PAYMENT_CREATED", "DEPOSIT_SEEN", "DEPOSIT_CONFIRMED", "COMPLIANCE_APPROVED", "CRYPTO_SOLD", "PAYOUT_INITIATED", "PAYOUT_COMPLETED"],
+            payment.Events.Select(step => step.Reason));
+        Assert.Equal([1, 2, 3, 4, 5, 6, 7], payment.Events.Select(step => step.Sequence));
+        Assert.Equal(sale, payment.Sale);
+        Assert.Equal(payout with { CompletedAt = Later.AddMinutes(2) }, payment.Payout);
+        Assert.Equal(1, payment.PayoutAttempts);
+        Assert.Equal(Later.AddMinutes(2), payment.UpdatedAt);
+    }
+
+    [Fact]
+    public void ARupeePayment_KnowsWhereTheMerchantIsPaid_AndHasNoWallet()
+    {
+        var payment = CryptoFixtures.RupeePayment();
+
+        Assert.Equal(CryptoFixtures.Destination, payment.PayoutDestinationId);
+        Assert.Equal(string.Empty, payment.MerchantAddress);
+        Assert.Equal(CryptoPaymentStatus.AwaitingDeposit, payment.Status);
+        Assert.Null(payment.Sale);
+        Assert.Null(payment.Payout);
+        Assert.Equal(0, payment.PayoutAttempts);
+    }
+
+    [Fact]
+    public void WhereTheMerchantIsPaid_FollowsFromHow_NeverBothAndNeverNeither()
+    {
+        var rupees = CryptoFixtures.RupeeQuote();
+        var stablecoin = CryptoFixtures.Quote();
+        var destination = CryptoFixtures.Destination;
+
+        Assert.Throws<ArgumentException>(() => Create(rupees, string.Empty, null));                       // rupees need a destination
+        Assert.Throws<ArgumentException>(() => Create(rupees, string.Empty, Guid.Empty));
+        Assert.Throws<ArgumentException>(() => Create(rupees, Fixtures.Address, destination));            // and have no wallet
+        Assert.Throws<ArgumentException>(() => Create(stablecoin, Fixtures.Address, destination));        // a stablecoin has a wallet, no destination
+        Assert.Throws<ArgumentException>(() => Create(stablecoin, string.Empty, null));
+        Assert.Equal(CryptoPaymentStatus.AwaitingDeposit, Create(rupees, string.Empty, destination).Status);
+        Assert.Equal(CryptoPaymentStatus.AwaitingDeposit, Create(stablecoin, Fixtures.Address, null).Status);
+    }
+
+    // ---- the sale ----
+
+    [Fact]
+    public void TheSale_MustBeOfEverythingTheCustomerPaid_AndForRupees()
+    {
+        var payment = CryptoFixtures.RupeeReadyToSell();
+        var good = CryptoFixtures.Sale(payment);
+        var oneMicro = new Money(0.000001m, Fixtures.Usdc);
+        var bad = new[]
+        {
+            good with { Sold = good.Sold.Subtract(oneMicro) },                  // not everything
+            good with { Sold = good.Sold.Add(oneMicro) },                       // more than was paid
+            good with { Proceeds = new Money(9_994.60m, Fixtures.Usd) },        // not rupees
+            good with { Proceeds = Money.Zero(Fixtures.Inr) },
+            good with { Proceeds = new Money(-1m, Fixtures.Inr) },
+            good with { Rate = 0m },
+        };
+
+        foreach (var sale in bad)
+        {
+            Assert.Equal("SALE_MISMATCH", Assert.Throws<GatewayRuleException>(() => payment.RecordSale(sale, Later)).Code);
+        }
+
+        Assert.Equal((CryptoPaymentStatus.ReadyToSettle, null), (payment.Status, payment.Sale));
+        Assert.Throws<ArgumentException>(() => payment.RecordSale(good with { Provider = " " }, Later));
+        Assert.Throws<ArgumentException>(() => payment.RecordSale(good with { ExecutionId = " " }, Later));
+    }
+
+    [Fact]
+    public void ASale_ForAnotherPayment_OutOfOrder_OrForAStablecoinPayment_IsRefused()
+    {
+        var payment = CryptoFixtures.RupeeReadyToSell();
+        var other = CryptoFixtures.RupeeReadyToSell();
+        var awaiting = CryptoFixtures.RupeePayment();
+        var stablecoin = CryptoFixtures.ReadyToSettle();
+        var sold = CryptoFixtures.Sold();
+
+        Assert.Equal("PAYMENT_MISMATCH", Assert.Throws<GatewayRuleException>(() => payment.RecordSale(CryptoFixtures.Sale(other), Later)).Code);
+        Assert.Equal("PAYMENT_STATE_CONFLICT", Assert.Throws<GatewayRuleException>(() => awaiting.RecordSale(CryptoFixtures.Sale(awaiting), Later)).Code);
+        Assert.Equal("PAYMENT_STATE_CONFLICT", Assert.Throws<GatewayRuleException>(() => sold.RecordSale(CryptoFixtures.Sale(sold), Later)).Code);
+        Assert.Throws<InvalidOperationException>(() => stablecoin.RecordSale(CryptoFixtures.Sale(stablecoin), Later));
+    }
+
+    [Fact]
+    public void WhatTheMerchantIsOwed_DoesNotDependOnThePriceTheExchangeGave()
+    {
+        var low = CryptoFixtures.RupeeReadyToSell();
+        var high = CryptoFixtures.RupeeReadyToSell();
+
+        low.RecordSale(CryptoFixtures.Sale(low, rate: 80m), Later);
+        high.RecordSale(CryptoFixtures.Sale(high, rate: 90m), Later);
+
+        Assert.NotEqual(low.Sale!.Proceeds, high.Sale!.Proceeds);
+        Assert.Equal(CryptoFixtures.RupeeTermsOf(low).Amount, CryptoFixtures.RupeeTermsOf(high).Amount);
+        low.RecordPayoutInitiated(CryptoFixtures.Payout(low), Later);           // the payout the quote promised is accepted for both
+        high.RecordPayoutInitiated(CryptoFixtures.Payout(high), Later);
+        Assert.Equal(CryptoPaymentStatus.PayoutInitiated, low.Status);
+        Assert.Equal(CryptoPaymentStatus.PayoutInitiated, high.Status);
+    }
+
+    // ---- the payout ----
+
+    [Fact]
+    public void ThePayout_MustBeExactlyWhatTheMerchantIsOwed_OverTheNetworkTheQuoteChose()
+    {
+        var payment = CryptoFixtures.Sold();
+        var good = CryptoFixtures.Payout(payment);
+        var onePaisa = new Money(0.01m, Fixtures.Inr);
+        var bad = new[]
+        {
+            good with { Amount = good.Amount.Subtract(onePaisa) },
+            good with { Amount = good.Amount.Add(onePaisa) },
+            good with { Amount = new Money(good.Amount.Amount, Fixtures.Usd) },        // not rupees
+            good with { Rail = PayoutRail.Neft },
+            good with { NetworkFeePaid = new Money(-0.01m, Fixtures.Inr) },
+            good with { NetworkFeePaid = new Money(0.0004m, Fixtures.Ether) },         // not rupees
+        };
+
+        foreach (var payout in bad)
+        {
+            Assert.Equal("PAYOUT_MISMATCH", Assert.Throws<GatewayRuleException>(() => payment.RecordPayoutInitiated(payout, Later)).Code);
+        }
+
+        Assert.Equal((CryptoPaymentStatus.Sold, null), (payment.Status, payment.Payout));
+        Assert.Throws<ArgumentException>(() => payment.RecordPayoutInitiated(good with { Provider = " " }, Later));
+        Assert.Throws<ArgumentException>(() => payment.RecordPayoutInitiated(good with { Reference = " " }, Later));
+        Assert.Throws<ArgumentException>(() => payment.RecordPayoutInitiated(good with { DestinationLabel = " " }, Later));
+    }
+
+    [Fact]
+    public void ThePayoutNetworksOwnChargeIsKept_WhateverItWas()
+    {
+        var payment = CryptoFixtures.Sold();
+
+        payment.RecordPayoutInitiated(CryptoFixtures.Payout(payment, networkFee: 3.5m), Later);
+
+        Assert.Equal("3.50", payment.Payout!.NetworkFeePaid.ToFixedString());
+        Assert.Equal(CryptoFixtures.RupeeTermsOf(payment).Amount, payment.Payout.Amount);      // the merchant still gets the whole amount
+    }
+
+    [Fact]
+    public void APayout_ForAnotherPayment_OrBeforeTheSale_IsRefused()
+    {
+        var sold = CryptoFixtures.Sold();
+        var other = CryptoFixtures.Sold();
+        var readyToSell = CryptoFixtures.RupeeReadyToSell();
+
+        Assert.Equal("PAYMENT_MISMATCH", Assert.Throws<GatewayRuleException>(() => sold.RecordPayoutInitiated(CryptoFixtures.Payout(other), Later)).Code);
+        Assert.Equal("PAYMENT_STATE_CONFLICT", Assert.Throws<GatewayRuleException>(() => readyToSell.RecordPayoutInitiated(CryptoFixtures.Payout(readyToSell), Later)).Code);
+    }
+
+    [Fact]
+    public void AFailedPayout_IsTriedAgain_UntilTheNetworkConfirmsIt()
+    {
+        var payment = CryptoFixtures.PayoutInitiated();
+
+        payment.RecordPayoutFailed("PAYOUT_NETWORK_UNAVAILABLE", Later);
+        Assert.Equal(CryptoPaymentStatus.PayoutFailed, payment.Status);
+        payment.RecordPayoutInitiated(CryptoFixtures.Payout(payment, reference: "UTR0002"), Later.AddMinutes(1));
+        payment.RecordPayoutFailed("PAYOUT_DESTINATION_REJECTED", Later.AddMinutes(2));
+        payment.RecordPayoutInitiated(CryptoFixtures.Payout(payment, reference: "UTR0003"), Later.AddMinutes(3));
+        payment.RecordPayoutCompleted("UTR0003", Later.AddMinutes(4));
+
+        Assert.Equal(CryptoPaymentStatus.Completed, payment.Status);
+        Assert.Equal(3, payment.PayoutAttempts);
+        Assert.Equal(
+            ["CRYPTO_SOLD", "PAYOUT_INITIATED", "PAYOUT_NETWORK_UNAVAILABLE", "PAYOUT_RETRIED", "PAYOUT_DESTINATION_REJECTED", "PAYOUT_RETRIED", "PAYOUT_COMPLETED"],
+            payment.Events.Skip(4).Select(step => step.Reason));
+        Assert.Equal("UTR0003", payment.Payout!.Reference);
+        Assert.Equal(Later.AddMinutes(4), payment.Payout.CompletedAt);
+    }
+
+    [Fact]
+    public void ARetriedPayout_StartsUnconfirmed_EvenIfTheFailedOneHadBeenConfirmed()
+    {
+        var payment = CryptoFixtures.PayoutInitiated();
+        payment.RecordPayoutFailed("PAYOUT_FAILED", Later);
+
+        payment.RecordPayoutInitiated(CryptoFixtures.Payout(payment, reference: "UTR0002") with { CompletedAt = Later }, Later.AddMinutes(1));
+
+        Assert.Null(payment.Payout!.CompletedAt);
+    }
+
+    [Fact]
+    public void AConfirmation_IsForThePayoutThatWasSent_AndOnlyWhileItIsUnconfirmed()
+    {
+        var sent = CryptoFixtures.PayoutInitiated();
+        var sold = CryptoFixtures.Sold();
+        var done = CryptoFixtures.PayoutInitiated();
+        done.RecordPayoutCompleted("UTR0001", Later);
+
+        Assert.Equal("PAYOUT_MISMATCH", Assert.Throws<GatewayRuleException>(() => sent.RecordPayoutCompleted("UTR9999", Later)).Code);
+        Assert.Equal((CryptoPaymentStatus.PayoutInitiated, null), (sent.Status, sent.Payout!.CompletedAt));
+        Assert.Equal("PAYMENT_STATE_CONFLICT", Assert.Throws<GatewayRuleException>(() => sold.RecordPayoutCompleted("UTR0001", Later)).Code);
+        Assert.Equal("PAYMENT_STATE_CONFLICT", Assert.Throws<GatewayRuleException>(() => done.RecordPayoutCompleted("UTR0001", Later)).Code);
+    }
+
+    [Fact]
+    public void AFailedPayout_NeedsAReason_AndOnlyAppliesToAPayoutOnItsWay()
+    {
+        var sent = CryptoFixtures.PayoutInitiated();
+        var sold = CryptoFixtures.Sold();
+
+        Assert.Throws<ArgumentException>(() => sent.RecordPayoutFailed(" ", Later));
+        Assert.Equal("PAYMENT_STATE_CONFLICT", Assert.Throws<GatewayRuleException>(() => sold.RecordPayoutFailed("PAYOUT_FAILED", Later)).Code);
+        Assert.Equal(CryptoPaymentStatus.PayoutInitiated, sent.Status);
+    }
+
+    [Fact]
+    public void APayment_IsGivenUpOnOnlyWhenNoPayoutIsOnItsWay()
+    {
+        var sold = CryptoFixtures.Sold();
+        var failed = CryptoFixtures.PayoutInitiated();
+        failed.RecordPayoutFailed("PAYOUT_FAILED", Later);
+        var onItsWay = CryptoFixtures.PayoutInitiated();
+
+        sold.MarkFailed("DESTINATION_CLOSED", Later);
+        failed.MarkFailed("GAVE_UP_AFTER_RETRIES", Later);
+
+        Assert.Equal((CryptoPaymentStatus.Failed, "DESTINATION_CLOSED"), (sold.Status, sold.Events[^1].Reason));
+        Assert.Equal((CryptoPaymentStatus.Failed, "GAVE_UP_AFTER_RETRIES"), (failed.Status, failed.Events[^1].Reason));
+        Assert.Equal("INVALID_PAYMENT_TRANSITION", Assert.Throws<GatewayRuleException>(() => onItsWay.MarkFailed("TOO_SOON", Later)).Code);
+    }
+
+    [Fact]
+    public void ACompletedRupeePayment_CannotMoveAgain()
+    {
+        var completed = CryptoFixtures.PayoutInitiated();
+        completed.RecordPayoutCompleted("UTR0001", Later);
+
+        Assert.Equal("INVALID_PAYMENT_TRANSITION", Assert.Throws<GatewayRuleException>(() => completed.MarkFailed("TOO_LATE", Later)).Code);
+        Assert.Equal("PAYMENT_STATE_CONFLICT", Assert.Throws<GatewayRuleException>(() => completed.RecordPayoutFailed("PAYOUT_FAILED", Later)).Code);
+    }
+
+    // ---- the two kinds of settlement stay apart ----
+
+    [Fact]
+    public void ARupeePayment_IsNotSettledByTransferringStablecoin()
+    {
+        var payment = CryptoFixtures.RupeeReadyToSell();
+        var transfer = new CryptoTransfer(
+            "test-custody", "0xsettle0001", payment.PaymentId, new Money(100m, Fixtures.Usdc), Fixtures.Address, new Money(0.0004m, Fixtures.Ether), Later);
+
+        Assert.Throws<InvalidOperationException>(() => payment.RecordSettlementTransfer(transfer, Later));
+        Assert.Equal(CryptoPaymentStatus.ReadyToSettle, payment.Status);
+    }
+
+    private static CryptoPaymentOrder Create(CryptoPaymentQuote quote, string merchantAddress, Guid? destination) =>
+        CryptoPaymentOrder.Create(Guid.NewGuid(), Fixtures.ClientId, "cust_verified", quote, merchantAddress, Fixtures.Start, destination);
+}

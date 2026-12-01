@@ -55,6 +55,18 @@ public sealed record LedgerAccount(string Code, AssetId Asset)
 
     public static LedgerAccount NetworkFees(AssetId asset) => new("expenses:network_fees", asset);
 
+    /// <summary>Rupees held for the gateway by the exchange that bought the stablecoin and the payout partner: an asset, until the merchant is paid out of it.</summary>
+    public static LedgerAccount ExchangeClearing(string provider, AssetId asset) => new($"assets:exchange_clearing:{provider}", asset);
+
+    /// <summary>What a payout network charged to send the merchant's rupees: an expense, in rupees.</summary>
+    public static LedgerAccount PayoutNetworkFees(AssetId asset) => new("expenses:payout_network_fees", asset);
+
+    /// <summary>
+    /// The difference between what the exchange paid for the stablecoin and what the merchant's price said it was worth. The
+    /// merchant's share is fixed in the quote, so this is the gateway's: a gain when the exchange paid more, a loss when less.
+    /// </summary>
+    public static LedgerAccount FxGainLoss(AssetId asset) => new("revenue:fx_gain_loss", asset);
+
     public static LedgerAccount OwnerFunding(AssetId asset) => new("equity:owner_funding", asset);
 }
 
@@ -73,6 +85,12 @@ public static class EntryKinds
 
     /// <summary>Crypto returned to the paying wallet (a payment made in crypto that was refunded).</summary>
     public const string CryptoRefunded = "CRYPTO_REFUNDED";
+
+    /// <summary>A customer's stablecoin sold for rupees on an exchange (a merchant paid in rupees).</summary>
+    public const string CryptoSold = "CRYPTO_SOLD";
+
+    /// <summary>A merchant's rupees paid out to its bank account or UPI address, as the payout network confirmed.</summary>
+    public const string RupeePayout = "RUPEE_PAYOUT";
 }
 
 /// <summary>
@@ -373,5 +391,53 @@ public static class CryptoPaymentPostings
                 payment.PaymentId,
                 at,
                 new ExternalReference(refund.Provider, refund.TransactionHash, refund.Amount, refund.RefundedAt));
+    }
+
+    /// <summary>
+    /// The customer's stablecoin is sold for rupees. The whole deposit leaves funds held for customers and the custodian's wallet.
+    /// The rupees the exchange paid are held for the gateway; from them the merchant's share becomes payable to the merchant and
+    /// the rest is the gateway's: the spread, the service fee, the GST on it (owed to the tax authority) and the payout charge
+    /// recovered from the merchant. Whatever the exchange paid above or below the price is a gain or a loss on the exchange.
+    /// </summary>
+    public static JournalEntry Sold(CryptoPaymentOrder payment, CryptoSale sale, string custodian, DateTimeOffset at)
+    {
+        ArgumentNullException.ThrowIfNull(payment);
+        ArgumentNullException.ThrowIfNull(sale);
+        ArgumentException.ThrowIfNullOrWhiteSpace(custodian);
+        var terms = payment.Quote.Settlement as RupeeTerms
+            ?? throw new InvalidOperationException("Only a payment settled in rupees is booked this way.");
+        var coin = sale.Sold.Asset.Id;
+        var rupee = sale.Proceeds.Asset.Id;
+
+        return new JournalEntryBuilder()
+            .Debit(LedgerAccount.FundsHeldForCustomers(coin), sale.Sold)
+            .Credit(LedgerAccount.HotWallet(custodian, coin), sale.Sold)
+            .Debit(LedgerAccount.ExchangeClearing(sale.Provider, rupee), sale.Proceeds)
+            .Credit(LedgerAccount.PayableToMerchants(rupee), terms.Amount)
+            .Credit(LedgerAccount.ServiceFees(rupee), terms.ServiceFee)
+            .Credit(LedgerAccount.GstPayable(rupee), terms.Gst)
+            .Credit(LedgerAccount.Spread(rupee), terms.Spread)
+            .Credit(LedgerAccount.NetworkFeeRecovery(rupee), terms.PayoutFee)
+            .Credit(LedgerAccount.FxGainLoss(rupee), sale.Proceeds.Subtract(payment.Quote.Price))
+            .Build(EntryKinds.CryptoSold, payment.PaymentId, at, new ExternalReference(sale.Provider, sale.ExecutionId, sale.Proceeds, sale.ExecutedAt));
+    }
+
+    /// <summary>
+    /// The payout network confirms that the merchant has its rupees: what was owed to the merchant is paid out of the rupees held
+    /// for the gateway, and what the network charged for it is an expense.
+    /// </summary>
+    public static JournalEntry PayoutCompleted(CryptoPaymentOrder payment, RupeePayout payout, string exchangeProvider, DateTimeOffset at)
+    {
+        ArgumentNullException.ThrowIfNull(payment);
+        ArgumentNullException.ThrowIfNull(payout);
+        ArgumentException.ThrowIfNullOrWhiteSpace(exchangeProvider);
+        var completedAt = payout.CompletedAt ?? throw new InvalidOperationException("A payout has to be completed before it is booked as paid.");
+        var rupee = payout.Amount.Asset.Id;
+
+        return new JournalEntryBuilder()
+            .Debit(LedgerAccount.PayableToMerchants(rupee), payout.Amount)
+            .Debit(LedgerAccount.PayoutNetworkFees(rupee), payout.NetworkFeePaid)
+            .Credit(LedgerAccount.ExchangeClearing(exchangeProvider, rupee), payout.Amount.Add(payout.NetworkFeePaid))
+            .Build(EntryKinds.RupeePayout, payment.PaymentId, at, new ExternalReference(payout.Provider, payout.Reference, payout.Amount, completedAt));
     }
 }

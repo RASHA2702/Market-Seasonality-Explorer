@@ -30,10 +30,11 @@ public enum CryptoRefundReason
 }
 
 /// <summary>
-/// What the paying customer may see of a payment made in crypto. Review, rejection, freezing, the merchant's settlement and
-/// processing failures all appear as "payment received", so nothing a customer sees reveals a compliance step (which could
-/// tip off someone under suspicion). A refund for the wrong amount or a late transfer says so, because that is something the
-/// customer did and needs to know; a refund after a hold does not.
+/// What the paying customer may see of a payment made in crypto. Review, rejection, freezing, the merchant's settlement (the
+/// sale of the stablecoin and the payout of rupees included) and processing failures all appear as "payment received", so
+/// nothing a customer sees reveals a compliance step (which could tip off someone under suspicion). A refund for the wrong
+/// amount or a late transfer says so, because that is something the customer did and needs to know; a refund after a hold
+/// does not.
 /// </summary>
 public static class CryptoCustomerView
 {
@@ -46,7 +47,8 @@ public static class CryptoCustomerView
         CryptoPaymentStatus.Refunded => CryptoCustomerStatus.Refunded,
         CryptoPaymentStatus.Received or CryptoPaymentStatus.ComplianceReview or CryptoPaymentStatus.ComplianceRejected
             or CryptoPaymentStatus.Frozen or CryptoPaymentStatus.ReadyToSettle or CryptoPaymentStatus.SettlementSent
-            or CryptoPaymentStatus.Completed or CryptoPaymentStatus.Failed => CryptoCustomerStatus.PaymentReceived,
+            or CryptoPaymentStatus.Completed or CryptoPaymentStatus.Failed
+            or CryptoPaymentStatus.Sold or CryptoPaymentStatus.PayoutInitiated or CryptoPaymentStatus.PayoutFailed => CryptoCustomerStatus.PaymentReceived,
         _ => throw new ArgumentOutOfRangeException(nameof(status), status, "Every payment status needs a customer view."),
     };
 

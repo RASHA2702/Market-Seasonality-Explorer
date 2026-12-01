@@ -77,8 +77,8 @@ Customer ─► hosted checkout (card | UPI | netbanking | bank transfer)
 | Direction | The customer pays | The merchant is settled | Status |
 |---|---|---|---|
 | Fiat to crypto | Rupees, by card or UPI | Stablecoins, to the merchant's wallet | Built in the sandbox (M1, M2) |
-| Crypto to crypto | Stablecoins, to a deposit address | Stablecoins, to the merchant's wallet | Started (M8: merchants create and follow these payments by API and customers pay on a hosted page; the reviewer's side is next) |
-| Crypto to fiat | Stablecoins, to a deposit address | Rupees, to the merchant's bank account or UPI address | Not built (M9; M8 is its first half) |
+| Crypto to crypto | Stablecoins, to a deposit address | Stablecoins, to the merchant's wallet | Built in the sandbox (M8) |
+| Crypto to fiat | Stablecoins, to a deposit address | Rupees, to the merchant's bank account or UPI address | Started (M9: the quote, the payment's states and the books are built; the merchant's bank account, the simulated exchange and payout network, storage, API and console are next; M8 is its first half) |
 
 **What "like Visa and Mastercard" means here** (an assumption; say if you meant something else). Visa and Mastercard are
 card networks: licensed schemes that connect thousands of banks, with rules, fees and settlement between them. A start-up
@@ -292,6 +292,61 @@ warning "send only that coin on that network".
 anything; the amount must be exact (no tolerance for a fee taken by the customer's wallet); a chain reorganisation is not
 handled; the data the Travel Rule asks for is not collected; the GST is worked out on the stablecoin amount, and the
 accountant converts it to rupees from the rate and the time kept with the quote.
+
+### M9: merchants settled in rupees (crypto to fiat)
+
+**The flow.** The customer pays in a stablecoin exactly as in M8 (deposit address, exact amount, confirmations, wallet
+screening, refund of a wrong or late transfer). What changes is how the merchant is paid. Instead of the stablecoin going to
+the merchant's wallet, the payment is **sold** for rupees on a simulated exchange, and the rupees are **paid out** to the
+merchant's registered bank account or UPI address over a simulated payout network. A payout that fails is tried again; the
+merchant is owed the rupees until the network confirms them.
+
+**Slices.** (1) the domain: the quote, the payment's states and the books; (2) the merchant's payout destination, verified and
+cooled off like a settlement wallet; (3) the simulated exchange and payout network and the steps that drive a payment through
+them; (4) PostgreSQL storage; (5) the merchant API and webhooks, and the customer's page; (6) the reviewer console, alerts and
+the reconciliation of the payout network. Each slice is built, tested and broken on purpose before the next.
+
+**Working assumptions** (mine, until your lawyer and accountant answer in writing; none is advice, and each is a setting):
+
+- The price is in rupees. The merchant's share is **fixed in the quote**, from the price: the spread, the service fee, the GST
+  on the fee and the payout network's charge are taken from it, each rounded up so the gateway is never short a paisa, and the
+  five figures add up to the price exactly. What the exchange actually pays does not change what the merchant is owed: the
+  difference is the gateway's, booked as a gain or a loss on the exchange.
+- The spread is 0.5% (50 basis points), taken once, on the sale of the stablecoin, and it is its own setting, not the spread
+  used when rupees are turned into crypto. The fee and the GST on it are the same as in M8, in rupees.
+- The payout goes over the first network, in the order configured, whose limits hold what the merchant would be left with
+  after that network's own charge. **The limits and charges are placeholders, not the banks' rules:** UPI up to ₹1,00,000
+  (no charge), IMPS up to ₹5,00,000, RTGS from ₹2,00,000, NEFT at any amount. They have to come from the partner bank before
+  they mean anything.
+- In the sandbox only test bank accounts and test UPI addresses are accepted, like test cards.
+- TDS under section 194S on the sale, and GST on the spread, are **questions for the accountant** (compliance backlog B5 and
+  B10); the books show the sale as its own entry so a line can be added, and none is added now.
+
+**Slice 1 (built 2026-12-01), the domain.**
+
+- *The quote.* A quote can say the merchant is paid in rupees (`RupeeSettlementPolicy`: the currency, the spread and the
+  payout networks in order). It returns `RupeeTerms`: the spread, the fee, the GST, the payout charge, the amount the merchant
+  receives and the network chosen. It is refused, with a reason, when the price is in another currency, when the spread and
+  fees leave nothing, or when no network can take the amount that is left.
+- *The payment.* The same payment record serves both ways of paying the merchant. After approval, a payment settled in
+  rupees goes `ReadyToSettle` → `Sold` → `PayoutInitiated` → `Completed`, and a payout that fails goes `PayoutFailed` and is
+  tried again. A person can give a payment up (`Failed`) after the sale or after a failed payout, never while a payout is
+  still unconfirmed, because the money may already be on its way. A rupee payment names a payout destination and has no
+  wallet; a stablecoin payment is the other way round; the two kinds of step never mix. The sale must be of everything the
+  customer paid, for rupees; the payout must be exactly what the merchant is owed, over the network the quote chose, and a
+  confirmation must be for the payout that was sent.
+- *The books.* Two entries: **sold** (the customer's stablecoin leaves what is held for customers and the custodian's wallet;
+  the rupees the exchange paid are held for the gateway, and from them the merchant's share becomes payable to the merchant and
+  the rest is the fee, the GST owed to the tax authority, the spread and the charge billed for the payout, with the exchange's
+  gain or loss) and **paid out** (what was owed to the merchant is paid out of the rupees held; what the network charged is an
+  expense). After both, nothing is owed to the merchant and nothing is held for the customer.
+- *The customer sees nothing new:* the sale and the payout look like any received payment. A merchant sees `Sold`,
+  `PayoutInitiated`, `PayoutFailed` and `Completed` with their own numbering, like the other statuses.
+- *Database:* migration 018 adds the three states and their moves to the state machine the database enforces. Storing a
+  payment settled in rupees comes with slice 4; until then the database still refuses anything but stablecoin settlement.
+
+**Not yet:** a payout destination; the exchange and the payout network (simulated); the steps that call them; storage; API;
+console; alerts; reconciliation of the payout network. A payment settled in rupees cannot be created through the API yet.
 
 ## Beyond the sample: for your lawyer and accountant
 

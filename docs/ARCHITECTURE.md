@@ -387,6 +387,9 @@ The schema enforces in the database what the domain enforces in code:
   table is compared with the code by a test) and continue from the previous event, history cannot be changed, the figures
   add up (what the customer sent is the fee, the GST, the network fee and the merchant's amount), a deposit address belongs
   to one payment, and a transaction can pay only one payment;
+- the states a payment in crypto passes through when the merchant is paid in rupees (sold, payout sent, payout failed) are in
+  the same state machine (migration 018), compared with the code by the same test. The tables do not store such a payment's
+  figures, its sale or its payout yet, so the database still refuses anything but stablecoin settlement;
 - a journal entry belongs to an order or to a crypto payment: the foreign key to orders was replaced by a check at commit
   that the entry's subject exists in either table, so an entry for neither is refused (and its payment's change with it).
 
@@ -450,8 +453,9 @@ The container setup (`Dockerfile`, `docker-compose.yml`, `deploy/`) puts the API
 
 ## Deliberately not built yet
 
-- Customers paying in stablecoins, and merchants settled in rupees (crypto to fiat): planned as milestones M8 and M9 in
-  [own-gateway.md](own-gateway.md).
+- Merchants settled in rupees (crypto to fiat), milestone M9 in [own-gateway.md](own-gateway.md): the quote, the payment's
+  states and the books exist; the merchant's bank account, the simulated exchange and payout network, storage, API and console
+  do not.
 - Any real provider adapter, real KYC, real prices.
 - An admin UI for merchants and their keys, and for reviewer accounts (all configured through settings for now):
   reviewers changing their own password or authenticator, recovery codes, and a reviewer's role limits (for example

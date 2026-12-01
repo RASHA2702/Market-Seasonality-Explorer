@@ -1,5 +1,29 @@
 # Change log
 
+## 2026-12-01 — M9, first slice: a merchant can be paid in rupees (the domain)
+
+- **The quote.** A quote can now say the merchant is paid in rupees, not in the stablecoin the customer sent. The merchant's
+  share is fixed from the price: the spread (0.5%, its own setting), the service fee, the GST on the fee and the charge of the
+  payout network are taken from it, each rounded up, and the five figures add up to the price to the last paisa. The payout
+  network is the first, in the order set, whose limits hold what the merchant would be left with after that network's own
+  charge. A quote is refused, with a reason, when the price is in another currency, when nothing would be left, or when no
+  network can take the amount.
+- **The payment.** The same payment now goes `ReadyToSettle` → `Sold` → `PayoutInitiated` → `Completed` when the merchant is
+  paid in rupees, with a failed payout (`PayoutFailed`) tried again. The sale must be of everything the customer paid; the
+  payout must be exactly what the merchant is owed, over the network the quote chose; a confirmation must be for the payout
+  that was sent. A payment can be given up on after the sale or after a failed payout, never while a payout is unconfirmed.
+  A rupee payment has a payout destination and no wallet; a stablecoin payment has a wallet and no destination.
+- **The books.** Two new entries: the stablecoin **sold** (the merchant's share becomes payable; the fee, the GST, the spread
+  and the payout charge are the gateway's; what the exchange paid above or below the price is a gain or a loss on the
+  exchange) and the rupees **paid out** (the network's charge is an expense). After both, nothing is owed or held.
+- **The customer** sees nothing new: the sale and the payout look like any received payment.
+- **The database** knows the three new states and their moves (migration 018, with its own constraint tests). A payment
+  settled in rupees cannot be stored yet, and cannot be created through the API: the destination, the simulated exchange and
+  payout network, the storage and the API are the next slices.
+- **Placeholders, not the banks' rules:** the limits and charges of UPI, IMPS, NEFT and RTGS. New questions for your lawyer and
+  accountant are in `docs/compliance-backlog.md` (A9, B10, and B5 extended).
+- **Checked by breaking it on purpose:** the numbers and what was found are in the commit message.
+
 ## 2026-12-01 — M8, sixth slice (part d): the custody partner is reconciled too
 
 - **A second report in the daily reconciliation.** Besides the provider that collects rupees, the custody partner's report

@@ -79,6 +79,81 @@ internal static class CryptoFixtures
             Fixtures.Start.AddMinutes(10));
     }
 
+    // ---- a merchant paid in rupees ----
+
+    public static readonly Guid Destination = Guid.Parse("00000000-0000-0000-0000-0000000000d1");
+
+    /// <summary>
+    /// 0.5% spread, then the networks in order of preference. Charges (and so what a merchant is left with) differ by network:
+    /// UPI is free up to 1,00,000; IMPS costs 5 up to 5,00,000; RTGS costs 25 from 2,00,000; NEFT costs 2 at any amount.
+    /// </summary>
+    public static RupeeSettlementPolicy RupeePolicy => new(
+        "INR",
+        50,
+        [
+            new PayoutRailRule(PayoutRail.Upi, 1m, 100_000m, 0m),
+            new PayoutRailRule(PayoutRail.Imps, 1m, 500_000m, 5m),
+            new PayoutRailRule(PayoutRail.Rtgs, 200_000m, 100_000_000m, 25m),
+            new PayoutRailRule(PayoutRail.Neft, 1m, 100_000_000m, 2m),
+        ]);
+
+    public static CryptoPaymentQuote RupeeQuote(decimal inr = 10_000m) =>
+        CryptoPaymentQuoteCalculator.Calculate(Inputs(inr) with { RupeeSettlement = RupeePolicy });
+
+    public static CryptoPaymentOrder RupeePayment(CryptoPaymentQuote? quote = null) =>
+        CryptoPaymentOrder.Create(
+            Guid.NewGuid(), Fixtures.ClientId, "cust_verified", quote ?? RupeeQuote(), string.Empty, Fixtures.Start, Destination);
+
+    public static RupeeTerms RupeeTermsOf(CryptoPaymentOrder payment) => (RupeeTerms)payment.Quote.Settlement;
+
+    /// <summary>A rupee payment whose exact deposit is confirmed and approved: ready to be sold.</summary>
+    public static CryptoPaymentOrder RupeeReadyToSell(CryptoPaymentQuote? quote = null)
+    {
+        var payment = RupeePayment(quote);
+        payment.AttachDepositAddress("test-custody", DepositAddress);
+        payment.RecordDeposit(Deposit(payment), Fixtures.Start.AddMinutes(1));
+        payment.RecordConfirmations(DepositHash, RequiredConfirmations, RequiredConfirmations, Fixtures.Start.AddMinutes(2));
+        payment.ApplyCompliance(Decision(payment), Fixtures.Start.AddMinutes(3));
+        return payment;
+    }
+
+    /// <summary>The exchange pays <paramref name="rate"/> rupees for each unit sold (the market is 84.7457...).</summary>
+    public static CryptoSale Sale(CryptoPaymentOrder payment, decimal rate = 84.70m, string provider = "test-exchange") =>
+        new(
+            provider,
+            "sale_0001",
+            payment.PaymentId,
+            payment.Quote.PayAmount,
+            Money.RoundDown(payment.Quote.PayAmount.Amount * rate, Fixtures.Inr),
+            rate,
+            Fixtures.Start.AddMinutes(4));
+
+    public static RupeePayout Payout(CryptoPaymentOrder payment, string reference = "UTR0001", decimal networkFee = 0m) =>
+        new(
+            "test-bank",
+            reference,
+            payment.PaymentId,
+            RupeeTermsOf(payment).Rail,
+            RupeeTermsOf(payment).Amount,
+            new Money(networkFee, Fixtures.Inr),
+            "Test Bank account ending 0001",
+            Fixtures.Start.AddMinutes(5),
+            null);
+
+    public static CryptoPaymentOrder Sold()
+    {
+        var payment = RupeeReadyToSell();
+        payment.RecordSale(Sale(payment), Fixtures.Start.AddMinutes(4));
+        return payment;
+    }
+
+    public static CryptoPaymentOrder PayoutInitiated()
+    {
+        var payment = Sold();
+        payment.RecordPayoutInitiated(Payout(payment), Fixtures.Start.AddMinutes(5));
+        return payment;
+    }
+
     /// <summary>A payment whose exact deposit is seen, with a deposit address attached.</summary>
     public static CryptoPaymentOrder WithDeposit(CryptoPaymentQuote? quote = null)
     {

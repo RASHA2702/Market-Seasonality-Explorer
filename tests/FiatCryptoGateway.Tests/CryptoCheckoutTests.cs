@@ -116,6 +116,9 @@ public sealed class CryptoCustomerViewTests
     [InlineData(CryptoPaymentStatus.SettlementSent, CryptoCustomerStatus.PaymentReceived)]
     [InlineData(CryptoPaymentStatus.Completed, CryptoCustomerStatus.PaymentReceived)]
     [InlineData(CryptoPaymentStatus.Failed, CryptoCustomerStatus.PaymentReceived)]
+    [InlineData(CryptoPaymentStatus.Sold, CryptoCustomerStatus.PaymentReceived)]
+    [InlineData(CryptoPaymentStatus.PayoutInitiated, CryptoCustomerStatus.PaymentReceived)]
+    [InlineData(CryptoPaymentStatus.PayoutFailed, CryptoCustomerStatus.PaymentReceived)]
     public void ReviewSettlementAndFailure_LookLikeAnyReceivedPayment(CryptoPaymentStatus status, CryptoCustomerStatus shown)
     {
         Assert.Equal(shown, CryptoCustomerView.Status(status));
