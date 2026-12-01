@@ -260,6 +260,23 @@ public sealed class StuckPaymentAlertTests
         }
     }
 
+    [Theory]
+    [InlineData(9, false)]
+    [InlineData(10, true)]
+    [InlineData(120, true)]
+    [InlineData(1_440, true)]
+    [InlineData(1_441, false)]
+    public void TheUnconfirmedTransferThreshold_MustBeInRange(int minutes, bool accepted)
+    {
+        var result = new AlertOptionsValidator().Validate(null, new AlertOptions { DepositUnconfirmedAfterMinutes = minutes });
+
+        Assert.Equal(accepted, result.Succeeded);
+        if (!accepted)
+        {
+            Assert.Contains("DepositUnconfirmedAfterMinutes", string.Join(' ', result.Failures!), StringComparison.Ordinal);
+        }
+    }
+
     private static async Task<List<AlertProblem>> PaymentProblemsAsync(ProcessorHarness h) =>
         [.. (await h.Services.GetRequiredService<AlertChecks>().FindAsync(None)).Where(problem => problem.Key.StartsWith("payment:", StringComparison.Ordinal))];
 

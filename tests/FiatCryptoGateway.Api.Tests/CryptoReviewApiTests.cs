@@ -62,6 +62,24 @@ public sealed class CryptoReviewApiTests(GatewayApiFactory factory) : IClassFixt
     }
 
     [Fact]
+    public async Task TheConsolesOpenProblems_IncludeAHeldPaymentInCrypto_OnceItHasWaitedLong()
+    {
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 11, 25, 6, 0, 0, TimeSpan.Zero));
+        using var host = Host(clock: clock);
+        using var merchant = await ApiFlows.MerchantWithWalletAsync(host);
+        var payment = await HeldAsync(merchant);
+        clock.Advance(TimeSpan.FromHours(19));
+        using var reviewer = await host.SignInReviewerAsync();
+
+        var status = (await reviewer.GetFromJsonAsync<SystemStatusResponse>("/v1/review/system"))!;
+
+        var problem = Assert.Single(status.Alerts.Open, entry => entry.Text.Contains("in crypto", StringComparison.Ordinal));
+        Assert.Equal(
+            ("Warning", $"Held payment in crypto {payment.PaymentId.ToString("N")[..8].ToUpperInvariant()} for client-a has waited 19 hours; the limit is 24 hours."),
+            (problem.Severity, problem.Text));
+    }
+
+    [Fact]
     public async Task TheDetail_ShowsTheRealStatusEveryStepAndEveryDecision()
     {
         using var host = Host();

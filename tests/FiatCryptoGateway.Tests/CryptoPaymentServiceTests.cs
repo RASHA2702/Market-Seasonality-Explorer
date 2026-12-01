@@ -692,6 +692,12 @@ public sealed partial class CryptoPaymentServiceTests : IDisposable
 public sealed class FlakyDeposits
 {
     public string? FailFor { get; set; }
+
+    /// <summary>While set, sending the merchant's payout fails, as it does when the custody partner is down.</summary>
+    public bool FailSettlement { get; set; }
+
+    /// <summary>While set, sending a refund fails.</summary>
+    public bool FailRefund { get; set; }
 }
 
 public sealed class FlakyCryptoProvider(ICryptoPaymentProvider inner, FlakyDeposits flaky) : ICryptoPaymentProvider
@@ -710,8 +716,8 @@ public sealed class FlakyCryptoProvider(ICryptoPaymentProvider inner, FlakyDepos
         inner.GetConfirmationsAsync(transactionHash, cancellationToken);
 
     public Task<CryptoTransfer> SettleAsync(CryptoPaymentOrder payment, CancellationToken cancellationToken) =>
-        inner.SettleAsync(payment, cancellationToken);
+        flaky.FailSettlement ? throw new TimeoutException("The custody partner did not answer.") : inner.SettleAsync(payment, cancellationToken);
 
     public Task<CryptoRefund> RefundAsync(CryptoPaymentOrder payment, Money feeKept, CancellationToken cancellationToken) =>
-        inner.RefundAsync(payment, feeKept, cancellationToken);
+        flaky.FailRefund ? throw new TimeoutException("The custody partner did not answer.") : inner.RefundAsync(payment, feeKept, cancellationToken);
 }

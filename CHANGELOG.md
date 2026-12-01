@@ -1,5 +1,18 @@
 # Change log
 
+## 2026-12-01 — M8, sixth slice (part c): alerts for payments in crypto
+
+- **Held too long.** A payment in crypto held for a person is reported after 18 hours and as urgent past the 24-hour limit,
+  exactly like a held order.
+- **Stuck.** A payment the gateway's own sweep cannot move on for 30 minutes is urgent: the customer's crypto was received but
+  cannot be screened, the payment was approved but the merchant has not been paid, or a refund has not gone out. A refund
+  worth no more than what the network charges to send it is a warning: nothing is sent until a person decides.
+- **Not confirming.** A customer's transfer, or the payout to the merchant, that still lacks its blocks after 2 hours
+  (`Gateway:Alerts:DepositUnconfirmedAfterMinutes`, from 10 to 1440) is a warning: it may have been dropped or replaced.
+- **Nothing private in an alert:** a short payment ID and the merchant, never the customer, a wallet or an address. At most
+  200 of a kind are named, longest waiting first. The console's "Open problems" shows them too.
+- **Checked by breaking it on purpose:** the numbers and what was found are in the commit message.
+
 ## 2026-12-01 — M8, sixth slice (part b): payments in crypto in the reviewer console
 
 - **One list for everything waiting for a person.** The held and frozen lists in the compliance console now include payments

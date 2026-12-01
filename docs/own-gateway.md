@@ -259,8 +259,18 @@ are zero.
   "In crypto"; the paying wallet and the screening reasons are shown), longest-waiting first with the orders paid by card or
   UPI, and decides them through the routes above, with the same reason form. Each shows its own record on request.
 
-**Next in M8:** alerts for payments in crypto that are held too long or stuck, and reconciliation of what the custody
-partner reports.
+- *Slice 6c, alerts:* the alert check now also looks at payments in crypto (`CryptoPaymentAlertChecks`, added to the gateway's
+  own checks): a payment held for a person after 18 hours, and urgent past the 24-hour limit; a payment the gateway's own
+  sweep cannot move on for 30 minutes (the crypto was received but cannot be screened, the payment was approved but the
+  merchant has not been paid, a refund has not gone out), which is urgent because a customer's money is involved; a refund
+  worth no more than the network's charge to send it, which stays unsent until a person decides (a warning); and a transfer,
+  or the payout to the merchant, that still lacks its blocks two hours after (a warning). Texts name a payment by its first
+  eight characters and the merchant, never the customer, a wallet or an address. At most 200 of a kind are named, longest
+  waiting first.
+  *Open, for the accountant:* what is to be done with a refund too small to send. Until that is decided and a way to resolve
+  it exists, such a payment is reminded about every 12 hours like any open problem.
+
+**Next in M8:** reconciliation of what the custody partner reports.
 
 **For the lawyer:** the customer-facing wording for refunds of crypto (that the network fee is kept, that a late or wrong
 transfer is returned rather than completed, and that a deposit seen in time is honoured even if noticed late) and the

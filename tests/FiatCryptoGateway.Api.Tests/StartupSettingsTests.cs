@@ -80,6 +80,8 @@ public sealed class StartupSettingsTests
     [InlineData("Gateway:Pricing:GstBasisPoints", "5001")]
     [InlineData("Gateway:Alerts:StuckPaymentAfterMinutes", "4")]
     [InlineData("Gateway:Alerts:LapsedApprovalReportDays", "0")]
+    [InlineData("Gateway:Alerts:DepositUnconfirmedAfterMinutes", "9")]
+    [InlineData("Gateway:Alerts:DepositUnconfirmedAfterMinutes", "1441")]
     public void InvalidLimitsOrDeliverySettings_StopStartup(string key, string value)
     {
         Assert.Throws<OptionsValidationException>(() => Validate((key, value)));

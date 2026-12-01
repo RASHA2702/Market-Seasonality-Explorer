@@ -36,6 +36,28 @@ public interface IAlertSender
 }
 
 /// <summary>
+/// More things that need a person, found by a part of the gateway that is not always there (payments in crypto). Their
+/// problems are added to those <see cref="AlertChecks"/> finds, and are emailed and shown the same way.
+/// </summary>
+public interface IAlertCheck
+{
+    Task<IReadOnlyList<AlertProblem>> FindAsync(CancellationToken cancellationToken);
+}
+
+/// <summary>How alert texts write a short ID, hours, minutes and a count. Texts carry no customer details.</summary>
+internal static class AlertText
+{
+    public static string Short(Guid id) => id.ToString("N", CultureInfo.InvariantCulture)[..8].ToUpperInvariant();
+
+    public static string Hours(TimeSpan span) => ((int)Math.Floor(span.TotalHours)).ToString(CultureInfo.InvariantCulture);
+
+    public static string Minutes(TimeSpan span) => ((int)Math.Floor(span.TotalMinutes)).ToString(CultureInfo.InvariantCulture);
+
+    public static string Count(int count, string noun) =>
+        count.ToString(CultureInfo.InvariantCulture) + " " + noun + (count == 1 ? string.Empty : "s");
+}
+
+/// <summary>
 /// What needs a person now: held payments and new wallets waiting long for review, payments stuck between the network
 /// and the order, reconciliation differences, notifications the gateway gave up on in the last day, and failed or
 /// missing backups. A stuck payment is urgent: a customer's money is involved and the merchant has not been paid. Texts
@@ -51,6 +73,7 @@ public sealed class AlertChecks(
     IOptions<AlertOptions> options,
     IOptions<ComplianceOptions> compliance,
     IOptions<ProcessorOptions> processor,
+    IEnumerable<IAlertCheck> more,
     TimeProvider time) : IAlertSource
 {
     /// <summary>The most stuck payments of each kind named at once; a flood is worth one look, not hundreds of lines.</summary>
@@ -159,17 +182,21 @@ public sealed class AlertChecks(
             }
         }
 
+        foreach (var check in more)
+        {
+            problems.AddRange(await check.FindAsync(cancellationToken));
+        }
+
         return problems;
     }
 
-    private static string Short(Guid id) => id.ToString("N", CultureInfo.InvariantCulture)[..8].ToUpperInvariant();
+    private static string Short(Guid id) => AlertText.Short(id);
 
-    private static string Hours(TimeSpan span) => ((int)Math.Floor(span.TotalHours)).ToString(CultureInfo.InvariantCulture);
+    private static string Hours(TimeSpan span) => AlertText.Hours(span);
 
-    private static string Minutes(TimeSpan span) => ((int)Math.Floor(span.TotalMinutes)).ToString(CultureInfo.InvariantCulture);
+    private static string Minutes(TimeSpan span) => AlertText.Minutes(span);
 
-    private static string Count(int count, string noun) =>
-        count.ToString(CultureInfo.InvariantCulture) + " " + noun + (count == 1 ? string.Empty : "s");
+    private static string Count(int count, string noun) => AlertText.Count(count, noun);
 }
 
 public enum AlertOutcome

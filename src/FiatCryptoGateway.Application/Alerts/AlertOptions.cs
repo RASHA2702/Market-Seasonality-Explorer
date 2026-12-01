@@ -39,6 +39,13 @@ public sealed class AlertOptions
     /// </summary>
     public int LapsedApprovalReportDays { get; set; } = 7;
 
+    /// <summary>
+    /// A customer's crypto transfer, or the payout to the merchant, that still lacks the blocks it needs this long after it was
+    /// seen or sent is reported: it may have been dropped or replaced on the network. A payment in crypto needs a person for
+    /// this long before the gateway can do anything more about it.
+    /// </summary>
+    public int DepositUnconfirmedAfterMinutes { get; set; } = 120;
+
     /// <summary>The reviewer console's address, linked from every email.</summary>
     public Uri? ConsoleUrl { get; set; }
 
@@ -79,6 +86,11 @@ public sealed class AlertOptionsValidator : IValidateOptions<AlertOptions>
         if (options.StuckPaymentAfterMinutes is < 5 or > 1_440 || options.LapsedApprovalReportDays is < 1 or > 90)
         {
             failures.Add("Alerts StuckPaymentAfterMinutes must be 5 to 1440 and LapsedApprovalReportDays 1 to 90.");
+        }
+
+        if (options.DepositUnconfirmedAfterMinutes is < 10 or > 1_440)
+        {
+            failures.Add("Alerts DepositUnconfirmedAfterMinutes must be 10 to 1440.");
         }
 
         if (options.ConsoleUrl is { } console && (!console.IsAbsoluteUri || console.Scheme is not ("https" or "http")))
