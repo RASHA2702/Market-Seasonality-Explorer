@@ -372,7 +372,8 @@ public sealed class InMemoryPaymentAttemptStore : IPaymentAttemptStore
                 ours.Count(attempt => attempt.CreatedAt >= triesSince),
                 ours.Where(attempt => attempt.CreatedAt >= volumeSince
                         && attempt.Amount.Asset.Id == amountAsset
-                        && attempt.Status is PaymentAttemptStatus.AwaitingAuthentication or PaymentAttemptStatus.Authorized or PaymentAttemptStatus.Captured)
+                        && attempt.Status is PaymentAttemptStatus.Started or PaymentAttemptStatus.AwaitingAuthentication
+                            or PaymentAttemptStatus.Authorized or PaymentAttemptStatus.Captured)
                     .Sum(attempt => attempt.Amount.Amount));
         }));
 

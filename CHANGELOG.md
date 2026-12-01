@@ -1,5 +1,18 @@
 # Change log
 
+## 2026-12-01 — Fix: a payment already started now counts toward the merchant's daily limit
+
+- **What was wrong:** the daily limit per merchant added up payments that were waiting for the customer's bank, approved or
+  taken, but not a payment that had been saved and was still waiting for the network to answer. Two payments of one merchant
+  that arrived while the first was waiting for that answer could both pass a limit they should have shared. With a real
+  network, which takes a moment to answer, the gap would have been wide. It was found when a test that overlaps two payments
+  failed on a cold start; the test had only passed because the simulated network answered too quickly to show the gap.
+- **The fix:** a payment counts from the moment it is saved, in the in-memory and the PostgreSQL stores. No migration is
+  needed. The overlap test now makes the network slow to answer, so it fails every time without the fix, and the store tests
+  state the rule.
+- **What it does not change:** the limit on tries with one card or UPI address, which is counted across merchants and is not
+  locked, as before.
+
 ## 2026-12-01 — The goal restated; the plan now covers both directions
 
 - **Your goal, in your words:** "to make a payment gateway for crypto to fiat and fiat to crypto like the visa, mastercard

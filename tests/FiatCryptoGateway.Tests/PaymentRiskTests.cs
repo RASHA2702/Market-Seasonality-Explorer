@@ -187,6 +187,7 @@ public sealed class PaymentRiskTests
             ["Gateway:Risk:MaxTriesPerInstrument"] = "10000",
         });
         h.AttemptStore.OnMerchantActivity = () => Task.Delay(40); // both would read the merchant's day before either had saved its attempt
+        h.UpiRail.BeforeStartAnswers = () => Task.Delay(300);     // the network is slow: the first payment is registered but unanswered when the second is judged
 
         for (var round = 0; round < 5; round++)
         {

@@ -206,7 +206,7 @@ public sealed class PaymentAttemptStoreTests
         await Made("merchant-x", upi, 10_000m, Start, finish: "captured");
         await Made("merchant-x", upi, 5_000m, Start.AddHours(1), finish: "authorized");
         await Made("merchant-x", upi, 2_000m, Start.AddHours(2), finish: "awaiting");
-        await Made("merchant-x", upi, 400m, Start.AddHours(2), finish: "started");                            // a try, but not yet money in progress
+        await Made("merchant-x", upi, 400m, Start.AddHours(2), finish: "started");                            // saved, the network not yet answered: in progress
         await Made("merchant-x", upi, 7_000m, Start.AddHours(3), decline: DeclineCodes.DoNotHonor);          // never taken
         await Made("merchant-x", upi, 1_000m, Start.AddHours(3), finish: "refunded");                        // taken and given back
         await Made("merchant-x", upi, 900m, Start.AddHours(3), finish: "expired");
@@ -215,15 +215,16 @@ public sealed class PaymentAttemptStoreTests
         await Made("merchant-x", upi, 100m, Start.AddHours(3), finish: "captured", currency: Fixtures.Usd);  // another currency
         await Made("merchant-y", upi, 50_000m, Start.AddHours(3), finish: "captured");                       // another merchant
 
-        // The day counts what is captured, approved or waiting for the bank, in the asked currency: 10,000 + 5,000 + 2,000.
-        Assert.Equal(new MerchantActivity(9, 17_000m), await _store.GetMerchantActivityAsync("merchant-x", Fixtures.Inr.Id, Start, Start, None));
+        // The day counts what is captured, approved, waiting for the bank or not yet answered, in the asked currency:
+        // 10,000 + 5,000 + 2,000 + 400.
+        Assert.Equal(new MerchantActivity(9, 17_400m), await _store.GetMerchantActivityAsync("merchant-x", Fixtures.Inr.Id, Start, Start, None));
 
         // The two windows are separate: a short one for tries, a long one for the day.
-        Assert.Equal(new MerchantActivity(5, 20_000m), await _store.GetMerchantActivityAsync("merchant-x", Fixtures.Inr.Id, Start.AddHours(2).AddMinutes(30), Start.AddHours(-26), None));
+        Assert.Equal(new MerchantActivity(5, 20_400m), await _store.GetMerchantActivityAsync("merchant-x", Fixtures.Inr.Id, Start.AddHours(2).AddMinutes(30), Start.AddHours(-26), None));
 
         // Created exactly at the start of a window counts, and a moment earlier does not.
-        Assert.Equal(new MerchantActivity(8, 7_000m), await _store.GetMerchantActivityAsync("merchant-x", Fixtures.Inr.Id, Start.AddHours(1), Start.AddHours(1), None));
-        Assert.Equal(new MerchantActivity(7, 2_000m), await _store.GetMerchantActivityAsync("merchant-x", Fixtures.Inr.Id, Start.AddHours(1).AddTicks(1), Start.AddHours(1).AddTicks(1), None));
+        Assert.Equal(new MerchantActivity(8, 7_400m), await _store.GetMerchantActivityAsync("merchant-x", Fixtures.Inr.Id, Start.AddHours(1), Start.AddHours(1), None));
+        Assert.Equal(new MerchantActivity(7, 2_400m), await _store.GetMerchantActivityAsync("merchant-x", Fixtures.Inr.Id, Start.AddHours(1).AddTicks(1), Start.AddHours(1).AddTicks(1), None));
         Assert.Equal(new MerchantActivity(0, 0m), await _store.GetMerchantActivityAsync("merchant-x", Fixtures.Inr.Id, Start.AddDays(2), Start.AddDays(2), None));
         Assert.Equal(new MerchantActivity(0, 0m), await _store.GetMerchantActivityAsync("nobody", Fixtures.Inr.Id, Start.AddDays(-9), Start.AddDays(-9), None));
     }

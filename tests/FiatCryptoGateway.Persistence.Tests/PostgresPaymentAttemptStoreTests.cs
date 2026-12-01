@@ -372,15 +372,16 @@ public sealed class PostgresPaymentAttemptStoreTests(PostgresFixture fixture)
         await MakeAsync(store, await Next(), upi, 100m, t.AddHours(3), finish: "captured", currency: usd);
         await MakeAsync(store, other, upi, 50_000m, t.AddHours(3), finish: "captured");
 
-        // The day counts what is captured, approved or waiting for the bank, in the asked currency: 10,000 + 5,000 + 2,000.
-        Assert.Equal(new MerchantActivity(9, 17_000m), await store.GetMerchantActivityAsync(merchant, inr.Id, t, t, None));
+        // The day counts what is captured, approved, waiting for the bank or not yet answered, in the asked currency:
+        // 10,000 + 5,000 + 2,000 + 400.
+        Assert.Equal(new MerchantActivity(9, 17_400m), await store.GetMerchantActivityAsync(merchant, inr.Id, t, t, None));
 
         // The two windows are separate: a short one for tries, a long one for the day.
-        Assert.Equal(new MerchantActivity(5, 20_000m), await store.GetMerchantActivityAsync(merchant, inr.Id, t.AddHours(2).AddMinutes(30), t.AddHours(-26), None));
+        Assert.Equal(new MerchantActivity(5, 20_400m), await store.GetMerchantActivityAsync(merchant, inr.Id, t.AddHours(2).AddMinutes(30), t.AddHours(-26), None));
 
         // Created exactly at the start of a window counts, and a moment earlier does not.
-        Assert.Equal(new MerchantActivity(8, 7_000m), await store.GetMerchantActivityAsync(merchant, inr.Id, t.AddHours(1), t.AddHours(1), None));
-        Assert.Equal(new MerchantActivity(7, 2_000m), await store.GetMerchantActivityAsync(merchant, inr.Id, t.AddHours(1).AddMicroseconds(1), t.AddHours(1).AddMicroseconds(1), None));
+        Assert.Equal(new MerchantActivity(8, 7_400m), await store.GetMerchantActivityAsync(merchant, inr.Id, t.AddHours(1), t.AddHours(1), None));
+        Assert.Equal(new MerchantActivity(7, 2_400m), await store.GetMerchantActivityAsync(merchant, inr.Id, t.AddHours(1).AddMicroseconds(1), t.AddHours(1).AddMicroseconds(1), None));
         Assert.Equal(new MerchantActivity(0, 0m), await store.GetMerchantActivityAsync(merchant, inr.Id, t.AddDays(2), t.AddDays(2), None));
 
         // Another currency is counted on its own: the tries are the same, the money is only the dollars.

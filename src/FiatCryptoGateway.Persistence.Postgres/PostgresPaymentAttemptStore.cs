@@ -170,7 +170,7 @@ public sealed class PostgresPaymentAttemptStore(NpgsqlDataSource dataSource, Ass
             SELECT count(*) FILTER (WHERE created_at >= @tries_since),
                    trim_scale(coalesce(sum(amount) FILTER (
                        WHERE created_at >= @volume_since AND amount_asset_key = @asset
-                         AND status IN ('AWAITING_AUTHENTICATION', 'AUTHORIZED', 'CAPTURED')), 0))
+                         AND status IN ('STARTED', 'AWAITING_AUTHENTICATION', 'AUTHORIZED', 'CAPTURED')), 0))
               FROM gateway.payment_attempt
              WHERE client_id = @client AND created_at >= @earliest
             """,

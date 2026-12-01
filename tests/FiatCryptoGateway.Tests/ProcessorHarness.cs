@@ -213,6 +213,12 @@ public sealed class FlakyRail(IPaymentRail inner) : IPaymentRail
     /// <summary>Called as the processor asks the network to start a payment.</summary>
     public Action? OnStart { get; set; }
 
+    /// <summary>
+    /// Makes the network slow to answer a start: the payment stays registered but unanswered for as long as this takes, which
+    /// is what a real network does, and what lets a test put a second payment in that gap.
+    /// </summary>
+    public Func<Task>? BeforeStartAnswers { get; set; }
+
     /// <summary>Called as the processor asks the network to capture a payment.</summary>
     public Action? OnCapture { get; set; }
 
@@ -226,10 +232,15 @@ public sealed class FlakyRail(IPaymentRail inner) : IPaymentRail
 
     public InstrumentCheck Check(PaymentInstrumentInput input, DateTimeOffset now) => inner.Check(input, now);
 
-    public Task<RailResponse> StartAsync(RailPaymentRequest request, CancellationToken cancellationToken)
+    public async Task<RailResponse> StartAsync(RailPaymentRequest request, CancellationToken cancellationToken)
     {
         OnStart?.Invoke();
-        return inner.StartAsync(request, cancellationToken);
+        if (BeforeStartAnswers is { } wait)
+        {
+            await wait();
+        }
+
+        return await inner.StartAsync(request, cancellationToken);
     }
 
     public Task<RailResponse> CompleteAuthenticationAsync(string railReference, AuthenticationResponse response, CancellationToken cancellationToken) =>

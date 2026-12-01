@@ -158,7 +158,8 @@ public sealed record InstrumentActivity(int Tries, int Declines);
 
 /// <summary>
 /// A merchant's recent activity: the tries since one time, and the amount taken or in progress since another (in one
-/// currency; declined, expired, failed and refunded attempts are not counted).
+/// currency). An attempt is in progress from the moment it is saved, before the network has answered; declined, expired,
+/// failed and refunded attempts are not counted.
 /// </summary>
 public sealed record MerchantActivity(int Tries, decimal Volume);
 
