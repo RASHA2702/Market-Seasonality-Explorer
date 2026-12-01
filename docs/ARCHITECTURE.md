@@ -373,6 +373,13 @@ The schema enforces in the database what the domain enforces in code:
 - ledger and order history are append-only (no update, delete or truncate);
 - order events follow allowed transitions and continue from the previous event;
 - a quote backs one order, a provider payment settles one order, quote figures add up.
+- a payment made in crypto (migration 017) has its own tables: the payment with its quote, its events, its compliance
+  decisions and its reviewer actions. They follow the same rules as an order's: events follow the allowed transitions (the
+  table is compared with the code by a test) and continue from the previous event, history cannot be changed, the figures
+  add up (what the customer sent is the fee, the GST, the network fee and the merchant's amount), a deposit address belongs
+  to one payment, and a transaction can pay only one payment;
+- a journal entry belongs to an order or to a crypto payment: the foreign key to orders was replaced by a check at commit
+  that the entry's subject exists in either table, so an entry for neither is refused (and its payment's change with it).
 
 
 ## Alerts

@@ -1,5 +1,21 @@
 # Change log
 
+## 2026-12-01 — M8, third slice: payments in crypto are kept in PostgreSQL
+
+- **Migration 017** adds the tables for a payment in crypto: the payment with its quote, its history, its compliance decisions
+  and its reviewer actions. The database enforces what the code does: the allowed moves (a test compares the table with the
+  code), history that continues from the last event and can never be changed, figures that add up to what the customer sent,
+  a deposit address that belongs to one payment, and a transaction that can pay only one payment.
+- **One transaction for a step and its ledger entry**, a version check that refuses a stale copy, and a lock that holds across
+  instances, exactly as for orders. A test runs two instances against one database and the merchant is paid once.
+- **The ledger now belongs to orders and crypto payments:** an entry's foreign key to orders is replaced by a check, at commit,
+  that its subject is an order or a crypto payment. An entry for neither is refused, and the payment's change with it.
+- **Checked by breaking it on purpose:** 26 deliberate small bugs in the store and the stored forms, and 25 in the migration's
+  constraints, were each noticed by a test, except one that cannot show (a check that two other guards already cover); the
+  ones that were not at first showed gaps, and tests were added. A trigger that compared a missing previous state with `<>`,
+  which would have let an event slip through, now uses `IS DISTINCT FROM`.
+- **Not reachable yet:** the merchant API, the webhooks and the customer's page are the next slices.
+
 ## 2026-12-01 — M8, second slice: a payment in crypto runs from start to finish, in memory
 
 - **The service:** a merchant's request (a rupee price, a stablecoin, a customer) becomes a payment with a deposit address

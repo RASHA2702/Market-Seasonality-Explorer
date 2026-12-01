@@ -18,6 +18,13 @@ internal static class PostgresOrders
     /// <summary>A new order from a merchant of its own, with an approved settlement wallet.</summary>
     public static async Task<PaymentOrder> CreateAsync(ServiceProvider services, decimal amount = 10_000m, string currency = "INR", string wallet = Address)
     {
+        var merchant = await NewMerchantAsync(services, wallet);
+        return await CreateForAsync(services, merchant, amount, currency);
+    }
+
+    /// <summary>A new merchant of its own (an API client) with an approved Ethereum settlement wallet.</summary>
+    public static async Task<string> NewMerchantAsync(ServiceProvider services, string wallet = Address)
+    {
         var merchant = $"merchant-{Guid.NewGuid():N}";
         await using (var connection = await services.GetRequiredService<NpgsqlDataSource>().OpenConnectionAsync())
         await using (var command = new NpgsqlCommand(
@@ -35,7 +42,7 @@ internal static class PostgresOrders
             await settlement.ApproveAsync(registered.WalletId, "officer", "Test wallet, approved for this scenario.", CancellationToken.None);
         }
 
-        return await CreateForAsync(services, merchant, amount, currency);
+        return merchant;
     }
 
     /// <summary>Another order for a merchant that <see cref="CreateAsync"/> already made, with its approved wallet.</summary>

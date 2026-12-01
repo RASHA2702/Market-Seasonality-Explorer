@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Domain.Compliance;
+using FiatCryptoGateway.Domain.CryptoPayments;
 using FiatCryptoGateway.Domain.Ledger;
 using FiatCryptoGateway.Domain.Orders;
 using FiatCryptoGateway.Domain.Pricing;
@@ -72,6 +73,23 @@ internal sealed record TransferRecord(
 
 internal sealed record RefundRecord(string Provider, string RefundId, MoneyRecord Amount, DateTimeOffset RefundedAt);
 
+internal sealed record DepositRecord(
+    string TransactionHash,
+    string FromAddress,
+    MoneyRecord Amount,
+    DateTimeOffset SeenAt,
+    int Confirmations,
+    DateTimeOffset? ConfirmedAt);
+
+internal sealed record CryptoRefundRecord(
+    string Provider,
+    string TransactionHash,
+    MoneyRecord Amount,
+    MoneyRecord FeeKept,
+    string ToAddress,
+    MoneyRecord NetworkFeePaid,
+    DateTimeOffset RefundedAt);
+
 /// <summary>Converts between domain objects and their stored form. Amounts are stored as exact strings.</summary>
 internal sealed class RecordMapper(AssetCatalog catalog)
 {
@@ -106,6 +124,31 @@ internal sealed class RecordMapper(AssetCatalog catalog)
     public static string? Serialize(FiatRefund? refund) => refund is null
         ? null
         : JsonSerializer.Serialize(new RefundRecord(refund.Provider, refund.RefundId, ToRecord(refund.Amount), refund.RefundedAt.Utc()), Json);
+
+    public static string? Serialize(CryptoDeposit? deposit) => deposit is null
+        ? null
+        : JsonSerializer.Serialize(
+            new DepositRecord(
+                deposit.TransactionHash,
+                deposit.FromAddress,
+                ToRecord(deposit.Amount),
+                deposit.SeenAt.Utc(),
+                deposit.Confirmations,
+                deposit.ConfirmedAt?.Utc()),
+            Json);
+
+    public static string? Serialize(CryptoRefund? refund) => refund is null
+        ? null
+        : JsonSerializer.Serialize(
+            new CryptoRefundRecord(
+                refund.Provider,
+                refund.TransactionHash,
+                ToRecord(refund.Amount),
+                ToRecord(refund.FeeKept),
+                refund.ToAddress,
+                ToRecord(refund.NetworkFeePaid),
+                refund.RefundedAt.Utc()),
+            Json);
 
     public static string Serialize(IEnumerable<PriceObservation> path) =>
         JsonSerializer.Serialize(
@@ -145,6 +188,24 @@ internal sealed class RecordMapper(AssetCatalog catalog)
     public FiatRefund? Refund(string? json, Guid orderId) =>
         Read<RefundRecord>(json) is { } record
             ? new FiatRefund(record.Provider, record.RefundId, orderId, Money(record.Amount), record.RefundedAt)
+            : null;
+
+    public CryptoDeposit? Deposit(string? json) =>
+        Read<DepositRecord>(json) is { } record
+            ? new CryptoDeposit(record.TransactionHash, record.FromAddress, Money(record.Amount), record.SeenAt, record.Confirmations, record.ConfirmedAt)
+            : null;
+
+    public CryptoRefund? CryptoRefund(string? json, Guid paymentId) =>
+        Read<CryptoRefundRecord>(json) is { } record
+            ? new CryptoRefund(
+                record.Provider,
+                record.TransactionHash,
+                paymentId,
+                Money(record.Amount),
+                Money(record.FeeKept),
+                record.ToAddress,
+                Money(record.NetworkFeePaid),
+                record.RefundedAt)
             : null;
 
     public static IReadOnlyList<PriceObservation> PricePath(string json) =>

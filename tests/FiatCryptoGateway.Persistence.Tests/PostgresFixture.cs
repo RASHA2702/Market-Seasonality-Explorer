@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using FiatCryptoGateway.Application;
+using FiatCryptoGateway.Application.CryptoPayments;
 using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Persistence.Postgres;
@@ -74,6 +75,7 @@ public sealed class PostgresFixture : IAsyncLifetime
         services.AddGatewayCore(configuration);
         services.AddSandboxProviders(configuration);
         services.AddPostgresStores(ConnectionString, applyMigrationsOnStartup: true);
+        services.AddCryptoPayments(configuration);
         return services.BuildServiceProvider(validateScopes: true);
     }
 }

@@ -225,6 +225,7 @@ public static class PostgresServiceCollectionExtensions
         services.AddSingleton<PostgresMigrator>();
         services.AddSingleton<IQuoteStore, PostgresQuoteStore>();
         services.AddSingleton<IOrderStore, PostgresOrderStore>();
+        services.AddSingleton<ICryptoPaymentStore, PostgresCryptoPaymentStore>();
         services.AddSingleton<ILedgerStore, PostgresLedgerStore>();
         services.AddSingleton<IIdempotencyStore, PostgresIdempotencyStore>();
         services.AddSingleton<IWebhookInbox, PostgresWebhookInbox>();
