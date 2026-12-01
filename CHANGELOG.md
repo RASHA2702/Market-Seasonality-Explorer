@@ -1,5 +1,17 @@
 # Change log
 
+## 2026-12-01 — M8, sixth slice (part b): payments in crypto in the reviewer console
+
+- **One list for everything waiting for a person.** The held and frozen lists in the compliance console now include payments
+  in crypto, marked "In crypto", with the paying wallet and the screening reasons, longest-waiting first alongside orders paid
+  by card or UPI. The tiles count both.
+- **The same decisions.** Approve, reject, freeze and report, and release for refund work on a payment in crypto exactly as
+  on an order, with the same reason form; each payment shows its own record (steps, screening, decisions) on request.
+- **Checked in a real browser** (headless Chromium on the running app, with a throwaway reviewer account): the lists with three
+  payments in crypto and one order, the record, an approval that paid the merchant, a rejection then a freeze with a report
+  reference then a release that refunded the payer, and an order approved the way it always was; no console errors, and no
+  horizontal overflow on a phone.
+
 ## 2026-12-01 — M8, sixth slice (part a): reviewers can decide on payments in crypto
 
 - **The same queue and decisions as for orders.** `GET /v1/review/crypto-payments/queue` lists payments in crypto held for a

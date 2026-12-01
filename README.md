@@ -35,7 +35,7 @@ provider setting that looks live (a non-test environment or URL, or a live-looki
 | Containers and HTTPS | The API as a small container image (no shell, non-root, read-only), started with PostgreSQL behind an HTTPS proxy (Caddy) by one command. Caddy gets and renews certificates by itself: a local one for this machine, a public one for a real domain. The reviewer console and review API answer only from private networks (configurable), and per-client sign-in limits use the address the proxy saw, which clients cannot fake. Checked end to end in CI. |
 | Database backups | Every night (and at start), the database is dumped, restored into a scratch database and checked (the ledger balances, nothing is missing), then encrypted to a key you keep off the server. Old local copies are pruned; new ones can be copied off-site. A restore command recovers any backup into a new database, never over the live one. CI backs up, restores and compares on every push. |
 | Email alerts | Every 5 minutes the gateway checks for held payments and new wallets waiting long for review (and again when the 24-hour limit passes), payments stuck between the payment network and their order, reconciliation differences, notifications given up on, and failed or missing backups. Someone is emailed when something new appears, reminded while problems stay open, and told once when all is clear. Emails carry no customer details and link to the console. |
-| Tests and CI | 1,202 .NET tests (61 of them against a real PostgreSQL in Docker), 108 database constraint tests, a check of the whole container stack through the HTTPS proxy, and a secret scan, run on every push. |
+| Tests and CI | 1,203 .NET tests (61 of them against a real PostgreSQL in Docker), 108 database constraint tests, a check of the whole container stack through the HTTPS proxy, and a secret scan, run on every push. |
 
 What it does **not** do yet, and what is needed to get there, is in
 [docs/decisions.md](docs/decisions.md).
@@ -191,15 +191,15 @@ One page shows everything waiting for a person, and how the gateway itself is do
 
 | Section | What you can do |
 |---|---|
-| Held payments | Longest-waiting first, with the screening reasons and an "Overdue" flag after 24 hours. Approve or reject; a rejected payment stays here until you freeze it and record the reference of the report you filed. |
-| Frozen payments | Release one for refund. |
+| Held payments | Payments paid by card or UPI and payments made in crypto, together, longest-waiting first, with the screening reasons and an "Overdue" flag after 24 hours (a payment in crypto also shows the paying wallet). Approve or reject; a rejected payment stays here until you freeze it and record the reference of the report you filed. |
+| Frozen payments | Release one for refund (by card or UPI, or in crypto: the crypto goes back to the paying wallet, less the network fee). |
 | Wallets to review | New settlement wallets whose screening found risk or could not finish, with the screening detail. Approve or reject; a sanctioned wallet can only be rejected. |
 | Reconciliation | The latest run for each provider and day, with every difference; reconcile a finished day. |
 | Failed notifications | Merchant notifications given up on in the last 7 days, with the last error. "Send again" gives one another attempt, for example after the merchant has fixed its endpoint. |
 | Ledger | Whether the whole ledger balances. |
 | Backups and alerts | The problems the alert check sees right now (urgent first), the state of the database backups (the last successful one, and the last seven attempts with their size and any failure), and the alert emails sent lately with what each reported. The "Open problems" and "Last backup" tiles at the top turn red when something needs you. The open problems are checked each time the page refreshes, so they show even while alert emails are off. |
 
-Each payment shows its full history on request. Every decision needs a reason and is logged with the reviewer's
+Each payment shows its full history on request (for a payment in crypto: its steps, its screening and its decisions). Every decision needs a reason and is logged with the reviewer's
 username and the time, exactly as through the API, because the page works only through the reviewer API.
 
 The session token stays in the page's memory only: it is never saved in the browser, sent in an address or put in

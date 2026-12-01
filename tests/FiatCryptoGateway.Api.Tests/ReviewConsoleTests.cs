@@ -50,6 +50,30 @@ public sealed partial class ReviewConsoleTests(GatewayApiFactory factory) : ICla
     }
 
     [Fact]
+    public async Task ConsolePage_ListsPaymentsInCrypto_AmongTheHeldAndFrozenOnes_AndDecidesThemThroughTheirOwnRoutes()
+    {
+        using var browser = factory.CreateClient();
+
+        var page = await browser.GetStringAsync(new Uri("/review", UriKind.Relative));
+
+        // Both kinds are asked for, listed together, and told apart; each is decided through its own routes.
+        Assert.Contains("api('/v1/review/queue'), api('/v1/review/frozen')", page, StringComparison.Ordinal);
+        Assert.Contains("api('/v1/review/crypto-payments/queue'), api('/v1/review/crypto-payments/frozen')", page, StringComparison.Ordinal);
+        Assert.Contains("renderHeld(held, cryptoHeld);", page, StringComparison.Ordinal);
+        Assert.Contains("renderFrozen(frozen, cryptoFrozen);", page, StringComparison.Ordinal);
+        Assert.Contains("base: '/v1/review/orders/' + item.orderId", page, StringComparison.Ordinal);
+        Assert.Contains("base: '/v1/review/crypto-payments/' + item.paymentId", page, StringComparison.Ordinal);
+        foreach (var decision in new[] { "decision('Approve', item.base + '/approve')", "decision('Reject', item.base + '/reject'", "decision('Freeze and report', item.base + '/freeze'", "decision('Release for refund', item.base + '/release')" })
+        {
+            Assert.Contains(decision, page, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("text: 'In crypto'", page, StringComparison.Ordinal);
+        Assert.Contains("'Paying wallet'", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("'/v1/review/orders/' + item.orderId + '/approve'", page, StringComparison.Ordinal);   // no decision is tied to orders alone any more
+    }
+
+    [Fact]
     public async Task ConsolePage_CanBeTurnedOff()
     {
         using var host = factory.WithWebHostBuilder(builder => builder.UseSetting("Gateway:Review:ConsoleEnabled", "false"));

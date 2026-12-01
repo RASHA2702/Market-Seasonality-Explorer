@@ -118,7 +118,7 @@ ul.plain li:last-child { border-bottom: 0; }
 
     <section class="card" id="held">
       <h2>Held payments</h2>
-      <p class="lead">Paid, and waiting for your decision, longest first. Approving lets the payment settle to the merchant. Rejecting holds the money until you record the report you filed.</p>
+      <p class="lead">Paid (by card or UPI, or in crypto), and waiting for your decision, longest first. Approving lets the payment settle to the merchant. Rejecting holds the money until you record the report you filed.</p>
       <div id="held-list"></div>
     </section>
 
@@ -130,7 +130,7 @@ ul.plain li:last-child { border-bottom: 0; }
 
     <section class="card" id="frozen">
       <h2>Frozen payments</h2>
-      <p class="lead">Money from rejected payments, frozen and reported. Release it for refund only when that is allowed.</p>
+      <p class="lead">Money from rejected payments (card, UPI or crypto), frozen and reported. Release it for refund only when that is allowed.</p>
       <div id="frozen-list"></div>
     </section>
 
@@ -208,7 +208,7 @@ ul.plain li:last-child { border-bottom: 0; }
   };
   const moneyText = (text) => { const [amount, currency] = String(text).split(' '); return money(amount, currency); };
   const short = (id) => String(id).slice(0, 8).toUpperCase();
-  const pairs = (entries) => h('dl', null, entries.filter(([, value]) => value !== null && value !== undefined && value !== '')
+  const pairs = (entries) => h('dl', null, entries.filter((entry) => entry && entry[1] !== null && entry[1] !== undefined && entry[1] !== '')
     .map(([label, value]) => [h('dt', { text: label }), h('dd', null, value)]));
 
   class ApiError extends Error {
@@ -282,20 +282,21 @@ ul.plain li:last-child { border-bottom: 0; }
     });
   }
 
-  // The order's full record, loaded when opened.
-  function history(orderId) {
+  // The full record of an order or of a payment in crypto, loaded when opened.
+  function history(item) {
     const body = h('div', null, h('p', { class: 'muted', text: 'Loading…' }));
     const details = h('details', null, h('summary', { text: 'Screening, history and decisions' }), body);
     details.addEventListener('toggle', async () => {
       if (!details.open || details.dataset.loaded) { return; }
       details.dataset.loaded = 'yes';
       try {
-        const record = await api('/v1/review/orders/' + orderId);
+        const record = await api(item.base);
+        const events = item.kind === 'crypto' ? record.payment.events : record.order.events;
         body.replaceChildren(
           h('h3', { text: 'Screening' }),
           table(['Outcome', 'Reasons', 'Screener', 'At'], record.complianceHistory.map((d) => [d.outcome, d.reasons.join(', '), d.screener, when(d.decidedAt)])),
-          h('h3', { text: 'Order history' }),
-          table(['#', 'From', 'To', 'Reason', 'At'], record.order.events.map((e) => [e.sequence, e.from ?? '', e.to, e.reason, when(e.occurredAt)])),
+          h('h3', { text: item.kind === 'crypto' ? 'Payment history' : 'Order history' }),
+          table(['#', 'From', 'To', 'Reason', 'At'], events.map((e) => [e.sequence, e.from ?? '', e.to, e.reason, when(e.occurredAt)])),
           h('h3', { text: 'Decisions' }),
           record.reviewActions.length
             ? table(['Action', 'By', 'Reason', 'Report', 'At'], record.reviewActions.map((a) => [a.action, a.reviewer, a.reason, a.reportReference ?? '', when(a.occurredAt)]))
@@ -314,39 +315,62 @@ ul.plain li:last-child { border-bottom: 0; }
       h('tbody', null, rows.map((row) => h('tr', null, row.map((cell) => h('td', null, cell)))))));
   }
 
-  function renderHeld(items) {
+  // A held or frozen payment is an order (paid by card or UPI) or a payment in crypto. They are listed together, longest-waiting
+  // first, and each knows where its record and its decisions live.
+  const fromOrder = (item) => ({
+    ...item, kind: 'order', id: item.orderId, base: '/v1/review/orders/' + item.orderId,
+    amount: money(item.sourceAmount, item.sourceCurrency), about: 'about ' + moneyText(item.pivotAmount),
+  });
+  const fromCrypto = (item) => ({
+    ...item, kind: 'crypto', id: item.paymentId, base: '/v1/review/crypto-payments/' + item.paymentId,
+    amount: money(item.priceAmount, item.priceCurrency),
+    about: 'about ' + moneyText(item.pivotAmount) + ', paid in ' + item.payAmount + ' ' + item.payAsset,
+  });
+  const longestFirst = (items) => items.sort((a, b) => new Date(a.heldSince) - new Date(b.heldSince));
+
+  function renderHeld(orders, cryptoPayments) {
+    const items = longestFirst([...orders.map(fromOrder), ...cryptoPayments.map(fromCrypto)]);
     const overdue = items.filter((item) => item.overdue).length;
     byId('count-held').textContent = items.length;
     byId('hint-held').textContent = overdue ? overdue + ' overdue' : '';
     fill('held-list', items, (item) => h('article', { class: 'item' + (item.overdue ? ' overdue' : '') },
       h('div', { class: 'row' },
-        h('span', { class: 'amount', text: money(item.sourceAmount, item.sourceCurrency) }),
-        h('span', { class: 'muted', text: 'about ' + moneyText(item.pivotAmount) }),
+        h('span', { class: 'amount', text: item.amount }),
+        h('span', { class: 'muted', text: item.about }),
+        item.kind === 'crypto' ? h('span', { class: 'badge', text: 'In crypto' }) : null,
         item.overdue ? h('span', { class: 'badge warn', text: 'Overdue' }) : null,
         h('span', { class: 'badge', text: item.status === 'ComplianceReview' ? 'Needs a decision' : 'Rejected: freeze and report' })),
       pairs([
         ['Merchant', item.merchant], ['Customer', item.customerId],
-        ['Held since', when(item.heldSince) + ' (' + item.waitingHours + ' h)'], ['Order', h('code', { text: item.orderId })],
+        item.kind === 'crypto' && item.payingWallet ? ['Paying wallet', h('code', { text: item.payingWallet })] : null,
+        ['Held since', when(item.heldSince) + ' (' + item.waitingHours + ' h)'],
+        [item.kind === 'crypto' ? 'Payment' : 'Order', h('code', { text: item.id })],
       ]),
       h('div', { class: 'chips' }, item.reasons.map((reason) => h('span', { class: 'chip', text: reason }))),
-      history(item.orderId),
+      history(item),
       h('div', { class: 'decisions' }, item.status === 'ComplianceReview'
-        ? [decision('Approve', '/v1/review/orders/' + item.orderId + '/approve'),
-           decision('Reject', '/v1/review/orders/' + item.orderId + '/reject', { danger: true })]
-        : [decision('Freeze and report', '/v1/review/orders/' + item.orderId + '/freeze', { danger: true, reportReference: true })])),
+        ? [decision('Approve', item.base + '/approve'),
+           decision('Reject', item.base + '/reject', { danger: true })]
+        : [decision('Freeze and report', item.base + '/freeze', { danger: true, reportReference: true })])),
       'Nothing is waiting for a decision.');
   }
 
-  function renderFrozen(items) {
+  function renderFrozen(orders, cryptoPayments) {
+    const items = longestFirst([...orders.map(fromOrder), ...cryptoPayments.map(fromCrypto)]);
     byId('count-frozen').textContent = items.length;
     fill('frozen-list', items, (item) => h('article', { class: 'item' },
-      h('div', { class: 'row' }, h('span', { class: 'amount', text: money(item.sourceAmount, item.sourceCurrency) }), h('span', { class: 'badge', text: 'Frozen' })),
+      h('div', { class: 'row' },
+        h('span', { class: 'amount', text: item.amount }),
+        item.kind === 'crypto' ? h('span', { class: 'badge', text: 'In crypto' }) : null,
+        h('span', { class: 'badge', text: 'Frozen' })),
       pairs([
-        ['Merchant', item.merchant], ['Customer', item.customerId], ['Frozen since', when(item.heldSince)],
-        ['Report', item.reportReference], ['Order', h('code', { text: item.orderId })],
+        ['Merchant', item.merchant], ['Customer', item.customerId],
+        item.kind === 'crypto' && item.payingWallet ? ['Paying wallet', h('code', { text: item.payingWallet })] : null,
+        ['Frozen since', when(item.heldSince)], ['Report', item.reportReference],
+        [item.kind === 'crypto' ? 'Payment' : 'Order', h('code', { text: item.id })],
       ]),
-      history(item.orderId),
-      h('div', { class: 'decisions' }, decision('Release for refund', '/v1/review/orders/' + item.orderId + '/release'))),
+      history(item),
+      h('div', { class: 'decisions' }, decision('Release for refund', item.base + '/release'))),
       'No frozen payments.');
   }
 
@@ -495,13 +519,15 @@ ul.plain li:last-child { border-bottom: 0; }
   }
 
   async function refresh() {
-    const [held, frozen, wallets, runs, failed, ledger, system] = await Promise.all([
-      api('/v1/review/queue'), api('/v1/review/frozen'), api('/v1/review/settlement-wallets'),
+    const [held, frozen, cryptoHeld, cryptoFrozen, wallets, runs, failed, ledger, system] = await Promise.all([
+      api('/v1/review/queue'), api('/v1/review/frozen'),
+      api('/v1/review/crypto-payments/queue'), api('/v1/review/crypto-payments/frozen'),
+      api('/v1/review/settlement-wallets'),
       api('/v1/review/reconciliation/runs?limit=60'), api('/v1/review/webhooks/failed?days=7'), api('/v1/review/ledger/balances'),
       api('/v1/review/system'),
     ]);
-    renderHeld(held);
-    renderFrozen(frozen);
+    renderHeld(held, cryptoHeld);
+    renderFrozen(frozen, cryptoFrozen);
     renderWallets(wallets);
     renderReconciliation(runs);
     renderFailed(failed);

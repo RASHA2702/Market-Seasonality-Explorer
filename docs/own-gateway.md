@@ -255,8 +255,12 @@ are zero.
   back to the paying wallet less the network fee. A decision that does not fit the payment's state is refused and leaves no
   trace. The merchant sees only what it always sees: a hold, then a payout or a refund.
 
-**Next in M8:** the console section for payments in crypto, alerts for payments that are stuck or held too long, and
-reconciliation of what the custody partner reports.
+- *Slice 6b, the console:* the compliance console lists payments in crypto among the held and the frozen ones (a badge says
+  "In crypto"; the paying wallet and the screening reasons are shown), longest-waiting first with the orders paid by card or
+  UPI, and decides them through the routes above, with the same reason form. Each shows its own record on request.
+
+**Next in M8:** alerts for payments in crypto that are held too long or stuck, and reconciliation of what the custody
+partner reports.
 
 **For the lawyer:** the customer-facing wording for refunds of crypto (that the network fee is kept, that a late or wrong
 transfer is returned rather than completed, and that a deposit seen in time is honoured even if noticed late) and the
