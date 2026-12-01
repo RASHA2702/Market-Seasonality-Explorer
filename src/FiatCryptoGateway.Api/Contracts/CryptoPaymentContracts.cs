@@ -29,7 +29,8 @@ public sealed record CryptoRefundResponse(string TransactionHash, string Amount,
 /// <summary>
 /// A payment made in crypto, as its merchant sees it: review, rejection and freezing all appear as <c>OnHold</c> (see
 /// <see cref="CryptoPaymentMerchantView"/>), and the paying wallet is not shown. <c>CheckoutUrl</c> is the gateway's hosted
-/// page the merchant sends its customer to: it shows what to send and where, and how the payment is getting on.
+/// page the merchant sends its customer to: it shows what to send and where, and how the payment is getting on. A reviewer
+/// gets the full view (<c>fullDetail</c>): the real status and every step, including review, rejection and freezing.
 /// </summary>
 public sealed record CryptoPaymentResponse(
     Guid PaymentId,
@@ -49,16 +50,19 @@ public sealed record CryptoPaymentResponse(
     CryptoRefundResponse? Refund,
     IReadOnlyList<OrderEventResponse> Events)
 {
-    public static CryptoPaymentResponse From(CryptoPaymentOrder payment, CheckoutLinks links)
+    public static CryptoPaymentResponse From(CryptoPaymentOrder payment, CheckoutLinks links, bool fullDetail = false)
     {
         ArgumentNullException.ThrowIfNull(payment);
         ArgumentNullException.ThrowIfNull(links);
+        IEnumerable<OrderEventResponse> events = fullDetail
+            ? payment.Events.Select(e => new OrderEventResponse(e.Sequence, e.From?.ToString(), e.To.ToString(), e.OccurredAt, e.Reason))
+            : CryptoPaymentMerchantView.Events(payment).Select(e => new OrderEventResponse(e.Sequence, e.From, e.To, e.OccurredAt, e.Reason));
         var quote = payment.Quote;
         var terms = quote.Settlement as StablecoinTerms
             ?? throw new NotSupportedException("Only payments settled in a stablecoin can be shown yet.");
         return new CryptoPaymentResponse(
             payment.PaymentId,
-            CryptoPaymentMerchantView.Status(payment.Status),
+            fullDetail ? payment.Status.ToString() : CryptoPaymentMerchantView.Status(payment.Status),
             payment.CustomerId,
             quote.Price.Asset.Id.ToString(),
             quote.Price.ToFixedString(),
@@ -84,6 +88,69 @@ public sealed record CryptoPaymentResponse(
             payment.Refund is { } refund
                 ? new CryptoRefundResponse(refund.TransactionHash, refund.Amount.ToFixedString(), refund.FeeKept.ToFixedString())
                 : null,
-            [.. CryptoPaymentMerchantView.Events(payment).Select(e => new OrderEventResponse(e.Sequence, e.From, e.To, e.OccurredAt, e.Reason))]);
+            [.. events]);
+    }
+}
+
+/// <summary>A payment in crypto held for a person, as the reviewer sees it, including what merchants never see: the screening reasons and the paying wallet.</summary>
+public sealed record CryptoReviewQueueItemResponse(
+    Guid PaymentId,
+    string Merchant,
+    string CustomerId,
+    string Status,
+    string PriceCurrency,
+    string PriceAmount,
+    string PayAsset,
+    string PayAmount,
+    string PivotAmount,
+    string? PayingWallet,
+    DateTimeOffset HeldSince,
+    double WaitingHours,
+    bool Overdue,
+    IReadOnlyList<string> Reasons,
+    string? ReportReference)
+{
+    public static CryptoReviewQueueItemResponse From(CryptoReviewQueueItem item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        var payment = item.Payment;
+        return new CryptoReviewQueueItemResponse(
+            payment.PaymentId,
+            payment.ClientId,
+            payment.CustomerId,
+            payment.Status.ToString(),
+            payment.Quote.Price.Asset.Id.ToString(),
+            payment.Quote.Price.ToFixedString(),
+            payment.Quote.PayAmount.Asset.Id.ToString(),
+            payment.Quote.PayAmount.ToFixedString(),
+            payment.Quote.PivotAmount.ToString(),
+            payment.Deposit?.FromAddress,
+            item.HeldSince,
+            Math.Round(item.Waiting.TotalHours, 1),
+            item.Overdue,
+            payment.Compliance?.Reasons ?? [],
+            payment.ReportReference);
+    }
+}
+
+/// <summary>One payment in crypto as the reviewer sees it: the full payment, the paying wallet, every screening decision and every review action.</summary>
+public sealed record ReviewCryptoPaymentResponse(
+    CryptoPaymentResponse Payment,
+    string Merchant,
+    string? PayingWallet,
+    string? ReportReference,
+    IReadOnlyList<ComplianceDecisionResponse> ComplianceHistory,
+    IReadOnlyList<ReviewActionResponse> ReviewActions)
+{
+    public static ReviewCryptoPaymentResponse From(CryptoPaymentOrder payment, CheckoutLinks links)
+    {
+        ArgumentNullException.ThrowIfNull(payment);
+        return new ReviewCryptoPaymentResponse(
+            CryptoPaymentResponse.From(payment, links, fullDetail: true),
+            payment.ClientId,
+            payment.Deposit?.FromAddress,
+            payment.ReportReference,
+            [.. payment.ComplianceHistory.Select(d => new ComplianceDecisionResponse(d.Outcome.ToString(), d.Reasons, d.Screener, d.DecidedAt))],
+            [.. payment.ReviewActions.Select(a => new ReviewActionResponse(a.Sequence, a.Kind.ToString(), a.Reviewer, a.Reason, a.ReportReference, a.OccurredAt))]);
     }
 }

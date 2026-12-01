@@ -24,6 +24,7 @@ public static class CryptoPaymentServiceCollectionExtensions
             provider.GetRequiredService<ICustodyProvider>()));
         services.AddSingleton<ICustomerVolumeSource>(provider => provider.GetRequiredService<ICryptoPaymentStore>());
         services.AddSingleton<CryptoPaymentService>();
+        services.AddSingleton<CryptoPaymentReviewService>();
         services.AddSingleton<Checkout.CryptoCheckoutService>();
         return services;
     }

@@ -20,7 +20,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace FiatCryptoGateway.Tests;
 
 /// <summary>The whole pay-in flow through the real services, the sandbox custody partner and the simulated chain.</summary>
-public sealed class CryptoPaymentServiceTests : IDisposable
+public sealed partial class CryptoPaymentServiceTests : IDisposable
 {
     private const string Client = "client-a";
     private const string Merchant = "0x1111111111111111111111111111111111111111";

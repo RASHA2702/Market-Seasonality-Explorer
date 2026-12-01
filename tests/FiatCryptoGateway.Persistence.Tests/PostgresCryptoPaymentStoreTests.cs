@@ -214,6 +214,53 @@ public sealed class PostgresCryptoPaymentStoreTests(PostgresFixture fixture)
     }
 
     [Fact]
+    public async Task TheReviewService_ListsHeldPaymentsFromTheRealRows_AndEachDecisionIsActedOnAndKept()
+    {
+        var time = new ManualTimeProvider(Start);
+        await using var first = fixture.BuildServices(time);
+        var merchant = await PostgresOrders.NewMerchantAsync(first);
+        var toApprove = await HeldAsync(first, merchant);
+        time.Advance(TimeSpan.FromHours(2));
+        var toRefund = await HeldAsync(first, merchant);
+
+        // Another gateway instance, with its own memory, is the one the reviewer talks to.
+        await using var second = fixture.BuildServices(time);
+        var reviews = second.GetRequiredService<CryptoPaymentReviewService>();
+        var queue = (await reviews.GetQueueAsync(None)).Where(item => item.Payment.ClientId == merchant).ToList();
+        Assert.Equal([toApprove, toRefund], queue.Select(item => item.Payment.PaymentId));
+        Assert.Equal([2d, 0d], queue.Select(item => item.Waiting.TotalHours));
+        Assert.Equal([Start, Start.AddHours(2)], queue.Select(item => item.HeldSince));
+
+        var approved = await reviews.ReviewAsync(toApprove, ReviewActionKind.Approve, "officer-1", "Checked.", null, None);
+        await reviews.ReviewAsync(toRefund, ReviewActionKind.Reject, "officer-1", "Wallet linked to a scam.", null, None);
+        await reviews.ReviewAsync(toRefund, ReviewActionKind.FreezeAndReport, "officer-1", "Reported to the FIU.", "STR-2026-009", None);
+        var frozen = (await reviews.GetFrozenAsync(None)).Where(item => item.Payment.ClientId == merchant).ToList();
+        var refunded = await reviews.ReviewAsync(toRefund, ReviewActionKind.ReleaseForRefund, "officer-2", "Release instructed in writing.", null, None);
+
+        Assert.Equal(CryptoPaymentStatus.SettlementSent, approved.Status);            // the merchant is paid in the same call
+        Assert.Equal(toRefund, Assert.Single(frozen).Payment.PaymentId);
+        Assert.Equal(CryptoPaymentStatus.Refunded, refunded.Status);                  // and the refund goes out in the same call
+        Assert.DoesNotContain(await reviews.GetQueueAsync(None), item => item.Payment.ClientId == merchant);
+        Assert.DoesNotContain(await reviews.GetFrozenAsync(None), item => item.Payment.ClientId == merchant);
+
+        // The first instance reads what the second one decided and saved.
+        var store = first.GetRequiredService<ICryptoPaymentStore>();
+        var paid = (await store.FindAsync(toApprove, None))!;
+        var sentBack = (await store.FindAsync(toRefund, None))!;
+        Assert.Equal(CryptoPaymentStatus.SettlementSent, paid.Status);
+        var action = Assert.Single(paid.ReviewActions);
+        Assert.Equal((1, ReviewActionKind.Approve, "officer-1", "Checked."), (action.Sequence, action.Kind, action.Reviewer, action.Reason));
+        Assert.Equal(("reviewer:officer-1", ComplianceOutcome.Approved), (paid.Compliance!.Screener, paid.Compliance.Outcome));
+        Assert.Equal(CryptoPaymentStatus.Refunded, sentBack.Status);
+        Assert.Equal(
+            [(1, ReviewActionKind.Reject, "officer-1", (string?)null), (2, ReviewActionKind.FreezeAndReport, "officer-1", "STR-2026-009"), (3, ReviewActionKind.ReleaseForRefund, "officer-2", null)],
+            sentBack.ReviewActions.Select(entry => (entry.Sequence, entry.Kind, entry.Reviewer, entry.ReportReference)));
+        Assert.Equal("STR-2026-009", sentBack.ReportReference);
+        var entries = await first.GetRequiredService<ILedgerStore>().ListAsync(toRefund, None);
+        Assert.Equal(["CRYPTO_RECEIVED", "CRYPTO_REFUNDED"], entries.Select(entry => entry.Kind));
+    }
+
+    [Fact]
     public async Task TwoInstances_RacingOnOnePayment_SettleOnlyOnce()
     {
         var time = new ManualTimeProvider(Start);
@@ -476,6 +523,19 @@ public sealed class PostgresCryptoPaymentStoreTests(PostgresFixture fixture)
 
     private static CreateCryptoPaymentCommand Command(string customer = SandboxCustomerDirectory.Verified) =>
         new("INR", 10_000m, "USDC@ethereum", customer);
+
+    /// <summary>A payment from a risky wallet, deposited, confirmed and moved on as far as it goes: held for a person.</summary>
+    private static async Task<Guid> HeldAsync(ServiceProvider services, string merchant)
+    {
+        var service = services.GetRequiredService<CryptoPaymentService>();
+        var chain = services.GetRequiredService<SandboxChain>();
+        var created = await service.CreateAsync(merchant, Command(), None);
+        chain.Send(SandboxWalletScreening.HighRiskAddress, created.DepositAddress!, created.Quote.PayAmount);
+        chain.Mine(Required);
+        var held = await service.ProcessAsync(created.PaymentId, None);
+        Assert.Equal(CryptoPaymentStatus.ComplianceReview, held.Status);
+        return created.PaymentId;
+    }
 
     private static string DbName<T>(T value)
         where T : struct, Enum =>

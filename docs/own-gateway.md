@@ -246,8 +246,17 @@ are zero.
   for the network; a refund after a hold gives no reason. In the sandbox a form sends from a made-up test wallet (the exact
   amount, the exact amount not yet confirmed, or too little) and a button adds the confirming blocks.
 
-**Next in M8:** the reviewer's side for payments in crypto (the queue, approve, reject, freeze, release, and refunds that wait
-for a person), alerts for payments that are stuck, and reconciliation of what the custody partner reports.
+- *Slice 6a, the reviewer's service and API:* `CryptoPaymentReviewService` gives the compliance officer the same work list
+  and decisions as for orders: the payments held for a person or rejected (longest-waiting first, flagged after the review
+  time limit, 24 hours), the frozen ones (no time limit), one payment in full (its real status, every step, the paying wallet,
+  every screening decision and review action), and approve, reject, freeze and report, and release for refund. A decision is
+  taken under the payment's lock, needs a reason (and, to freeze, the reference of the report filed), is saved with who made
+  it and why, and then moves the payment on in the same call: an approval pays the merchant, a release sends the crypto
+  back to the paying wallet less the network fee. A decision that does not fit the payment's state is refused and leaves no
+  trace. The merchant sees only what it always sees: a hold, then a payout or a refund.
+
+**Next in M8:** the console section for payments in crypto, alerts for payments that are stuck or held too long, and
+reconciliation of what the custody partner reports.
 
 **For the lawyer:** the customer-facing wording for refunds of crypto (that the network fee is kept, that a late or wrong
 transfer is returned rather than completed, and that a deposit seen in time is honoured even if noticed late) and the

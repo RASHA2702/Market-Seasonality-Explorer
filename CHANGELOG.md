@@ -1,5 +1,20 @@
 # Change log
 
+## 2026-12-01 — M8, sixth slice (part a): reviewers can decide on payments in crypto
+
+- **The same queue and decisions as for orders.** `GET /v1/review/crypto-payments/queue` lists payments in crypto held for a
+  person or rejected, longest-waiting first, flagged "overdue" after the 24-hour review limit, with the paying wallet and the
+  screening reasons merchants never see; `/frozen` lists the frozen ones; `GET /v1/review/crypto-payments/{id}` shows one in
+  full (its real status and every step, every screening decision, every review action).
+- **Decisions.** `approve`, `reject`, `freeze` (with the reference of the report filed) and `release` each need a reason, are
+  taken under the payment's lock, are saved with who made them and why, and move the payment on in the same call: an
+  approval pays the merchant; a release sends the crypto back to the paying wallet, less the network fee. A decision that
+  does not fit the payment's state, or is taken twice, is refused and leaves no trace.
+- **What merchants see does not change:** a hold, then a payout or a refund, with their own numbering and no reason.
+- **Checked on the real database too:** the queue is read from the stored rows by one gateway instance and the decisions are
+  taken and kept through another.
+- **Checked by breaking it on purpose:** the numbers and what was found are in the commit message.
+
 ## 2026-12-01 — M8, fifth slice: customers pay in crypto on a hosted page
 
 - **A page for the customer.** A payment in crypto now has a `checkoutUrl` (`/pay/<link>`), returned with every answer about the

@@ -8,6 +8,7 @@ using FiatCryptoGateway.Application.CryptoPayments;
 using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Domain;
 using FiatCryptoGateway.Domain.Assets;
+using FiatCryptoGateway.Domain.Orders;
 using FiatCryptoGateway.Sandbox;
 using Microsoft.AspNetCore.Http.Json;
 using Microsoft.Extensions.Options;
@@ -31,8 +32,47 @@ public static class CryptoPaymentEndpoints
         var sandbox = app.MapGroup("/v1/sandbox").RequireAuthorization(ApiPolicies.Merchant).AddEndpointFilter<GatewayErrorFilter>();
         sandbox.MapPost("/crypto-payments/{paymentId:guid}/deposit", SimulateDeposit);
         sandbox.MapPost("/crypto-payments/{paymentId:guid}/confirm", SimulateConfirmations);
+
+        // The compliance officer's queue and decisions on payments in crypto, across all merchants. Reviewers only.
+        var review = app.MapGroup("/v1/review/crypto-payments").RequireAuthorization(ApiPolicies.Reviewer).AddEndpointFilter<GatewayErrorFilter>();
+        review.MapGet("/queue", GetReviewQueue);
+        review.MapGet("/frozen", GetFrozen);
+        review.MapGet("/{paymentId:guid}", GetReviewPayment);
+        review.MapPost("/{paymentId:guid}/approve", (Guid paymentId, ReviewActionRequest? request, ClaimsPrincipal user, CryptoPaymentReviewService reviews, CheckoutLinks links, CancellationToken ct) =>
+            Review(paymentId, request, ReviewActionKind.Approve, user, reviews, links, ct));
+        review.MapPost("/{paymentId:guid}/reject", (Guid paymentId, ReviewActionRequest? request, ClaimsPrincipal user, CryptoPaymentReviewService reviews, CheckoutLinks links, CancellationToken ct) =>
+            Review(paymentId, request, ReviewActionKind.Reject, user, reviews, links, ct));
+        review.MapPost("/{paymentId:guid}/freeze", (Guid paymentId, ReviewActionRequest? request, ClaimsPrincipal user, CryptoPaymentReviewService reviews, CheckoutLinks links, CancellationToken ct) =>
+            Review(paymentId, request, ReviewActionKind.FreezeAndReport, user, reviews, links, ct));
+        review.MapPost("/{paymentId:guid}/release", (Guid paymentId, ReviewActionRequest? request, ClaimsPrincipal user, CryptoPaymentReviewService reviews, CheckoutLinks links, CancellationToken ct) =>
+            Review(paymentId, request, ReviewActionKind.ReleaseForRefund, user, reviews, links, ct));
         return app;
     }
+
+    private static async Task<IEnumerable<CryptoReviewQueueItemResponse>> GetReviewQueue(CryptoPaymentReviewService reviews, CancellationToken cancellationToken) =>
+        (await reviews.GetQueueAsync(cancellationToken)).Select(CryptoReviewQueueItemResponse.From);
+
+    private static async Task<IEnumerable<CryptoReviewQueueItemResponse>> GetFrozen(CryptoPaymentReviewService reviews, CancellationToken cancellationToken) =>
+        (await reviews.GetFrozenAsync(cancellationToken)).Select(CryptoReviewQueueItemResponse.From);
+
+    private static async Task<ReviewCryptoPaymentResponse> GetReviewPayment(
+        Guid paymentId,
+        CryptoPaymentReviewService reviews,
+        CheckoutLinks links,
+        CancellationToken cancellationToken) =>
+        ReviewCryptoPaymentResponse.From(await reviews.GetPaymentAsync(paymentId, cancellationToken), links);
+
+    private static async Task<ReviewCryptoPaymentResponse> Review(
+        Guid paymentId,
+        ReviewActionRequest? request,
+        ReviewActionKind kind,
+        ClaimsPrincipal user,
+        CryptoPaymentReviewService reviews,
+        CheckoutLinks links,
+        CancellationToken cancellationToken) =>
+        ReviewCryptoPaymentResponse.From(
+            await reviews.ReviewAsync(paymentId, kind, user.GetClientId(), request?.Reason ?? string.Empty, request?.ReportReference, cancellationToken),
+            links);
 
     private static IEnumerable<AssetResponse> ListAcceptedAssets(AssetCatalog catalog, IOptions<CryptoPaymentOptions> options) =>
         options.Value.ToAcceptedAssets(catalog).Select(AssetResponse.From);
