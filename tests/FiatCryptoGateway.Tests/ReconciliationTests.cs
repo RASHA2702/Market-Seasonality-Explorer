@@ -191,14 +191,15 @@ public sealed class ReconciliationServiceTests
         webhooks.CreateSignedPaymentEvent(lost);
 
         time.Advance(TimeSpan.FromHours(13)); // 06:30 IST the next day
-        var run = Assert.Single(await services.GetRequiredService<ReconciliationService>().RunAsync(Day, None));
+        var runs = await services.GetRequiredService<ReconciliationService>().RunAsync(Day, None);
+        var run = Assert.Single(runs, entry => entry.Provider == SandboxFiatProvider.ProviderName);
 
         Assert.Equal((SandboxFiatProvider.ProviderName, 4, 3, 3), (run.Provider, run.ReportLines, run.LedgerEntries, run.Matched));
         var discrepancy = Assert.Single(run.Discrepancies);
         Assert.Equal(
             (DiscrepancyType.MissingInLedger, EntryKinds.FiatReceived, (Guid?)lost.OrderId, "10000.00"),
             (discrepancy.Type, discrepancy.Kind, discrepancy.OrderId, discrepancy.ReportAmount!.ToFixedString()));
-        Assert.Same(run, Assert.Single(await services.GetRequiredService<IReconciliationStore>().ListAsync(Day, 10, None)));
+        Assert.Contains(run, await services.GetRequiredService<IReconciliationStore>().ListAsync(Day, 10, None));
     }
 
     [Fact]
@@ -220,13 +221,15 @@ public sealed class ReconciliationServiceTests
 
         Assert.Equal(0, await reconciliation.RunDueAsync(None)); // reports may not be ready before 06:00
         time.Advance(TimeSpan.FromHours(1));
-        Assert.Equal(2, await reconciliation.RunDueAsync(None)); // the 24th, and the 23rd again
+        Assert.Equal(4, await reconciliation.RunDueAsync(None)); // the 24th, and the 23rd again, for each of the two providers
         Assert.Equal(0, await reconciliation.RunDueAsync(None)); // already done today
         time.Advance(TimeSpan.FromDays(1));
-        Assert.Equal(2, await reconciliation.RunDueAsync(None)); // the 25th, and the 24th again
+        Assert.Equal(4, await reconciliation.RunDueAsync(None)); // the 25th, and the 24th again
 
-        var runs = await services.GetRequiredService<IReconciliationStore>().ListAsync(null, 10, None);
-        Assert.Equal(["11-23", "11-24", "11-24", "11-25"], runs.Select(run => run.Day.ToString("MM-dd", CultureInfo.InvariantCulture)).Order(StringComparer.Ordinal));
+        var runs = await services.GetRequiredService<IReconciliationStore>().ListAsync(null, 20, None);
+        Assert.Equal(
+            ["11-23", "11-23", "11-24", "11-24", "11-24", "11-24", "11-25", "11-25"],
+            runs.Select(run => run.Day.ToString("MM-dd", CultureInfo.InvariantCulture)).Order(StringComparer.Ordinal));
     }
 
     private static async Task<PaymentOrder> CreateOrderAsync(OnRampService onRamp, IServiceProvider services)

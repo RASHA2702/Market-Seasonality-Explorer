@@ -2,8 +2,10 @@ using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using FiatCryptoGateway.Application.Ports;
+using FiatCryptoGateway.Application.Reconciliation;
 using FiatCryptoGateway.Domain;
 using FiatCryptoGateway.Domain.Assets;
+using FiatCryptoGateway.Domain.Ledger;
 using FiatCryptoGateway.Domain.Orders;
 using FiatCryptoGateway.Domain.Pricing;
 
@@ -222,6 +224,10 @@ public sealed partial class SandboxCustodyProvider(AssetCatalog catalog, TimePro
         ArgumentNullException.ThrowIfNull(order);
         return Task.FromResult(_transfers.GetOrAdd(order.OrderId, _ => CreateTransfer(order)));
     }
+
+    /// <summary>What this custodian sent for orders, as its daily report lists it: one send per order, with the time it was broadcast.</summary>
+    public IReadOnlyList<SettlementLine> Movements() =>
+        [.. _transfers.Values.Select(transfer => new SettlementLine(EntryKinds.CryptoSent, transfer.TransactionHash, transfer.OrderId, transfer.Amount, transfer.BroadcastAt))];
 
     private CryptoTransfer CreateTransfer(PaymentOrder order)
     {

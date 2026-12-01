@@ -1,5 +1,20 @@
 # Change log
 
+## 2026-12-01 — M8, sixth slice (part d): the custody partner is reconciled too
+
+- **A second report in the daily reconciliation.** Besides the provider that collects rupees, the custody partner's report
+  for the previous day is compared with the books, by transaction hash. It covers both ways of paying: the crypto sent to
+  merchants for orders paid by card or UPI, and, for payments in crypto, what reached the deposit addresses, what was paid to
+  merchants and what was sent back to customers.
+- **Stray crypto is found.** A transfer to a deposit address that no payment accepted (a second transfer, or another coin) now
+  shows as money the provider reports that the books do not have, and the alert check reports it as urgent. So does a deposit
+  that is still waiting for confirmations, until it is booked.
+- **In the console,** a difference names an "order or payment".
+- **Same limit as the rest of the sandbox:** the sandbox's custody report is made from what the simulated network did, so it
+  forgets everything when the gateway restarts.
+- **Checked on the real database too,** and by breaking it on purpose: the numbers and what was found are in the commit message.
+- **M8 is complete in the sandbox.**
+
 ## 2026-12-01 — M8, sixth slice (part c): alerts for payments in crypto
 
 - **Held too long.** A payment in crypto held for a person is reported after 18 hours and as urgent past the 24-hour limit,

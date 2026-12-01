@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using FiatCryptoGateway.Api.Contracts;
 using FiatCryptoGateway.Application.Ports;
+using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Application.Webhooks;
 using FiatCryptoGateway.Sandbox;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -77,6 +78,30 @@ public sealed class CryptoReviewApiTests(GatewayApiFactory factory) : IClassFixt
         Assert.Equal(
             ("Warning", $"Held payment in crypto {payment.PaymentId.ToString("N")[..8].ToUpperInvariant()} for client-a has waited 19 hours; the limit is 24 hours."),
             (problem.Severity, problem.Text));
+    }
+
+    [Fact]
+    public async Task Reconciliation_MatchesThePaymentsInCrypto_AndFlagsATransferNoPaymentAccepted()
+    {
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 11, 24, 12, 0, 0, TimeSpan.Zero));   // 17:30 IST
+        using var host = Host(clock: clock);
+        using var merchant = await ApiFlows.MerchantWithWalletAsync(host);
+        var payment = await ApiFlows.CreateCryptoPaymentAsync(merchant);
+        await ApiFlows.PostAsync<CryptoPaymentResponse>(merchant, $"/v1/sandbox/crypto-payments/{payment.PaymentId}/deposit", new { });   // paid in full: a deposit and a payout
+        var usdc = host.Services.GetRequiredService<AssetCatalog>().Get(SandboxAssets.UsdcEthereum);
+        var stray = host.Services.GetRequiredService<SandboxChain>().Send(
+            SandboxCryptoPaymentProvider.TestPayerAddress("ethereum"), payment.DepositAddress, new Money(5m, usdc));                       // a second transfer nobody accepted
+        clock.Advance(TimeSpan.FromHours(13));                                                  // 06:30 IST the next day
+        using var reviewer = await host.SignInReviewerAsync();
+
+        var runs = await ApiFlows.PostAsync<List<ReconciliationRunResponse>>(reviewer, "/v1/review/reconciliation/runs", new { day = "2026-11-24" });
+
+        var custody = Assert.Single(runs, run => run.Provider == "sandbox-custody");
+        Assert.Equal((3, 2, 2, false), (custody.ReportLines, custody.LedgerEntries, custody.Matched, custody.Clean));
+        var difference = Assert.Single(custody.Discrepancies);
+        Assert.Equal(
+            ("MISSING_IN_LEDGER", "CRYPTO_RECEIVED", stray.Hash, (Guid?)payment.PaymentId, "5.000000", "USDC@ethereum", (string?)null),
+            (difference.Type, difference.Kind, difference.Reference, difference.OrderId, difference.ReportAmount, difference.ReportAsset, difference.LedgerAmount));
     }
 
     [Fact]

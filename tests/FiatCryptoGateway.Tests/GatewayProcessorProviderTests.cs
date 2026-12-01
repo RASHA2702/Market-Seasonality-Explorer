@@ -99,7 +99,7 @@ public sealed class GatewayProcessorProviderTests : IDisposable
 
         _h.Time.Advance(TimeSpan.FromHours(13)); // 06:30 IST the next day
         var reconciliation = _h.Services.GetRequiredService<ReconciliationService>();
-        var run = Assert.Single(await reconciliation.RunAsync(Day, None));
+        var run = Assert.Single(await reconciliation.RunAsync(Day, None), entry => entry.Provider == GatewayProcessorProvider.ProviderName);
 
         Assert.Equal((GatewayProcessorProvider.ProviderName, 2, 1, 1), (run.Provider, run.ReportLines, run.LedgerEntries, run.Matched));
         var discrepancy = Assert.Single(run.Discrepancies);
@@ -109,7 +109,7 @@ public sealed class GatewayProcessorProviderTests : IDisposable
 
         // Once the sweep has recorded it, the same day reconciles cleanly.
         await _h.Processor.SweepAsync(None);
-        run = Assert.Single(await reconciliation.RunAsync(Day, None));
+        run = Assert.Single(await reconciliation.RunAsync(Day, None), entry => entry.Provider == GatewayProcessorProvider.ProviderName);
         Assert.Equal((2, 2, 2), (run.ReportLines, run.LedgerEntries, run.Matched));
         Assert.Empty(run.Discrepancies);
     }

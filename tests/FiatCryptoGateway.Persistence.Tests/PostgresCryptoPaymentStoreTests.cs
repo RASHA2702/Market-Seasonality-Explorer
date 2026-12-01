@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using FiatCryptoGateway.Application.CryptoPayments;
 using FiatCryptoGateway.Application.Ports;
+using FiatCryptoGateway.Application.Reconciliation;
 using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Domain.Compliance;
 using FiatCryptoGateway.Domain.CryptoPayments;
@@ -258,6 +259,36 @@ public sealed class PostgresCryptoPaymentStoreTests(PostgresFixture fixture)
         Assert.Equal("STR-2026-009", sentBack.ReportReference);
         var entries = await first.GetRequiredService<ILedgerStore>().ListAsync(toRefund, None);
         Assert.Equal(["CRYPTO_RECEIVED", "CRYPTO_REFUNDED"], entries.Select(entry => entry.Kind));
+    }
+
+    [Fact]
+    public async Task TheCustodyPartnersReport_MatchesTheRealBooks_AndFlagsATransferNoPaymentAccepted()
+    {
+        // A day of its own, so the other tests' entries (kept in the same database) are not in the books being compared.
+        var time = new ManualTimeProvider(new DateTimeOffset(2031, 3, 15, 9, 0, 0, TimeSpan.Zero));
+        await using var services = fixture.BuildServices(time);
+        var merchant = await PostgresOrders.NewMerchantAsync(services);
+        var service = services.GetRequiredService<CryptoPaymentService>();
+        var chain = services.GetRequiredService<SandboxChain>();
+        var usdc = Usdc(services);
+        var created = await service.CreateAsync(merchant, Command(), None);
+        var deposit = chain.Send(Payer, created.DepositAddress!, created.Quote.PayAmount);
+        chain.Mine(Required);
+        await service.ProcessAsync(created.PaymentId, None);                                    // booked: the deposit, and the merchant paid
+        var stray = chain.Send(Payer, created.DepositAddress!, new Money(5m, usdc));            // a second transfer nobody accepted
+        time.Advance(TimeSpan.FromDays(1));
+
+        var runs = await services.GetRequiredService<ReconciliationService>().RunAsync(new DateOnly(2031, 3, 15), None);
+
+        var run = Assert.Single(runs, entry => entry.Provider == SandboxCustodyProvider.ProviderName);
+        Assert.Equal((3, 2, 2), (run.ReportLines, run.LedgerEntries, run.Matched));
+        var difference = Assert.Single(run.Discrepancies);
+        Assert.Equal(
+            (DiscrepancyType.MissingInLedger, EntryKinds.CryptoReceived, stray.Hash, (Guid?)created.PaymentId),
+            (difference.Type, difference.Kind, difference.Reference, difference.OrderId));
+        Assert.NotEqual(deposit.Hash, difference.Reference);
+        var stored = Assert.Single(await services.GetRequiredService<IReconciliationStore>().ListAsync(new DateOnly(2031, 3, 15), 10, None), entry => entry.Provider == SandboxCustodyProvider.ProviderName);
+        Assert.Equal(run.RunId, stored.RunId);
     }
 
     [Fact]

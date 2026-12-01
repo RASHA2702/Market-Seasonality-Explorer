@@ -55,6 +55,15 @@ public sealed class SandboxChain(TimeProvider time)
         }
     }
 
+    /// <summary>Every transfer on the chain, oldest first, as it stands now.</summary>
+    public IReadOnlyList<SandboxTransfer> Transfers()
+    {
+        lock (_gate)
+        {
+            return _transfers.ToList().AsReadOnly();
+        }
+    }
+
     /// <summary>Transfers of <paramref name="asset"/> to <paramref name="address"/>, oldest first.</summary>
     public IReadOnlyList<SandboxTransfer> TransfersTo(string address, Asset asset)
     {

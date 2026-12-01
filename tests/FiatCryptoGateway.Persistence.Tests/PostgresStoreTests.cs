@@ -440,12 +440,14 @@ public sealed partial class PostgresStoreTests(PostgresFixture fixture)
         webhooks.CreateSignedPaymentEvent(lost); // captured by the provider, never delivered
 
         time.Advance(TimeSpan.FromDays(1));
-        var run = Assert.Single(await services.GetRequiredService<ReconciliationService>().RunAsync(new DateOnly(2027, 3, 15), None));
+        var runs = await services.GetRequiredService<ReconciliationService>().RunAsync(new DateOnly(2027, 3, 15), None);
+        var run = Assert.Single(runs, entry => entry.Provider == "sandbox-fiat");
+        Assert.True(Assert.Single(runs, entry => entry.Provider == "sandbox-custody").Clean);      // the crypto sent for the paid order is in both
 
         Assert.Equal((2, 1, 1), (run.ReportLines, run.LedgerEntries, run.Matched));
         var discrepancy = Assert.Single(run.Discrepancies);
         Assert.Equal((DiscrepancyType.MissingInLedger, (Guid?)lost.OrderId), (discrepancy.Type, discrepancy.OrderId));
-        Assert.Equal(run.RunId, Assert.Single(await services.GetRequiredService<IReconciliationStore>().ListAsync(run.Day, 10, None)).RunId);
+        Assert.Equal(run.RunId, Assert.Single(await services.GetRequiredService<IReconciliationStore>().ListAsync(run.Day, 10, None), entry => entry.Provider == "sandbox-fiat").RunId);
 
         // An entry is found by its time in the day, or by its provider ID from any day, and only for its provider.
         var ledger = services.GetRequiredService<ILedgerStore>();

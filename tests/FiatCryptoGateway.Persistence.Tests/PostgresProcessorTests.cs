@@ -151,7 +151,9 @@ public sealed class PostgresProcessorTests(PostgresFixture fixture)
         await ReviewAndReleaseAsync(services, held);
 
         time.Advance(TimeSpan.FromHours(13)); // 06:30 IST the next day
-        var run = Assert.Single(await services.GetRequiredService<ReconciliationService>().RunAsync(new DateOnly(2033, 3, 10), None));
+        var runs = await services.GetRequiredService<ReconciliationService>().RunAsync(new DateOnly(2033, 3, 10), None);
+        var run = Assert.Single(runs, entry => entry.Provider == GatewayProcessorProvider.ProviderName);
+        Assert.True(Assert.Single(runs, entry => entry.Provider == "sandbox-custody").Clean);       // and the crypto sent for the paid order matches too
 
         // Two payments and one refund, in the processor's own records and in the books.
         Assert.Equal((GatewayProcessorProvider.ProviderName, 3, 3, 3), (run.Provider, run.ReportLines, run.LedgerEntries, run.Matched));

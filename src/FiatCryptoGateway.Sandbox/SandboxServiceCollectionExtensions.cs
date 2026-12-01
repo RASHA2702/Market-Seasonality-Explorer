@@ -44,6 +44,7 @@ public static class SandboxServiceCollectionExtensions
         services.AddSingleton<SandboxChain>();
         services.AddSingleton<SandboxCryptoPaymentProvider>();
         services.AddSingleton<ICryptoPaymentProvider>(provider => provider.GetRequiredService<SandboxCryptoPaymentProvider>());
+        services.AddSingleton<ISettlementReportSource, SandboxCustodyReport>();   // reconciled with the books like the fiat provider's
         services.AddSingleton<ICustomerDirectory, SandboxCustomerDirectory>();
         services.AddSingleton<IWalletScreening, SandboxWalletScreening>();
 

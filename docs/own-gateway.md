@@ -270,7 +270,19 @@ are zero.
   *Open, for the accountant:* what is to be done with a refund too small to send. Until that is decided and a way to resolve
   it exists, such a payment is reminded about every 12 hours like any open problem.
 
-**Next in M8:** reconciliation of what the custody partner reports.
+- *Slice 6d, reconciliation:* the daily reconciliation now also compares the custody partner's report with the books
+  (`SandboxCustodyReport`), for both ways of paying: the crypto sent to merchants for orders paid by card or UPI, and for
+  payments in crypto every transfer that reached a deposit address the partner handed out (not only the one that decided a
+  payment), the payouts to merchants and the refunds, matched to the books' `CRYPTO_RECEIVED`, `CRYPTO_SENT` and
+  `CRYPTO_REFUNDED` entries by transaction hash. A stray transfer to a deposit address (a second transfer, another coin) shows
+  as money the provider reports that the books do not have; so does a deposit still waiting for confirmations, until it is
+  booked on the next run. The alert check already reports a difference of that kind as urgent. In the sandbox the report is
+  made from what the simulated network did, so it forgets everything when the gateway restarts.
+
+**M8 is now complete in the sandbox.** What is still open in it: one transfer decides a payment and the amount must be
+exact; a chain reorganisation is not handled; the Travel Rule data is not collected; there are no per-merchant limits for
+payments in crypto; a refund too small to send has no way to be resolved; and the books need the month-end report, credit
+notes, the TDS line and the conversion-rate record (the accountant's items, below).
 
 **For the lawyer:** the customer-facing wording for refunds of crypto (that the network fee is kept, that a late or wrong
 transfer is returned rather than completed, and that a deposit seen in time is honoured even if noticed late) and the

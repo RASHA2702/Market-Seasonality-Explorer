@@ -179,7 +179,10 @@ public sealed class GatewayApiTests(GatewayApiFactory factory) : IClassFixture<G
 
         clock.Advance(TimeSpan.FromHours(13)); // 06:30 IST the next day: a new session
         using var nextMorning = await host.SignInReviewerAsync();
-        var run = Assert.Single(await PostAsync<List<ReconciliationRunResponse>>(nextMorning, "/v1/review/reconciliation/runs", new { day = "2026-11-24" }));
+        var runs = await PostAsync<List<ReconciliationRunResponse>>(nextMorning, "/v1/review/reconciliation/runs", new { day = "2026-11-24" });
+        var run = Assert.Single(runs, entry => entry.Provider == "sandbox-fiat");
+        var custody = Assert.Single(runs, entry => entry.Provider == "sandbox-custody");              // the custody partner is reconciled too
+        Assert.Equal((1, 1, true), (custody.ReportLines, custody.Matched, custody.Clean));            // the crypto sent for the order that was paid
 
         Assert.Equal(("sandbox-fiat", "2026-11-24", 2, 1, false), (run.Provider, run.Day, run.ReportLines, run.Matched, run.Clean));
         var discrepancy = Assert.Single(run.Discrepancies);
@@ -187,7 +190,8 @@ public sealed class GatewayApiTests(GatewayApiFactory factory) : IClassFixture<G
             ("MISSING_IN_LEDGER", "FIAT_RECEIVED", (Guid?)lost.OrderId, "10000.00", "INR", (string?)null),
             (discrepancy.Type, discrepancy.Kind, discrepancy.OrderId, discrepancy.ReportAmount, discrepancy.ReportAsset, discrepancy.LedgerAmount));
         var listed = await nextMorning.GetFromJsonAsync<List<ReconciliationRunResponse>>("/v1/review/reconciliation/runs?day=2026-11-24");
-        Assert.Equal(run.RunId, Assert.Single(listed!).RunId);
+        Assert.Equal(run.RunId, Assert.Single(listed!, entry => entry.Provider == "sandbox-fiat").RunId);
+        Assert.Equal(2, listed!.Count);
 
         using var badDay = await nextMorning.PostAsJsonAsync(new Uri("/v1/review/reconciliation/runs", UriKind.Relative), new { day = "24/11/2026" });
         Assert.Equal("INVALID_DAY", (await badDay.Content.ReadFromJsonAsync<ErrorResponse>())!.Error.Code);

@@ -71,6 +71,7 @@ public sealed partial class ReviewConsoleTests(GatewayApiFactory factory) : ICla
         Assert.Contains("text: 'In crypto'", page, StringComparison.Ordinal);
         Assert.Contains("'Paying wallet'", page, StringComparison.Ordinal);
         Assert.DoesNotContain("'/v1/review/orders/' + item.orderId + '/approve'", page, StringComparison.Ordinal);   // no decision is tied to orders alone any more
+        Assert.Contains("'Order or payment'", page, StringComparison.Ordinal);                                        // a difference may be about either
     }
 
     [Fact]

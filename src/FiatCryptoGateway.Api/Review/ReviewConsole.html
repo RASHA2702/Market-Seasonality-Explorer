@@ -410,7 +410,7 @@ ul.plain li:last-child { border-bottom: 0; }
       h('div', { class: 'row' }, h('strong', { text: run.day }), h('span', { class: 'muted', text: run.provider }),
         h('span', { class: 'badge warn', text: run.discrepancies.length + (run.discrepancies.length === 1 ? ' difference' : ' differences') })),
       h('p', { class: 'muted', text: run.matched + ' of ' + run.reportLines + ' reported movements matched; ' + run.ledgerEntries + ' in the books that day. Checked ' + when(run.ranAt) + '.' }),
-      table(['Difference', 'Kind', 'Provider reference', 'Order', 'Report', 'Books'], run.discrepancies.map((d) => [
+      table(['Difference', 'Kind', 'Provider reference', 'Order or payment', 'Report', 'Books'], run.discrepancies.map((d) => [
         differenceNames[d.type] ?? d.type, d.kind, h('code', { text: d.reference }), d.orderId ? h('code', { text: short(d.orderId) }) : '',
         d.reportAmount ? money(d.reportAmount, d.reportAsset) : '–', d.ledgerAmount ? money(d.ledgerAmount, d.ledgerAsset) : '–',
       ]))),

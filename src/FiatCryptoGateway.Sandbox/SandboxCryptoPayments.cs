@@ -3,6 +3,7 @@ using System.Numerics;
 using System.Security.Cryptography;
 using System.Text;
 using FiatCryptoGateway.Application.Ports;
+using FiatCryptoGateway.Application.Reconciliation;
 using FiatCryptoGateway.Application.Webhooks;
 using FiatCryptoGateway.Domain;
 using FiatCryptoGateway.Domain.Assets;
@@ -25,6 +26,7 @@ public sealed class SandboxCryptoPaymentProvider(AssetCatalog catalog, SandboxCh
 
     private readonly Dictionary<Guid, CryptoTransfer> _settlements = [];
     private readonly Dictionary<Guid, CryptoRefund> _refunds = [];
+    private readonly Dictionary<string, Guid> _addresses = [];
     private readonly Lock _gate = new();
 
     public string Name => SandboxCustodyProvider.ProviderName;
@@ -34,7 +36,38 @@ public sealed class SandboxCryptoPaymentProvider(AssetCatalog catalog, SandboxCh
         ArgumentNullException.ThrowIfNull(payment);
         var network = payment.Quote.PayAmount.Asset.Id.Network
             ?? throw new GatewayRuleException("UNSUPPORTED_ASSET", $"{payment.Quote.PayAmount.Asset.Id} is not on a network.");
-        return Task.FromResult(DepositAddress(payment.PaymentId, network));
+        var address = DepositAddress(payment.PaymentId, network);
+        lock (_gate)
+        {
+            _addresses[address] = payment.PaymentId;
+        }
+
+        return Task.FromResult(address);
+    }
+
+    /// <summary>
+    /// Everything this partner did for payments in crypto, as its daily report lists it: every transfer that reached a deposit
+    /// address it handed out (not only the one that decided a payment), what it sent to merchants, and what it sent back.
+    /// </summary>
+    public IReadOnlyList<SettlementLine> Movements()
+    {
+        Dictionary<string, Guid> addresses;
+        List<CryptoTransfer> settlements;
+        List<CryptoRefund> refunds;
+        lock (_gate)
+        {
+            addresses = new Dictionary<string, Guid>(_addresses, StringComparer.Ordinal);
+            settlements = [.. _settlements.Values];
+            refunds = [.. _refunds.Values];
+        }
+
+        var lines = new List<SettlementLine>();
+        lines.AddRange(chain.Transfers()
+            .Where(transfer => addresses.ContainsKey(transfer.To))
+            .Select(transfer => new SettlementLine(EntryKinds.CryptoReceived, transfer.Hash, addresses[transfer.To], transfer.Amount, transfer.SeenAt)));
+        lines.AddRange(settlements.Select(transfer => new SettlementLine(EntryKinds.CryptoSent, transfer.TransactionHash, transfer.OrderId, transfer.Amount, transfer.BroadcastAt)));
+        lines.AddRange(refunds.Select(refund => new SettlementLine(EntryKinds.CryptoRefunded, refund.TransactionHash, refund.PaymentId, refund.Amount, refund.RefundedAt)));
+        return lines.AsReadOnly();
     }
 
     public Task<IReadOnlyList<ObservedDeposit>> ListDepositsAsync(string address, Asset asset, CancellationToken cancellationToken)

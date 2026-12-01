@@ -120,16 +120,18 @@ public sealed class ProcessorSettingsTests
     [InlineData(null, typeof(GatewayProcessorProvider))]
     [InlineData("Processor", typeof(GatewayProcessorProvider))]
     [InlineData("SandboxPartner", typeof(SandboxFiatProvider))]
-    public void TheChosenProvider_IsTheOrderFlowsProvider_AndTheOnlyReportedSource(string? choice, Type expected)
+    public void TheChosenProvider_IsTheOrderFlowsProvider_AndTheOnlyFiatSourceReported(string? choice, Type expected)
     {
         using var services = Compose(choice);
 
         var provider = services.GetRequiredService<IFiatPaymentProvider>();
-        var source = Assert.Single(services.GetServices<ISettlementReportSource>());
+        var sources = services.GetServices<ISettlementReportSource>().ToList();
 
         Assert.IsType(expected, provider);
-        Assert.Same(provider, source);
+        Assert.Same(provider, Assert.Single(sources.OfType<IFiatPaymentProvider>()));      // the other way of collecting rupees is not reported
         Assert.Same(provider, services.GetRequiredService<OnRampProviders>().Fiat);
+        Assert.Equal(2, sources.Count);                                                      // the fiat provider, and the custody partner
+        Assert.Single(sources.OfType<SandboxCustodyReport>());
     }
 
     // ---- the sandbox-only guard for payment rails ----
