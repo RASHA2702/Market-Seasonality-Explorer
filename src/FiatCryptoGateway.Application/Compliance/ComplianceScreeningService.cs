@@ -9,14 +9,14 @@ using Microsoft.Extensions.Options;
 namespace FiatCryptoGateway.Application.Compliance;
 
 /// <summary>
-/// Screens one order: the customer's KYC level, sanctions status and country, the destination wallet's
+/// Screens one order or payment: the customer's KYC level, sanctions status and country, the wallet's
 /// risk, and the amount. It fails closed: if any screening provider errors, the order is held for a
 /// person to review and is never approved by default.
 /// </summary>
 public sealed partial class ComplianceScreeningService(
     ICustomerDirectory customers,
     IWalletScreening walletScreening,
-    IOrderStore orders,
+    IEnumerable<ICustomerVolumeSource> volumeSources,
     IOptions<ComplianceOptions> options,
     TimeProvider time,
     ILogger<ComplianceScreeningService> logger)
@@ -44,8 +44,16 @@ public sealed partial class ComplianceScreeningService(
 
             var wallet = await walletScreening.ScreenAsync(destination, destinationAddress, cancellationToken);
             var now = time.GetUtcNow();
-            var volume = await orders.GetCustomerVolumeAsync(
-                clientId, customerId, pivotAmount.Asset.Id, now.AddHours(-24), now.AddDays(-30), orderId, cancellationToken);
+
+            // Limits apply to everything the customer pays, whichever way they pay it.
+            var volume = CustomerVolume.None;
+            foreach (var source in volumeSources)
+            {
+                var part = await source.GetCustomerVolumeAsync(
+                    clientId, customerId, pivotAmount.Asset.Id, now.AddHours(-24), now.AddDays(-30), orderId, cancellationToken);
+                volume = new CustomerVolume(volume.LastDay + part.LastDay, volume.LastMonth + part.LastMonth);
+            }
+
             var (outcome, reasons) = ComplianceRules.Evaluate(customer, wallet, pivotAmount, volume, options.Value.ToPolicy());
             return new ComplianceDecision(orderId, outcome, reasons, wallet.Screener, time.GetUtcNow());
         }

@@ -77,7 +77,7 @@ Customer ─► hosted checkout (card | UPI | netbanking | bank transfer)
 | Direction | The customer pays | The merchant is settled | Status |
 |---|---|---|---|
 | Fiat to crypto | Rupees, by card or UPI | Stablecoins, to the merchant's wallet | Built in the sandbox (M1, M2) |
-| Crypto to crypto | Stablecoins, to a deposit address | Stablecoins, to the merchant's wallet | Started (M8, domain built) |
+| Crypto to crypto | Stablecoins, to a deposit address | Stablecoins, to the merchant's wallet | Started (M8: domain and service built, in memory) |
 | Crypto to fiat | Stablecoins, to a deposit address | Rupees, to the merchant's bank account or UPI address | Not built (M9; M8 is its first half) |
 
 **What "like Visa and Mastercard" means here** (an assumption; say if you meant something else). Visa and Mastercard are
@@ -209,11 +209,21 @@ real network, custody partner or customer, and we never hold the crypto ourselve
 to the merchant's wallet; a refund gives the deposit back, less the fee kept. After either, the funds held for the payment
 are zero.
 
-**Built (slice 1, the domain):** the pricing (`CryptoPaymentQuoteCalculator`), the payment and its legal moves
-(`CryptoPaymentOrder`), and the three ledger entries (`CryptoPaymentPostings`), with tests and breakage checks.
+**Built so far**
 
-**Next in M8:** the service, the simulated chain and the in-memory store; PostgreSQL storage; the merchant API and webhooks;
-the hosted page that shows the address; holds, refunds, alerts and reconciliation.
+- *Slice 1, the domain:* the pricing (`CryptoPaymentQuoteCalculator`), the payment and its legal moves
+  (`CryptoPaymentOrder`), and the three ledger entries (`CryptoPaymentPostings`).
+- *Slice 2, the service, in memory:* `CryptoPaymentService` creates a payment (customer screened first, merchant wallet
+  checked, quote, deposit address) and advances it step by step under a per-payment lock: find the deposit, count
+  confirmations, screen the paying wallet, pay the merchant, refund. Every step re-reads the payment, calls an idempotent
+  provider and saves the state change with its ledger entry, so running it again is always safe; a sweep resumes every
+  payment that stopped. A simulated chain (`SandboxChain`) and custody partner (`SandboxCryptoPaymentProvider`) stand in
+  for the network: a test sends a transfer to the deposit address and "mines" blocks. The customer's limits now add up
+  everything the customer pays, by card or in crypto, and the wording of a refusal before payment is shared by both
+  flows. The service is not wired into the running API yet; that comes with the storage and the API.
+
+**Next in M8:** PostgreSQL storage; the merchant API and webhooks; the hosted page that shows the address; holds, refunds,
+alerts and reconciliation.
 
 **Known limits, kept visible:** one deposit decides a payment, and a second transfer to the address is not matched to
 anything; the amount must be exact (no tolerance for a fee taken by the customer's wallet); a chain reorganisation is not

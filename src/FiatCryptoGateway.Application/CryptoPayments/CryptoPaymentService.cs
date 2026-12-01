@@ -1,0 +1,278 @@
+using System.Diagnostics.CodeAnalysis;
+using FiatCryptoGateway.Application.Compliance;
+using FiatCryptoGateway.Application.Configuration;
+using FiatCryptoGateway.Application.OnRamp;
+using FiatCryptoGateway.Application.Ports;
+using FiatCryptoGateway.Application.Settlement;
+using FiatCryptoGateway.Domain;
+using FiatCryptoGateway.Domain.Assets;
+using FiatCryptoGateway.Domain.Compliance;
+using FiatCryptoGateway.Domain.CryptoPayments;
+using FiatCryptoGateway.Domain.Ledger;
+using FiatCryptoGateway.Domain.Orders;
+using FiatCryptoGateway.Domain.Pricing;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+namespace FiatCryptoGateway.Application.CryptoPayments;
+
+/// <summary>A payment for one of the merchant's customers: a price in a fiat currency, paid in a stablecoin.</summary>
+public sealed record CreateCryptoPaymentCommand(string PriceCurrency, decimal PriceAmount, string PayAsset, string CustomerId);
+
+/// <summary>Providers the pay-in flow depends on, grouped to keep the service's constructor readable.</summary>
+public sealed record CryptoPaymentProviders(IPriceFeed Prices, ICryptoPaymentProvider Crypto, ICustodyProvider Custody);
+
+/// <summary>
+/// Payments the customer makes in crypto: create (price, deposit address), watch the address, wait for confirmations,
+/// screen the paying wallet, pay the merchant, or refund. Every step re-reads the payment under a per-payment lock, checks
+/// its state, calls an idempotent provider, and records the state change together with its ledger entry. Calling
+/// <see cref="ProcessAsync"/> again is always safe: it resumes where the payment stopped.
+/// </summary>
+public sealed partial class CryptoPaymentService(
+    AssetCatalog catalog,
+    CryptoPaymentProviders providers,
+    ICryptoPaymentStore payments,
+    ComplianceScreeningService compliance,
+    SettlementService settlement,
+    IOrderLocks locks,
+    IOptions<PricingOptions> pricing,
+    IOptions<CryptoPaymentOptions> options,
+    TimeProvider time,
+    ILogger<CryptoPaymentService> logger)
+{
+    /// <summary>
+    /// What one step did. <paramref name="Again"/> says whether the payment may now be able to take another step at once;
+    /// a step that only recorded a deeper confirmation count has to wait for the network.
+    /// </summary>
+    private readonly record struct Step(IReadOnlyList<JournalEntry> Entries, bool Again);
+
+    public async Task<CryptoPaymentOrder> CreateAsync(string clientId, CreateCryptoPaymentCommand command, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(clientId);
+        ArgumentNullException.ThrowIfNull(command);
+        if (string.IsNullOrWhiteSpace(command.CustomerId) || command.CustomerId.Length > 128)
+        {
+            throw new GatewayRuleException("INVALID_REQUEST", "customerId is required (at most 128 characters).");
+        }
+
+        var settings = options.Value;
+        var priceCurrency = catalog.Get(AssetId.Parse(command.PriceCurrency));
+        var payAsset = catalog.Get(AssetId.Parse(command.PayAsset));
+        if (settings.ToAcceptedAssets(catalog).All(accepted => accepted.Id != payAsset.Id))
+        {
+            throw new GatewayRuleException("UNSUPPORTED_ASSET", $"Payments in {payAsset.Id} are not accepted.");
+        }
+
+        var price = new Money(command.PriceAmount, priceCurrency);
+
+        // The merchant is paid on the network the customer pays on, to a wallet it registered, that was screened and has
+        // finished its cooling-off period. The wallet is screened again below, so one flagged since its approval is caught.
+        var network = payAsset.Id.Network ?? throw new GatewayRuleException("UNSUPPORTED_ASSET", $"{payAsset.Id} is not on a network.");
+        var wallet = await settlement.CurrentAsync(clientId, network, cancellationToken);
+        if (wallet is null || !providers.Custody.IsValidAddress(payAsset, wallet.Address))
+        {
+            throw new GatewayRuleException(
+                "NO_SETTLEMENT_WALLET", $"There is no active {network} settlement wallet. Register one and wait until it is active.");
+        }
+
+        var policy = pricing.Value.ToPolicy(catalog);
+        var route = await providers.Prices.GetRouteAsync(priceCurrency.Id, payAsset.Id, cancellationToken);
+        var pivotRoute = await providers.Prices.GetRouteAsync(payAsset.Id, policy.PivotCurrency.Id, cancellationToken);
+        var networkFee = await providers.Custody.EstimateCustomerNetworkFeeAsync(payAsset, cancellationToken);
+        var now = time.GetUtcNow();
+        var quote = CryptoPaymentQuoteCalculator.Calculate(
+            new CryptoPaymentQuoteInputs(clientId, price, payAsset, route, pivotRoute, networkFee, policy, settings.PaymentWindow, now));
+
+        // One payment at a time per customer, so two simultaneous payments cannot both fit under a limit.
+        await using var customerLock = await locks.AcquireAsync(OrderLockKeys.Customer(clientId, command.CustomerId), cancellationToken);
+
+        // Screen before giving the customer an address to pay, so crypto is never collected for a payment that could
+        // not be completed. The payer's wallet is not known yet; it is screened once the deposit is confirmed.
+        var paymentId = Guid.NewGuid();
+        var precheck = await compliance.ScreenAsync(
+            paymentId, clientId, command.CustomerId, payAsset, wallet.Address, quote.PivotAmount, cancellationToken);
+        ComplianceRejections.ThrowIfRejected(precheck, "payment");
+
+        var payment = CryptoPaymentOrder.Create(paymentId, clientId, command.CustomerId, quote, wallet.Address, now);
+        payment.RecordPrePaymentScreening(precheck);
+        var address = await providers.Crypto.AllocateDepositAddressAsync(payment, cancellationToken);
+        payment.AttachDepositAddress(providers.Crypto.Name, address);
+        await payments.AddAsync(payment, cancellationToken);
+        return payment;
+    }
+
+    public async Task<CryptoPaymentOrder> GetAsync(string clientId, Guid paymentId, CancellationToken cancellationToken)
+    {
+        var payment = await payments.FindAsync(paymentId, cancellationToken);
+        return payment is not null && string.Equals(payment.ClientId, clientId, StringComparison.Ordinal)
+            ? payment
+            : throw new ResourceNotFoundException("PAYMENT_NOT_FOUND", "The payment does not exist.");
+    }
+
+    /// <summary>Advances the payment as far as it can go without waiting for the network or a person.</summary>
+    public async Task<CryptoPaymentOrder> ProcessAsync(Guid paymentId, CancellationToken cancellationToken)
+    {
+        await using (await locks.AcquireAsync(paymentId, cancellationToken))
+        {
+            var payment = await payments.FindAsync(paymentId, cancellationToken)
+                ?? throw new ResourceNotFoundException("PAYMENT_NOT_FOUND", "The payment does not exist.");
+
+            while (await TryAdvanceAsync(payment, cancellationToken) is { } step)
+            {
+                await payments.SaveAsync(payment, step.Entries, cancellationToken);
+                if (!step.Again)
+                {
+                    break;
+                }
+            }
+
+            return payment;
+        }
+    }
+
+    /// <summary>
+    /// Looks at every payment waiting on the gateway or the network, and at recently expired ones in case a deposit turns
+    /// up late. One failing payment does not stop the others. Returns how many payments were looked at.
+    /// </summary>
+    [SuppressMessage(
+        "Design",
+        "CA1031:Do not catch general exception types",
+        Justification = "One failing payment must not stop the worker from advancing the others; the payment stays where it was and is retried.")]
+    public async Task<int> ProcessPendingAsync(CancellationToken cancellationToken)
+    {
+        var paymentIds = await payments.ListActionableAsync(time.GetUtcNow() - options.Value.LateDepositWatch, cancellationToken);
+        foreach (var paymentId in paymentIds)
+        {
+            try
+            {
+                await ProcessAsync(paymentId, cancellationToken);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                LogProcessingFailed(logger, exception, paymentId);
+            }
+        }
+
+        return paymentIds.Count;
+    }
+
+    /// <summary>
+    /// Performs the next step, if one can run without an outside event, and returns what it did. Returns null when the
+    /// payment has to wait, with nothing to save.
+    /// </summary>
+    private async Task<Step?> TryAdvanceAsync(CryptoPaymentOrder payment, CancellationToken cancellationToken)
+    {
+        var now = time.GetUtcNow();
+        switch (payment.Status)
+        {
+            case CryptoPaymentStatus.AwaitingDeposit:
+            {
+                if (await FindFirstDepositAsync(payment, now, cancellationToken))
+                {
+                    return new Step([], Again: true);
+                }
+
+                // Deposits are looked for first, so one that arrived in time is never missed because the sweep was late.
+                return payment.ExpireIfOverdue(now) ? new Step([], Again: false) : null;
+            }
+
+            case CryptoPaymentStatus.Expired:
+                // A deposit can still turn up at the address; one seen in time is honoured, any other is refunded.
+                return now - payment.PayBy <= options.Value.LateDepositWatch && await FindFirstDepositAsync(payment, now, cancellationToken)
+                    ? new Step([], Again: true)
+                    : null;
+
+            case CryptoPaymentStatus.Confirming:
+            {
+                var deposit = payment.Deposit!;
+                var seenDepth = deposit.Confirmations;
+                var depth = await providers.Crypto.GetConfirmationsAsync(deposit.TransactionHash, cancellationToken);
+                payment.RecordConfirmations(deposit.TransactionHash, depth, providers.Custody.RequiredConfirmations(deposit.Amount.Asset), now);
+                if (payment.Status != CryptoPaymentStatus.Confirming)
+                {
+                    // The deposit is in custody whatever is decided about the payment, so it is booked either way.
+                    return new Step([CryptoPaymentPostings.DepositReceived(payment, payment.DepositProvider!, now)], Again: true);
+                }
+
+                return payment.Deposit!.Confirmations != seenDepth ? new Step([], Again: false) : null;
+            }
+
+            case CryptoPaymentStatus.Received:
+            {
+                var deposit = payment.Deposit!;
+                var decision = await compliance.ScreenAsync(
+                    payment.PaymentId,
+                    payment.ClientId,
+                    payment.CustomerId,
+                    deposit.Amount.Asset,
+                    deposit.FromAddress,
+                    payment.Quote.PivotAmount,
+                    cancellationToken);
+                payment.ApplyCompliance(decision, now);
+                return new Step([], Again: true);
+            }
+
+            case CryptoPaymentStatus.ReadyToSettle:
+            {
+                var transfer = await providers.Crypto.SettleAsync(payment, cancellationToken);
+                payment.RecordSettlementTransfer(transfer, now);
+                return new Step([CryptoPaymentPostings.SettlementSent(payment, transfer, now)], Again: true);
+            }
+
+            case CryptoPaymentStatus.SettlementSent:
+            {
+                var transfer = payment.SettlementTransfer!;
+                var seenDepth = payment.SettlementConfirmations;
+                var depth = await providers.Crypto.GetConfirmationsAsync(transfer.TransactionHash, cancellationToken);
+                payment.RecordSettlementConfirmations(
+                    transfer.TransactionHash, depth, providers.Custody.RequiredConfirmations(payment.Quote.PayAmount.Asset), now);
+                return payment.Status != CryptoPaymentStatus.SettlementSent || payment.SettlementConfirmations != seenDepth
+                    ? new Step([], Again: false)
+                    : null;
+            }
+
+            case CryptoPaymentStatus.RefundPending:
+            {
+                var deposit = payment.Deposit!;
+                var networkFee = await providers.Custody.EstimateCustomerNetworkFeeAsync(deposit.Amount.Asset, cancellationToken);
+                if (deposit.Amount.Amount <= networkFee.Amount)
+                {
+                    // The network would charge more than the deposit is worth: nothing is sent, and a person decides.
+                    LogRefundNotWorthSending(logger, payment.PaymentId);
+                    return null;
+                }
+
+                var refund = await providers.Crypto.RefundAsync(payment, networkFee, cancellationToken);
+                payment.RecordRefund(refund, now);
+                return new Step([CryptoPaymentPostings.Refunded(payment, refund, now)], Again: true);
+            }
+
+            default:
+                return null;
+        }
+    }
+
+    /// <summary>Records the first transfer seen at the payment's address, if there is one. Returns whether it did.</summary>
+    private async Task<bool> FindFirstDepositAsync(CryptoPaymentOrder payment, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var address = payment.DepositAddress ?? throw new InvalidOperationException("The payment has no deposit address.");
+        var observed = await providers.Crypto.ListDepositsAsync(address, payment.Quote.PayAmount.Asset, cancellationToken);
+
+        // The first transfer decides the payment; for two seen at the same moment the order is the transaction hash.
+        var first = observed.OrderBy(deposit => deposit.SeenAt).ThenBy(deposit => deposit.TransactionHash, StringComparer.Ordinal).FirstOrDefault();
+        if (first is null)
+        {
+            return false;
+        }
+
+        payment.RecordDeposit(
+            new CryptoDeposit(first.TransactionHash, first.FromAddress, first.Amount, first.SeenAt, first.Confirmations, ConfirmedAt: null), now);
+        return true;
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Processing crypto payment {PaymentId} failed; it will be retried.")]
+    private static partial void LogProcessingFailed(ILogger logger, Exception exception, Guid paymentId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Crypto payment {PaymentId} is waiting for a refund that costs more in network fees than the deposit is worth; a person has to decide.")]
+    private static partial void LogRefundNotWorthSending(ILogger logger, Guid paymentId);
+}

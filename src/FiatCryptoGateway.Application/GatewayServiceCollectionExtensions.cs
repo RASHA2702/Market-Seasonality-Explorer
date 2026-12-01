@@ -41,6 +41,7 @@ public static class GatewayServiceCollectionExtensions
 
         // Stores and IOrderLocks are registered by the chosen storage (in memory or PostgreSQL).
         services.TryAddSingleton(TimeProvider.System);
+        services.AddSingleton<Ports.ICustomerVolumeSource>(provider => provider.GetRequiredService<Ports.IOrderStore>());
         services.AddSingleton<ComplianceScreeningService>();
         services.AddSingleton(provider => new OnRampProviders(
             provider.GetRequiredService<Ports.IPriceFeed>(),

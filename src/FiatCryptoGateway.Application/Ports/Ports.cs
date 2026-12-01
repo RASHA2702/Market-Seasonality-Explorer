@@ -78,7 +78,27 @@ public interface IQuoteStore
     Task<bool> TryConsumeAsync(Guid quoteId, Guid orderId, CancellationToken cancellationToken);
 }
 
-public interface IOrderStore
+/// <summary>
+/// One place a customer's payments are kept (orders, payments made in crypto). Screening adds up every source, so the
+/// customer's limits apply to everything they pay, whichever way they pay it.
+/// </summary>
+public interface ICustomerVolumeSource
+{
+    /// <summary>
+    /// The customer's payments in the pivot currency since each cut-off, not counting expired or refunded ones, ones
+    /// priced in another pivot currency, or the one being screened (<paramref name="excludeOrderId"/>).
+    /// </summary>
+    Task<CustomerVolume> GetCustomerVolumeAsync(
+        string clientId,
+        string customerId,
+        AssetId pivotCurrency,
+        DateTimeOffset daySince,
+        DateTimeOffset monthSince,
+        Guid excludeOrderId,
+        CancellationToken cancellationToken);
+}
+
+public interface IOrderStore : ICustomerVolumeSource
 {
     Task AddAsync(PaymentOrder order, CancellationToken cancellationToken);
 
@@ -92,19 +112,6 @@ public interface IOrderStore
     Task SaveAsync(PaymentOrder order, IReadOnlyList<JournalEntry> journalEntries, CancellationToken cancellationToken);
 
     Task<IReadOnlyList<Guid>> FindByStatusAsync(IReadOnlyCollection<OrderStatus> statuses, CancellationToken cancellationToken);
-
-    /// <summary>
-    /// The customer's payments in the pivot currency since each cut-off, not counting expired or refunded
-    /// orders, payments priced in another pivot currency, or the order being screened.
-    /// </summary>
-    Task<CustomerVolume> GetCustomerVolumeAsync(
-        string clientId,
-        string customerId,
-        AssetId pivotCurrency,
-        DateTimeOffset daySince,
-        DateTimeOffset monthSince,
-        Guid excludeOrderId,
-        CancellationToken cancellationToken);
 }
 
 /// <summary>

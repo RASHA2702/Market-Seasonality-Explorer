@@ -41,6 +41,9 @@ public static class SandboxServiceCollectionExtensions
         services.AddSingleton<ILiquidityProvider>(provider => provider.GetRequiredService<SandboxLiquidityProvider>());
         services.AddSingleton<SandboxCustodyProvider>();
         services.AddSingleton<ICustodyProvider>(provider => provider.GetRequiredService<SandboxCustodyProvider>());
+        services.AddSingleton<SandboxChain>();
+        services.AddSingleton<SandboxCryptoPaymentProvider>();
+        services.AddSingleton<ICryptoPaymentProvider>(provider => provider.GetRequiredService<SandboxCryptoPaymentProvider>());
         services.AddSingleton<ICustomerDirectory, SandboxCustomerDirectory>();
         services.AddSingleton<IWalletScreening, SandboxWalletScreening>();
 
@@ -57,6 +60,8 @@ public static class SandboxServiceCollectionExtensions
         services.AddSingleton<IOutbox>(provider => provider.GetRequiredService<InMemoryOutbox>());
         services.AddSingleton<IQuoteStore, InMemoryQuoteStore>();
         services.AddSingleton<IOrderStore, InMemoryOrderStore>();
+        services.AddSingleton<InMemoryCryptoPaymentStore>();
+        services.AddSingleton<ICryptoPaymentStore>(provider => provider.GetRequiredService<InMemoryCryptoPaymentStore>());
         services.AddSingleton<IIdempotencyStore, InMemoryIdempotencyStore>();
         services.AddSingleton<IWebhookInbox, InMemoryWebhookInbox>();
         services.AddSingleton<IOrderLocks, InMemoryOrderLocks>();

@@ -49,11 +49,6 @@ public sealed partial class OnRampService(
     private static readonly OrderStatus[] ActionableStatuses =
         [OrderStatus.FiatReceived, OrderStatus.ReadyToSettle, OrderStatus.CryptoPurchased, OrderStatus.RefundPending];
 
-    // Reasons a client may see. Sanctions and wallet findings are reported only as ORDER_NOT_PERMITTED,
-    // so the service does not tip off a customer who is under suspicion.
-    private static readonly HashSet<string> ShareableRejectionReasons =
-        new(["KYC_REQUIRED", "KYC_LIMIT_EXCEEDED", "DAILY_LIMIT_EXCEEDED", "MONTHLY_LIMIT_EXCEEDED", "COUNTRY_NOT_SUPPORTED"], StringComparer.Ordinal);
-
     public async Task<Quote> CreateQuoteAsync(string clientId, CreateQuoteCommand command, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(clientId);
@@ -122,16 +117,7 @@ public sealed partial class OnRampService(
         var orderId = Guid.NewGuid();
         var precheck = await compliance.ScreenAsync(
             orderId, clientId, command.CustomerId, destination, destinationAddress, quote.PivotAmount, cancellationToken);
-        if (precheck.Outcome == ComplianceOutcome.Rejected)
-        {
-            if (precheck.Reasons.Contains("CUSTOMER_NOT_FOUND"))
-            {
-                throw new ResourceNotFoundException("CUSTOMER_NOT_FOUND", "The customer does not exist.");
-            }
-
-            var code = precheck.Reasons.All(ShareableRejectionReasons.Contains) ? precheck.Reasons[0] : "ORDER_NOT_PERMITTED";
-            throw new GatewayRuleException(code, "This customer or destination cannot use the service for this order.");
-        }
+        ComplianceRejections.ThrowIfRejected(precheck, "order");
 
         if (!await stores.Quotes.TryConsumeAsync(quote.QuoteId, orderId, cancellationToken))
         {

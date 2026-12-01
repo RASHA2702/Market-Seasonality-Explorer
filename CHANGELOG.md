@@ -1,5 +1,29 @@
 # Change log
 
+## 2026-12-01 — M8, second slice: a payment in crypto runs from start to finish, in memory
+
+- **The service:** a merchant's request (a rupee price, a stablecoin, a customer) becomes a payment with a deposit address
+  of its own, after the customer is screened and the merchant's settlement wallet is checked. The service then watches the
+  address, counts confirmations, screens the paying wallet, pays the merchant, or refunds, one step at a time under a lock
+  per payment. Every step re-reads the payment, calls a provider that does nothing twice, and saves the state change with its
+  ledger entry, so running it again is always safe; a sweep resumes whatever stopped, and one payment failing does not stop
+  the others.
+- **A simulated network, for the sandbox only:** a test sends a transfer to the deposit address and "mines" blocks, and the
+  simulated custody partner reports it, sends the merchant's settlement and sends refunds. Nothing here reaches a real chain.
+- **The rules, as tested:** the exact amount first seen in time is accepted; any other amount, or one seen after the deadline,
+  is refunded to the paying wallet less what the network charges, unless that would leave nothing (then a person decides). A
+  deposit seen in time is honoured even if the gateway noticed it late; a deposit to an expired payment is still looked for
+  for 72 hours. A risky paying wallet, a screening outage or a large payment waits for a person; a blocked wallet is rejected.
+- **A customer's limits now add up everything they pay**, by card or in crypto: the daily and monthly limits count both. The
+  wording of a refusal before payment (which never gives away a sanctions or wallet finding) now lives in one place that both
+  flows use; a rejection with no reason no longer risks a crash.
+- **New settings (`Gateway__CryptoPayments__...`):** `PaymentWindowMinutes` (30), `AcceptedAssets` (the seven settlement
+  stablecoins) and `LateDepositWatchHours` (72). They are checked at startup.
+- **Checked by breaking it on purpose:** 72 more deliberate small bugs in the new code and its simulated network were each
+  noticed by a test; the ones that were not at first showed gaps, and tests were added.
+- **Not reachable yet:** the service is not wired into the running API, nothing is stored in PostgreSQL for it, and there is no
+  page for a customer. Those are the next slices (`docs/own-gateway.md`, "M8").
+
 ## 2026-12-01 — M8 begins: the domain for customers who pay in stablecoins
 
 - **The first slice of "customers pay in crypto" is the rules, with no service or storage yet.** A merchant asks for a price in

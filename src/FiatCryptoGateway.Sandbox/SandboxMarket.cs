@@ -159,7 +159,9 @@ public sealed partial class SandboxCustodyProvider(AssetCatalog catalog, TimePro
 {
     private readonly ConcurrentDictionary<Guid, CryptoTransfer> _transfers = new();
 
-    public string Name => "sandbox-custody";
+    public const string ProviderName = "sandbox-custody";
+
+    public string Name => ProviderName;
 
     public int TransferCount => _transfers.Count;
 
@@ -225,14 +227,7 @@ public sealed partial class SandboxCustodyProvider(AssetCatalog catalog, TimePro
     {
         var asset = order.Quote.DestinationAmount.Asset;
         var feeAsset = catalog.Get(asset.NetworkFeeAsset ?? throw new InvalidOperationException("A crypto asset needs a fee asset."));
-        var gasPaid = feeAsset.Id.Network switch
-        {
-            "bitcoin" => 0.000015m,
-            "ethereum" => 0.0004m,
-            "tron" => 15m,
-            "polygon" => 0.005m,
-            _ => 0.000005m,
-        };
+        var gasPaid = GasPaid(feeAsset);
         var hash = Convert.ToHexStringLower(SHA256.HashData(order.OrderId.ToByteArray()));
         return new CryptoTransfer(
             Name,
@@ -242,6 +237,20 @@ public sealed partial class SandboxCustodyProvider(AssetCatalog catalog, TimePro
             order.DestinationAddress,
             new Money(gasPaid, feeAsset),
             time.GetUtcNow());
+    }
+
+    /// <summary>What the sandbox network charges for one transfer, in the network's own coin. Illustrative only.</summary>
+    internal static decimal GasPaid(Asset feeAsset)
+    {
+        ArgumentNullException.ThrowIfNull(feeAsset);
+        return feeAsset.Id.Network switch
+        {
+            "bitcoin" => 0.000015m,
+            "ethereum" => 0.0004m,
+            "tron" => 15m,
+            "polygon" => 0.005m,
+            _ => 0.000005m,
+        };
     }
 
     [GeneratedRegex("^(bc1[02-9ac-hj-np-z]{11,71}|[13][1-9A-HJ-NP-Za-km-z]{25,34})$", RegexOptions.CultureInvariant)]
