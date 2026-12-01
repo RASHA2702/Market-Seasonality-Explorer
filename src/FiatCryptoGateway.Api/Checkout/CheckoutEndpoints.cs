@@ -74,7 +74,7 @@ public static partial class CheckoutEndpoints
             CustomerFormat.TimeOfDay(order.PaymentDeadline, options.Value.Zone),
             SecondsRemaining(order, now),
             token,
-            merchant?.CheckoutReturnUrl is { } returnUrl ? WithOrder(returnUrl, order.OrderId) : null,
+            merchant?.CheckoutReturnUrl is { } returnUrl ? WithParameter(returnUrl, "order", order.OrderId) : null,
             safety.Value.Mode == GatewayMode.Sandbox,
             Methods(fiat.Value, rails),
             attempt,
@@ -258,7 +258,7 @@ public static partial class CheckoutEndpoints
     /// The form, or null if it is not one or is too big to be one. The size limit is set before anything is read, so a
     /// huge body is never buffered.
     /// </summary>
-    private static async Task<IFormCollection?> ReadFormAsync(HttpContext http, CancellationToken cancellationToken)
+    internal static async Task<IFormCollection?> ReadFormAsync(HttpContext http, CancellationToken cancellationToken)
     {
         if (!http.Request.HasFormContentType)
         {
@@ -398,10 +398,11 @@ public static partial class CheckoutEndpoints
     private static long SecondsRemaining(PaymentOrder order, DateTimeOffset now) =>
         order.Status == OrderStatus.AwaitingFiatPayment ? Math.Max(0, (long)(order.PaymentDeadline - now).TotalSeconds) : 0;
 
-    private static Uri WithOrder(Uri returnUrl, Guid orderId)
+    /// <summary>The merchant's return address with what the customer paid for added, for example <c>order=</c> or <c>payment=</c>.</summary>
+    internal static Uri WithParameter(Uri returnUrl, string name, Guid id)
     {
         var builder = new UriBuilder(returnUrl);
-        var parameter = $"order={orderId}";
+        var parameter = $"{name}={id}";
         builder.Query = string.IsNullOrEmpty(builder.Query) ? parameter : $"{builder.Query.TrimStart('?')}&{parameter}";
         return builder.Uri;
     }

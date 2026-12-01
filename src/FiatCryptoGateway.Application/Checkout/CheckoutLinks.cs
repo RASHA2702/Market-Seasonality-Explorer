@@ -2,6 +2,7 @@ using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text;
 using FiatCryptoGateway.Application.Ports;
+using FiatCryptoGateway.Domain.CryptoPayments;
 using FiatCryptoGateway.Domain.Orders;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -60,13 +61,14 @@ public sealed class CheckoutOptionsValidator : IValidateOptions<CheckoutOptions>
 }
 
 /// <summary>
-/// Builds and checks the links customers pay through. A link is the order ID plus an HMAC-SHA256 of it under a
-/// secret, so it cannot be guessed or changed to point at another order, and nothing needs to be stored. The link
+/// Builds and checks the links customers pay through. A link is the order's (or crypto payment's) ID plus an HMAC-SHA256 of
+/// it under a secret and a purpose, so it cannot be guessed or changed to point at another order, and nothing needs to be stored. The link
 /// itself is the customer's only credential: there is no login and no cookie.
 /// </summary>
 public sealed partial class CheckoutLinks
 {
     private const string Purpose = "checkout-link\n";
+    private const string CryptoPurpose = "crypto-payment-link\n";
     private readonly byte[] _secret;
     private readonly Uri _baseUrl;
 
@@ -88,12 +90,22 @@ public sealed partial class CheckoutLinks
         _baseUrl = new Uri(baseUrl.EndsWith('/') ? baseUrl : baseUrl + "/");
     }
 
-    public string Token(Guid orderId) => $"{orderId:N}.{Base64Url.EncodeToString(Mac(orderId))}";
+    public string Token(Guid orderId) => $"{orderId:N}.{Base64Url.EncodeToString(Mac(Purpose, orderId))}";
 
     public Uri Url(Guid orderId) => new(_baseUrl, $"checkout/{Token(orderId)}");
 
+    /// <summary>The link for a payment made in crypto. It is signed for that purpose alone, so it never opens an order.</summary>
+    public string CryptoToken(Guid paymentId) => $"{paymentId:N}.{Base64Url.EncodeToString(Mac(CryptoPurpose, paymentId))}";
+
+    public Uri CryptoUrl(Guid paymentId) => new(_baseUrl, $"pay/{CryptoToken(paymentId)}");
+
     /// <summary>The order a link points to, if the link is one this gateway issued and was not altered.</summary>
-    public bool TryRead(string? token, out Guid orderId)
+    public bool TryRead(string? token, out Guid orderId) => TryRead(Purpose, token, out orderId);
+
+    /// <summary>The crypto payment a link points to, if the link is one this gateway issued for that and was not altered.</summary>
+    public bool TryReadCrypto(string? token, out Guid paymentId) => TryRead(CryptoPurpose, token, out paymentId);
+
+    private bool TryRead(string purpose, string? token, out Guid orderId)
     {
         orderId = Guid.Empty;
         var separator = token?.IndexOf('.', StringComparison.Ordinal) ?? -1;
@@ -105,7 +117,7 @@ public sealed partial class CheckoutLinks
         }
 
         var presented = Base64Url.DecodeFromChars(token.AsSpan(separator + 1));
-        if (!CryptographicOperations.FixedTimeEquals(presented, Mac(candidate)))
+        if (!CryptographicOperations.FixedTimeEquals(presented, Mac(purpose, candidate)))
         {
             return false;
         }
@@ -114,7 +126,7 @@ public sealed partial class CheckoutLinks
         return true;
     }
 
-    private byte[] Mac(Guid orderId) => HMACSHA256.HashData(_secret, Encoding.UTF8.GetBytes(Purpose + orderId.ToString("N")));
+    private byte[] Mac(string purpose, Guid id) => HMACSHA256.HashData(_secret, Encoding.UTF8.GetBytes(purpose + id.ToString("N")));
 
     [LoggerMessage(
         Level = LogLevel.Warning,
@@ -127,4 +139,11 @@ public sealed class CheckoutService(CheckoutLinks links, IOrderStore orders)
 {
     public async Task<PaymentOrder?> FindOrderAsync(string? token, CancellationToken cancellationToken) =>
         links.TryRead(token, out var orderId) ? await orders.FindAsync(orderId, cancellationToken) : null;
+}
+
+/// <summary>Finds the payment made in crypto behind a payment link. The link is the credential, so no merchant key is involved.</summary>
+public sealed class CryptoCheckoutService(CheckoutLinks links, ICryptoPaymentStore payments)
+{
+    public async Task<CryptoPaymentOrder?> FindPaymentAsync(string? token, CancellationToken cancellationToken) =>
+        links.TryReadCrypto(token, out var paymentId) ? await payments.FindAsync(paymentId, cancellationToken) : null;
 }

@@ -19,6 +19,17 @@ public static class CustomerFormat
         return isRupee ? $"₹{grouped}{fraction}" : $"{grouped}{fraction} {money.Asset.Id.Code}";
     }
 
+    /// <summary>A network's name as customers know it: <c>ethereum</c> reads Ethereum.</summary>
+    public static string Network(string? network) => network switch
+    {
+        null or "" => string.Empty,
+        "ethereum" => "Ethereum",
+        "polygon" => "Polygon",
+        "solana" => "Solana",
+        "tron" => "Tron",
+        _ => char.ToUpperInvariant(network[0]) + network[1..],
+    };
+
     /// <summary>The time of day in <paramref name="zone"/>, with "IST" for India and the UTC offset elsewhere.</summary>
     public static string TimeOfDay(DateTimeOffset at, TimeZoneInfo zone)
     {

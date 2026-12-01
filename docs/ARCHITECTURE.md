@@ -199,7 +199,9 @@ for its tests. Only the chosen one is the order flow's provider and the source r
 - **Signed links.** A checkout link is the order ID plus an HMAC-SHA256 of it under `Gateway:Checkout:LinkSecret`.
   It cannot be guessed or edited to reach another order, needs no storage, and is checked in constant time. It is
   the customer's only credential: there is no login and no cookie, so there is nothing for cross-site request forgery
-  to ride on. An unknown and an altered link get the same "not found" page.
+  to ride on. An unknown and an altered link get the same "not found" page. A payment made in crypto has its own link
+  (`/pay/...`), signed for that purpose alone: a link to a payment never opens an order, and a link to an order never
+  opens a payment.
 - **Customer view.** `CustomerView` maps every order status to what a paying customer may know: waiting, received,
   refund started, refunded, expired. Compliance states and the merchant's settlement all read as "payment received".
   An unpaid order past its deadline is shown as expired at once, and the page takes no payment for it.
@@ -207,6 +209,13 @@ for its tests. Only the chosen one is the order flow's provider and the source r
   sites, and its one style and one script carry a per-response nonce under `default-src 'none'`. Responses are not
   cached, framed (`frame-ancestors 'none'`), sniffed, indexed or sent on as a referrer. It works without JavaScript;
   the script only counts down and reloads when the status changes.
+- **Paying in crypto.** A payment in crypto has its own page (`CheckoutPage.RenderCrypto`, built on the same document,
+  headers and script as the one above). `CryptoCustomerView` maps its status to what a customer may know: waiting for
+  the transfer, waiting for the network (with the confirmations so far), received, expired, refund started, refunded.
+  Review, rejection, freezing, settlement and failure all read as "received"; a refund names its cause only when the
+  customer's own transfer is the cause (the wrong amount, too late). The page only reads. In the sandbox two forms stand in
+  for the customer's wallet and the network (`/pay/{link}/sandbox-pay`, `/sandbox-confirm`); a real custody partner
+  replaces them, since the transfer is what moves the payment on.
 - **Paying.** The page offers a UPI form and a card form for the payment methods the processor has a network for, and
   posts them to the gateway; what a customer types goes to the processor once. Every form is answered with a redirect
   back to the page (post, redirect, get), so a refresh or a double click pays once, and the only thing ever added to

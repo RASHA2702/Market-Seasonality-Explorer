@@ -77,7 +77,7 @@ Customer ─► hosted checkout (card | UPI | netbanking | bank transfer)
 | Direction | The customer pays | The merchant is settled | Status |
 |---|---|---|---|
 | Fiat to crypto | Rupees, by card or UPI | Stablecoins, to the merchant's wallet | Built in the sandbox (M1, M2) |
-| Crypto to crypto | Stablecoins, to a deposit address | Stablecoins, to the merchant's wallet | Started (M8: merchants can create and follow these payments by API; the customer's page and the reviewer's side are next) |
+| Crypto to crypto | Stablecoins, to a deposit address | Stablecoins, to the merchant's wallet | Started (M8: merchants create and follow these payments by API and customers pay on a hosted page; the reviewer's side is next) |
 | Crypto to fiat | Stablecoins, to a deposit address | Rupees, to the merchant's bank account or UPI address | Not built (M9; M8 is its first half) |
 
 **What "like Visa and Mastercard" means here** (an assumption; say if you meant something else). Visa and Mastercard are
@@ -235,7 +235,23 @@ are zero.
   is shown. Sandbox endpoints simulate the customer's transfer and the blocks that confirm it. The background worker moves
   payments on without anyone asking.
 
-**Next in M8:** the hosted page that shows the address; holds, refunds, alerts and reconciliation.
+- *Slice 5, the customer's page:* a payment in crypto has a hosted page of its own (`/pay/<link>`, the `checkoutUrl` the
+  merchant is given), built like the page for cards and UPI (one document, nothing loaded from another site, the same
+  headers, no cookie, the signed link as the only credential; the link is signed for this purpose alone, so it never opens
+  an order and an order's link never opens a payment). It shows what to send (the exact amount, the network, the address,
+  with buttons that copy them), the time left and two warnings; then the confirmations as they build; then the result. A
+  customer sees one of: waiting for the transfer, waiting for the network, payment received, expired, refund started,
+  refunded. Review, rejection, freezing, settlement and failures all look like "payment received". A refund says why only
+  when the customer's own transfer is the reason (the wrong amount, too late), and says what was sent back and what was kept
+  for the network; a refund after a hold gives no reason. In the sandbox a form sends from a made-up test wallet (the exact
+  amount, the exact amount not yet confirmed, or too little) and a button adds the confirming blocks.
+
+**Next in M8:** the reviewer's side for payments in crypto (the queue, approve, reject, freeze, release, and refunds that wait
+for a person), alerts for payments that are stuck, and reconciliation of what the custody partner reports.
+
+**For the lawyer:** the customer-facing wording for refunds of crypto (that the network fee is kept, that a late or wrong
+transfer is returned rather than completed, and that a deposit seen in time is honoured even if noticed late) and the
+warning "send only that coin on that network".
 
 **Known limits, kept visible:** one deposit decides a payment, and a second transfer to the address is not matched to
 anything; the amount must be exact (no tolerance for a fee taken by the customer's wallet); a chain reorganisation is not

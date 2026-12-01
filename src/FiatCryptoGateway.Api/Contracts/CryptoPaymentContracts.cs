@@ -1,4 +1,5 @@
 using System.Globalization;
+using FiatCryptoGateway.Application.Checkout;
 using FiatCryptoGateway.Application.CryptoPayments;
 using FiatCryptoGateway.Domain.CryptoPayments;
 
@@ -27,7 +28,8 @@ public sealed record CryptoRefundResponse(string TransactionHash, string Amount,
 
 /// <summary>
 /// A payment made in crypto, as its merchant sees it: review, rejection and freezing all appear as <c>OnHold</c> (see
-/// <see cref="CryptoPaymentMerchantView"/>), and the paying wallet is not shown.
+/// <see cref="CryptoPaymentMerchantView"/>), and the paying wallet is not shown. <c>CheckoutUrl</c> is the gateway's hosted
+/// page the merchant sends its customer to: it shows what to send and where, and how the payment is getting on.
 /// </summary>
 public sealed record CryptoPaymentResponse(
     Guid PaymentId,
@@ -40,15 +42,17 @@ public sealed record CryptoPaymentResponse(
     string Network,
     string DepositAddress,
     DateTimeOffset PayBy,
+    Uri CheckoutUrl,
     CryptoPaymentTermsResponse Terms,
     CryptoDepositResponse? Deposit,
     CryptoSettlementResponse? Settlement,
     CryptoRefundResponse? Refund,
     IReadOnlyList<OrderEventResponse> Events)
 {
-    public static CryptoPaymentResponse From(CryptoPaymentOrder payment)
+    public static CryptoPaymentResponse From(CryptoPaymentOrder payment, CheckoutLinks links)
     {
         ArgumentNullException.ThrowIfNull(payment);
+        ArgumentNullException.ThrowIfNull(links);
         var quote = payment.Quote;
         var terms = quote.Settlement as StablecoinTerms
             ?? throw new NotSupportedException("Only payments settled in a stablecoin can be shown yet.");
@@ -63,6 +67,7 @@ public sealed record CryptoPaymentResponse(
             quote.PayAmount.Asset.Id.Network ?? string.Empty,
             payment.DepositAddress ?? string.Empty,
             payment.PayBy,
+            links.CryptoUrl(payment.PaymentId),
             new CryptoPaymentTermsResponse(
                 quote.MarketRate.ToString(CultureInfo.InvariantCulture),
                 terms.ServiceFee.ToFixedString(),

@@ -1,20 +1,16 @@
 using System.Net;
-using System.Net.Http.Headers;
 using System.Net.Http.Json;
-using System.Text.RegularExpressions;
 using FiatCryptoGateway.Api.Checkout;
 using FiatCryptoGateway.Api.Contracts;
 using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Sandbox;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace FiatCryptoGateway.Api.Tests;
 
 /// <summary>The hosted page customers pay on, driven over HTTP as a browser would.</summary>
-public sealed partial class CheckoutPageTests(GatewayApiFactory factory) : IClassFixture<GatewayApiFactory>
+public sealed class CheckoutPageTests(GatewayApiFactory factory) : IClassFixture<GatewayApiFactory>
 {
     private const string Address = "0x1111111111111111111111111111111111111111";
 
@@ -150,7 +146,7 @@ public sealed partial class CheckoutPageTests(GatewayApiFactory factory) : IClas
         var page = await response.Content.ReadAsStringAsync();
 
         var policy = response.Headers.GetValues("Content-Security-Policy").Single();
-        var nonce = NonceInPolicy().Match(policy).Groups[1].Value;
+        var nonce = CheckoutHosts.NonceInPolicy(policy);
         Assert.NotEmpty(nonce);
         Assert.Contains("default-src 'none'", policy, StringComparison.Ordinal);
         Assert.Contains("frame-ancestors 'none'", policy, StringComparison.Ordinal);
@@ -196,6 +192,19 @@ public sealed partial class CheckoutPageTests(GatewayApiFactory factory) : IClas
     }
 
     [Theory]
+    [InlineData("ethereum", "Ethereum")]
+    [InlineData("polygon", "Polygon")]
+    [InlineData("solana", "Solana")]
+    [InlineData("tron", "Tron")]
+    [InlineData("avalanche", "Avalanche")]   // not known by name: the first letter is capitalised
+    [InlineData("", "")]
+    [InlineData(null, "")]
+    public void Networks_ReadTheWayCustomersKnowThem(string? network, string expected)
+    {
+        Assert.Equal(expected, CustomerFormat.Network(network));
+    }
+
+    [Theory]
     [InlineData("Asia/Kolkata", "17:30 IST")]
     [InlineData("Europe/London", "12:00 UTC+00:00")]
     public void Deadlines_ShowTheLocalTime(string zone, string expected)
@@ -204,34 +213,12 @@ public sealed partial class CheckoutPageTests(GatewayApiFactory factory) : IClas
     }
 
     private WebApplicationFactory<Program> Host(string? displayName = null, string? returnUrl = null, ManualTimeProvider? clock = null) =>
-        factory.WithWebHostBuilder(builder =>
-        {
-            if (displayName is not null)
-            {
-                builder.UseSetting("Gateway:ApiKeys:Clients:0:DisplayName", displayName);
-            }
+        CheckoutHosts.Create(factory, displayName, returnUrl, clock);
 
-            if (returnUrl is not null)
-            {
-                builder.UseSetting("Gateway:ApiKeys:Clients:0:CheckoutReturnUrl", returnUrl);
-            }
-
-            if (clock is not null)
-            {
-                builder.ConfigureTestServices(services => services.AddSingleton<TimeProvider>(clock));
-            }
-        });
-
-    private static HttpClient Merchant(WebApplicationFactory<Program> host)
-    {
-        var merchant = host.CreateClient();
-        merchant.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", GatewayApiFactory.ClientAKey);
-        return merchant;
-    }
+    private static HttpClient Merchant(WebApplicationFactory<Program> host) => CheckoutHosts.Merchant(host);
 
     /// <summary>A customer's browser: no API key, and redirects are seen rather than followed.</summary>
-    private static HttpClient Browser(WebApplicationFactory<Program> host) =>
-        host.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+    private static HttpClient Browser(WebApplicationFactory<Program> host) => CheckoutHosts.Browser(host);
 
     private static Task<OrderResponse> CreateOrderAsync(HttpClient merchant, HttpClient? reviewer = null, string wallet = Address) =>
         ApiFlows.CreateOrderAsync(merchant, reviewer, wallet);
@@ -239,11 +226,5 @@ public sealed partial class CheckoutPageTests(GatewayApiFactory factory) : IClas
     private static Task<HttpResponseMessage> PayAsync(HttpClient browser, OrderResponse order) =>
         browser.PostAsync(new Uri(order.CheckoutUrl!.AbsolutePath + "/sandbox-pay", UriKind.Relative), new FormUrlEncodedContent([]));
 
-    private static string WithoutNonce(string page) => NonceInPage().Replace(page, "nonce=\"\"");
-
-    [GeneratedRegex("'nonce-([^']+)'")]
-    private static partial Regex NonceInPolicy();
-
-    [GeneratedRegex("nonce=\"[^\"]*\"")]
-    private static partial Regex NonceInPage();
+    private static string WithoutNonce(string page) => CheckoutHosts.WithoutNonce(page);
 }

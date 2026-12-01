@@ -3,6 +3,7 @@ using System.Text.Json;
 using FiatCryptoGateway.Api.Auth;
 using FiatCryptoGateway.Api.Contracts;
 using FiatCryptoGateway.Application;
+using FiatCryptoGateway.Application.Checkout;
 using FiatCryptoGateway.Application.CryptoPayments;
 using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Domain;
@@ -43,6 +44,7 @@ public static class CryptoPaymentEndpoints
     private static Task<IResult> CreatePayment(
         HttpContext http,
         CryptoPaymentService payments,
+        CheckoutLinks links,
         IIdempotencyStore idempotency,
         IOptions<JsonOptions> jsonOptions,
         CancellationToken cancellationToken) =>
@@ -50,13 +52,14 @@ public static class CryptoPaymentEndpoints
             http,
             idempotency,
             jsonOptions,
-            (body, json, token) => ExecuteCreateAsync(body, http.User.GetClientId(), payments, json, token),
+            (body, json, token) => ExecuteCreateAsync(body, http.User.GetClientId(), payments, links, json, token),
             cancellationToken);
 
     private static async Task<StoredResponse> ExecuteCreateAsync(
         string body,
         string clientId,
         CryptoPaymentService payments,
+        CheckoutLinks links,
         JsonSerializerOptions json,
         CancellationToken cancellationToken)
     {
@@ -75,7 +78,7 @@ public static class CryptoPaymentEndpoints
 
             var payment = await payments.CreateAsync(
                 clientId, new CreateCryptoPaymentCommand(request.PriceCurrency, amount, request.PayAsset, request.CustomerId), cancellationToken);
-            return new StoredResponse(StatusCodes.Status201Created, JsonSerializer.Serialize(CryptoPaymentResponse.From(payment), json));
+            return new StoredResponse(StatusCodes.Status201Created, JsonSerializer.Serialize(CryptoPaymentResponse.From(payment, links), json));
         }
         catch (JsonException)
         {
@@ -95,8 +98,9 @@ public static class CryptoPaymentEndpoints
         Guid paymentId,
         ClaimsPrincipal user,
         CryptoPaymentService payments,
+        CheckoutLinks links,
         CancellationToken cancellationToken) =>
-        CryptoPaymentResponse.From(await payments.GetAsync(user.GetClientId(), paymentId, cancellationToken));
+        CryptoPaymentResponse.From(await payments.GetAsync(user.GetClientId(), paymentId, cancellationToken), links);
 
     private static async Task<IEnumerable<LedgerEntryResponse>> GetLedger(
         Guid paymentId,
@@ -119,6 +123,7 @@ public static class CryptoPaymentEndpoints
         SimulateCryptoDepositRequest? request,
         ClaimsPrincipal user,
         CryptoPaymentService payments,
+        CheckoutLinks links,
         SandboxChain chain,
         ICustodyProvider custody,
         CancellationToken cancellationToken)
@@ -141,7 +146,7 @@ public static class CryptoPaymentEndpoints
             chain.Mine(custody.RequiredConfirmations(asset));
         }
 
-        return CryptoPaymentResponse.From(await payments.ProcessAsync(paymentId, cancellationToken));
+        return CryptoPaymentResponse.From(await payments.ProcessAsync(paymentId, cancellationToken), links);
     }
 
     /// <summary>
@@ -153,6 +158,7 @@ public static class CryptoPaymentEndpoints
         SimulateBlocksRequest? request,
         ClaimsPrincipal user,
         CryptoPaymentService payments,
+        CheckoutLinks links,
         SandboxChain chain,
         ICustodyProvider custody,
         CancellationToken cancellationToken)
@@ -165,6 +171,6 @@ public static class CryptoPaymentEndpoints
         }
 
         chain.Mine(blocks);
-        return CryptoPaymentResponse.From(await payments.ProcessAsync(paymentId, cancellationToken));
+        return CryptoPaymentResponse.From(await payments.ProcessAsync(paymentId, cancellationToken), links);
     }
 }

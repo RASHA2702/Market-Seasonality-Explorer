@@ -51,7 +51,7 @@ public sealed record CheckoutPageModel(
 /// payment link never leaks to another site and a strict content security policy holds. The page works without
 /// JavaScript; the small script only counts down the deadline and refreshes when the payment status changes.
 /// </summary>
-public static class CheckoutPage
+public static partial class CheckoutPage
 {
     // Escapes markup characters (< > & " ') but leaves other text as it is, so ₹ and names in Indian scripts stay readable.
     private static readonly HtmlEncoder Html = HtmlEncoder.Create(UnicodeRanges.All);
@@ -311,11 +311,19 @@ public static class CheckoutPage
         td small { display: block; color: var(--muted); }
         code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; white-space: nowrap; }
         .buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0 0; }
+        .after-status { margin: 12px 0 0; }
         button.secondary { background: transparent; color: var(--text); border: 1px solid var(--line); }
         button { width: 100%; padding: 14px 16px; border: 0; border-radius: 12px; background: var(--accent); color: var(--on-accent); font: inherit; font-weight: 700; cursor: pointer; }
         button:disabled { opacity: 0.6; cursor: progress; }
         :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
         .note { margin: 12px 0 0; color: var(--muted); font-size: 13px; }
+        select { display: block; width: 100%; padding: 12px 14px; margin: 0 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--text); font: inherit; }
+        .how { margin: 0 0 4px; font-size: 14px; color: var(--muted); }
+        .send { margin: 0 0 8px; font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+        .address { display: block; margin: 0 0 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: color-mix(in srgb, var(--muted) 8%, transparent); font-size: 14px; white-space: normal; overflow-wrap: anywhere; word-break: break-all; user-select: all; }
+        button.copy { width: auto; margin: 0 0 12px; padding: 8px 12px; font-size: 14px; font-weight: 600; }
+        .warnings { margin: 4px 0 0; padding: 0 0 0 20px; color: var(--muted); font-size: 14px; }
+        .warnings li { margin: 0 0 6px; }
         .status { display: flex; gap: 12px; align-items: flex-start; padding: 16px; border-radius: 12px; }
         .status.ok { background: color-mix(in srgb, var(--ok) 12%, transparent); color: var(--ok); }
         .status.neutral { background: color-mix(in srgb, var(--muted) 14%, transparent); color: var(--muted); }
@@ -337,7 +345,7 @@ public static class CheckoutPage
             const show = () => { countdown.textContent = Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0'); };
             const timer = setInterval(() => { left = Math.max(0, left - 1); show(); if (left === 0) { clearInterval(timer); location.reload(); } }, 1000);
           }
-          if (status === 'AwaitingPayment' || status === 'RefundStarted') {
+          if (status === 'AwaitingPayment' || status === 'Confirming' || status === 'RefundStarted') {
             setInterval(async () => {
               try {
                 const response = await fetch(main.dataset.statusUrl, { cache: 'no-store', headers: { Accept: 'application/json' } });
@@ -348,6 +356,15 @@ public static class CheckoutPage
               } catch { /* try again on the next tick */ }
             }, 5000);
           }
+          // A button that copies what it carries (an address, an amount). Without script, the text can still be selected.
+          document.querySelectorAll('button[data-copy]').forEach((button) => {
+            button.addEventListener('click', async () => {
+              const label = button.textContent;
+              try { await navigator.clipboard.writeText(button.dataset.copy); button.textContent = 'Copied'; }
+              catch { button.textContent = 'Select and copy'; }
+              setTimeout(() => { button.textContent = label; }, 2000);
+            });
+          });
           // The button is turned off after the browser has read the form, so a button's own name and value are still sent.
           document.querySelectorAll('form').forEach((form) => {
             form.addEventListener('submit', () => {

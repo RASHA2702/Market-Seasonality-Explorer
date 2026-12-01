@@ -37,6 +37,31 @@ internal static class ApiFlows
         return (await response.Content.ReadFromJsonAsync<OrderResponse>())!;
     }
 
+    /// <summary>A client of merchant A whose active Ethereum settlement wallet is registered (a low-risk test address).</summary>
+    public static async Task<HttpClient> MerchantWithWalletAsync(Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> host)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        var merchant = CheckoutHosts.Merchant(host);
+        using var registered = await merchant.PostAsJsonAsync(
+            new Uri("/v1/settlement/wallets", UriKind.Relative), new { network = "ethereum", address = Address });
+        Assert.True(registered.IsSuccessStatusCode, await registered.Content.ReadAsStringAsync());
+        return merchant;
+    }
+
+    /// <summary>Creates a payment in crypto: 10,000 INR, to be paid in USDC on Ethereum (118 USDC at the sandbox's rate).</summary>
+    public static async Task<CryptoPaymentResponse> CreateCryptoPaymentAsync(HttpClient merchant)
+    {
+        ArgumentNullException.ThrowIfNull(merchant);
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/v1/crypto-payments", UriKind.Relative))
+        {
+            Content = JsonContent.Create(new { priceCurrency = "INR", priceAmount = 10_000m, payAsset = "USDC@ethereum", customerId = "cust_verified" }),
+        };
+        request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+        using var response = await merchant.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<CryptoPaymentResponse>())!;
+    }
+
     public static async Task<T> PostAsync<T>(HttpClient client, string path, object body)
     {
         using var response = await client.PostAsJsonAsync(new Uri(path, UriKind.Relative), body);

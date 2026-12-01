@@ -1,5 +1,22 @@
 # Change log
 
+## 2026-12-01 — M8, fifth slice: customers pay in crypto on a hosted page
+
+- **A page for the customer.** A payment in crypto now has a `checkoutUrl` (`/pay/<link>`), returned with every answer about the
+  payment. It shows the merchant's name, the price in rupees, the exact amount to send, the network and the address (each with a
+  copy button), the time left and two plain warnings; then the confirmations as they build, then the result. It updates by
+  itself, works without script, and is locked down like the page for cards and UPI.
+- **What a customer may know.** Waiting for the transfer, waiting for the network, payment received, expired, refund started,
+  refunded. Review, rejection, freezing, settlement and failure all look like "payment received". A refund says why only when
+  the customer's own transfer is the reason (the wrong amount, too late), and says what was sent back and what was kept.
+- **Links are signed for their purpose.** A link to a payment never opens an order, and a link to an order never opens a
+  payment; an unknown, altered or foreign link gives the same "not found" page.
+- **Sandbox.** A form on the page sends from a made-up test wallet (the exact amount, the exact amount still waiting for the
+  network, or too little), and a button adds the confirming blocks.
+- **Checked in a real browser:** the phone and desktop layouts (light and dark), the copy buttons, the countdown, the page
+  updating by itself, and the whole sandbox flow, with no console errors and no content-security-policy violations.
+- **Checked by breaking it on purpose:** the numbers and what was found are in the commit message.
+
 ## 2026-12-01 — M8, fourth slice: merchants can take payments in crypto through the API
 
 - **New endpoints.** `POST /v1/crypto-payments` creates a payment (one per `Idempotency-Key`): the merchant says the price in

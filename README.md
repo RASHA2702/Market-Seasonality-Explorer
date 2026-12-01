@@ -19,7 +19,7 @@ provider setting that looks live (a non-test environment or URL, or a live-looki
 | Crypto assets | Identified by symbol **and** network (USDC on Ethereum ≠ USDC on Solana). Sandbox: the stablecoins chosen for launch (USDT on Tron; USDT and USDC on Polygon, Ethereum and Solana), each network's native coin (TRX, POL, ETH, SOL), and BTC. |
 | Quotes | Price route with freshness and no-look-ahead checks, service fee (rounded up) with GST on it (18%, `Gateway__Pricing__GstBasisPoints`) as a separate figure, spread, network fee, crypto rounded down, min/max limits, 60-second expiry. |
 | Orders | Paid out only to the merchant's active settlement wallet for the quote's network, which is screened again on every order. Explicit state machine: fiat captured → compliance → buy → send → confirmations. Late or wrong-amount payments are refunded, never converted. |
-| Payments in crypto | A merchant asks for a price in rupees and says which stablecoin the customer pays in (USDC or USDT on Ethereum, Polygon, Solana or Tron). The customer is given an address for that payment alone and the exact amount to send within 30 minutes; the gateway watches it, counts confirmations, screens the paying wallet, and pays the merchant in the same stablecoin to its active settlement wallet, less the fee, the GST on it and the network fee. A wrong amount or a late deposit is refunded to the paying wallet. In the sandbox the network is simulated; nothing here moves real crypto. Merchants see the same neutral statuses and signed notifications as for orders. |
+| Payments in crypto | A merchant asks for a price in rupees and says which stablecoin the customer pays in (USDC or USDT on Ethereum, Polygon, Solana or Tron). The customer is given an address for that payment alone and the exact amount to send within 30 minutes; the gateway watches it, counts confirmations, screens the paying wallet, and pays the merchant in the same stablecoin to its active settlement wallet, less the fee, the GST on it and the network fee. A wrong amount or a late deposit is refunded to the paying wallet. In the sandbox the network is simulated; nothing here moves real crypto. Merchants see the same neutral statuses and signed notifications as for orders. The customer pays on a page the gateway hosts, which shows what to send and where (with buttons to copy them), counts down the time, shows the confirmations as they come and explains a refund. |
 | Ledger | Double entry, balanced per asset, append-only. Every order leaves the customer liability at exactly zero. |
 | Compliance | KYC level with per-payment, rolling 24-hour and rolling 30-day limits per customer; a country allow-list (India only by default) or block-list; sanctions match; wallet screening. Fails closed: a screening outage means human review, never approval. A reviewer queue (with a 24-hour overdue flag) and an append-only log of every decision; money from rejected orders is frozen and reported, and refunded only after an explicit release. |
 | API | API-key auth (only SHA-256 hashes are stored), idempotent order creation, signed and deduplicated webhooks, per-client data isolation. |
@@ -35,7 +35,7 @@ provider setting that looks live (a non-test environment or URL, or a live-looki
 | Containers and HTTPS | The API as a small container image (no shell, non-root, read-only), started with PostgreSQL behind an HTTPS proxy (Caddy) by one command. Caddy gets and renews certificates by itself: a local one for this machine, a public one for a real domain. The reviewer console and review API answer only from private networks (configurable), and per-client sign-in limits use the address the proxy saw, which clients cannot fake. Checked end to end in CI. |
 | Database backups | Every night (and at start), the database is dumped, restored into a scratch database and checked (the ledger balances, nothing is missing), then encrypted to a key you keep off the server. Old local copies are pruned; new ones can be copied off-site. A restore command recovers any backup into a new database, never over the live one. CI backs up, restores and compares on every push. |
 | Email alerts | Every 5 minutes the gateway checks for held payments and new wallets waiting long for review (and again when the 24-hour limit passes), payments stuck between the payment network and their order, reconciliation differences, notifications given up on, and failed or missing backups. Someone is emailed when something new appears, reminded while problems stay open, and told once when all is clear. Emails carry no customer details and link to the console. |
-| Tests and CI | 1,067 .NET tests (60 of them against a real PostgreSQL in Docker), 108 database constraint tests, a check of the whole container stack through the HTTPS proxy, and a secret scan, run on every push. |
+| Tests and CI | 1,166 .NET tests (60 of them against a real PostgreSQL in Docker), 108 database constraint tests, a check of the whole container stack through the HTTPS proxy, and a secret scan, run on every push. |
 
 What it does **not** do yet, and what is needed to get there, is in
 [docs/decisions.md](docs/decisions.md).
@@ -106,8 +106,10 @@ Prerequisites: .NET SDK 10.
      -d '{"priceCurrency":"INR","priceAmount":"10000.00","payAsset":"USDC@ethereum","customerId":"cust_verified"}'
    ```
 
-   In the sandbox there is no real chain, so simulate the customer sending the crypto (the exact amount, from a made-up wallet,
-   confirmed at once), then the blocks that confirm the merchant's payout:
+   The answer's `checkoutUrl` is the page to send the customer to (open it in a browser to see what a customer sees). In
+   the sandbox the page has a form that pays from a made-up test wallet: the exact amount confirmed at once, the exact
+   amount still waiting for the network, or too little. Or do the same through the API: simulate the customer sending the
+   crypto (the exact amount, from a made-up wallet, confirmed at once), then the blocks that confirm the merchant's payout:
 
    ```bash
    curl -s -X POST http://127.0.0.1:5080/v1/sandbox/crypto-payments/<paymentId>/deposit -H "Authorization: Bearer $key"
@@ -427,6 +429,19 @@ more than one instance. The return link gets `?order=<id>` added; anyone can ope
 must confirm the payment through the API or a webhook, never from the redirect alone. Deadlines are shown in
 `Gateway:Checkout:TimeZone` (India Standard Time by default).
 
+**Paying in crypto.** A payment in crypto has its own page, at the `checkoutUrl` of the payment (`/pay/<link>`). It shows
+the merchant's name, the price in rupees, the exact amount of the stablecoin to send, the network and the address (each with
+a button that copies it, and the address in a block that can be selected whole), the time left and two plain warnings: send
+only that coin on that network, in one transfer of exactly that amount. Once the transfer is seen it shows the confirmations
+as they build ("3 of 12 so far") and updates by itself; then it says the payment was received. A transfer of the wrong amount, or
+one that reaches the network after the time is up, is explained as such and shown as refunded, with what was sent back and
+what was kept for the network. Review, rejection and freezing look like "payment received" here too, and a refund after a hold
+gives no reason. In the sandbox the page has a form that sends from a made-up test wallet (the exact amount, the exact amount
+not yet confirmed, or too little) and, while confirming, a button that adds the blocks. The page is built exactly like the one
+for cards and UPI: one document, nothing loaded from another site, the same strict headers, and it works without script (the
+script only counts down, refreshes and copies). Its link is signed for that purpose alone, so a link to a payment never
+opens an order and a link to an order never opens a payment. The return link gets `?payment=<id>` added.
+
 ### Settlement wallets
 
 Each merchant registers the wallet it is paid into, one per network (Tron, Polygon, Ethereum and Solana by
@@ -620,7 +635,7 @@ storage keeps them with its own retention rules.
 | `GET /v1/orders/{id}`, `GET /v1/orders/{id}/ledger` | Order status and history; its journal entries. |
 | `GET /v1/crypto-payments/assets` | The stablecoins a customer may pay in. |
 | `POST /v1/crypto-payments` | Create a payment in crypto (`priceCurrency`, `priceAmount`, `payAsset`, `customerId`). The answer has the deposit address, the exact amount to send, the deadline and how the amount splits (fee, GST, network fee, what the merchant receives). Requires an `Idempotency-Key` header. |
-| `GET /v1/crypto-payments/{id}`, `GET /v1/crypto-payments/{id}/ledger` | The payment's status, deposit, settlement, refund and history; its journal entries. |
+| `GET /v1/crypto-payments/{id}`, `GET /v1/crypto-payments/{id}/ledger` | The payment's status, deposit, settlement, refund and history, and its `checkoutUrl`; its journal entries. |
 | `POST /v1/sandbox/crypto-payments/{id}/deposit`, `/confirm` | Simulate the customer's transfer (optional `amount`, `from`, `confirmed`) and the blocks that confirm it (optional `blocks`). |
 | `POST /v1/webhooks/sandbox-fiat` | Payment-provider webhook (signature-verified, no API key). |
 | `POST /v1/sandbox/orders/{id}/pay`, `/confirm` | Simulate the customer's payment and on-chain confirmations. |
@@ -642,6 +657,8 @@ storage keeps them with its own retention rules.
 | `POST /v1/review/sign-out` | Ends the reviewer's session. |
 | `GET /checkout/{link}`, `GET /checkout/{link}/status` | The customer's payment page and its status (no key: the signed link is the credential). |
 | `POST /checkout/{link}/pay` | Sandbox only: the customer's simulated payment, then back to the page. |
+| `GET /pay/{link}`, `GET /pay/{link}/status` | The customer's page for a payment in crypto and its status (no key: the signed link is the credential). |
+| `POST /pay/{link}/sandbox-pay`, `/sandbox-confirm` | Sandbox only: a test wallet sends the transfer (`scenario`: `exact`, `unconfirmed` or `short`), and blocks confirm it; then back to the page. |
 | `GET /v1/review/reconciliation/runs?day=yyyy-MM-dd&limit=30` | Reviewers only: reconciliation runs, newest first, with every difference found. Both parameters are optional. |
 | `POST /v1/review/reconciliation/runs` | Reviewers only: reconcile a finished day now (`{"day":"yyyy-MM-dd"}`). |
 

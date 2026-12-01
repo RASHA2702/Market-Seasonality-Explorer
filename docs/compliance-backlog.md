@@ -5,7 +5,7 @@ advice.** Every rule, figure and period below is as you gave it (see [own-gatewa
 [decisions.md](decisions.md)); I have not checked any of them. These are **backlog items, not code**, unless the status
 says that something is built.
 
-Last updated: 2026-11-28.
+Last updated: 2026-12-01.
 
 ## How to read it
 
@@ -47,7 +47,7 @@ Last updated: 2026-11-28.
 | B5 | **TDS under section 194S** (1%, may arise on the crypto leg): who deducts it in our flow, and a configurable deduction line on the ledger, off in sandbox. | Real crypto | Accountant (who deducts, when, how it is filed); Engineering (the ledger line) | Not started. The question to the accountant is open. |
 | B6 | **Merchant tax note:** merchants bear 30% tax on VDA income with no loss set-off, stated in merchant documentation as information, not advice. | Real merchants | Accountant (the wording); Engineering (the documentation) | Not started. |
 | B7 | **Auditable conversion record:** each conversion's rate and time recorded and kept. | Real crypto | Engineering (check and complete); Accountant (what must be kept) | To check. Quotes carry a rate and a time; to confirm they are kept with each conversion in the ledger work. |
-| B8 | **Receiving customers' stablecoins** (customer pays in crypto, M8): screening the paying wallet, the Travel Rule data on inbound transfers, limits for inbound crypto, and whether receiving and selling it fits the VDA position or must be done by the licensed partner. We never hold crypto ourselves. | Real crypto | Lawyer (the position); Partner; Engineering (screening and data fields) | Not started (design only). Merchants' wallets are screened today; paying wallets are not, since customers cannot pay in crypto yet. |
+| B8 | **Receiving customers' stablecoins** (customer pays in crypto, M8): screening the paying wallet, the Travel Rule data on inbound transfers, limits for inbound crypto, and whether receiving and selling it fits the VDA position or must be done by the licensed partner. We never hold crypto ourselves. | Real crypto | Lawyer (the position); Partner; Engineering (screening and data fields) | Built in the sandbox only (M8, 2026-12-01): a customer can pay in a stablecoin on a simulated network; the paying wallet is screened once the deposit is confirmed, a risky or blocked wallet is held or rejected like a card payment, and the customer's limits count payments in crypto. Not built: the Travel Rule data on inbound transfers, per-merchant limits for payments in crypto, and the position on whether we may receive and sell it. |
 
 ## C. Policy, privacy and data
 
@@ -61,7 +61,7 @@ Last updated: 2026-11-28.
 | C6 | **Hosting in India:** provider and region, and whether to use its managed database and secret store (question 23). | Real money | You (choose); Engineering (deploy) | Decision needed. The container and HTTPS setup is built and tested. |
 | C7 | **Encrypted off-site backups in India,** with the `age` private key held by two people. | Real money | You (name the two holders and choose the storage); Engineering (set up the off-site copy) | Partly built: nightly encrypted backups, each restored and checked before it is kept, with an optional off-site copy. No host, and no named key holders. |
 | C8 | **A restore test every quarter,** with a record of each. | Real money | You (name who runs it); Engineering (a record of drills) | Partly built: the restore command exists. Nothing is scheduled and no drill is recorded. |
-| C9 | **Review of customer-facing wording:** declines, holds, refunds, terms. | Public use | Lawyer | "Nothing was charged" is now said only where we know it is true (built 2026-11-28). The wording itself is for the lawyer to review. |
+| C9 | **Review of customer-facing wording:** declines, holds, refunds, terms. | Public use | Lawyer | "Nothing was charged" is now said only where we know it is true (built 2026-11-28). The wording itself is for the lawyer to review. For payments in crypto (2026-12-01) the wording to review is in the page for them: that a wrong or late transfer is returned, not completed; that the network fee is kept from what is returned; that a transfer seen in time is honoured even if noticed late; and "send only that coin on that network". |
 | C10 | **Merchant limits** (question 19): the cap on one payment, the daily limit, the tries limits and the higher tier for verified merchants; the final numbers are set by the lawyer and the accountant. | Real money | Lawyer and Accountant (the numbers); You (decide); Engineering (settings) | Placeholder values built 2026-11-28; every one is a setting (`Gateway:Risk`). |
 
 ## D. Accounting and tax
