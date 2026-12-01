@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using FiatCryptoGateway.Application.CryptoPayments;
 using FiatCryptoGateway.Application.OnRamp;
 using Microsoft.Extensions.Options;
 
@@ -14,12 +15,13 @@ public sealed class ProcessingOptions
 }
 
 /// <summary>
-/// Periodically expires unpaid orders and resumes orders that stopped mid-way (for example because a
+/// Periodically expires unpaid orders and resumes orders and payments in crypto that stopped mid-way (for example because a
 /// provider was briefly unavailable). Every step it calls is idempotent, so overlapping with a webhook
 /// is harmless.
 /// </summary>
 public sealed partial class OrderProcessingWorker(
     OnRampService onRamp,
+    CryptoPaymentService cryptoPayments,
     IOptions<ProcessingOptions> options,
     TimeProvider time,
     ILogger<OrderProcessingWorker> logger) : BackgroundService
@@ -42,6 +44,7 @@ public sealed partial class OrderProcessingWorker(
             {
                 await onRamp.ExpireOverdueOrdersAsync(stoppingToken);
                 await onRamp.ProcessPendingOrdersAsync(stoppingToken);
+                await cryptoPayments.ProcessPendingAsync(stoppingToken);
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {

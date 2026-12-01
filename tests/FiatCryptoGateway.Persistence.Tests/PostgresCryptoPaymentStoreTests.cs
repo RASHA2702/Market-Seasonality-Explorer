@@ -260,6 +260,39 @@ public sealed class PostgresCryptoPaymentStoreTests(PostgresFixture fixture)
     }
 
     [Fact]
+    public async Task EachSavedChange_QueuesItsMerchantNotifications_InTheSameTransaction()
+    {
+        await using var services = fixture.BuildServices(new ManualTimeProvider(Start));
+        var merchant = await PostgresOrders.NewMerchantAsync(services);
+        var service = services.GetRequiredService<CryptoPaymentService>();
+        var outbox = services.GetRequiredService<IOutbox>();
+        var created = await service.CreateAsync(merchant, Command(), None);
+        Assert.Equal([1], (await outbox.ListForAggregateAsync(created.PaymentId, None)).Select(message => message.Sequence));
+
+        var store = services.GetRequiredService<ICryptoPaymentStore>();
+        var payment = (await store.FindAsync(created.PaymentId, None))!;
+        payment.RecordDeposit(new CryptoDeposit("0xnotified", Payer, payment.Quote.PayAmount, Start.AddMinutes(1), 0, null), Start.AddMinutes(1));
+        await store.SaveAsync(payment, [], None);
+        await store.SaveAsync(payment, [], None);                                // nothing new, so nothing more is queued
+        payment.RecordConfirmations("0xnotified", Required, Required, Start.AddMinutes(2));
+        await store.SaveAsync(payment, [], None);
+
+        var queued = await outbox.ListForAggregateAsync(created.PaymentId, None);
+
+        Assert.Equal([1, 2, 3], queued.Select(message => message.Sequence));
+        Assert.All(queued, message => Assert.Null(message.DeliveredAt));
+
+        // A change the database refuses leaves no notification behind.
+        var stray = new JournalEntryBuilder()
+            .Debit(LedgerAccount.HotWallet("sandbox-custody", payment.Quote.PayAmount.Asset.Id), new Money(5m, payment.Quote.PayAmount.Asset))
+            .Credit(LedgerAccount.FundsHeldForCustomers(payment.Quote.PayAmount.Asset.Id), new Money(5m, payment.Quote.PayAmount.Asset))
+            .Build("CRYPTO_RECEIVED", Guid.NewGuid(), Start);
+        payment.ApplyCompliance(new ComplianceDecision(payment.PaymentId, ComplianceOutcome.Approved, [], "test", Start.AddMinutes(3)), Start.AddMinutes(3));
+        await Assert.ThrowsAsync<PostgresException>(() => store.SaveAsync(payment, [stray], None));
+        Assert.Equal(3, (await outbox.ListForAggregateAsync(created.PaymentId, None)).Count);
+    }
+
+    [Fact]
     public async Task ATransaction_CanPayOnePaymentOnly()
     {
         await using var services = fixture.BuildServices(new ManualTimeProvider(Start));

@@ -3,6 +3,7 @@ using System.Numerics;
 using System.Security.Cryptography;
 using System.Text;
 using FiatCryptoGateway.Application.Ports;
+using FiatCryptoGateway.Application.Webhooks;
 using FiatCryptoGateway.Domain;
 using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Domain.Compliance;
@@ -106,6 +107,19 @@ public sealed class SandboxCryptoPaymentProvider(AssetCatalog catalog, SandboxCh
         };
     }
 
+    /// <summary>A made-up wallet a test customer pays from, in the format of each network. Nothing controls it.</summary>
+    public static string TestPayerAddress(string network)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(network);
+        return network switch
+        {
+            "ethereum" or "polygon" => "0x2222222222222222222222222222222222222222",
+            "solana" => "7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV",
+            "tron" => "TLyqzVGLV1srkB7dToTAEqgDSfPtXRJZYH",
+            _ => throw new GatewayRuleException("UNSUPPORTED_ASSET", $"The sandbox has no test wallet on {network}."),
+        };
+    }
+
     private Money NetworkFee(Asset asset)
     {
         var feeAsset = catalog.Get(asset.NetworkFeeAsset ?? throw new InvalidOperationException("A crypto asset needs a fee asset."));
@@ -128,8 +142,11 @@ public sealed class SandboxCryptoPaymentProvider(AssetCatalog catalog, SandboxCh
     }
 }
 
-/// <summary>Process-memory store for payments made in crypto, with the same rules as the PostgreSQL one.</summary>
-public sealed class InMemoryCryptoPaymentStore(InMemoryLedgerStore ledger) : ICryptoPaymentStore
+/// <summary>
+/// Process-memory store for payments made in crypto, with the same rules as the PostgreSQL one: a change is saved with its ledger
+/// entries and the merchant notifications it caused.
+/// </summary>
+public sealed class InMemoryCryptoPaymentStore(InMemoryLedgerStore ledger, InMemoryOutbox outbox) : ICryptoPaymentStore
 {
     private static readonly CryptoPaymentStatus[] WaitingOnTheGatewayOrTheNetwork =
     [
@@ -142,6 +159,7 @@ public sealed class InMemoryCryptoPaymentStore(InMemoryLedgerStore ledger) : ICr
     ];
 
     private readonly ConcurrentDictionary<Guid, CryptoPaymentOrder> _payments = new();
+    private readonly ConcurrentDictionary<Guid, int> _storedEvents = new();
     private readonly Lock _saveGate = new();
 
     public Task AddAsync(CryptoPaymentOrder payment, CancellationToken cancellationToken)
@@ -153,6 +171,9 @@ public sealed class InMemoryCryptoPaymentStore(InMemoryLedgerStore ledger) : ICr
             {
                 throw new InvalidOperationException($"Payment {payment.PaymentId} already exists.");
             }
+
+            outbox.Enqueue(CryptoPaymentNotifications.ForNewEvents(payment, storedEvents: 0));
+            _storedEvents[payment.PaymentId] = payment.Events.Count;
         }
 
         return Task.CompletedTask;
@@ -174,6 +195,8 @@ public sealed class InMemoryCryptoPaymentStore(InMemoryLedgerStore ledger) : ICr
             }
 
             ledger.AppendAll(journalEntries);
+            outbox.Enqueue(CryptoPaymentNotifications.ForNewEvents(payment, _storedEvents[payment.PaymentId]));
+            _storedEvents[payment.PaymentId] = payment.Events.Count;
         }
 
         return Task.CompletedTask;

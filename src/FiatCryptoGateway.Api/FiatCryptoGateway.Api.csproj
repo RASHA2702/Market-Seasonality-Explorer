@@ -7,6 +7,9 @@
     <EmbeddedResource Include="Review\ReviewConsole.html" />
   </ItemGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="FiatCryptoGateway.Api.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="MailKit" />
   </ItemGroup>
 </Project>

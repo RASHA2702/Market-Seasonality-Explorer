@@ -77,7 +77,7 @@ Customer ─► hosted checkout (card | UPI | netbanking | bank transfer)
 | Direction | The customer pays | The merchant is settled | Status |
 |---|---|---|---|
 | Fiat to crypto | Rupees, by card or UPI | Stablecoins, to the merchant's wallet | Built in the sandbox (M1, M2) |
-| Crypto to crypto | Stablecoins, to a deposit address | Stablecoins, to the merchant's wallet | Started (M8: domain, service and storage built; not yet reachable by merchants) |
+| Crypto to crypto | Stablecoins, to a deposit address | Stablecoins, to the merchant's wallet | Started (M8: merchants can create and follow these payments by API; the customer's page and the reviewer's side are next) |
 | Crypto to fiat | Stablecoins, to a deposit address | Rupees, to the merchant's bank account or UPI address | Not built (M9; M8 is its first half) |
 
 **What "like Visa and Mastercard" means here** (an assumption; say if you meant something else). Visa and Mastercard are
@@ -228,8 +228,14 @@ are zero.
   payment and a transaction can pay only one payment. The ledger's entries now belong to an order or to a crypto payment.
   Still not wired into the running API.
 
-**Next in M8:** the merchant API and webhooks; the hosted page that shows the address; holds, refunds, alerts and
-reconciliation.
+- *Slice 4, the merchant API:* `POST /v1/crypto-payments` (one payment per `Idempotency-Key`), `GET /v1/crypto-payments/{id}`
+  and its ledger, and the list of accepted assets. A merchant sees the same neutral view as for orders: review, rejection and
+  freezing all show as `OnHold`, its events are numbered on their own, and every status change is posted to its webhook,
+  signed, in order, and saved in the same transaction as the change. Why a deposit was refunded (the wrong amount, too late)
+  is shown. Sandbox endpoints simulate the customer's transfer and the blocks that confirm it. The background worker moves
+  payments on without anyone asking.
+
+**Next in M8:** the hosted page that shows the address; holds, refunds, alerts and reconciliation.
 
 **Known limits, kept visible:** one deposit decides a payment, and a second transfer to the address is not matched to
 anything; the amount must be exact (no tolerance for a fee taken by the customer's wallet); a chain reorganisation is not

@@ -337,6 +337,28 @@ public sealed class SandboxCryptoPaymentProviderTests
         Assert.Equal(0, await _provider.GetConfirmationsAsync("sandboxtx_unknown", CancellationToken.None));
     }
 
+    [Theory]
+    [InlineData("USDC@ethereum", "ethereum")]
+    [InlineData("USDT@ethereum", "ethereum")]
+    [InlineData("USDC@polygon", "polygon")]
+    [InlineData("USDC@solana", "solana")]
+    [InlineData("USDT@tron", "tron")]
+    public void ATestCustomersWallet_IsAValidAddressOnEveryNetworkPaymentsAreTakenOn(string asset, string network)
+    {
+        var custody = new SandboxCustodyProvider(Fixtures.Catalog, _time);
+
+        var wallet = SandboxCryptoPaymentProvider.TestPayerAddress(network);
+
+        Assert.True(custody.IsValidAddress(Fixtures.Catalog.Get(AssetId.Parse(asset)), wallet), $"{network}: {wallet}");
+    }
+
+    [Fact]
+    public void ThereIsNoTestWalletOnANetworkThatCannotTakePayments()
+    {
+        Assert.Equal("UNSUPPORTED_ASSET", Assert.Throws<GatewayRuleException>(() => SandboxCryptoPaymentProvider.TestPayerAddress("bitcoin")).Code);
+        Assert.Throws<ArgumentException>(() => SandboxCryptoPaymentProvider.TestPayerAddress(" "));
+    }
+
     [Fact]
     public async Task AddressesAreTheSameEveryTimeForAPayment_AndDifferentBetweenPayments()
     {
@@ -357,9 +379,10 @@ public sealed class InMemoryCryptoPaymentStoreTests
     private static readonly CancellationToken None = CancellationToken.None;
 
     private readonly InMemoryLedgerStore _ledger = new();
+    private readonly InMemoryOutbox _outbox = new();
     private readonly InMemoryCryptoPaymentStore _store;
 
-    public InMemoryCryptoPaymentStoreTests() => _store = new InMemoryCryptoPaymentStore(_ledger);
+    public InMemoryCryptoPaymentStoreTests() => _store = new InMemoryCryptoPaymentStore(_ledger, _outbox);
 
     [Fact]
     public async Task APayment_IsStoredOnceAndFoundByItsId()

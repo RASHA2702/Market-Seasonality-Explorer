@@ -2,6 +2,7 @@ using System.Text.Json.Serialization;
 using FiatCryptoGateway.Api.Auth;
 using FiatCryptoGateway.Api.Review;
 using FiatCryptoGateway.Application;
+using FiatCryptoGateway.Application.CryptoPayments;
 using FiatCryptoGateway.Sandbox;
 
 namespace FiatCryptoGateway.Api;
@@ -20,6 +21,7 @@ public static class GatewayApiServiceCollectionExtensions
         services.AddGatewayCore(configuration);
         services.AddSandboxProviders(configuration);
         services.AddGatewayStorage(configuration);
+        services.AddCryptoPayments(configuration);
         services.AddGatewayAuthentication(configuration);
         services.AddReviewerSignInLimit();
         services.AddProxySupport(configuration);

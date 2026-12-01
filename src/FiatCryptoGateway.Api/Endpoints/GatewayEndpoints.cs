@@ -28,8 +28,8 @@ namespace FiatCryptoGateway.Api.Endpoints;
 
 public static class GatewayEndpoints
 {
-    public const string IdempotencyKeyHeader = "Idempotency-Key";
-    public const string IdempotentReplayedHeader = "Idempotent-Replayed";
+    public const string IdempotencyKeyHeader = IdempotentCreate.IdempotencyKeyHeader;
+    public const string IdempotentReplayedHeader = IdempotentCreate.IdempotentReplayedHeader;
 
     public static IEndpointRouteBuilder MapGatewayEndpoints(this IEndpointRouteBuilder app)
     {
@@ -119,61 +119,19 @@ public static class GatewayEndpoints
     /// Creates an order exactly once per Idempotency-Key. A retry with the same key and body replays the
     /// first response; the same key with a different body is refused.
     /// </summary>
-    private static async Task<IResult> CreateOrder(
+    private static Task<IResult> CreateOrder(
         HttpContext http,
         OnRampService onRamp,
         CheckoutLinks links,
         IIdempotencyStore idempotency,
         IOptions<JsonOptions> jsonOptions,
-        CancellationToken cancellationToken)
-    {
-        var clientId = http.User.GetClientId();
-        var json = jsonOptions.Value.SerializerOptions;
-        var key = http.Request.Headers[IdempotencyKeyHeader].ToString();
-        if (key.Length is 0 or > 255)
-        {
-            return Error(StatusCodes.Status400BadRequest, "IDEMPOTENCY_KEY_REQUIRED", "Send a unique Idempotency-Key header (1-255 characters).");
-        }
-
-        string body;
-        using (var reader = new StreamReader(http.Request.Body, Encoding.UTF8))
-        {
-            body = await reader.ReadToEndAsync(cancellationToken);
-        }
-
-        var requestHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(body)));
-        var existing = await idempotency.TryClaimAsync(clientId, key, requestHash, cancellationToken);
-        if (existing is not null)
-        {
-            if (!string.Equals(existing.RequestHash, requestHash, StringComparison.Ordinal))
-            {
-                return Error(StatusCodes.Status422UnprocessableEntity, "IDEMPOTENCY_KEY_REUSED", "This Idempotency-Key was used with a different request.");
-            }
-
-            if (existing.Response is null)
-            {
-                return Error(StatusCodes.Status409Conflict, "REQUEST_IN_PROGRESS", "A request with this Idempotency-Key is still running.");
-            }
-
-            http.Response.Headers[IdempotentReplayedHeader] = "true";
-            return Results.Content(existing.Response.Body, "application/json", Encoding.UTF8, existing.Response.StatusCode);
-        }
-
-        StoredResponse response;
-        try
-        {
-            response = await ExecuteCreateOrderAsync(body, clientId, onRamp, links, json, cancellationToken);
-        }
-        catch
-        {
-            // An unexpected failure produced no response; free the key so the client can retry.
-            await idempotency.ReleaseAsync(clientId, key, CancellationToken.None);
-            throw;
-        }
-
-        await idempotency.CompleteAsync(clientId, key, response, cancellationToken);
-        return Results.Content(response.Body, "application/json", Encoding.UTF8, response.StatusCode);
-    }
+        CancellationToken cancellationToken) =>
+        IdempotentCreate.RunAsync(
+            http,
+            idempotency,
+            jsonOptions,
+            (body, json, token) => ExecuteCreateOrderAsync(body, http.User.GetClientId(), onRamp, links, json, token),
+            cancellationToken);
 
     private static async Task<StoredResponse> ExecuteCreateOrderAsync(
         string body,

@@ -1,0 +1,170 @@
+using System.Security.Claims;
+using System.Text.Json;
+using FiatCryptoGateway.Api.Auth;
+using FiatCryptoGateway.Api.Contracts;
+using FiatCryptoGateway.Application;
+using FiatCryptoGateway.Application.CryptoPayments;
+using FiatCryptoGateway.Application.Ports;
+using FiatCryptoGateway.Domain;
+using FiatCryptoGateway.Domain.Assets;
+using FiatCryptoGateway.Sandbox;
+using Microsoft.AspNetCore.Http.Json;
+using Microsoft.Extensions.Options;
+
+namespace FiatCryptoGateway.Api.Endpoints;
+
+/// <summary>Payments the customer makes in crypto: what a merchant calls, and the simulations that stand in for the network.</summary>
+public static class CryptoPaymentEndpoints
+{
+    public static IEndpointRouteBuilder MapCryptoPaymentEndpoints(this IEndpointRouteBuilder app)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+
+        var api = app.MapGroup("/v1").RequireAuthorization(ApiPolicies.Merchant).AddEndpointFilter<GatewayErrorFilter>();
+        api.MapGet("/crypto-payments/assets", ListAcceptedAssets);
+        api.MapPost("/crypto-payments", CreatePayment);
+        api.MapGet("/crypto-payments/{paymentId:guid}", GetPayment);
+        api.MapGet("/crypto-payments/{paymentId:guid}/ledger", GetLedger);
+
+        // The customer's transfer and the network's blocks, simulated while no real custody partner is connected.
+        var sandbox = app.MapGroup("/v1/sandbox").RequireAuthorization(ApiPolicies.Merchant).AddEndpointFilter<GatewayErrorFilter>();
+        sandbox.MapPost("/crypto-payments/{paymentId:guid}/deposit", SimulateDeposit);
+        sandbox.MapPost("/crypto-payments/{paymentId:guid}/confirm", SimulateConfirmations);
+        return app;
+    }
+
+    private static IEnumerable<AssetResponse> ListAcceptedAssets(AssetCatalog catalog, IOptions<CryptoPaymentOptions> options) =>
+        options.Value.ToAcceptedAssets(catalog).Select(AssetResponse.From);
+
+    /// <summary>
+    /// Creates a payment exactly once per Idempotency-Key. A retry with the same key and body replays the first response; the
+    /// same key with a different body is refused.
+    /// </summary>
+    private static Task<IResult> CreatePayment(
+        HttpContext http,
+        CryptoPaymentService payments,
+        IIdempotencyStore idempotency,
+        IOptions<JsonOptions> jsonOptions,
+        CancellationToken cancellationToken) =>
+        IdempotentCreate.RunAsync(
+            http,
+            idempotency,
+            jsonOptions,
+            (body, json, token) => ExecuteCreateAsync(body, http.User.GetClientId(), payments, json, token),
+            cancellationToken);
+
+    private static async Task<StoredResponse> ExecuteCreateAsync(
+        string body,
+        string clientId,
+        CryptoPaymentService payments,
+        JsonSerializerOptions json,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var request = JsonSerializer.Deserialize<CreateCryptoPaymentRequest>(body, json);
+            if (request is null ||
+                string.IsNullOrWhiteSpace(request.PriceCurrency) ||
+                request.PriceAmount is not { } amount ||
+                string.IsNullOrWhiteSpace(request.PayAsset) ||
+                string.IsNullOrWhiteSpace(request.CustomerId))
+            {
+                return IdempotentCreate.Failure(
+                    json, StatusCodes.Status400BadRequest, "INVALID_REQUEST", "priceCurrency, priceAmount, payAsset and customerId are required.");
+            }
+
+            var payment = await payments.CreateAsync(
+                clientId, new CreateCryptoPaymentCommand(request.PriceCurrency, amount, request.PayAsset, request.CustomerId), cancellationToken);
+            return new StoredResponse(StatusCodes.Status201Created, JsonSerializer.Serialize(CryptoPaymentResponse.From(payment), json));
+        }
+        catch (JsonException)
+        {
+            return IdempotentCreate.Failure(json, StatusCodes.Status400BadRequest, "INVALID_JSON", "The request body is not valid JSON.");
+        }
+        catch (GatewayRuleException exception)
+        {
+            return IdempotentCreate.Failure(json, StatusCodes.Status422UnprocessableEntity, exception.Code, exception.Message);
+        }
+        catch (ResourceNotFoundException exception)
+        {
+            return IdempotentCreate.Failure(json, StatusCodes.Status404NotFound, exception.Code, exception.Message);
+        }
+    }
+
+    private static async Task<CryptoPaymentResponse> GetPayment(
+        Guid paymentId,
+        ClaimsPrincipal user,
+        CryptoPaymentService payments,
+        CancellationToken cancellationToken) =>
+        CryptoPaymentResponse.From(await payments.GetAsync(user.GetClientId(), paymentId, cancellationToken));
+
+    private static async Task<IEnumerable<LedgerEntryResponse>> GetLedger(
+        Guid paymentId,
+        ClaimsPrincipal user,
+        CryptoPaymentService payments,
+        ILedgerStore ledger,
+        CancellationToken cancellationToken)
+    {
+        var payment = await payments.GetAsync(user.GetClientId(), paymentId, cancellationToken);
+        return (await ledger.ListAsync(payment.PaymentId, cancellationToken)).Select(LedgerEntryResponse.From);
+    }
+
+    /// <summary>
+    /// A test customer sends crypto to the payment's deposit address: the exact amount by default, from a made-up wallet, and
+    /// confirmed at once. Another amount, another wallet (the sandbox's risky and blocked ones, for example), or no
+    /// confirmation yet can be asked for.
+    /// </summary>
+    private static async Task<CryptoPaymentResponse> SimulateDeposit(
+        Guid paymentId,
+        SimulateCryptoDepositRequest? request,
+        ClaimsPrincipal user,
+        CryptoPaymentService payments,
+        SandboxChain chain,
+        ICustodyProvider custody,
+        CancellationToken cancellationToken)
+    {
+        var payment = await payments.GetAsync(user.GetClientId(), paymentId, cancellationToken);
+        var asset = payment.Quote.PayAmount.Asset;
+        var address = payment.DepositAddress ?? throw new GatewayRuleException("PAYMENT_STATE_CONFLICT", "The payment has no deposit address.");
+        var amount = request?.Amount is { } paid ? new Money(paid, asset) : payment.Quote.PayAmount;
+        var from = string.IsNullOrWhiteSpace(request?.From)
+            ? SandboxCryptoPaymentProvider.TestPayerAddress(asset.Id.Network ?? string.Empty)
+            : request.From;
+        if (!custody.IsValidAddress(asset, from))
+        {
+            throw new GatewayRuleException("INVALID_ADDRESS", $"from is not a valid {asset.Id.Network} address.");
+        }
+
+        chain.Send(from, address, amount);
+        if (request?.Confirmed != false)
+        {
+            chain.Mine(custody.RequiredConfirmations(asset));
+        }
+
+        return CryptoPaymentResponse.From(await payments.ProcessAsync(paymentId, cancellationToken));
+    }
+
+    /// <summary>
+    /// Adds blocks to the simulated chain (enough to confirm, by default), then moves the payment on. The chain is shared, so
+    /// other payments' transfers gain the same blocks; the sweep moves those on.
+    /// </summary>
+    private static async Task<CryptoPaymentResponse> SimulateConfirmations(
+        Guid paymentId,
+        SimulateBlocksRequest? request,
+        ClaimsPrincipal user,
+        CryptoPaymentService payments,
+        SandboxChain chain,
+        ICustodyProvider custody,
+        CancellationToken cancellationToken)
+    {
+        var payment = await payments.GetAsync(user.GetClientId(), paymentId, cancellationToken);
+        var blocks = request?.Blocks ?? custody.RequiredConfirmations(payment.Quote.PayAmount.Asset);
+        if (blocks is < 1 or > 1_000)
+        {
+            throw new GatewayRuleException("INVALID_REQUEST", "blocks must be between 1 and 1000.");
+        }
+
+        chain.Mine(blocks);
+        return CryptoPaymentResponse.From(await payments.ProcessAsync(paymentId, cancellationToken));
+    }
+}

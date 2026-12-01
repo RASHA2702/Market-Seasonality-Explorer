@@ -1,5 +1,6 @@
 using System.Data;
 using FiatCryptoGateway.Application.Ports;
+using FiatCryptoGateway.Application.Webhooks;
 using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Domain.Compliance;
 using FiatCryptoGateway.Domain.CryptoPayments;
@@ -11,7 +12,8 @@ namespace FiatCryptoGateway.Persistence.Postgres;
 
 /// <summary>
 /// Payments made in crypto with their history. <see cref="SaveAsync"/> locks the row (<c>SELECT … FOR UPDATE</c>), checks the
-/// version loaded earlier, and writes the new state, the new history rows and the journal entries in one transaction.
+/// version loaded earlier, and writes the new state, the new history rows, the journal entries and the merchant notifications
+/// the change caused in one transaction.
 /// </summary>
 public sealed class PostgresCryptoPaymentStore(NpgsqlDataSource dataSource, AssetCatalog catalog) : ICryptoPaymentStore
 {
@@ -81,6 +83,7 @@ public sealed class PostgresCryptoPaymentStore(NpgsqlDataSource dataSource, Asse
         }
 
         await InsertHistoryAsync(connection, transaction, payment, storedEvents: 0, storedDecisions: 0, storedReviews: 0, cancellationToken);
+        await OutboxRows.InsertAsync(connection, transaction, CryptoPaymentNotifications.ForNewEvents(payment, storedEvents: 0), cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         payment.Version = 0;
     }
@@ -141,6 +144,7 @@ public sealed class PostgresCryptoPaymentStore(NpgsqlDataSource dataSource, Asse
 
         await InsertHistoryAsync(connection, transaction, payment, storedEvents, storedDecisions, storedReviews, cancellationToken);
         await LedgerRows.InsertAsync(connection, transaction, journalEntries, cancellationToken);
+        await OutboxRows.InsertAsync(connection, transaction, CryptoPaymentNotifications.ForNewEvents(payment, storedEvents), cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         payment.Version = storedVersion + 1;
     }

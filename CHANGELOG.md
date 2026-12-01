@@ -1,5 +1,25 @@
 # Change log
 
+## 2026-12-01 — M8, fourth slice: merchants can take payments in crypto through the API
+
+- **New endpoints.** `POST /v1/crypto-payments` creates a payment (one per `Idempotency-Key`): the merchant says the price in
+  rupees, which stablecoin the customer pays in and who the customer is, and gets back the deposit address, the exact amount to
+  send, the deadline and how the amount splits. `GET /v1/crypto-payments/{id}` and `.../ledger` show it, and
+  `GET /v1/crypto-payments/assets` lists what a customer may pay in. Refusals have stable codes (`UNSUPPORTED_ASSET`,
+  `NO_SETTLEMENT_WALLET`, `KYC_REQUIRED`, `BELOW_MINIMUM_AMOUNT`, and so on).
+- **A merchant sees what it should and no more.** Review, rejection and freezing all look like `OnHold`; its events are numbered on
+  their own; the paying wallet is not shown. Why a deposit was refunded (the wrong amount, too late) is shown, because it is not
+  a secret.
+- **Webhooks.** Every status change a merchant may see is posted to its webhook (`crypto_payment.status_changed`), signed, in
+  order, and saved in the same transaction as the change, in memory and in PostgreSQL.
+- **Sandbox simulations.** `POST /v1/sandbox/crypto-payments/{id}/deposit` plays the customer sending crypto (the exact amount by
+  default, or another amount, or from a risky wallet) and `.../confirm` adds the blocks that confirm it. The background worker
+  moves payments on without anyone asking.
+- **Shared code, not copied:** the one-request-per-key logic now lives in one place used by orders and payments, with the same
+  behaviour and tests.
+- **Checked by breaking it on purpose:** the new code was broken in many small ways, each noticed by a test (the numbers and what
+  was found are in the commit message).
+
 ## 2026-12-01 — M8, third slice: payments in crypto are kept in PostgreSQL
 
 - **Migration 017** adds the tables for a payment in crypto: the payment with its quote, its history, its compliance decisions
