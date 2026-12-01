@@ -37,13 +37,14 @@
 		health_timeout 5s
 	}
 
-	# Access log on stdout. A checkout link is the customer's only credential, so it is not written down.
+	# Access log on stdout. A customer's payment link (/checkout/ for cards and UPI, /pay/ for crypto) is their only
+	# credential, so it is not written down: the log keeps the path after it and the query, not the link itself.
 	log {
 		output stdout
 		format filter {
 			wrap json
 			fields {
-				request>uri regexp ^/checkout/[^/?]+ /checkout/[link]
+				request>uri regexp ^/(checkout|pay)/[^/?]+ /$1/[link]
 			}
 		}
 	}

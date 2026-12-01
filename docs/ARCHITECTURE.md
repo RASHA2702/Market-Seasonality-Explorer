@@ -418,7 +418,8 @@ The container setup (`Dockerfile`, `docker-compose.yml`, `deploy/`) puts the API
 - **Proxy.** Caddy terminates TLS with certificates it obtains and renews itself (a local authority for localhost,
   Let's Encrypt for a domain), redirects HTTP to HTTPS, sets HSTS, removes its `Server` header, caps request bodies
   at 1 MB, and answers the reviewer console and review API only from `GATEWAY_REVIEW_FROM` (private networks by
-  default). Its access log replaces checkout links, which are customers' credentials, with `/checkout/[link]`;
+  default). Its access log replaces payment links, which are customers' credentials, with `/checkout/[link]` and
+  `/pay/[link]` (the smoke test checks both);
   authorisation headers are never logged. Responses are not compressed, so no secret shares a compressed response
   with attacker-chosen text.
 - **Client addresses.** Behind the proxy every connection comes from the proxy. The proxy overwrites any

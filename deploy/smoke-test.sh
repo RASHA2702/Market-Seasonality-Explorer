@@ -73,4 +73,20 @@ status=$(https --output /dev/null --write-out '%{http_code}' "$base/health")
 [[ "$status" == 200 ]] || failed "the API was unreachable while the review paths were closed"
 passed "review paths answer only from GATEWAY_REVIEW_FROM"
 
+# A customer's payment link is their only credential, so the proxy's access log must not keep it. Both kinds of page
+# (cards and UPI, crypto) are asked for with made-up links, which the API answers with "not found"; the log must show a
+# placeholder where the link was, and the path after it.
+order_link="0123456789abcdef0123456789abcdef.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+crypto_link="fedcba9876543210fedcba9876543210.BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+https --output /dev/null "$base/checkout/$order_link/status"
+https --output /dev/null "$base/pay/$crypto_link?problem=x"
+sleep 1
+log="$("${compose[@]}" logs --no-color proxy 2>&1)"
+grep -q '/checkout/\[link\]/status' <<<"$log" || failed "the proxy's log does not show a checkout link as a placeholder"
+grep -q '/pay/\[link\]?problem=x' <<<"$log" || failed "the proxy's log does not show a payment link as a placeholder"
+if grep -qF -e "${order_link%%.*}" -e "${order_link#*.}" -e "${crypto_link%%.*}" -e "${crypto_link#*.}" <<<"$log"; then
+  failed "the proxy wrote a customer's payment link to its log"
+fi
+passed "customers' payment links are not written to the proxy's log"
+
 echo "All container checks passed."
