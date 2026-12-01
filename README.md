@@ -1,8 +1,10 @@
 # Fiat-to-Crypto Gateway (sandbox foundation)
 
-A payment gateway that lets a customer pay in a fiat currency and receive crypto in their own wallet
-(an "on-ramp"). This repository is the **sandbox-only foundation**: the money handling, safety rules
-and API are real and tested, but every bank, exchange, custodian and KYC provider is simulated.
+A payment gateway for merchants that works between money and crypto in both directions: a customer pays in rupees
+and the merchant is settled in stablecoins (fiat to crypto, built in the sandbox), and the other way round, a customer
+pays in stablecoins and the merchant is settled in rupees (crypto to fiat, planned as milestones M8 and M9 in
+[docs/own-gateway.md](docs/own-gateway.md)). This repository is the **sandbox-only foundation**: the money handling,
+safety rules and API are real and tested, but every bank, exchange, custodian and KYC provider is simulated.
 **No real money can move**: the API refuses to start in any mode other than `Sandbox`, and refuses any
 provider setting that looks live (a non-test environment or URL, or a live-looking key).
 

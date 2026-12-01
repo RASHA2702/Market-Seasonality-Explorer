@@ -70,6 +70,39 @@ Customer ─► hosted checkout (card | UPI | netbanking | bank transfer)
 - **Sandbox rails only.** A rail declares whether it is a sandbox one, and startup refuses any that is not, as it
   already refuses any mode but Sandbox and any live credential.
 
+## The goal, and the road to it (restated 2026-12-01)
+
+**Your goal:** "to make a payment gateway for crypto to fiat and fiat to crypto like the visa, mastercard kind of things."
+
+| Direction | The customer pays | The merchant is settled | Status |
+|---|---|---|---|
+| Fiat to crypto | Rupees, by card or UPI | Stablecoins, to the merchant's wallet | Built in the sandbox (M1, M2) |
+| Crypto to crypto | Stablecoins, to a deposit address | Stablecoins, to the merchant's wallet | Not built (M8) |
+| Crypto to fiat | Stablecoins, to a deposit address | Rupees, to the merchant's bank account or UPI address | Not built (M8, M9) |
+
+**What "like Visa and Mastercard" means here** (an assumption; say if you meant something else). Visa and Mastercard are
+card networks: licensed schemes that connect thousands of banks, with rules, fees and settlement between them. A start-up
+does not become one. What it can be is the layer on top: it takes the customer's payment in whatever form, settles the
+merchant in whatever form the merchant chooses, and does the risk checks, the books and the reconciliation in between,
+over the existing networks. That is what this gateway is, and the two directions above complete it. A card that spends
+crypto (a crypto-funded Visa or Mastercard card) is a further option. It needs a licensed card issuer as a partner, so it
+is a question for the lawyer and for partner talks, not the next piece of code.
+
+**What the missing direction needs** (milestones M8 and M9 below):
+
+- A deposit address for each order on the network the customer chooses, watched for the transfer and its confirmations,
+  with rules for too little, too much and too late; the paying wallet screened, and the data the Travel Rule asks for; a
+  rejected payment refunded to the paying wallet.
+- A rupee payout to the merchant: a bank account or UPI address the merchant registers, verified and cooled off like a
+  settlement wallet; the stablecoin sold for rupees, and the rupees paid out, each step with its own history, retries and
+  reconciliation.
+- The hard rule does not change: all of it stays in the sandbox, and real money in either direction waits for a licensed
+  route (see "Working assumptions" and [compliance-backlog.md](compliance-backlog.md)). We still never hold crypto
+  ourselves; in the sandbox the simulated partner receives, sells and pays out.
+
+**Recommended order:** the held-payments part of M2, then M8 and M9 (without them only one direction of the goal exists),
+then M3 (refunds and disputes), M4 (balances, fees and the payout schedule, which M9 feeds), M5, M6 and M7.
+
 ## Milestones
 
 Each is built in small commits with tests, mutation checks and a real run, and ends with a summary of what changed
@@ -83,6 +116,8 @@ and what depends on you.
 | M4 | **Merchant balances, fees and payout schedule.** Our fee rules, what each merchant is owed and when, settled as built (stablecoins). | A merchant's balance, fees and next settlement are shown and reconcile to the ledger. |
 | M5 | **Netbanking and bank transfer.** Two more rails. | All four methods you chose work end to end. |
 | M6 | **Merchant onboarding and dashboard.** Business verification, API keys and settings managed in the product, not in settings files. | A new merchant is onboarded, goes through verification and takes a test payment without anyone editing configuration. |
+| M8 | **Customers pay in stablecoins.** A deposit address per order; the transfer and its confirmations watched on a simulated network; too little, too much and too late handled; the paying wallet screened; a rejected payment refunded to the paying wallet. | A customer pays an order in a stablecoin on a test network and the merchant is settled in stablecoins, with the books and the reconciliation matching. |
+| M9 | **Merchants settled in rupees (crypto to fiat).** Merchants register a bank account or UPI address, verified and cooled off like a settlement wallet; the stablecoin is sold for rupees on a simulated exchange and paid out over a simulated payout network (IMPS, NEFT, RTGS, UPI), with retries, history and reconciliation. | A customer pays in stablecoins and the merchant is paid rupees in a test bank account, with the books and the reconciliation matching. |
 | M7 | **Startup readiness pack.** Security review, load test, monitoring, and the licensing and compliance checklist below turned into a plan. | A written list of what remains between the sample and a first real merchant. |
 
 ### M1 result (built 2026-11-27, accepted 2026-11-28)

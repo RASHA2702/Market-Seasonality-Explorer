@@ -34,6 +34,7 @@ Last updated: 2026-11-28.
 | A5 | **Grievance officer.** A named person, with a published contact and response times, shown on the checkout page and in merchant documentation. | Real money | You (name the person); Lawyer (what must be published) | Not started. The checkout page shows no grievance contact today. |
 | A6 | **Incident reporting.** A written process: what counts as an incident, who is told (regulator, partner, merchants, customers), how fast, and a record of each. | Real money | You (name an incident lead); Lawyer (what, to whom, how fast) | Not started. Alerts email people about stuck payments (built 2026-11-28), failed backups and the like; that is detection, not reporting. |
 | A7 | **Merchant verification (KYB).** Business checks on every merchant before it takes real payments, with a higher limit tier only after full KYB. | Real merchants | You (policy); Engineering (tier settings in M2, onboarding in M6); a KYB vendor to choose (question 18) | Partly built 2026-11-28: the higher limit tier exists, and you mark a merchant verified by hand in a setting (`Gateway__Risk__VerifiedMerchants`); nobody is by default. No verification process yet (M6). |
+| A8 | **Paying merchants in rupees** (crypto to fiat, M9): the same route question as A1 for payouts, and proving that a merchant owns the bank account or UPI address it names. | Real money | You (choose the route); Lawyer (what each step needs); Partner | Not started (design only). |
 
 ## B. Crypto settlement (VDA)
 
@@ -46,6 +47,7 @@ Last updated: 2026-11-28.
 | B5 | **TDS under section 194S** (1%, may arise on the crypto leg): who deducts it in our flow, and a configurable deduction line on the ledger, off in sandbox. | Real crypto | Accountant (who deducts, when, how it is filed); Engineering (the ledger line) | Not started. The question to the accountant is open. |
 | B6 | **Merchant tax note:** merchants bear 30% tax on VDA income with no loss set-off, stated in merchant documentation as information, not advice. | Real merchants | Accountant (the wording); Engineering (the documentation) | Not started. |
 | B7 | **Auditable conversion record:** each conversion's rate and time recorded and kept. | Real crypto | Engineering (check and complete); Accountant (what must be kept) | To check. Quotes carry a rate and a time; to confirm they are kept with each conversion in the ledger work. |
+| B8 | **Receiving customers' stablecoins** (customer pays in crypto, M8): screening the paying wallet, the Travel Rule data on inbound transfers, limits for inbound crypto, and whether receiving and selling it fits the VDA position or must be done by the licensed partner. We never hold crypto ourselves. | Real crypto | Lawyer (the position); Partner; Engineering (screening and data fields) | Not started (design only). Merchants' wallets are screened today; paying wallets are not, since customers cannot pay in crypto yet. |
 
 ## C. Policy, privacy and data
 
@@ -99,6 +101,9 @@ Last updated: 2026-11-28.
 6. What the checkout page must show (terms, privacy notice, refund policy, grievance contact), and what a customer may be
    told when a received payment is refunded after a hold.
 7. Review of the draft AML/KYC policy, and the trademark search for the name and domain.
+8. Crypto to fiat (a customer pays stablecoins, the merchant is paid rupees): which authorisations cover receiving the
+   customer's stablecoins, selling them and paying rupees out, which of those steps a licensed partner must perform, and
+   what Travel Rule duties arise for inbound transfers. The same for a crypto-funded card, if that is ever wanted.
 
 **[Accountant]**
 

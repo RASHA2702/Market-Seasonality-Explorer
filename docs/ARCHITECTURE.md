@@ -433,7 +433,8 @@ The container setup (`Dockerfile`, `docker-compose.yml`, `deploy/`) puts the API
 
 ## Deliberately not built yet
 
-- Off-ramp (crypto → fiat).
+- Customers paying in stablecoins, and merchants settled in rupees (crypto to fiat): planned as milestones M8 and M9 in
+  [own-gateway.md](own-gateway.md).
 - Any real provider adapter, real KYC, real prices.
 - An admin UI for merchants and their keys, and for reviewer accounts (all configured through settings for now):
   reviewers changing their own password or authenticator, recovery codes, and a reviewer's role limits (for example

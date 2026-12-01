@@ -1,5 +1,20 @@
 # Change log
 
+## 2026-12-01 — The goal restated; the plan now covers both directions
+
+- **Your goal, in your words:** "to make a payment gateway for crypto to fiat and fiat to crypto like the visa, mastercard
+  kind of things." Today one direction is built in the sandbox, fiat to crypto: a customer pays rupees and the merchant
+  is settled in stablecoins. The other, crypto to fiat (a customer pays stablecoins, the merchant is paid rupees), is not
+  built.
+- **The plan records the road to it** (`docs/own-gateway.md`): a table of the three directions with their status, two new
+  milestones, M8 (customers pay in stablecoins) and M9 (merchants settled in rupees), and a recommended order. Decision 1
+  in `docs/decisions.md` and the README intro say the same. "Like Visa and Mastercard" is read as a service layer over the
+  existing networks, not a new card network; a crypto-funded card is listed as a further option that needs a licensed
+  issuer. Say if that reading is wrong.
+- **The compliance backlog gains** the questions the new direction raises (receiving customers' stablecoins, paying
+  merchants rupees, and the lawyer question on which steps need a licensed partner).
+- Documents only; no code changed in this entry.
+
 ## 2026-11-28 — Milestone 2 begins: risk rules that decline a payment before the network is asked
 
 - **Every payment is checked against limits you can change, before the customer's bank is asked.** The first rule that

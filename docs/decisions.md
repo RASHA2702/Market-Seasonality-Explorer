@@ -67,8 +67,14 @@ lawyer and a chartered accountant. Not legal or tax advice. The positions are wr
 consumer on-ramp.
 - **ANSWERED** (2026-11-24): the customer can choose. Customers pay in INR or in stablecoins, and each
   merchant picks whether it is settled in INR or in stablecoins.
-- **PROPOSED** build order: (1) customer pays INR, merchant receives stablecoins, which is closest to what
-  is built; (2) customer pays stablecoins, merchant receives stablecoins; (3) merchants settled in INR.
+- **ANSWERED** (2026-12-01): "My Goal is to make a payment gateway for crypto to fiat and fiat to crypto like the visa,
+  mastercard kind of things." The gateway works in both directions. I read "like Visa and Mastercard" as a service
+  layer that takes a customer's payment in whatever form and settles the merchant in whatever form it chooses, over the
+  existing money networks, and not as a new card network (Visa and Mastercard are licensed networks of banks). Say if you
+  meant something else. The road to it is in [own-gateway.md](own-gateway.md).
+- **PROPOSED** build order: (1) customer pays INR, merchant receives stablecoins: built in the sandbox (M1, M2);
+  (2) customer pays stablecoins, merchant receives stablecoins: milestone M8; (3) merchants settled in INR, which is
+  crypto to fiat: milestone M9. Recommended next: M8 and M9, because without them only one direction of the goal exists.
 - **[Lawyer]** INR in and INR out is ordinary payment aggregation (RBI rules), and paying a merchant INR for
   a customer's crypto is an off-ramp. Each may need its own licence or a licensed partner.
 
