@@ -1,5 +1,23 @@
 # Change log
 
+## 2026-12-01 — M8 begins: the domain for customers who pay in stablecoins
+
+- **The first slice of "customers pay in crypto" is the rules, with no service or storage yet.** A merchant asks for a price in
+  rupees; the customer is quoted the amount of a stablecoin (USDC or USDT) at the market rate, rounded up, with the service
+  fee, the GST on it and the network fee taken from that amount, so the merchant is left with a figure that always adds up.
+  Limits, stale or missing prices and amounts too small to cover the fees are refused with their own reasons.
+- **A payment in crypto is a state machine with every move recorded:** awaiting the deposit, confirming, received, held for
+  review, ready to settle, settlement sent, completed; or expired, rejected, frozen, refund pending, refunded, failed. The first
+  transfer seen decides it. Exactly the amount, seen in time, is accepted. Any other amount, or one seen after the deadline,
+  goes to refund. A deposit seen in time but noticed after the payment expired is still honoured. Review actions need a
+  reason and a reviewer, and freezing needs the reference of the report filed.
+- **The ledger entries:** a confirmed deposit is booked as funds held for customers (never revenue); paying the merchant takes
+  the fee, the GST and the network fee out of it; a refund returns it, less the fee kept. After either, nothing is left held.
+- **Checked by breaking it on purpose:** 114 deliberate small bugs in the new code were each noticed by a test; the ones that
+  were not at first showed gaps, and tests were added.
+- **This entry is the plan's first step, not a working feature:** nothing can create a payment in crypto yet. The plan and its
+  assumptions are in `docs/own-gateway.md` ("M8").
+
 ## 2026-12-01 — Fix: a payment already started now counts toward the merchant's daily limit
 
 - **What was wrong:** the daily limit per merchant added up payments that were waiting for the customer's bank, approved or

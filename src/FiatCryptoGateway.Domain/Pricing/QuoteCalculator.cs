@@ -110,7 +110,8 @@ public static class QuoteCalculator
             inputs.Now + policy.QuoteTimeToLive);
     }
 
-    private static decimal ComposeRate(
+    /// <summary>The rate along a price route, refusing a missing, broken, premature or stale one. Shared with the crypto payment pricing.</summary>
+    internal static decimal ComposeRate(
         IReadOnlyList<PriceObservation> path,
         AssetId from,
         AssetId to,

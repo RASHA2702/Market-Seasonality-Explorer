@@ -1,4 +1,5 @@
 using FiatCryptoGateway.Domain.Assets;
+using FiatCryptoGateway.Domain.CryptoPayments;
 using FiatCryptoGateway.Domain.Orders;
 
 namespace FiatCryptoGateway.Domain.Ledger;
@@ -66,6 +67,12 @@ public static class EntryKinds
     public const string CryptoPurchased = "CRYPTO_PURCHASED";
     public const string CryptoSent = "CRYPTO_SENT";
     public const string FiatRefunded = "FIAT_REFUNDED";
+
+    /// <summary>A customer's deposit of crypto arrived in custody and was confirmed (a payment made in crypto).</summary>
+    public const string CryptoReceived = "CRYPTO_RECEIVED";
+
+    /// <summary>Crypto returned to the paying wallet (a payment made in crypto that was refunded).</summary>
+    public const string CryptoRefunded = "CRYPTO_REFUNDED";
 }
 
 /// <summary>
@@ -292,5 +299,79 @@ public static class OnRampPostings
                 order.OrderId,
                 at,
                 new ExternalReference(refund.Provider, refund.RefundId, refund.Amount, refund.RefundedAt));
+    }
+}
+
+/// <summary>
+/// The journal entries a payment made in crypto produces. The customer's deposit is a liability (funds held for
+/// customers) from the moment it is confirmed, because it is not ours: it becomes the fee, the GST and the network-fee
+/// recovery only when the merchant is paid, and goes back to the customer, less the fee kept for the network, when the
+/// payment is refunded. After completion or a refund the funds held for the payment are zero.
+/// </summary>
+public static class CryptoPaymentPostings
+{
+    public static JournalEntry DepositReceived(CryptoPaymentOrder payment, string custodian, DateTimeOffset at)
+    {
+        ArgumentNullException.ThrowIfNull(payment);
+        var deposit = payment.Deposit ?? throw new InvalidOperationException("A deposit has to be recorded before it can be booked.");
+        var asset = deposit.Amount.Asset.Id;
+        return new JournalEntryBuilder()
+            .Debit(LedgerAccount.HotWallet(custodian, asset), deposit.Amount)
+            .Credit(LedgerAccount.FundsHeldForCustomers(asset), deposit.Amount)
+            .Build(
+                EntryKinds.CryptoReceived,
+                payment.PaymentId,
+                at,
+                new ExternalReference(custodian, deposit.TransactionHash, deposit.Amount, deposit.SeenAt));
+    }
+
+    /// <summary>
+    /// The merchant is paid: the whole deposit leaves funds held for customers, the fee, the GST and the network fee
+    /// recovered are taken from it, and the rest goes to the merchant's wallet. What the network charged for the send is
+    /// an expense in the network's own asset.
+    /// </summary>
+    public static JournalEntry SettlementSent(CryptoPaymentOrder payment, CryptoTransfer transfer, DateTimeOffset at)
+    {
+        ArgumentNullException.ThrowIfNull(payment);
+        ArgumentNullException.ThrowIfNull(transfer);
+        var terms = payment.Quote.Settlement as StablecoinTerms
+            ?? throw new InvalidOperationException("Only a payment settled in a stablecoin is booked this way.");
+        var asset = payment.Quote.PayAmount.Asset.Id;
+        var feeAsset = transfer.NetworkFeePaid.Asset.Id;
+
+        return new JournalEntryBuilder()
+            .Debit(LedgerAccount.FundsHeldForCustomers(asset), payment.Quote.PayAmount)
+            .Credit(LedgerAccount.ServiceFees(asset), terms.ServiceFee)
+            .Credit(LedgerAccount.GstPayable(asset), terms.Gst)
+            .Credit(LedgerAccount.NetworkFeeRecovery(asset), terms.NetworkFee)
+            .Credit(LedgerAccount.HotWallet(transfer.Provider, asset), transfer.Amount)
+            .Debit(LedgerAccount.NetworkFees(feeAsset), transfer.NetworkFeePaid)
+            .Credit(LedgerAccount.HotWallet(transfer.Provider, feeAsset), transfer.NetworkFeePaid)
+            .Build(
+                EntryKinds.CryptoSent,
+                payment.PaymentId,
+                at,
+                new ExternalReference(transfer.Provider, transfer.TransactionHash, transfer.Amount, transfer.BroadcastAt));
+    }
+
+    /// <summary>The deposit goes back to the paying wallet, less the fee kept to cover what the network charged.</summary>
+    public static JournalEntry Refunded(CryptoPaymentOrder payment, CryptoRefund refund, DateTimeOffset at)
+    {
+        ArgumentNullException.ThrowIfNull(payment);
+        ArgumentNullException.ThrowIfNull(refund);
+        var asset = refund.Amount.Asset.Id;
+        var feeAsset = refund.NetworkFeePaid.Asset.Id;
+
+        return new JournalEntryBuilder()
+            .Debit(LedgerAccount.FundsHeldForCustomers(asset), refund.Amount.Add(refund.FeeKept))
+            .Credit(LedgerAccount.HotWallet(refund.Provider, asset), refund.Amount)
+            .Credit(LedgerAccount.NetworkFeeRecovery(asset), refund.FeeKept)
+            .Debit(LedgerAccount.NetworkFees(feeAsset), refund.NetworkFeePaid)
+            .Credit(LedgerAccount.HotWallet(refund.Provider, feeAsset), refund.NetworkFeePaid)
+            .Build(
+                EntryKinds.CryptoRefunded,
+                payment.PaymentId,
+                at,
+                new ExternalReference(refund.Provider, refund.TransactionHash, refund.Amount, refund.RefundedAt));
     }
 }

@@ -77,8 +77,8 @@ Customer ─► hosted checkout (card | UPI | netbanking | bank transfer)
 | Direction | The customer pays | The merchant is settled | Status |
 |---|---|---|---|
 | Fiat to crypto | Rupees, by card or UPI | Stablecoins, to the merchant's wallet | Built in the sandbox (M1, M2) |
-| Crypto to crypto | Stablecoins, to a deposit address | Stablecoins, to the merchant's wallet | Not built (M8) |
-| Crypto to fiat | Stablecoins, to a deposit address | Rupees, to the merchant's bank account or UPI address | Not built (M8, M9) |
+| Crypto to crypto | Stablecoins, to a deposit address | Stablecoins, to the merchant's wallet | Started (M8, domain built) |
+| Crypto to fiat | Stablecoins, to a deposit address | Rupees, to the merchant's bank account or UPI address | Not built (M9; M8 is its first half) |
 
 **What "like Visa and Mastercard" means here** (an assumption; say if you meant something else). Visa and Mastercard are
 card networks: licensed schemes that connect thousands of banks, with rules, fees and settlement between them. A start-up
@@ -175,6 +175,50 @@ look-ups.
 **Next in M2:** risky payments that are allowed through are held for the reviewer after they are taken, shown in the console
 and decided like any other held payment (a large amount, or a success after several declines on the same card or address),
 and a country rule for the card's issuer.
+
+### M8: customers pay in stablecoins (started 2026-12-01)
+
+**WORKING ASSUMPTIONS**, for the lawyer and the accountant to confirm or replace. Everything below is simulated: there is no
+real network, custody partner or customer, and we never hold the crypto ourselves.
+
+**How a payment works**
+
+1. The merchant asks for a price in rupees and says which stablecoin the customer pays in (USDC or USDT on Ethereum or
+   Polygon, USDC or USDT on Solana, USDT on Tron; `Gateway:CryptoPayments:AcceptedAssets`).
+2. The gateway prices it: the price in that stablecoin at the market rate, rounded up so the merchant is never short a
+   fraction. There is no spread on this leg (assumption: the spread belongs to a conversion, and a stablecoin paid for a
+   stablecoin has none; it comes back in M9, where the stablecoin is sold for rupees).
+3. The customer is given an address for that payment alone, the exact amount to send, and a time to send it (30 minutes,
+   `PaymentWindowMinutes`). The customer is screened first, so no address is given for a payment that could not complete.
+4. The gateway watches the address. **The first transfer seen decides the payment**, once it is buried deep enough (the
+   same depths as other sends: 12 blocks on Ethereum, 1 on Solana, 20 on Tron, 64 on Polygon in the sandbox):
+   exactly the amount, first seen in time, is accepted; any other amount, or one first seen after the deadline, is
+   **refunded to the paying wallet**, less what the network charges to send it back. A deposit that was seen in time is
+   honoured even if the gateway noticed it late. A deposit to an expired payment is still looked for (72 hours,
+   `LateDepositWatchHours`), to be refunded.
+5. The paying wallet is screened once the deposit is confirmed, with the customer's limits (which count everything the
+   customer pays, by card or in crypto). A risky wallet, a screening outage or a large payment waits for a person; a blocked
+   one is rejected and its crypto frozen and reported, exactly as for a rejected card payment.
+6. An accepted payment pays the merchant **in the same stablecoin, on the same network, to the merchant's active settlement
+   wallet** (registered, screened and cooled off as before): what the customer paid, less the service fee, the GST on the
+   fee and the network fee. The figures always add up exactly.
+
+**The books** (all in the stablecoin; the network fee's cost is in the network's own coin): a confirmed deposit is booked as
+**funds held for customers** (it is not ours), whatever is decided about the payment. Paying the merchant moves the fee to
+`revenue:service_fees`, the GST to `liabilities:gst_payable`, the fee recovered to `revenue:network_fee_recovery` and the rest
+to the merchant's wallet; a refund gives the deposit back, less the fee kept. After either, the funds held for the payment
+are zero.
+
+**Built (slice 1, the domain):** the pricing (`CryptoPaymentQuoteCalculator`), the payment and its legal moves
+(`CryptoPaymentOrder`), and the three ledger entries (`CryptoPaymentPostings`), with tests and breakage checks.
+
+**Next in M8:** the service, the simulated chain and the in-memory store; PostgreSQL storage; the merchant API and webhooks;
+the hosted page that shows the address; holds, refunds, alerts and reconciliation.
+
+**Known limits, kept visible:** one deposit decides a payment, and a second transfer to the address is not matched to
+anything; the amount must be exact (no tolerance for a fee taken by the customer's wallet); a chain reorganisation is not
+handled; the data the Travel Rule asks for is not collected; the GST is worked out on the stablecoin amount, and the
+accountant converts it to rupees from the rate and the time kept with the quote.
 
 ## Beyond the sample: for your lawyer and accountant
 
