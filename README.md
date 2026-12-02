@@ -219,12 +219,13 @@ One page shows everything waiting for a person, and how the gateway itself is do
 | Frozen payments | Release one for refund (by card or UPI, or in crypto: the crypto goes back to the paying wallet, less the network fee). |
 | Wallets to review | New settlement wallets whose screening found risk or could not finish, with the screening detail. Approve or reject; a sanctioned wallet can only be rejected. |
 | Payout accounts to review | Bank accounts and UPI addresses merchants want to be paid in rupees into, whose holder's name is not the merchant's own or whose holder looks risky: the name the bank holds beside the merchant's, how they compare, the partner's screening, and the masked account. Approve or reject, each with a reason; a sanctioned holder can only be rejected. |
+| Payouts waiting | Rupees owed to merchants that the gateway will not send by itself, longest-waiting first: a sold payment whose account the merchant withdrew, or a payout the bank sent back, that hit a limit or ran out of attempts. Each shows why, how often it was sent, the payment's account and the account the merchant has in use now (both masked). "Send again" (after a failure, to an account still the merchant's) or "Send to the account in use", each with a reason; only the decisions that can be taken are offered, and nothing is recorded unless the payout network takes the payout. |
 | Reconciliation | The latest run for each provider and day, with every difference; reconcile a finished day. |
 | Failed notifications | Merchant notifications given up on in the last 7 days, with the last error. "Send again" gives one another attempt, for example after the merchant has fixed its endpoint. |
 | Ledger | Whether the whole ledger balances. |
 | Backups and alerts | The problems the alert check sees right now (urgent first), the state of the database backups (the last successful one, and the last seven attempts with their size and any failure), and the alert emails sent lately with what each reported. The "Open problems" and "Last backup" tiles at the top turn red when something needs you. The open problems are checked each time the page refreshes, so they show even while alert emails are off. |
 
-Each payment shows its full history on request (for a payment in crypto: its steps, its screening and its decisions). Every decision needs a reason and is logged with the reviewer's
+Each payment shows its full history on request (for a payment in crypto: its steps, its screening and its decisions, and for one paid out in rupees the sale of the crypto and every payout sent, with the partners' references and what the payout network charged). Every decision needs a reason and is logged with the reviewer's
 username and the time, exactly as through the API, because the page works only through the reviewer API.
 
 The session token stays in the page's memory only: it is never saved in the browser, sent in an address or put in

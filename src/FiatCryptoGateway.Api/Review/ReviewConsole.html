@@ -107,6 +107,7 @@ ul.plain li:last-child { border-bottom: 0; }
       <a class="tile" href="#held"><span class="count" id="count-held">0</span><span class="label">Held payments</span><span class="hint" id="hint-held"></span></a>
       <a class="tile" href="#wallets"><span class="count" id="count-wallets">0</span><span class="label">Wallets to review</span><span class="hint"></span></a>
       <a class="tile" href="#destinations"><span class="count" id="count-destinations">0</span><span class="label">Payout accounts to review</span><span class="hint"></span></a>
+      <a class="tile" href="#payouts"><span class="count" id="count-payouts">0</span><span class="label">Payouts waiting</span><span class="hint" id="hint-payouts"></span></a>
       <a class="tile" href="#frozen"><span class="count" id="count-frozen">0</span><span class="label">Frozen payments</span><span class="hint"></span></a>
       <a class="tile" href="#reconciliation"><span class="count" id="count-differences">0</span><span class="label">Reconciliation differences</span><span class="hint"></span></a>
       <a class="tile" href="#failed"><span class="count" id="count-failed">0</span><span class="label">Failed notifications</span><span class="hint"></span></a>
@@ -133,6 +134,12 @@ ul.plain li:last-child { border-bottom: 0; }
       <h2>Payout accounts to review</h2>
       <p class="lead">Bank accounts and UPI addresses merchants want to be paid in rupees into, where the name the bank holds is not the merchant's own, or the holder looks risky. Compare the two names. A holder on a sanctions list can only be rejected. An approved account can be paid into after its cooling-off period.</p>
       <div id="destination-list"></div>
+    </section>
+
+    <section class="card" id="payouts">
+      <h2>Payouts waiting for you</h2>
+      <p class="lead">Rupees owed to merchants that the gateway will not send by itself, longest first: the merchant withdrew the account the payment was for, or the payout failed in a way that waiting will not mend. Send it again to the same account, or to the account the merchant has in use now; you cannot choose another. Nothing is recorded unless the payout network takes the payout.</p>
+      <div id="payout-list"></div>
     </section>
 
     <section class="card" id="frozen">
@@ -307,13 +314,35 @@ ul.plain li:last-child { border-bottom: 0; }
           h('h3', { text: 'Decisions' }),
           record.reviewActions.length
             ? table(['Action', 'By', 'Reason', 'Report', 'At'], record.reviewActions.map((a) => [a.action, a.reviewer, a.reason, a.reportReference ?? '', when(a.occurredAt)]))
-            : h('p', { class: 'muted', text: 'None yet.' }));
+            : h('p', { class: 'muted', text: 'None yet.' }),
+          ...(item.kind === 'crypto' ? saleAndPayouts(record) : []));
       } catch (failure) {
         delete details.dataset.loaded;
         body.replaceChildren(h('p', { class: 'error', text: failure.message }));
       }
     });
     return details;
+  }
+
+  // For a merchant paid in rupees: the sale of the customer's crypto and every payout sent, failed ones included, as the
+  // partners reported them. Nothing for a payment settled in the stablecoin. Returns nodes to add, never null or text.
+  function saleAndPayouts(record) {
+    if (!record.sale && !record.payouts?.length) { return []; }
+    const rate = (value) => new Intl.NumberFormat('en-IN', { maximumFractionDigits: 4 }).format(Number(value));
+    return [
+      h('h3', { text: 'Sale of the crypto' }),
+      record.sale
+        ? table(['Exchange', 'Reference', 'Sold', 'Brought in', 'Rate', 'At'], [[
+          record.sale.exchange, h('code', { text: record.sale.reference }), record.sale.sold + ' ' + record.payment.payAsset,
+          money(record.sale.proceeds, 'INR'), '₹' + rate(record.sale.rate) + ' a coin', when(record.sale.soldAt)]])
+        : h('p', { class: 'muted', text: 'Not sold yet.' }),
+      h('h3', { text: 'Payouts' }),
+      record.payouts.length
+        ? table(['#', 'Network', 'Amount', 'Charged', 'Account', 'Partner', 'Reference', 'Sent', 'Confirmed'], record.payouts.map((p) => [
+          p.attempt, p.network, money(p.amount, 'INR'), money(p.networkFeePaid, 'INR'), h('code', { text: p.destination }), p.provider,
+          h('code', { text: p.reference }), when(p.sentAt), p.completedAt ? when(p.completedAt) : 'not confirmed']))
+        : h('p', { class: 'muted', text: 'None sent yet.' }),
+    ];
   }
 
   function table(headings, rows) {
@@ -417,6 +446,49 @@ ul.plain li:last-child { border-bottom: 0; }
         decision('Reject', '/v1/review/payout-destinations/' + destination.destinationId + '/reject', { danger: true }),
       ])),
       'No payout accounts are waiting for review.');
+  }
+
+  // Payouts of rupees the gateway will not send by itself: why, where they were going, and where the merchant is paid now.
+  const payoutProblems = { DESTINATION_WITHDRAWN: 'Account withdrawn', RETRIES_STOPPED: 'Not sent again by itself' };
+  const payoutReasons = {
+    PAYOUT_DESTINATION_REJECTED: 'The bank sent it back', PAYOUT_NETWORK_UNAVAILABLE: 'The payout network could not be reached',
+    PAYOUT_LIMIT_EXCEEDED: 'Over a limit of the payout network', PAYOUT_FAILED: 'It failed, with no reason given', CRYPTO_SOLD: 'Sold, not yet sent',
+  };
+  const accountStates = {
+    Active: 'in use', Replaced: 'replaced, still the merchant\'s', Disabled: 'withdrawn', NotAccepted: 'not accepted',
+    UnderReview: 'under review', CoolingOff: 'cooling off',
+  };
+
+  function renderPayouts(payouts) {
+    const withdrawn = payouts.filter((item) => item.problem === 'DESTINATION_WITHDRAWN').length;
+    byId('count-payouts').textContent = payouts.length;
+    byId('hint-payouts').textContent = withdrawn ? withdrawn + ' with the account withdrawn' : '';
+    fill('payout-list', payouts, (item) => {
+      const base = '/v1/review/crypto-payments/' + item.paymentId;
+      return h('article', { class: 'item' },
+        h('div', { class: 'row' },
+          h('span', { class: 'amount', text: money(item.amount, 'INR') }),
+          h('span', { class: 'muted', text: 'by ' + item.network }),
+          h('span', { class: 'badge warn', text: payoutProblems[item.problem] ?? item.problem })),
+        pairs([
+          ['Merchant', item.merchant],
+          ['Why', payoutReasons[item.reason] ?? item.reason],
+          ['Sent', item.attempts === 0 ? 'not yet' : item.attempts === 1 ? 'once' : item.attempts + ' times'],
+          ['Account', item.destination
+            ? [h('code', { text: item.destination }), ' (' + (accountStates[item.destinationStatus] ?? item.destinationStatus) + ')']
+            : 'not found'],
+          ['Account in use now', item.merchantsCurrentDestination
+            ? h('code', { text: item.merchantsCurrentDestination })
+            : 'none: the merchant has to add one'],
+          ['Waiting since', when(item.waitingSince) + ' (' + item.waitingHours + ' h)'],
+          ['Payment', h('code', { text: item.paymentId })],
+        ]),
+        history({ kind: 'crypto', base }),
+        h('div', { class: 'decisions' }, [
+          item.canRetry ? decision('Send again', base + '/retry-payout') : null,
+          item.canRedirect ? decision('Send to the account in use', base + '/redirect-payout') : null,
+        ]));
+    }, 'No payouts are waiting for you.');
   }
 
   const aboutNames = { payment_order: 'Order', crypto_payment: 'Payment', settlement_wallet: 'Wallet', payout_destination: 'Payout account' };
@@ -548,11 +620,11 @@ ul.plain li:last-child { border-bottom: 0; }
   }
 
   async function refresh() {
-    const [held, frozen, cryptoHeld, cryptoFrozen, wallets, destinations, runs, failed, ledger, system] = await Promise.all([
+    const [held, frozen, cryptoHeld, cryptoFrozen, wallets, destinations, payouts, runs, failed, ledger, system] = await Promise.all([
       api('/v1/review/queue'), api('/v1/review/frozen'),
       api('/v1/review/crypto-payments/queue'), api('/v1/review/crypto-payments/frozen'),
       api('/v1/review/settlement-wallets'),
-      api('/v1/review/payout-destinations'),
+      api('/v1/review/payout-destinations'), api('/v1/review/crypto-payments/payouts'),
       api('/v1/review/reconciliation/runs?limit=60'), api('/v1/review/webhooks/failed?days=7'), api('/v1/review/ledger/balances'),
       api('/v1/review/system'),
     ]);
@@ -560,6 +632,7 @@ ul.plain li:last-child { border-bottom: 0; }
     renderFrozen(frozen, cryptoFrozen);
     renderWallets(wallets);
     renderDestinations(destinations);
+    renderPayouts(payouts);
     renderReconciliation(runs);
     renderFailed(failed);
     renderLedger(ledger);
@@ -585,7 +658,7 @@ ul.plain li:last-child { border-bottom: 0; }
     token = null;
     byId('who').textContent = '';
     byId('sign-in-notice').hidden = true;
-    for (const id of ['held-list', 'wallet-list', 'destination-list', 'frozen-list', 'reconciliation-list', 'failed-list', 'open-list', 'backup-summary', 'backup-list', 'alert-summary', 'email-list']) { byId(id).replaceChildren(); }
+    for (const id of ['held-list', 'wallet-list', 'destination-list', 'payout-list', 'frozen-list', 'reconciliation-list', 'failed-list', 'open-list', 'backup-summary', 'backup-list', 'alert-summary', 'email-list']) { byId(id).replaceChildren(); }
     byId('console').hidden = true;
     byId('session').hidden = true;
     byId('sign-in').hidden = false;

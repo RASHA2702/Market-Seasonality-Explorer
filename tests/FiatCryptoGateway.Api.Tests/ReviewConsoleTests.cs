@@ -75,6 +75,38 @@ public sealed partial class ReviewConsoleTests(GatewayApiFactory factory) : ICla
     }
 
     [Fact]
+    public async Task ConsolePage_ListsPayoutsWaitingForAPerson_AndOffersOnlyTheDecisionsThatCanBeTaken()
+    {
+        using var browser = factory.CreateClient();
+
+        var page = await browser.GetStringAsync(new Uri("/review", UriKind.Relative));
+
+        foreach (var id in new[] { "payouts", "count-payouts", "hint-payouts", "payout-list" })
+        {
+            Assert.Contains($"id=\"{id}\"", page, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("class=\"tile\" href=\"#payouts\"", page, StringComparison.Ordinal);
+        Assert.Contains("Payouts waiting</span>", page, StringComparison.Ordinal);
+        Assert.Contains("byId('count-payouts').textContent = payouts.length;", page, StringComparison.Ordinal);
+        Assert.Contains("const base = '/v1/review/crypto-payments/' + item.paymentId;", page, StringComparison.Ordinal);
+        Assert.Contains("item.canRetry ? decision('Send again', base + '/retry-payout') : null", page, StringComparison.Ordinal);          // only what the API allows
+        Assert.Contains("item.canRedirect ? decision('Send to the account in use', base + '/redirect-payout') : null", page, StringComparison.Ordinal);
+        Assert.Contains("DESTINATION_WITHDRAWN: 'Account withdrawn', RETRIES_STOPPED: 'Not sent again by itself'", page, StringComparison.Ordinal);
+        Assert.Contains("PAYOUT_DESTINATION_REJECTED: 'The bank sent it back'", page, StringComparison.Ordinal);
+        Assert.Contains("h('code', { text: item.destination })", page, StringComparison.Ordinal);                                      // masked, as the API gives it
+        Assert.Contains("h('code', { text: item.merchantsCurrentDestination })", page, StringComparison.Ordinal);
+        Assert.Contains("'none: the merchant has to add one'", page, StringComparison.Ordinal);
+        Assert.Contains("history({ kind: 'crypto', base })", page, StringComparison.Ordinal);                                           // the full record, with the sale and payouts
+        Assert.Contains("...(item.kind === 'crypto' ? saleAndPayouts(record) : [])", page, StringComparison.Ordinal);              // nodes, spread: never "null" or an array as text
+        Assert.Contains("if (!record.sale && !record.payouts?.length) { return []; }", page, StringComparison.Ordinal);
+        Assert.Contains("h('h3', { text: 'Sale of the crypto' })", page, StringComparison.Ordinal);
+        Assert.Contains("p.completedAt ? when(p.completedAt) : 'not confirmed'", page, StringComparison.Ordinal);
+        Assert.Contains("'No payouts are waiting for you.'", page, StringComparison.Ordinal);
+        Assert.Contains("'destination-list', 'payout-list',", page, StringComparison.Ordinal);                                          // forgotten at sign-out like the rest
+    }
+
+    [Fact]
     public async Task ConsolePage_ListsPayoutAccountsToReview_WithTheTwoNamesToCompare_AndDecidesThemThroughTheirOwnRoutes()
     {
         using var browser = factory.CreateClient();
@@ -102,9 +134,9 @@ public sealed partial class ReviewConsoleTests(GatewayApiFactory factory) : ICla
         Assert.Contains("(destination.screening === 'Low' ? '' : ' warn')", page, StringComparison.Ordinal);
         Assert.Contains("destination.kind === 'UpiAddress' ? 'UPI address' : 'Bank account'", page, StringComparison.Ordinal);
         Assert.Contains("h('code', { text: destination.display })", page, StringComparison.Ordinal);                             // the masked form, in code type like an address
-        Assert.Contains("wallets, destinations, runs", page, StringComparison.Ordinal);                                           // asked for, and taken, in the same order
-        Assert.Contains("api('/v1/review/settlement-wallets'),\n      api('/v1/review/payout-destinations'),\n      api('/v1/review/reconciliation/runs?limit=60')", page.Replace("\r\n", "\n", StringComparison.Ordinal), StringComparison.Ordinal);
-        Assert.Contains("renderWallets(wallets);\n    renderDestinations(destinations);\n    renderReconciliation(runs);", page.Replace("\r\n", "\n", StringComparison.Ordinal), StringComparison.Ordinal);
+        Assert.Contains("wallets, destinations, payouts, runs", page, StringComparison.Ordinal);                                  // asked for, and taken, in the same order
+        Assert.Contains("api('/v1/review/settlement-wallets'),\n      api('/v1/review/payout-destinations'), api('/v1/review/crypto-payments/payouts'),\n      api('/v1/review/reconciliation/runs?limit=60')", page.Replace("\r\n", "\n", StringComparison.Ordinal), StringComparison.Ordinal);
+        Assert.Contains("renderWallets(wallets);\n    renderDestinations(destinations);\n    renderPayouts(payouts);\n    renderReconciliation(runs);", page.Replace("\r\n", "\n", StringComparison.Ordinal), StringComparison.Ordinal);
         Assert.Contains("class=\"tile\" href=\"#destinations\"", page, StringComparison.Ordinal);
         Assert.Contains("Payout accounts to review</span>", page, StringComparison.Ordinal);
     }

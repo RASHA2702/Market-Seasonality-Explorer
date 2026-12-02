@@ -1,5 +1,14 @@
 # Change log
 
+## 2026-12-02 — M9, sixth slice (part b): the console shows payouts waiting for a person
+
+- **A "Payouts waiting" tile and section** in the reviewer console: why each payout waits, how often it was sent, the payment's
+  account and the merchant's account in use now (masked), and only the decisions that can be taken ("Send again", "Send to the
+  account in use"), each with a reason.
+- **A payment's record shows the sale and every payout sent**, with the partners' references and what the network charged.
+- **Checked in a real browser** against the real API on a real database, desktop and phone (dark), including a payout sent to a
+  new bank account and confirmed by the background worker.
+
 ## 2026-12-02 — M9, sixth slice (part a): a person sends a stuck payout again, or to the merchant's account in use
 
 - **A list of payouts waiting for a person** (`GET /v1/review/crypto-payments/payouts`): a sold payment whose account was

@@ -548,9 +548,20 @@ any payment in crypto, so it survives a restart and works with several API insta
   rate) and every payout sent, failed ones included, with the payout network and what it charged the gateway. The merchant's view
   is unchanged: it shows the latest payout and how many times it was sent.
 
-**Not yet:** the console's view of all this (slice 6b), alerts (a payout that failed for good, a payment waiting with a withdrawn
-account, a payout that cannot be followed; slice 6c) and the reconciliation of the exchange and the payout network (slice 6d).
-Returning undelivered rupees to the customer is not built: see A11 in the compliance backlog.
+**Slice 6b (built 2026-12-02), the console.** The reviewer console has a "Payouts waiting" tile and section: each payout says why
+it waits (in words: "the bank sent it back", "sold, not yet sent"), how often it was sent, the payment's account and its state,
+and the account the merchant has in use now, all masked. Only the decisions that can be taken are offered: "Send again" after a
+failure to an account still the merchant's, "Send to the account in use" when there is another; a sold payment whose account was
+withdrawn and that has no other offers nothing, and says the merchant has to add one. Each asks for a reason. A payment's record
+now also shows the sale (exchange, reference, what was sold, what it brought in, the rate) and every payout sent, with the
+partner's reference and what the network charged. Checked in a real browser against the real API on a real database: a UPI payout
+the bank sent back, sent to the merchant's new address and paid at once; a sold payment whose account was withdrawn, offered
+nothing until the merchant added a bank account, then sent there by IMPS and confirmed by the background worker a minute later;
+and the same list on a phone in dark mode.
+
+**Not yet:** alerts (a payout that failed for good, a payment waiting with a withdrawn account, a payout that cannot be followed;
+slice 6c) and the reconciliation of the exchange and the payout network (slice 6d). Returning undelivered rupees to the customer
+is not built: see A11 in the compliance backlog.
 
 ## Beyond the sample: for your lawyer and accountant
 
