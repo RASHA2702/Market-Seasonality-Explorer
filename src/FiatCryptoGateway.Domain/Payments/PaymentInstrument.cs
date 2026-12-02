@@ -8,15 +8,15 @@ public enum PaymentMethod
 }
 
 /// <summary>
-/// What is kept about the way a customer paid. Never a card number or security code: a card is described by its brand
-/// and last four digits, a UPI payment by its address. The label and last digits are checked here, so no code path
-/// can store something that looks like a full card number in a payment attempt.
+/// What is kept about the way a customer paid. Never a card number or security code: a card is described by its brand,
+/// last four digits and the country of the bank that issued it, a UPI payment by its address. The label and last digits
+/// are checked here, so no code path can store something that looks like a full card number in a payment attempt.
 /// </summary>
 public sealed record PaymentInstrument
 {
     public const int MaxLabelLength = 64;
 
-    public PaymentInstrument(PaymentMethod method, string label, string? brand = null, string? last4 = null)
+    public PaymentInstrument(PaymentMethod method, string label, string? brand = null, string? last4 = null, string? issuerCountry = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(label);
         if (label.Length > MaxLabelLength || CardNumbers.ContainsCardLikeNumber(label))
@@ -34,10 +34,16 @@ public sealed record PaymentInstrument
             throw new ArgumentException("The last digits are exactly four digits.", nameof(last4));
         }
 
+        if (issuerCountry is not null && (method != PaymentMethod.Card || issuerCountry.Length != 2 || !issuerCountry.All(char.IsAsciiLetterUpper)))
+        {
+            throw new ArgumentException("Only a card has an issuing country: a two-letter ISO 3166 code such as IN.", nameof(issuerCountry));
+        }
+
         Method = method;
         Label = label;
         Brand = brand;
         Last4 = last4;
+        IssuerCountry = issuerCountry;
     }
 
     public PaymentMethod Method { get; }
@@ -48,6 +54,12 @@ public sealed record PaymentInstrument
     public string? Brand { get; }
 
     public string? Last4 { get; }
+
+    /// <summary>
+    /// For a card, the country of the bank that issued it, as the card network reports it (an ISO 3166 two-letter code such as
+    /// IN); null when it is not known. Never set for UPI, which is domestic.
+    /// </summary>
+    public string? IssuerCountry { get; }
 }
 
 /// <summary>Card number rules shared by everything that must recognise, and refuse to keep, a card number.</summary>

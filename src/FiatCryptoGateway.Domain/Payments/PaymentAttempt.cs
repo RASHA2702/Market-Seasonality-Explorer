@@ -75,6 +75,9 @@ public static class DeclineCodes
     /// <summary>The payment is in a currency the gateway does not accept.</summary>
     public const string CurrencyNotAccepted = "CURRENCY_NOT_ACCEPTED";
 
+    /// <summary>The card was issued in a country the gateway does not take cards from, or its issuing country is not known.</summary>
+    public const string CardCountryNotAccepted = "CARD_COUNTRY_NOT_ACCEPTED";
+
     /// <summary>The payment is more than one payment may be.</summary>
     public const string AmountAboveLimit = "AMOUNT_ABOVE_LIMIT";
 

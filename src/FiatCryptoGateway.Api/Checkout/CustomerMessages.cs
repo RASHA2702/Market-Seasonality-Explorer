@@ -40,6 +40,7 @@ public static class CustomerMessages
         // Refused by the gateway's own rules before the payment network was asked, so it is certain nothing was charged.
         // None of these gives a limit away.
         [DeclineCodes.CurrencyNotAccepted] = "Only payments in rupees can be made here, so nothing was charged. Ask the merchant for a new payment link.",
+        [DeclineCodes.CardCountryNotAccepted] = "Cards from the country this one was issued in cannot be used here, so nothing was charged. Use a different card, or pay by UPI.",
         [DeclineCodes.AmountAboveLimit] = "This amount is more than can be paid this way for this merchant, so nothing was charged. Ask the merchant about other ways to pay.",
         [DeclineCodes.MerchantDailyLimit] = "This merchant cannot take this payment right now, so nothing was charged. Please contact the merchant.",
         [DeclineCodes.InstrumentVelocityLimit] = "This card or UPI address has been tried too many times, so nothing was charged. Wait a while, or use a different way to pay.",

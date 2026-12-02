@@ -76,6 +76,8 @@ public sealed class StartupSettingsTests
     [InlineData("Gateway:Risk:MerchantDailyLimit", "100")]        // lower than one payment may be
     [InlineData("Gateway:Risk:MaxTriesPerInstrument", "0")]
     [InlineData("Gateway:Risk:MerchantWindowMinutes", "1441")]
+    [InlineData("Gateway:Risk:AllowedCardIssuerCountries", "in")]
+    [InlineData("Gateway:Risk:AllowedCardIssuerCountries", "IND")]
     [InlineData("Gateway:Pricing:GstBasisPoints", "-1")]
     [InlineData("Gateway:Pricing:GstBasisPoints", "5001")]
     [InlineData("Gateway:Alerts:StuckPaymentAfterMinutes", "4")]

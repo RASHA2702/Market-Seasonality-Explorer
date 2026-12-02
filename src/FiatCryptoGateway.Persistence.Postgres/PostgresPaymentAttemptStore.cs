@@ -19,7 +19,8 @@ public sealed class PostgresPaymentAttemptStore(NpgsqlDataSource dataSource, Ass
     private const string Columns =
         "attempt_id, order_id, client_id, method, amount_asset_key, amount, status, instrument_label, instrument_brand, " +
         "instrument_last4, rail_reference, challenge_kind, challenge_max_tries, challenge_tries_used, decline_code, created_at, " +
-        "updated_at, expires_at, captured_at, provider_payment_id, recorded_on_order_at, refund_id, refunded_at, row_version";
+        "updated_at, expires_at, captured_at, provider_payment_id, recorded_on_order_at, refund_id, refunded_at, row_version, " +
+        "instrument_issuer_country";
 
     private readonly RecordMapper _mapper = new(catalog);
 
@@ -35,7 +36,7 @@ public sealed class PostgresPaymentAttemptStore(NpgsqlDataSource dataSource, Ass
                 INSERT INTO gateway.payment_attempt ({Columns})
                 VALUES (@attempt, @order, @client, @method, @asset, @amount, @status, @label, @brand, @last4, @rail, @kind,
                         @max_tries, @tries_used, @decline, @created, @updated, @expires, @captured, @payment, @recorded,
-                        @refund, @refunded, 1)
+                        @refund, @refunded, 1, @issuer_country)
                 """,
                 connection,
                 transaction))
@@ -214,6 +215,7 @@ public sealed class PostgresPaymentAttemptStore(NpgsqlDataSource dataSource, Ass
             .With("label", attempt.Instrument.Label)
             .With("brand", attempt.Instrument.Brand)
             .With("last4", attempt.Instrument.Last4)
+            .With("issuer_country", attempt.Instrument.IssuerCountry)
             .With("rail", attempt.RailReference)
             .With("kind", attempt.Challenge is { } challenge ? DbNames.Of(challenge.Kind) : null)
             .With("max_tries", attempt.Challenge?.MaxTries)
@@ -333,7 +335,8 @@ public sealed class PostgresPaymentAttemptStore(NpgsqlDataSource dataSource, Ass
             await Time(20),
             await Text(21),
             await Time(22),
-            reader.GetInt32(23));
+            reader.GetInt32(23),
+            await Text(24));
     }
 
     private PaymentAttempt Restore(Row row, IEnumerable<AttemptEvent> events) =>
@@ -342,7 +345,7 @@ public sealed class PostgresPaymentAttemptStore(NpgsqlDataSource dataSource, Ass
             row.OrderId,
             row.ClientId,
             _mapper.Money(row.Amount, row.AssetKey),
-            new PaymentInstrument(row.Method, row.Label, row.Brand, row.Last4),
+            new PaymentInstrument(row.Method, row.Label, row.Brand, row.Last4, row.IssuerCountry),
             row.Status,
             row.RailReference,
             row.ChallengeKind is { } kind ? new AuthenticationChallenge(DbNames.Parse<ChallengeKind>(kind), row.MaxTries!.Value, row.TriesUsed!.Value) : null,
@@ -382,5 +385,6 @@ public sealed class PostgresPaymentAttemptStore(NpgsqlDataSource dataSource, Ass
         DateTimeOffset? RecordedOnOrderAt,
         string? RefundId,
         DateTimeOffset? RefundedAt,
-        int Version);
+        int Version,
+        string? IssuerCountry);
 }

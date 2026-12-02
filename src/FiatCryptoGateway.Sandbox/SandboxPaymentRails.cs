@@ -19,7 +19,8 @@ public enum CardScenario
     NetworkUnavailable,
 }
 
-public sealed record TestCard(string Number, string Brand, CardScenario Scenario, string Meaning)
+/// <summary>A published test card, and what it does. <paramref name="IssuerCountry"/> is the country of the bank the sandbox says issued it.</summary>
+public sealed record TestCard(string Number, string Brand, CardScenario Scenario, string Meaning, string IssuerCountry = "IN")
 {
     public int SecurityCodeLength => Brand == "American Express" ? 4 : 3;
 
@@ -55,6 +56,8 @@ public static class SandboxTestInstruments
         new("4000000000000069", "Visa", CardScenario.ExpiredCard, "Declined: expired card"),
         new("4000000000000127", "Visa", CardScenario.IncorrectSecurityCode, "Declined: incorrect security code"),
         new("4000000000000259", "Visa", CardScenario.NetworkUnavailable, "The card network is unavailable"),
+        new("4000008260000000", "Visa", CardScenario.Approved, "Issued in the United Kingdom: refused while only cards issued in India are accepted", "GB"),
+        new("4000008400000001", "Visa", CardScenario.Approved, "Issued in the United States: refused while only cards issued in India are accepted", "US"),
     ];
 
     public static IReadOnlyList<TestUpiAddress> UpiAddresses { get; } =
@@ -115,7 +118,7 @@ public sealed class SandboxCardRail(TimeProvider time) : IPaymentRail
         }
 
         var last4 = digits[^4..];
-        return InstrumentCheck.Accept(new PaymentInstrument(PaymentMethod.Card, $"{testCard.Brand} ····{last4}", testCard.Brand, last4));
+        return InstrumentCheck.Accept(new PaymentInstrument(PaymentMethod.Card, $"{testCard.Brand} ····{last4}", testCard.Brand, last4, testCard.IssuerCountry));
     }
 
     public Task<RailResponse> StartAsync(RailPaymentRequest request, CancellationToken cancellationToken)

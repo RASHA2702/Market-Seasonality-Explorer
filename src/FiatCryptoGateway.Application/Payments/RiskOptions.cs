@@ -16,6 +16,13 @@ public sealed class RiskOptions
     /// <summary>Comma-separated ISO 4217 codes a payment may be in. A payment in another currency is declined.</summary>
     public string AllowedCurrencies { get; set; } = "INR";
 
+    /// <summary>
+    /// Comma-separated ISO 3166 two-letter codes of the countries a card may have been issued in. A card issued anywhere else,
+    /// or whose issuing country is not known, is declined. India only to start: taking cards issued abroad is a cross-border
+    /// question for the lawyer. UPI is domestic and is not checked.
+    /// </summary>
+    public string AllowedCardIssuerCountries { get; set; } = "IN";
+
     /// <summary>The most one payment may be. Above it, the payment is declined.</summary>
     public decimal MaxPaymentAmount { get; set; } = 25_000m;
 
@@ -50,6 +57,7 @@ public sealed class RiskOptions
     public RiskPolicy ToPolicy() =>
         new(
             List(AllowedCurrencies).ToHashSet(StringComparer.Ordinal),
+            List(AllowedCardIssuerCountries).ToHashSet(StringComparer.Ordinal),
             MaxPaymentAmount,
             VerifiedMaxPaymentAmount,
             MerchantDailyLimit,
@@ -78,6 +86,12 @@ public sealed class RiskOptionsValidator : IValidateOptions<RiskOptions>
         if (currencies.Count == 0 || currencies.Any(code => code.Length != 3 || !code.All(char.IsAsciiLetterUpper)))
         {
             failures.Add("Risk AllowedCurrencies must be ISO 4217 codes such as INR, separated by commas.");
+        }
+
+        var countries = RiskOptions.List(options.AllowedCardIssuerCountries).ToList();
+        if (countries.Count == 0 || countries.Any(code => code.Length != 2 || !code.All(char.IsAsciiLetterUpper)))
+        {
+            failures.Add("Risk AllowedCardIssuerCountries must be ISO 3166 two-letter codes such as IN, separated by commas.");
         }
 
         foreach (var (setting, amount) in new[]

@@ -1,5 +1,17 @@
 # Change log
 
+## 2026-12-02 — M2, second slice: cards issued abroad are declined
+
+- **A rule on the card's country:** a card is taken only if the bank that issued it is in one of the allowed countries
+  (`Gateway:Risk:AllowedCardIssuerCountries`, India to start). A card whose country is not known is declined; UPI is not
+  checked. Like the other risk rules it runs before the payment network is asked, so the customer is told nothing was charged,
+  in words that name no country, and is offered UPI.
+- **The issuing country is kept with each attempt** (migration 022), so a person can see where a card came from. It never
+  changes once stored.
+- **Two sandbox test cards issued abroad:** `4000 0082 6000 0000` (United Kingdom) and `4000 0084 0000 0001` (United States).
+- **For your lawyer:** whether taking cards issued abroad needs a cross-border authorisation (compliance backlog A12).
+- **Checked by breaking it on purpose:** the numbers are in the commit message.
+
 ## 2026-12-02 — M9, sixth slice (part d): the exchange and the payout network are reconciled with the books
 
 - **Two more daily reports:** the exchange's (each sale, with what it paid in rupees) and the payout network's (each payout that

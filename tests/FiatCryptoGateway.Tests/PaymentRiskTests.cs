@@ -35,6 +35,46 @@ public sealed class PaymentRiskTests
         Assert.Contains(h.Logs.Lines, line => line.Contains("declined by a risk rule (AMOUNT_ABOVE_LIMIT)", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("4000 0082 6000 0000", "GB")]
+    [InlineData("4000 0084 0000 0001", "US")]
+    public async Task ACardIssuedAbroad_IsDeclinedBeforeTheNetworkIsAsked_AndItsCountryIsKept(string number, string country)
+    {
+        using var h = new ProcessorHarness();
+        var order = await h.CreateOrderAsync();
+        var asked = 0;
+        h.CardRail.OnStart = () => asked++;
+
+        var view = await h.StartCardAsync(order, number);
+
+        Assert.Equal((PaymentAttemptStatus.Declined, DeclineCodes.CardCountryNotAccepted), (view.Status, view.DeclineCode));
+        Assert.Equal(0, asked);                                                          // the network was never asked
+        var stored = await h.StoredAsync(view);
+        Assert.Equal((country, DeclineCodes.CardCountryNotAccepted), (stored.Instrument.IssuerCountry, stored.Events[^1].Reason));
+        Assert.Equal(OrderStatus.AwaitingFiatPayment, (await h.Orders.FindAsync(order.OrderId, None))!.Status);
+        Assert.Contains(h.Logs.Lines, line => line.Contains("declined by a risk rule (CARD_COUNTRY_NOT_ACCEPTED)", StringComparison.Ordinal));
+
+        var paid = await h.StartCardAsync(order, "4111 1111 1111 1111");                 // the customer pays with a card issued in India
+        Assert.Equal((PaymentAttemptStatus.Captured, "IN"), (paid.Status, (await h.StoredAsync(paid)).Instrument.IssuerCountry));
+        Assert.Equal(1, asked);
+    }
+
+    [Fact]
+    public async Task ACardIssuedAbroad_IsTaken_WhenTheSettingsAllowItsCountry()
+    {
+        using var h = new ProcessorHarness(new Dictionary<string, string?> { ["Gateway:Risk:AllowedCardIssuerCountries"] = "IN,GB" });
+        var british = await h.CreateOrderAsync();
+        var american = await h.CreateOrderAsync();
+
+        var paid = await h.StartCardAsync(british, "4000 0082 6000 0000");
+        var refused = await h.StartCardAsync(american, "4000 0084 0000 0001");
+        var upi = await h.ApproveAsync(american, await h.StartUpiAsync(american));     // UPI is never checked
+
+        Assert.Equal(PaymentAttemptStatus.Captured, paid.Status);
+        Assert.Equal(DeclineCodes.CardCountryNotAccepted, refused.DeclineCode);
+        Assert.Equal((PaymentAttemptStatus.Captured, (string?)null), (upi.Status, (await h.StoredAsync(upi)).Instrument.IssuerCountry));
+    }
+
     [Fact]
     public async Task APaymentAtTheCap_GoesThrough()
     {

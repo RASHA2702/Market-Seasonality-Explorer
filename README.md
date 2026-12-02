@@ -244,6 +244,7 @@ your lawyer and accountant set the real ones, and none is a statement of what th
 | Rule | Setting (`Gateway__Risk__...`) | Starts at |
 |---|---|---|
 | Currencies accepted | `AllowedCurrencies` | `INR` |
+| Countries a card may have been issued in (ISO 3166 codes; a card whose country is not known is declined; UPI is not checked) | `AllowedCardIssuerCountries` | `IN` |
 | Most for one payment | `MaxPaymentAmount`; `VerifiedMaxPaymentAmount` | 25,000; 100,000 |
 | Most a merchant may take or have in progress in 24 hours | `MerchantDailyLimit`; `VerifiedMerchantDailyLimit` | 100,000; 1,000,000 |
 | Tries with one card or UPI address, across all merchants | `MaxTriesPerInstrument` in `InstrumentWindowMinutes` | 5 in 60 minutes |
@@ -252,9 +253,11 @@ your lawyer and accountant set the real ones, and none is a statement of what th
 
 A verified merchant is one you have checked yourself; until merchant onboarding is built, you name it in the setting. The
 settings are checked at startup (for example, a verified merchant's caps may not be lower than anyone else's). A refused
-payment appears in the order's attempt history with one of these reasons: `CURRENCY_NOT_ACCEPTED`, `AMOUNT_ABOVE_LIMIT`,
-`MERCHANT_DAILY_LIMIT`, `INSTRUMENT_VELOCITY_LIMIT` or `MERCHANT_VELOCITY_LIMIT`. Holding risky payments for the
-reviewer, and a country rule for the card's issuer, are still to come.
+payment appears in the order's attempt history with one of these reasons: `CURRENCY_NOT_ACCEPTED`,
+`CARD_COUNTRY_NOT_ACCEPTED`, `AMOUNT_ABOVE_LIMIT`, `MERCHANT_DAILY_LIMIT`, `INSTRUMENT_VELOCITY_LIMIT` or
+`MERCHANT_VELOCITY_LIMIT`. The country of the bank that issued each card, as the card network reports it, is kept with the
+attempt. The sandbox has two test cards issued abroad, `4000 0082 6000 0000` (United Kingdom) and `4000 0084 0000 0001`
+(United States); the other test cards count as issued in India. Holding risky payments for the reviewer is still to come.
 
 ### Email alerts
 

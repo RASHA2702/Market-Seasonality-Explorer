@@ -289,6 +289,23 @@ public sealed partial class CheckoutPaymentTests(GatewayApiFactory factory) : IC
     }
 
     [Fact]
+    public async Task ACardIssuedAbroad_IsTurnedAway_SayingNothingWasCharged_AndUpiIsStillOffered()
+    {
+        using var host = factory.WithWebHostBuilder(builder => builder.UseSetting("Gateway:Fiat:Provider", "Processor"));
+        using var merchant = Merchant(host);
+        using var browser = Browser(host);
+        var order = await ApiFlows.CreateOrderAsync(merchant);
+
+        using var tried = await PostFormAsync(browser, order, "pay", Card("4000 0082 6000 0000"));
+        var page = await browser.GetStringAsync(Path(order));
+
+        Assert.Contains("Cards from the country this one was issued in cannot be used here, so nothing was charged. Use a different card, or pay by UPI.", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("United Kingdom", page.Split("Sandbox: test cards")[0], StringComparison.Ordinal);   // the message names no country
+        Assert.Contains("Pay with UPI", page, StringComparison.Ordinal);
+        Assert.Contains("4000 0082 6000 0000", page, StringComparison.Ordinal);                         // listed among the sandbox's test cards
+    }
+
+    [Fact]
     public async Task ACardTriedTooOften_IsTurnedAwayWithAMessage()
     {
         using var host = factory.WithWebHostBuilder(builder =>
@@ -447,7 +464,8 @@ public sealed partial class CheckoutPaymentTests(GatewayApiFactory factory) : IC
         Assert.Equal(
             new[]
             {
-                DeclineCodes.CustomerDeclined, DeclineCodes.AuthenticationFailed, DeclineCodes.CurrencyNotAccepted, DeclineCodes.AmountAboveLimit,
+                DeclineCodes.CustomerDeclined, DeclineCodes.AuthenticationFailed, DeclineCodes.CurrencyNotAccepted, DeclineCodes.CardCountryNotAccepted,
+                DeclineCodes.AmountAboveLimit,
                 DeclineCodes.MerchantDailyLimit, DeclineCodes.InstrumentVelocityLimit, DeclineCodes.MerchantVelocityLimit,
             }.Order(),
             claimsNoCharge.Order());

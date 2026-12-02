@@ -35,7 +35,8 @@ public sealed class PostgresPaymentAttemptStoreTests(PostgresFixture fixture)
 
         Assert.Equal(3, found.Version);
         Assert.Equal((order.OrderId, order.ClientId, PaymentMethod.Card, order.Quote.SourceAmount), (found.OrderId, found.ClientId, found.Method, found.Amount));
-        Assert.Equal(("Visa ····1111", "Visa", "1111"), (found.Instrument.Label, found.Instrument.Brand, found.Instrument.Last4));
+        Assert.Equal(("Visa ····1111", "Visa", "1111", "IN"), (found.Instrument.Label, found.Instrument.Brand, found.Instrument.Last4, found.Instrument.IssuerCountry));
+        Assert.Equal(attempt.Instrument, found.Instrument);
         Assert.Equal((PaymentAttemptStatus.Captured, "card_1", paymentId), (found.Status, found.RailReference, found.ProviderPaymentId));
         Assert.Equal(new AuthenticationChallenge(ChallengeKind.Otp, 3, 1), found.Challenge);
         Assert.Equal((Start.AddSeconds(4), Start.AddSeconds(5)), (found.CapturedAt, found.RecordedOnOrderAt));
@@ -43,6 +44,24 @@ public sealed class PostgresPaymentAttemptStoreTests(PostgresFixture fixture)
         Assert.Equal(
             [PaymentAttemptStatus.Started, PaymentAttemptStatus.AwaitingAuthentication, PaymentAttemptStatus.Authorized, PaymentAttemptStatus.Captured],
             found.Events.Select(entry => entry.To));
+    }
+
+    [Theory]
+    [InlineData(PaymentMethod.Card, "GB")]
+    [InlineData(PaymentMethod.Card, null)]
+    [InlineData(PaymentMethod.Upi, null)]
+    public async Task TheIssuingCountry_IsKeptAsTheCardNetworkGaveIt(PaymentMethod method, string? country)
+    {
+        await using var services = fixture.BuildServices(TimeProvider.System);
+        var store = services.GetRequiredService<IPaymentAttemptStore>();
+        var attempt = NewAttempt(await OrderAsync(services), Start, method, country);
+        await store.AddAsync(attempt, None);
+        attempt.Decline(DeclineCodes.CardCountryNotAccepted, Start.AddSeconds(1));
+        await store.SaveAsync(attempt, None);
+
+        var found = (await store.FindAsync(attempt.AttemptId, None))!;
+
+        Assert.Equal((method, country, DeclineCodes.CardCountryNotAccepted), (found.Method, found.Instrument.IssuerCountry, found.DeclineCode));
     }
 
     [Fact]
@@ -522,14 +541,14 @@ public sealed class PostgresPaymentAttemptStoreTests(PostgresFixture fixture)
         }
     }
 
-    private static PaymentAttempt NewAttempt(PaymentOrder order, DateTimeOffset at, PaymentMethod method = PaymentMethod.Upi) =>
+    private static PaymentAttempt NewAttempt(PaymentOrder order, DateTimeOffset at, PaymentMethod method = PaymentMethod.Upi, string? issuerCountry = "IN") =>
         PaymentAttempt.Start(
             Guid.NewGuid(),
             order.OrderId,
             order.ClientId,
             order.Quote.SourceAmount,
             method == PaymentMethod.Card
-                ? new PaymentInstrument(PaymentMethod.Card, "Visa ····1111", "Visa", "1111")
+                ? new PaymentInstrument(PaymentMethod.Card, "Visa ····1111", "Visa", "1111", issuerCountry)
                 : new PaymentInstrument(PaymentMethod.Upi, "success@sandbox"),
             at,
             Window);

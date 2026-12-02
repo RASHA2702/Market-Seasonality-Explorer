@@ -156,6 +156,7 @@ charged.
 | Rule | What it does | Starting value (setting) |
 |---|---|---|
 | Currency | Only rupees are accepted. | INR (`AllowedCurrencies`) |
+| Card's country | A card is accepted only if the bank that issued it is in one of these countries, as the card network reports it. A card whose country is not known is declined (the rule fails closed); UPI is domestic and is not checked. | India (`AllowedCardIssuerCountries`) |
 | Cap on one payment | A payment above the cap is declined. | ₹25,000 (`MaxPaymentAmount`); ₹100,000 for a verified merchant (`VerifiedMaxPaymentAmount`) |
 | Daily limit per merchant | What the merchant has taken or has in progress over a rolling 24 hours, with this payment, may not pass the limit. | ₹100,000 (`MerchantDailyLimit`); ₹1,000,000 for a verified merchant (`VerifiedMerchantDailyLimit`) |
 | Velocity | One card or UPI address may be tried only so often, across all merchants (card testing), and so may one merchant's customers together. | 5 tries in 60 minutes (`MaxTriesPerInstrument`, `InstrumentWindowMinutes`); 60 tries in 10 minutes (`MaxTriesPerMerchant`, `MerchantWindowMinutes`) |
@@ -172,9 +173,15 @@ charged.
 merchant lock that makes two payments of one merchant be judged one at a time, the customer wording, and two indexes for the
 look-ups.
 
+**Built (second slice, 2026-12-02): the card's country.** The card network's answer about where a card was issued is kept with
+each attempt (migration 022; it never changes afterwards), and the rule above declines a card issued anywhere else before the
+network is asked, with its own code (`CARD_COUNTRY_NOT_ACCEPTED`) and wording that names no country. The sandbox's test cards
+count as issued in India, and two more are issued abroad (United Kingdom, United States). Taking cards issued abroad is a
+cross-border question for the lawyer (A12 in the compliance backlog); until then only cards issued in India are taken.
+
 **Next in M2:** risky payments that are allowed through are held for the reviewer after they are taken, shown in the console
 and decided like any other held payment (a large amount, or a success after several declines on the same card or address),
-and a country rule for the card's issuer.
+and a way to refund a payment held only for risk.
 
 ### M8: customers pay in stablecoins (started 2026-12-01)
 

@@ -28,6 +28,8 @@ public sealed class PaymentRiskEvaluator(IPaymentAttemptStore attempts, IOptions
             order.ClientId, amount.Asset.Id, now - policy.MerchantWindow, now - MerchantDay, cancellationToken);
 
         return PaymentRiskRules.Evaluate(
-            policy, new RiskFacts(order.ClientId, amount, instrumentActivity.Tries, merchantActivity.Tries, merchantActivity.Volume));
+            policy,
+            new RiskFacts(
+                order.ClientId, amount, instrument.Method, instrument.IssuerCountry, instrumentActivity.Tries, merchantActivity.Tries, merchantActivity.Volume));
     }
 }

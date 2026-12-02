@@ -57,14 +57,38 @@ public sealed class PaymentRiskRulesTests
         Assert.Equal(DeclineCodes.CurrencyNotAccepted, Judge(100m, currency: "USD").DeclineCode);
 
         var both = new RiskOptions { AllowedCurrencies = "INR, USD" }.ToPolicy();
-        var facts = new RiskFacts("acme", new Money(100m, Fixtures.Usd), 0, 0, 0m);
+        var facts = new RiskFacts("acme", new Money(100m, Fixtures.Usd), PaymentMethod.Upi, null, 0, 0, 0m);
         Assert.False(PaymentRiskRules.Evaluate(both, facts).Declined);
+    }
+
+    [Theory]
+    [InlineData(PaymentMethod.Card, "IN", null)]
+    [InlineData(PaymentMethod.Card, "GB", DeclineCodes.CardCountryNotAccepted)]
+    [InlineData(PaymentMethod.Card, "US", DeclineCodes.CardCountryNotAccepted)]
+    [InlineData(PaymentMethod.Card, null, DeclineCodes.CardCountryNotAccepted)]      // not known: the rule fails closed
+    [InlineData(PaymentMethod.Upi, null, null)]                                        // UPI is domestic: not checked
+    public void OnlyCardsIssuedInTheAllowedCountries_AreTaken(PaymentMethod method, string? country, string? declined)
+    {
+        Assert.Equal(declined, Judge(10_000m, method: method, country: country).DeclineCode);
+    }
+
+    [Fact]
+    public void TheCountriesCardsAreTakenFrom_AreASetting()
+    {
+        var withBritain = new RiskOptions { AllowedCardIssuerCountries = "IN, GB" }.ToPolicy();
+
+        Assert.False(Judge(10_000m, country: "GB", policy: withBritain).Declined);
+        Assert.False(Judge(10_000m, country: "IN", policy: withBritain).Declined);
+        Assert.Equal(DeclineCodes.CardCountryNotAccepted, Judge(10_000m, country: "US", policy: withBritain).DeclineCode);
+        Assert.Equal(DeclineCodes.CardCountryNotAccepted, Judge(10_000m, country: "gb", policy: withBritain).DeclineCode);   // codes are matched exactly
+        Assert.Equal(["GB", "IN"], withBritain.AllowedCardIssuerCountries.Order());
     }
 
     [Fact]
     public void TheRulesRunInOrder_SoAPersonSeesTheFirstOneThatFailed()
     {
-        Assert.Equal(DeclineCodes.CurrencyNotAccepted, Judge(1_000_000m, volume: 1_000_000m, instrumentTries: 99, merchantTries: 999, currency: "USD").DeclineCode);
+        Assert.Equal(DeclineCodes.CurrencyNotAccepted, Judge(1_000_000m, volume: 1_000_000m, instrumentTries: 99, merchantTries: 999, currency: "USD", country: "GB").DeclineCode);
+        Assert.Equal(DeclineCodes.CardCountryNotAccepted, Judge(1_000_000m, volume: 1_000_000m, instrumentTries: 99, merchantTries: 999, country: "GB").DeclineCode);
         Assert.Equal(DeclineCodes.AmountAboveLimit, Judge(1_000_000m, volume: 1_000_000m, instrumentTries: 99, merchantTries: 999).DeclineCode);
         Assert.Equal(DeclineCodes.MerchantDailyLimit, Judge(10_000m, volume: 1_000_000m, instrumentTries: 99, merchantTries: 999).DeclineCode);
         Assert.Equal(DeclineCodes.InstrumentVelocityLimit, Judge(10_000m, instrumentTries: 99, merchantTries: 999).DeclineCode);
@@ -77,6 +101,7 @@ public sealed class PaymentRiskRulesTests
         var policy = new RiskOptions().ToPolicy();
 
         Assert.Equal(["INR"], policy.AllowedCurrencies.Order());
+        Assert.Equal(["IN"], policy.AllowedCardIssuerCountries.Order());
         Assert.Equal((25_000m, 100_000m, 100_000m, 1_000_000m), (policy.MaxPayment, policy.VerifiedMaxPayment, policy.MerchantDailyLimit, policy.VerifiedMerchantDailyLimit));
         Assert.Equal((5, TimeSpan.FromHours(1), 60, TimeSpan.FromMinutes(10)), (policy.MaxTriesPerInstrument, policy.InstrumentWindow, policy.MaxTriesPerMerchant, policy.MerchantWindow));
         Assert.Empty(policy.VerifiedMerchants);
@@ -100,6 +125,10 @@ public sealed class PaymentRiskRulesTests
     [InlineData("AllowedCurrencies", "inr")]
     [InlineData("AllowedCurrencies", "INRR")]
     [InlineData("AllowedCurrencies", "INR,IN")]
+    [InlineData("AllowedCardIssuerCountries", "")]
+    [InlineData("AllowedCardIssuerCountries", "in")]
+    [InlineData("AllowedCardIssuerCountries", "IND")]
+    [InlineData("AllowedCardIssuerCountries", "IN,G1")]
     [InlineData("MaxPaymentAmount", "0")]
     [InlineData("MaxPaymentAmount", "-1")]
     [InlineData("MaxPaymentAmount", "1000000001")]
@@ -138,6 +167,7 @@ public sealed class PaymentRiskRulesTests
 
     [Theory]
     [InlineData("AllowedCurrencies", "INR,USD")]
+    [InlineData("AllowedCardIssuerCountries", "IN, GB ,,US")]
     [InlineData("MaxPaymentAmount", "100000")]
     [InlineData("MaxPaymentAmount", "1000000000")]
     [InlineData("MerchantDailyLimit", "25000")]             // exactly one payment
@@ -160,9 +190,18 @@ public sealed class PaymentRiskRulesTests
     }
 
     private static RiskDecision Judge(
-        decimal amount, string client = "acme", int instrumentTries = 0, int merchantTries = 0, decimal volume = 0m, string currency = "INR") =>
+        decimal amount,
+        string client = "acme",
+        int instrumentTries = 0,
+        int merchantTries = 0,
+        decimal volume = 0m,
+        string currency = "INR",
+        PaymentMethod method = PaymentMethod.Card,
+        string? country = "IN",
+        RiskPolicy? policy = null) =>
         PaymentRiskRules.Evaluate(
-            Policy, new RiskFacts(client, new Money(amount, Fixtures.Catalog.Get(AssetId.Fiat(currency))), instrumentTries, merchantTries, volume));
+            policy ?? Policy,
+            new RiskFacts(client, new Money(amount, Fixtures.Catalog.Get(AssetId.Fiat(currency))), method, country, instrumentTries, merchantTries, volume));
 
     private static RiskOptions With(string setting, string value)
     {
@@ -170,6 +209,7 @@ public sealed class PaymentRiskRulesTests
         switch (setting)
         {
             case "AllowedCurrencies": options.AllowedCurrencies = value; break;
+            case "AllowedCardIssuerCountries": options.AllowedCardIssuerCountries = value; break;
             case "MaxPaymentAmount": options.MaxPaymentAmount = Number(value); break;
             case "VerifiedMaxPaymentAmount": options.VerifiedMaxPaymentAmount = Number(value); break;
             case "MerchantDailyLimit": options.MerchantDailyLimit = Number(value); break;

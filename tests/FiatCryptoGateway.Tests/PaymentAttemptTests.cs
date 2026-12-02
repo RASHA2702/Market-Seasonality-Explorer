@@ -169,6 +169,28 @@ public sealed class PaymentAttemptTests
     }
 
     [Theory]
+    [InlineData(PaymentMethod.Card, "IN", true)]
+    [InlineData(PaymentMethod.Card, "GB", true)]
+    [InlineData(PaymentMethod.Card, null, true)]
+    [InlineData(PaymentMethod.Card, "in", false)]
+    [InlineData(PaymentMethod.Card, "IND", false)]
+    [InlineData(PaymentMethod.Card, "I1", false)]
+    [InlineData(PaymentMethod.Card, "", false)]
+    [InlineData(PaymentMethod.Upi, "IN", false)]                                       // UPI is domestic: it has no issuing country
+    [InlineData(PaymentMethod.Upi, null, true)]
+    public void TheIssuingCountry_IsATwoLetterCode_OnACardOnly(PaymentMethod method, string? country, bool allowed)
+    {
+        if (allowed)
+        {
+            Assert.Equal(country, new PaymentInstrument(method, "Visa ····1111", null, null, country).IssuerCountry);
+        }
+        else
+        {
+            Assert.Throws<ArgumentException>(() => new PaymentInstrument(method, "Visa ····1111", null, null, country));
+        }
+    }
+
+    [Theory]
     [InlineData("1111", true)]
     [InlineData("111", false)]
     [InlineData("11111", false)]
