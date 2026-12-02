@@ -156,4 +156,11 @@ public static class PayoutFailureReasons
         "LIMIT_EXCEEDED" => LimitExceeded,
         _ => Failed,
     };
+
+    /// <summary>
+    /// Whether a payout that failed for <paramref name="reason"/> is worth sending again without a person: the network being down, or a
+    /// failure it did not explain, can pass. An account that sent the payout back, or a limit, does not change by waiting, so a
+    /// person decides; so does any reason this list does not know.
+    /// </summary>
+    public static bool IsWorthRetrying(string? reason) => reason is NetworkUnavailable or Failed;
 }

@@ -189,6 +189,9 @@ public sealed class InMemoryCryptoPaymentStore(InMemoryLedgerStore ledger, InMem
         CryptoPaymentStatus.ReadyToSettle,
         CryptoPaymentStatus.SettlementSent,
         CryptoPaymentStatus.RefundPending,
+        CryptoPaymentStatus.Sold,
+        CryptoPaymentStatus.PayoutInitiated,
+        CryptoPaymentStatus.PayoutFailed,                     // looked at again when its retry is due; it waits for a person after that
     ];
 
     private readonly ConcurrentDictionary<Guid, CryptoPaymentOrder> _payments = new();

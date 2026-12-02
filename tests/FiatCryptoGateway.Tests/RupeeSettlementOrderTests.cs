@@ -221,6 +221,42 @@ public sealed class RupeeSettlementOrderTests
     }
 
     [Fact]
+    public void TheTimeTheNetworkGives_IsKeptWithThePayout_WhileTheStepIsRecordedNow()
+    {
+        var payment = CryptoFixtures.PayoutInitiated();                          // sent at Start + 5 minutes
+
+        payment.RecordPayoutCompleted("UTR0001", Later, completedAt: Fixtures.Start.AddMinutes(6));
+
+        Assert.Equal(Fixtures.Start.AddMinutes(6), payment.Payout!.CompletedAt);
+        Assert.Equal((Later, Later), (payment.Events[^1].OccurredAt, payment.UpdatedAt));
+    }
+
+    [Theory]
+    [InlineData(5, 5)]           // the moment it was sent
+    [InlineData(10, 10)]         // the moment it is recorded
+    [InlineData(11, 10)]         // the network's clock is ahead: never later than now
+    [InlineData(600, 10)]
+    public void TheNetworksTime_IsNeverBeforeTheSendingNorAfterNow(int completedMinutes, int recordedMinutes)
+    {
+        var payment = CryptoFixtures.PayoutInitiated();
+
+        payment.RecordPayoutCompleted("UTR0001", Later, completedAt: Fixtures.Start.AddMinutes(completedMinutes));
+
+        Assert.Equal(Fixtures.Start.AddMinutes(recordedMinutes), payment.Payout!.CompletedAt);
+    }
+
+    [Fact]
+    public void APayoutThatWentThroughBeforeItWasSent_IsRefused()
+    {
+        var payment = CryptoFixtures.PayoutInitiated();
+
+        var refusal = Assert.Throws<GatewayRuleException>(() => payment.RecordPayoutCompleted("UTR0001", Later, completedAt: Fixtures.Start.AddMinutes(5).AddTicks(-1)));
+
+        Assert.Equal("PAYOUT_MISMATCH", refusal.Code);
+        Assert.Equal((CryptoPaymentStatus.PayoutInitiated, null), (payment.Status, payment.Payout!.CompletedAt));
+    }
+
+    [Fact]
     public void AFailedPayout_NeedsAReason_AndOnlyAppliesToAPayoutOnItsWay()
     {
         var sent = CryptoFixtures.PayoutInitiated();

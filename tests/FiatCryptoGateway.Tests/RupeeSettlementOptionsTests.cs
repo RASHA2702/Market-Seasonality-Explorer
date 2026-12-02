@@ -197,4 +197,17 @@ public sealed class RupeeSettlementOptionsTests
     {
         Assert.Equal(reason, PayoutFailureReasons.For(networkCode));
     }
+
+    [Theory]
+    [InlineData("PAYOUT_NETWORK_UNAVAILABLE", true)]
+    [InlineData("PAYOUT_FAILED", true)]
+    [InlineData("PAYOUT_DESTINATION_REJECTED", false)]      // the account sent it back: waiting will not change that
+    [InlineData("PAYOUT_LIMIT_EXCEEDED", false)]
+    [InlineData("NETWORK_TIMEOUT", false)]                  // a network's own code is not a reason; only the four are
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void OnlyAFailureThatCanPass_IsTriedAgainWithoutAPerson(string? reason, bool worthRetrying)
+    {
+        Assert.Equal(worthRetrying, PayoutFailureReasons.IsWorthRetrying(reason));
+    }
 }

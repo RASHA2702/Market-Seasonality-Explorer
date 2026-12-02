@@ -55,6 +55,21 @@ public sealed class PayoutDestinationServiceTests
         Assert.Null(await payouts.CurrentAsync(Fixtures.ClientId, PayoutDestinationKind.UpiAddress, None));
     }
 
+    [Fact]
+    public async Task ADestination_IsFoundInAnyState_ButOnlyAmongItsOwnMerchants()
+    {
+        await using var services = BuildServices(new ManualTimeProvider(Fixtures.Start));
+        var payouts = services.GetRequiredService<PayoutDestinationService>();
+        var (mine, _) = await payouts.RegisterBankAccountAsync(Fixtures.ClientId, Merchant, SandboxBeneficiaries.BankMatching, Ifsc, null, None);
+        var (theirs, _) = await payouts.RegisterUpiAddressAsync("client-b", Merchant, SandboxBeneficiaries.UpiMatching, null, None);
+        await payouts.DisableByMerchantAsync(Fixtures.ClientId, mine.DestinationId, None);
+
+        Assert.Equal(PayoutDestinationStatus.Disabled, (await payouts.FindAsync(Fixtures.ClientId, mine.DestinationId, None))!.Status);
+        Assert.Null(await payouts.FindAsync(Fixtures.ClientId, theirs.DestinationId, None));            // another merchant's
+        Assert.Null(await payouts.FindAsync(Fixtures.ClientId, Guid.NewGuid(), None));
+        Assert.Equal(theirs.DestinationId, (await payouts.FindAsync("client-b", theirs.DestinationId, None))!.DestinationId);
+    }
+
     [Theory]
     [MemberData(nameof(BankOutcomes))]
     public async Task ThePartnersAnswer_DecidesWhetherABankAccountNeedsAReviewer(string account, PayoutDestinationStatus status, NameMatch match, DestinationRisk risk)

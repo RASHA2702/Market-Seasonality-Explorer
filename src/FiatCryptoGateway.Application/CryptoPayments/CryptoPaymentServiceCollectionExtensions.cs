@@ -23,7 +23,9 @@ public static class CryptoPaymentServiceCollectionExtensions
         services.AddSingleton(provider => new CryptoPaymentProviders(
             provider.GetRequiredService<IPriceFeed>(),
             provider.GetRequiredService<ICryptoPaymentProvider>(),
-            provider.GetRequiredService<ICustodyProvider>()));
+            provider.GetRequiredService<ICustodyProvider>(),
+            provider.GetRequiredService<IExchangeProvider>(),
+            provider.GetRequiredService<IPayoutNetwork>()));
         services.AddSingleton<ICustomerVolumeSource>(provider => provider.GetRequiredService<ICryptoPaymentStore>());
         services.AddSingleton<CryptoPaymentService>();
         services.AddSingleton<CryptoPaymentReviewService>();

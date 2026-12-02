@@ -21,17 +21,42 @@ public sealed partial class ComplianceScreeningService(
     TimeProvider time,
     ILogger<ComplianceScreeningService> logger)
 {
-    [SuppressMessage(
-        "Design",
-        "CA1031:Do not catch general exception types",
-        Justification = "Fail closed: any screening failure must become a manual review, never an approval or a crash mid-payment.")]
-    public async Task<ComplianceDecision> ScreenAsync(
+    /// <summary>The screener named on a decision about a payment that sends nothing to a wallet of the merchant's.</summary>
+    public const string NoWalletScreener = "no-wallet-involved";
+
+    /// <summary>Screens the customer, the amount and the wallet the payment goes to.</summary>
+    public Task<ComplianceDecision> ScreenAsync(
         Guid orderId,
         string clientId,
         string customerId,
         Asset destination,
         string destinationAddress,
         Money pivotAmount,
+        CancellationToken cancellationToken) =>
+        DecideAsync(orderId, clientId, customerId, pivotAmount, token => walletScreening.ScreenAsync(destination, destinationAddress, token), cancellationToken);
+
+    /// <summary>
+    /// Screens the customer and the amount of a payment that goes to no wallet of the merchant's: one paid out in rupees, to a bank
+    /// account or UPI address the payout partner checked when the merchant registered it. Every other rule is the same.
+    /// </summary>
+    public Task<ComplianceDecision> ScreenCustomerAsync(
+        Guid orderId,
+        string clientId,
+        string customerId,
+        Money pivotAmount,
+        CancellationToken cancellationToken) =>
+        DecideAsync(orderId, clientId, customerId, pivotAmount, _ => Task.FromResult(new WalletScreeningResult(WalletRisk.Low, NoWalletScreener, null)), cancellationToken);
+
+    [SuppressMessage(
+        "Design",
+        "CA1031:Do not catch general exception types",
+        Justification = "Fail closed: any screening failure must become a manual review, never an approval or a crash mid-payment.")]
+    private async Task<ComplianceDecision> DecideAsync(
+        Guid orderId,
+        string clientId,
+        string customerId,
+        Money pivotAmount,
+        Func<CancellationToken, Task<WalletScreeningResult>> screenWallet,
         CancellationToken cancellationToken)
     {
         try
@@ -42,7 +67,7 @@ public sealed partial class ComplianceScreeningService(
                 return new ComplianceDecision(orderId, ComplianceOutcome.Rejected, ["CUSTOMER_NOT_FOUND"], "gateway", time.GetUtcNow());
             }
 
-            var wallet = await walletScreening.ScreenAsync(destination, destinationAddress, cancellationToken);
+            var wallet = await screenWallet(cancellationToken);
             var now = time.GetUtcNow();
 
             // Limits apply to everything the customer pays, whichever way they pay it.

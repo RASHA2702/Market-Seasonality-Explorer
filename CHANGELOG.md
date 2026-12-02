@@ -1,5 +1,21 @@
 # Change log
 
+## 2026-12-02 — M9, third slice (part b): a payment paid out in rupees, from start to end
+
+- **A payment can ask for the merchant to be paid in rupees** (`SettleIn = "INR"` on the service; the API comes with slice 5). The
+  quote only offers the networks that reach a bank account or UPI address the merchant has in use, and the payment is created for
+  that destination. No settlement wallet is needed, and no network fee is recovered.
+- **The customer is screened before paying** as for any payment in crypto; there is no merchant wallet to screen, and the decision
+  says so.
+- **Once approved, the stablecoin is sold and the rupees are paid out** over the chosen network, then followed until the network
+  confirms them. The books show the sale and the payout, with the network's own time and what it actually charged.
+- **Retries:** a payout that failed because the network was down, or without an explanation, is sent again after 15 minutes, up to 5
+  attempts. A payout the bank sent back, or one over a limit, waits for a person (compliance backlog A11, for the lawyer).
+- **An account withdrawn after the payment was made is never paid into**; the payment waits for a person. A replaced account is
+  still the merchant's own, so a payment on its way is completed there.
+- **Not yet:** storage in PostgreSQL, the merchant API and webhooks, the console, alerts and reconciliation for these payments.
+- **Checked by breaking it on purpose:** the numbers and what was found are in the commit message.
+
 ## 2026-12-02 — M9, third slice (part a): a simulated exchange and payout network
 
 - **Two new ports** the payment flow will use: an exchange that sells the customer's stablecoin for rupees, and a payout

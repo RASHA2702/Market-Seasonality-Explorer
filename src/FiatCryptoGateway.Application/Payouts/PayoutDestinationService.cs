@@ -108,6 +108,10 @@ public sealed partial class PayoutDestinationService(
     public async Task<PayoutDestination?> CurrentAsync(string clientId, PayoutDestinationKind kind, CancellationToken cancellationToken) =>
         (await store.GetAsync(clientId, cancellationToken)).Current(kind, time.GetUtcNow());
 
+    /// <summary>One of this merchant's destinations, in any state; null when the merchant has none with that ID (another merchant's included).</summary>
+    public async Task<PayoutDestination?> FindAsync(string clientId, Guid destinationId, CancellationToken cancellationToken) =>
+        (await store.GetAsync(clientId, cancellationToken)).Find(destinationId);
+
     /// <summary>The merchant withdraws one of its own destinations.</summary>
     public Task<PayoutDestination> DisableByMerchantAsync(string clientId, Guid destinationId, CancellationToken cancellationToken) =>
         ChangeAsync(clientId, destinationId, (payouts, now) => payouts.Disable(destinationId, clientId, null, now), cancellationToken);

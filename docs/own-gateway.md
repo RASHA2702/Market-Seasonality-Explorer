@@ -78,7 +78,7 @@ Customer ─► hosted checkout (card | UPI | netbanking | bank transfer)
 |---|---|---|---|
 | Fiat to crypto | Rupees, by card or UPI | Stablecoins, to the merchant's wallet | Built in the sandbox (M1, M2) |
 | Crypto to crypto | Stablecoins, to a deposit address | Stablecoins, to the merchant's wallet | Built in the sandbox (M8) |
-| Crypto to fiat | Stablecoins, to a deposit address | Rupees, to the merchant's bank account or UPI address | Started (M9: the quote, the payment's states and the books, the merchant's bank account and the simulated exchange and payout network are built; the steps that use them, storage, API and console are next; M8 is its first half) |
+| Crypto to fiat | Stablecoins, to a deposit address | Rupees, to the merchant's bank account or UPI address | Started (M9: the quote, the payment's states and the books, the merchant's bank account, the simulated exchange and payout network and the steps that use them are built; storage, API and console are next; M8 is its first half) |
 
 **What "like Visa and Mastercard" means here** (an assumption; say if you meant something else). Visa and Mastercard are
 card networks: licensed schemes that connect thousands of banks, with rules, fees and settlement between them. A start-up
@@ -441,8 +441,45 @@ the exchange, the payout network and the steps that use them are slice 3.
   to do and nothing about the gateway's partners: `PAYOUT_DESTINATION_REJECTED` (the account returned it or does not exist),
   `PAYOUT_NETWORK_UNAVAILABLE`, `PAYOUT_LIMIT_EXCEEDED` and `PAYOUT_FAILED`.
 
-**Not yet:** the steps that call them (the next part); the merchant's payments in rupees through the API;
-the console, alerts and reconciliation for those payments. A payment settled in rupees cannot be created through the API yet.
+**Slice 3, part b (built 2026-12-02), the payment flow to the bank.** The payment service now takes a payment paid out in rupees
+from start to end, in memory (storage is slice 4):
+
+- *Asking for rupees.* A payment asks for them with `SettleIn = "INR"` (any case); left out, the merchant is paid in the stablecoin
+  as before, and anything else is refused (`UNSUPPORTED_SETTLEMENT`). The price must then be in rupees. The merchant needs a bank
+  account or UPI address in use, not a settlement wallet (`NO_PAYOUT_DESTINATION` otherwise).
+- *Which network, and which account.* Only the networks that reach a destination the merchant has in use are offered to the quote
+  (UPI needs a UPI address, the others a bank account), in the configured order; the first whose limits hold what the merchant is
+  left with is chosen, and the payment is created for the destination that network pays into. With the default settings a ₹10,000
+  payment goes by UPI when the merchant has a UPI address (₹9,773 to the merchant) and by IMPS when it has only a bank account
+  (₹9,768); ₹2,00,000 goes by IMPS (₹1,95,455). When no network can take the amount, nothing is created
+  (`PAYOUT_AMOUNT_NOT_SUPPORTED`).
+- *Screening.* The customer is screened before being given an address to pay, exactly as for any payment in crypto, except that
+  there is no merchant wallet to screen: the bank account or UPI address was checked by the payout partner when it was registered.
+  The decision says so (`no-wallet-involved`). The paying wallet is screened once the deposit is confirmed, as before, and a payment
+  held for a person is sold only after a reviewer approves it. No network fee is quoted or recovered: nothing is sent on the chain to
+  the merchant.
+- *The steps.* Once approved, the stablecoin is sold (booked as `CRYPTO_SOLD`), then the merchant's share, fixed in the quote, is
+  sent over the chosen network to the destination's partner reference, and the network is asked until it confirms the payout
+  (booked as `RUPEE_PAYOUT`, with the network's own time and charge). Over UPI this all happens in one pass; IMPS takes a minute,
+  RTGS five and NEFT half an hour in the sandbox. What the network charged is booked as the expense, and what the quote recovered
+  from the merchant as revenue, so a difference between the two shows.
+- *Retries.* A payout that fails because the network was unavailable, or for a reason the network did not explain, is sent again
+  15 minutes after the failure (`PayoutRetryMinutes`), up to 5 attempts in all (`MaximumPayoutAttempts`). One the merchant's bank
+  sent back (`PAYOUT_DESTINATION_REJECTED`) or one over a network's limit is **not** sent again on its own: a person decides
+  (compliance backlog A11). The merchant sees each failure and its reason, and the books keep the rupees owed to it until a payout
+  is confirmed. Every send carries its attempt number, so asking again after a crash returns the payout already sent.
+- *A withdrawn account is never paid into.* The payout goes to the account the payment was created for, as long as it is still
+  approved. One the merchant or a reviewer has withdrawn since is not paid, even if another account is now in use: the payment
+  waits, sold, for a person. One the merchant has replaced is still its own checked account, so a payment already on its way is
+  completed there.
+- *Outages.* When the exchange, the payout network or its status cannot be reached, the payment stays where it was and the next
+  sweep carries on; nothing is sold, sent or booked twice, even when the gateway is asked to process the same payment many times
+  at once.
+
+**Not yet:** storage of these payments in PostgreSQL (slice 4); the merchant API, webhooks and the customer's page for them (slice
+5); the console, alerts (a payout that failed for good, a payment waiting with a withdrawn account) and the reconciliation of the
+exchange and the payout network (slice 6), including a way for a person to send undelivered rupees to another of the merchant's
+accounts. A payment settled in rupees cannot be created through the API yet.
 
 ## Beyond the sample: for your lawyer and accountant
 

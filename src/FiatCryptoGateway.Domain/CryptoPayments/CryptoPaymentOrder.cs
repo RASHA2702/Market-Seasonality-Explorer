@@ -458,8 +458,12 @@ public sealed class CryptoPaymentOrder
         MoveTo(CryptoPaymentStatus.PayoutInitiated, now, retry ? "PAYOUT_RETRIED" : "PAYOUT_INITIATED");
     }
 
-    /// <summary>The payout network confirms that the merchant has the rupees. The payment is complete.</summary>
-    public void RecordPayoutCompleted(string reference, DateTimeOffset now)
+    /// <summary>
+    /// The payout network confirms that the merchant has the rupees. The payment is complete. <paramref name="completedAt"/> is when the
+    /// network says the payout went through, kept with the payout so it matches the network's own report; without it, or when it is
+    /// later than <paramref name="now"/> (the network's clock is ahead of ours), the payout is taken to have gone through now.
+    /// </summary>
+    public void RecordPayoutCompleted(string reference, DateTimeOffset now, DateTimeOffset? completedAt = null)
     {
         EnsureStatus(CryptoPaymentStatus.PayoutInitiated);
         if (Payout is null || !string.Equals(Payout.Reference, reference, StringComparison.Ordinal))
@@ -467,11 +471,19 @@ public sealed class CryptoPaymentOrder
             throw new GatewayRuleException("PAYOUT_MISMATCH", "The confirmation is for a different payout.");
         }
 
-        Payout = Payout with { CompletedAt = now };
+        if (completedAt < Payout.InitiatedAt)
+        {
+            throw new GatewayRuleException("PAYOUT_MISMATCH", "A payout cannot have gone through before it was sent.");
+        }
+
+        Payout = Payout with { CompletedAt = completedAt is { } reported && reported < now ? reported : now };
         MoveTo(CryptoPaymentStatus.Completed, now, "PAYOUT_COMPLETED");
     }
 
-    /// <summary>The payout did not go through. <paramref name="reason"/> is the network's own code. The merchant is still owed the rupees.</summary>
+    /// <summary>
+    /// The payout did not go through. <paramref name="reason"/> says why, in words a merchant may see (the merchant is told it). The
+    /// merchant is still owed the rupees.
+    /// </summary>
     public void RecordPayoutFailed(string reason, DateTimeOffset now)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(reason);
