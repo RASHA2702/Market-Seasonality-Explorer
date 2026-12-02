@@ -61,6 +61,27 @@ public sealed class PostgresProcessorTests(PostgresFixture fixture)
     }
 
     [Fact]
+    public async Task APaymentHeldForRisk_IsRefundedByAReviewer_AndTheDecisionIsKept()
+    {
+        await using var services = fixture.BuildServices(TimeProvider.System, Processor);
+        var order = await PostgresOrders.CreateAsync(services, amount: 20_000m);
+        var paid = await services.GetRequiredService<PaymentProcessor>().StartAsync(
+            order.OrderId, new CardInput("4111 1111 1111 1111", 12, DateTime.UtcNow.Year + 2, "737", null), None);
+
+        var refunded = await services.GetRequiredService<ComplianceReviewService>().ReviewAsync(
+            order.OrderId, ReviewActionKind.RefundRiskHold, "officer", "The card's owner says it was not them.", null, None);
+
+        Assert.Equal(OrderStatus.Refunded, refunded.Status);
+        await using var other = fixture.BuildServices(TimeProvider.System, Processor);
+        var stored = (await other.GetRequiredService<IOrderStore>().FindAsync(order.OrderId, None))!;
+        Assert.Equal(OrderStatus.Refunded, stored.Status);
+        var action = Assert.Single(stored.ReviewActions);
+        Assert.Equal((ReviewActionKind.RefundRiskHold, "officer", (string?)null), (action.Kind, action.Reviewer, action.ReportReference));
+        Assert.Contains(stored.Events, step => step.From == OrderStatus.ComplianceReview && step.To == OrderStatus.RefundPending);
+        Assert.Equal(PaymentAttemptStatus.Refunded, (await other.GetRequiredService<IPaymentAttemptStore>().FindAsync(paid.AttemptId, None))!.Status);
+    }
+
+    [Fact]
     public async Task TheDeclinesBeforeAPayment_AreCountedFromTheDatabase_AsTheRuleDefinesThem()
     {
         await using var services = fixture.BuildServices(TimeProvider.System, Processor);

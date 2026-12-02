@@ -2,6 +2,7 @@ using FiatCryptoGateway.Domain;
 using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Domain.Compliance;
 using FiatCryptoGateway.Domain.Orders;
+using FiatCryptoGateway.Domain.Payments;
 
 namespace FiatCryptoGateway.Tests;
 
@@ -206,6 +207,48 @@ public sealed class PaymentOrderTests
     }
 
     [Fact]
+    public void APaymentHeldByTheRiskRulesAlone_IsRefundedStraightFromReview_WithoutAReport()
+    {
+        var order = HeldFor(RiskHoldReasons.LargePayment, RiskHoldReasons.AfterDeclines);
+
+        order.Review(ReviewActionKind.RefundRiskHold, "analyst-1", "Looks like a stolen card.", "STR-9", Later);
+
+        Assert.True(PaymentOrder.IsAllowedTransition(OrderStatus.ComplianceReview, OrderStatus.RefundPending));
+        Assert.Equal((OrderStatus.RefundPending, "REFUNDED_AFTER_RISK_REVIEW"), (order.Status, order.Events[^1].Reason));
+        var action = Assert.Single(order.ReviewActions);
+        Assert.Equal((ReviewActionKind.RefundRiskHold, "analyst-1", "Looks like a stolen card.", (string?)null), (action.Kind, action.Reviewer, action.Reason, action.ReportReference));
+        Assert.Null(order.ReportReference);                                               // a refund is not a report
+    }
+
+    [Theory]
+    [InlineData("WALLET_HIGH_RISK")]                                                       // the screening's own reason
+    [InlineData("WALLET_HIGH_RISK", RiskHoldReasons.LargePayment)]                         // beside a risk reason
+    [InlineData]                                                                           // held with no reason at all
+    public void APaymentTheScreeningHeld_IsNotRefundedThisWay(params string[] reasons)
+    {
+        var order = HeldFor(reasons);
+
+        var refusal = Assert.Throws<GatewayRuleException>(() => order.Review(ReviewActionKind.RefundRiskHold, "analyst-1", "Refund.", null, Later));
+
+        Assert.Equal("REFUND_NOT_ALLOWED", refusal.Code);
+        Assert.Equal(OrderStatus.ComplianceReview, order.Status);
+        Assert.Empty(order.ReviewActions);
+    }
+
+    [Fact]
+    public void OnlyAHeldPayment_IsRefundedThisWay_AndOnlyWithAReason()
+    {
+        var notHeld = Fixtures.Order();
+        notHeld.RecordFiatPayment(Fixtures.Payment(notHeld), Later);
+        var rejected = HeldFor(RiskHoldReasons.LargePayment);
+        rejected.Review(ReviewActionKind.Reject, "analyst-1", "No.", null, Later);
+
+        Assert.Equal("ORDER_STATE_CONFLICT", Assert.Throws<GatewayRuleException>(() => notHeld.Review(ReviewActionKind.RefundRiskHold, "analyst-1", "Refund.", null, Later)).Code);
+        Assert.Equal("ORDER_STATE_CONFLICT", Assert.Throws<GatewayRuleException>(() => rejected.Review(ReviewActionKind.RefundRiskHold, "analyst-1", "Refund.", null, Later)).Code);
+        Assert.Equal("REASON_REQUIRED", Assert.Throws<GatewayRuleException>(() => HeldFor(RiskHoldReasons.LargePayment).Review(ReviewActionKind.RefundRiskHold, "analyst-1", " ", null, Later)).Code);
+    }
+
+    [Fact]
     public void ReviewWithoutAReason_IsRefused()
     {
         var order = Fixtures.Order();
@@ -226,6 +269,15 @@ public sealed class PaymentOrderTests
     public void TerminalStates_HaveNoExits(OrderStatus terminal)
     {
         Assert.DoesNotContain(Enum.GetValues<OrderStatus>(), next => PaymentOrder.IsAllowedTransition(terminal, next));
+    }
+
+    /// <summary>A paid order held for review for <paramref name="reasons"/>.</summary>
+    private static PaymentOrder HeldFor(params string[] reasons)
+    {
+        var order = Fixtures.Order();
+        order.RecordFiatPayment(Fixtures.Payment(order), Later);
+        order.ApplyCompliance(new ComplianceDecision(order.OrderId, ComplianceOutcome.ManualReview, reasons, "screening+risk-rules", Later), Later);
+        return order;
     }
 
     private static PaymentOrder ReadyToSend()

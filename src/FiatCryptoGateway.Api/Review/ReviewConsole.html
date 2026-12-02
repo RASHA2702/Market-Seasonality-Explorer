@@ -120,7 +120,7 @@ ul.plain li:last-child { border-bottom: 0; }
 
     <section class="card" id="held">
       <h2>Held payments</h2>
-      <p class="lead">Paid (by card or UPI, or in crypto), and waiting for your decision, longest first. Approving lets the payment settle to the merchant. Rejecting holds the money until you record the report you filed.</p>
+      <p class="lead">Paid (by card or UPI, or in crypto), and waiting for your decision, longest first. Approving lets the payment settle to the merchant. Rejecting holds the money until you record the report you filed. A card or UPI payment held only by the risk rules (reasons starting RISK_) can instead be refunded to the customer at once.</p>
       <div id="held-list"></div>
     </section>
 
@@ -364,6 +364,9 @@ ul.plain li:last-child { border-bottom: 0; }
   });
   const longestFirst = (items) => items.sort((a, b) => new Date(a.heldSince) - new Date(b.heldSince));
 
+  // A card or UPI payment held by the risk rules alone (every reason RISK_) can also be refunded at once, without a report.
+  const heldForRiskAlone = (item) => item.kind === 'order' && item.reasons.length > 0 && item.reasons.every((reason) => reason.startsWith('RISK_'));
+
   function renderHeld(orders, cryptoPayments) {
     const items = longestFirst([...orders.map(fromOrder), ...cryptoPayments.map(fromCrypto)]);
     const overdue = items.filter((item) => item.overdue).length;
@@ -386,7 +389,8 @@ ul.plain li:last-child { border-bottom: 0; }
       history(item),
       h('div', { class: 'decisions' }, item.status === 'ComplianceReview'
         ? [decision('Approve', item.base + '/approve'),
-           decision('Reject', item.base + '/reject', { danger: true })]
+           decision('Reject', item.base + '/reject', { danger: true }),
+           heldForRiskAlone(item) ? decision('Refund the customer', item.base + '/refund', { danger: true }) : null]
         : [decision('Freeze and report', item.base + '/freeze', { danger: true, reportReference: true })])),
       'Nothing is waiting for a decision.');
   }

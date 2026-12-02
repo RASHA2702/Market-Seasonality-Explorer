@@ -70,6 +70,8 @@ public static class GatewayEndpoints
             Review(orderId, request, ReviewActionKind.FreezeAndReport, user, reviews, links, ct));
         review.MapPost("/orders/{orderId:guid}/release", (Guid orderId, ReviewActionRequest? request, ClaimsPrincipal user, ComplianceReviewService reviews, CheckoutLinks links, CancellationToken ct) =>
             Review(orderId, request, ReviewActionKind.ReleaseForRefund, user, reviews, links, ct));
+        review.MapPost("/orders/{orderId:guid}/refund", (Guid orderId, ReviewActionRequest? request, ClaimsPrincipal user, ComplianceReviewService reviews, CheckoutLinks links, CancellationToken ct) =>
+            Review(orderId, request, ReviewActionKind.RefundRiskHold, user, reviews, links, ct));
         review.MapGet("/orders/{orderId:guid}/webhooks", GetWebhookDeliveries);
         review.MapGet("/ledger/balances", GetLedgerBalances);
         review.MapGet("/system", GetSystemStatus);

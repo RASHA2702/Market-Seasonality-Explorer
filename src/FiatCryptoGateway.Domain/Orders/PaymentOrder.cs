@@ -61,6 +61,12 @@ public enum ReviewActionKind
 
     /// <summary>A payment in crypto paid out in rupees: send its payout to another of the merchant's destinations of the same kind.</summary>
     RedirectPayout,
+
+    /// <summary>
+    /// An order held by the risk rules alone (every reason <c>RISK_</c>): the customer's money goes back and the merchant is not
+    /// settled, without the freeze and report a compliance rejection needs.
+    /// </summary>
+    RefundRiskHold,
 }
 
 /// <summary>One reviewer action, kept forever: who did what, when, and why.</summary>
@@ -83,7 +89,8 @@ public sealed class PaymentOrder
     {
         [OrderStatus.AwaitingFiatPayment] = [OrderStatus.FiatReceived, OrderStatus.RefundPending, OrderStatus.Expired],
         [OrderStatus.FiatReceived] = [OrderStatus.ReadyToSettle, OrderStatus.ComplianceReview, OrderStatus.ComplianceRejected],
-        [OrderStatus.ComplianceReview] = [OrderStatus.ReadyToSettle, OrderStatus.ComplianceRejected],
+        // A payment held by the risk rules alone may also be refunded at once (RefundRiskHold).
+        [OrderStatus.ComplianceReview] = [OrderStatus.ReadyToSettle, OrderStatus.ComplianceRejected, OrderStatus.RefundPending],
         [OrderStatus.ReadyToSettle] = [OrderStatus.CryptoPurchased, OrderStatus.Failed],
         [OrderStatus.CryptoPurchased] = [OrderStatus.CryptoSent, OrderStatus.Failed],
         [OrderStatus.CryptoSent] = [OrderStatus.Completed, OrderStatus.Failed],
@@ -351,7 +358,8 @@ public sealed class PaymentOrder
     /// A person's decision on a held order. Every action needs a reason and is kept in
     /// <see cref="ReviewActions"/>:
     /// approve or reject an order in review; freeze and report a rejected order's money (with the
-    /// report's reference); or release frozen money for refund once that is allowed.
+    /// report's reference); release frozen money for refund once that is allowed; or refund at once
+    /// an order the risk rules alone held, which the compliance screening found nothing against.
     /// </summary>
     public void Review(ReviewActionKind kind, string reviewer, string reason, string? reportReference, DateTimeOffset now)
     {
@@ -386,6 +394,17 @@ public sealed class PaymentOrder
             case ReviewActionKind.ReleaseForRefund:
                 EnsureStatus(OrderStatus.Frozen);
                 MoveTo(OrderStatus.RefundPending, now, "RELEASED_FOR_REFUND");
+                break;
+            case ReviewActionKind.RefundRiskHold:
+                EnsureStatus(OrderStatus.ComplianceReview);
+                if (Compliance is not { Reasons.Count: > 0 } held || !held.Reasons.All(Payments.RiskHoldReasons.IsRiskReason))
+                {
+                    throw new GatewayRuleException(
+                        "REFUND_NOT_ALLOWED",
+                        "Only a payment held by the risk rules alone is refunded this way. One the compliance screening held is rejected, then frozen and reported.");
+                }
+
+                MoveTo(OrderStatus.RefundPending, now, "REFUNDED_AFTER_RISK_REVIEW");
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(kind));

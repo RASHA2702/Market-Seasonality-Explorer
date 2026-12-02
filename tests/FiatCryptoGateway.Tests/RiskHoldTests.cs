@@ -1,5 +1,6 @@
 using FiatCryptoGateway.Application.Compliance;
 using FiatCryptoGateway.Application.Payments;
+using FiatCryptoGateway.Domain;
 using FiatCryptoGateway.Domain.Compliance;
 using FiatCryptoGateway.Domain.Ledger;
 using FiatCryptoGateway.Domain.Orders;
@@ -41,6 +42,42 @@ public sealed class RiskHoldTests
 
         Assert.Equal(OrderStatus.CryptoSent, approved.Status);
         Assert.Equal(1, await h.LedgerEntriesAsync(order, EntryKinds.CryptoPurchased));
+    }
+
+    [Fact]
+    public async Task APaymentHeldForRisk_IsRefundedThroughTheProcessor_WhenTheReviewerDecidesSo()
+    {
+        using var h = new ProcessorHarness();
+        var order = await h.CreateOrderAsync(20_000m);
+        var paid = await h.ApproveAsync(order, await h.StartUpiAsync(order));
+
+        var refunded = await Reviews(h).ReviewAsync(order.OrderId, ReviewActionKind.RefundRiskHold, "officer", "The customer says it was not them.", null, None);
+
+        Assert.Equal(OrderStatus.Refunded, refunded.Status);
+        Assert.Equal(
+            ["COMPLIANCE_REVIEW_REQUIRED", "REFUNDED_AFTER_RISK_REVIEW", "FIAT_REFUNDED"],
+            refunded.Events.Skip(2).Select(step => step.Reason));
+        Assert.Equal(PaymentAttemptStatus.Refunded, (await h.StoredAsync(paid)).Status);   // sent back over the network it came by
+        Assert.Equal(1, await h.LedgerEntriesAsync(order, EntryKinds.FiatRefunded));
+        Assert.Equal(0, await h.LedgerEntriesAsync(order, EntryKinds.CryptoPurchased));
+        Assert.Equal(ReviewActionKind.RefundRiskHold, Assert.Single(refunded.ReviewActions).Kind);
+        Assert.DoesNotContain(await Reviews(h).GetQueueAsync(None), item => item.Order.OrderId == order.OrderId);
+    }
+
+    [Fact]
+    public async Task APaymentTheScreeningHeldToo_IsNotRefundedWithoutAReport()
+    {
+        using var h = new ProcessorHarness();
+        var order = await h.CreateOrderAsync(20_000m, address: SandboxWalletScreening.HighRiskAddress);
+        var paid = await h.ApproveAsync(order, await h.StartUpiAsync(order));
+
+        var refusal = await Assert.ThrowsAsync<GatewayRuleException>(
+            () => Reviews(h).ReviewAsync(order.OrderId, ReviewActionKind.RefundRiskHold, "officer", "Refund.", null, None));
+
+        Assert.Equal("REFUND_NOT_ALLOWED", refusal.Code);
+        var held = (await h.Orders.FindAsync(order.OrderId, None))!;
+        Assert.Equal((OrderStatus.ComplianceReview, 0), (held.Status, held.ReviewActions.Count));
+        Assert.Equal(PaymentAttemptStatus.Captured, (await h.StoredAsync(paid)).Status);
     }
 
     [Fact]

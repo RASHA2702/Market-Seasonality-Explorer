@@ -108,6 +108,46 @@ public sealed class ProcessorApiTests(GatewayApiFactory factory) : IClassFixture
     }
 
     [Fact]
+    public async Task APaymentHeldForRisk_IsRefundedByAReviewerOverHttp_AndTheCustomerSeesIt()
+    {
+        using var host = Host("Processor");
+        using var merchant = Merchant(host);
+        using var reviewer = await host.SignInReviewerAsync();
+        using var browser = Browser(host);
+        var order = await ApiFlows.CreateOrderAsync(merchant, amount: "20000.00");
+        Assert.Equal("OnHold", (await ApiFlows.PostAsync<OrderResponse>(merchant, $"/v1/sandbox/orders/{order.OrderId}/pay", new { })).Status);
+
+        using var asMerchant = await merchant.PostAsJsonAsync(new Uri($"/v1/review/orders/{order.OrderId}/refund", UriKind.Relative), new { reason = "Mine." });
+        using var noReason = await reviewer.PostAsJsonAsync(new Uri($"/v1/review/orders/{order.OrderId}/refund", UriKind.Relative), new { });
+        var refunded = await ApiFlows.PostAsync<ReviewOrderResponse>(
+            reviewer, $"/v1/review/orders/{order.OrderId}/refund", new { reason = "The customer's bank reports the card stolen." });
+
+        Assert.Equal((HttpStatusCode.Forbidden, HttpStatusCode.UnprocessableEntity), (asMerchant.StatusCode, noReason.StatusCode));
+        Assert.Equal("Refunded", refunded.Order.Status);
+        var action = Assert.Single(refunded.ReviewActions);
+        Assert.Equal(("RefundRiskHold", "compliance-officer"), (action.Action, action.Reviewer));
+        Assert.Equal("Refunded", (await merchant.GetFromJsonAsync<OrderResponse>($"/v1/orders/{order.OrderId}"))!.Status);
+        Assert.Contains("Payment refunded", await browser.GetStringAsync(order.CheckoutUrl!.AbsolutePath), StringComparison.Ordinal);
+        Assert.Equal(PaymentAttemptStatus.Refunded, Assert.Single(await Attempts(host).ListForOrderAsync(order.OrderId, None)).Status);
+    }
+
+    [Fact]
+    public async Task APaymentTheScreeningHeld_IsNotRefundedWithoutAReport_OverHttp()
+    {
+        using var host = Host("Processor");
+        using var merchant = Merchant(host);
+        using var reviewer = await host.SignInReviewerAsync();
+        var order = await ApiFlows.CreateOrderAsync(merchant, reviewer, SandboxWalletScreening.HighRiskAddress);
+        await ApiFlows.PostAsync<OrderResponse>(merchant, $"/v1/sandbox/orders/{order.OrderId}/pay", new { });
+
+        using var refused = await reviewer.PostAsJsonAsync(new Uri($"/v1/review/orders/{order.OrderId}/refund", UriKind.Relative), new { reason = "Refund." });
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, refused.StatusCode);
+        Assert.Equal("REFUND_NOT_ALLOWED", (await refused.Content.ReadFromJsonAsync<ErrorResponse>())!.Error.Code);
+        Assert.Equal("ComplianceReview", (await reviewer.GetFromJsonAsync<ReviewOrderResponse>($"/v1/review/orders/{order.OrderId}"))!.Order.Status);
+    }
+
+    [Fact]
     public async Task ARejectedPayment_IsRefundedThroughTheProcessor_AndTheCustomerSeesIt()
     {
         using var host = Host("Processor");

@@ -1,5 +1,15 @@
 # Change log
 
+## 2026-12-02 — M2, fourth slice: refund a payment held only for risk
+
+- **A reviewer can refund** a card or UPI payment held by the risk rules alone straight from review, with a reason
+  (`POST /v1/review/orders/{id}/refund`, or "Refund the customer" in the console). The money goes back over the network it came
+  by; the merchant is not settled; the customer's page shows the refund.
+- **Not for compliance holds:** a payment the screening held, even beside a risk reason, is refused (`REFUND_NOT_ALLOWED`) and
+  keeps the reject, freeze-and-report, release path. Migration 023 makes the database refuse it too.
+- **For your lawyer:** whether refunding a suspected-fraud payment without a report is always allowed (compliance backlog A13).
+- **Checked by breaking it on purpose:** the numbers are in the commit message.
+
 ## 2026-12-02 — M2, third slice: risky payments wait for a reviewer after they are taken
 
 - **A large payment** (from ₹20,000, or ₹75,000 for a verified merchant: `HoldPaymentsFromAmount`,

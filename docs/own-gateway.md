@@ -188,13 +188,24 @@ screened, two more rules can hold it for the reviewer, with reasons beginning `R
 | After declines | its card or UPI address was declined, or failed the bank's check, at least this often in the instrument window up to it, with any merchant (`RISK_AFTER_DECLINES`). A customer refusing their own UPI request does not count. | 2 (`HoldAfterDeclines`, within `InstrumentWindowMinutes`) |
 
 - The money is taken and booked (`FIAT_RECEIVED`), and nothing is bought for the merchant until a reviewer approves. A
-  rejection goes the way of any held payment today (frozen and reported, then released for refund).
+  rejection goes the way of any held payment (frozen and reported, then released for refund); a payment held by these rules
+  alone can also be refunded at once (below).
 - The screening still runs: its decision keeps its own name, with `+risk-rules` added when these rules held the payment, so the
   history shows where each reason came from. A payment the screening rejected stays rejected.
 - These are the processor's rules: a payment taken by the earlier simulated partner is never held by them.
 - The held payments' alerts and console section need no change: such a payment is a held payment like any other.
 
-**Next in M2:** a way to refund a payment held only for risk, without the freeze and report a compliance rejection needs.
+**Built (fourth slice, 2026-12-02): refunding a payment held for risk.** A reviewer can refund a card or UPI payment that the
+risk rules alone held (every reason `RISK_`) straight from review, with a reason (`POST /v1/review/orders/{id}/refund`, or
+"Refund the customer" in the console). The order goes to a pending refund, the money goes back over the network it came by,
+and the merchant is never settled. A payment the compliance screening held, even beside a risk reason, cannot be refunded this
+way: it is rejected, then frozen and reported, as before. The database enforces the same rule (migration 023): it refuses the
+decision for an order the screening ever held or rejected for a reason of its own. Whether refunding a suspected-fraud payment
+without a report is always allowed is for the lawyer (A13 in the compliance backlog).
+
+**M2's planned slices are built, in the sandbox:** hard declines before the network is asked (currency, the card's country,
+caps, the merchant's day, velocity), holds for risky payments that went through (large, or after declines), and the reviewer's
+decisions on them. Every threshold is a setting and a placeholder for the lawyer and the accountant to set.
 
 ### M8: customers pay in stablecoins (started 2026-12-01)
 

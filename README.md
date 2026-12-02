@@ -215,7 +215,7 @@ One page shows everything waiting for a person, and how the gateway itself is do
 
 | Section | What you can do |
 |---|---|
-| Held payments | Payments paid by card or UPI and payments made in crypto, together, longest-waiting first, with the screening reasons and an "Overdue" flag after 24 hours (a payment in crypto also shows the paying wallet). Approve or reject; a rejected payment stays here until you freeze it and record the reference of the report you filed. |
+| Held payments | Payments paid by card or UPI and payments made in crypto, together, longest-waiting first, with the screening reasons and an "Overdue" flag after 24 hours (a payment in crypto also shows the paying wallet). Approve or reject; a rejected payment stays here until you freeze it and record the reference of the report you filed. A card or UPI payment held by the risk rules alone can instead be refunded to the customer at once. |
 | Frozen payments | Release one for refund (by card or UPI, or in crypto: the crypto goes back to the paying wallet, less the network fee). |
 | Wallets to review | New settlement wallets whose screening found risk or could not finish, with the screening detail. Approve or reject; a sanctioned wallet can only be rejected. |
 | Payout accounts to review | Bank accounts and UPI addresses merchants want to be paid in rupees into, whose holder's name is not the merchant's own or whose holder looks risky: the name the bank holds beside the merchant's, how they compare, the partner's screening, and the masked account. Approve or reject, each with a reason; a sanctioned holder can only be rejected. |
@@ -268,8 +268,10 @@ rules apply to payments taken by the gateway's own processor:
 | It is large (`RISK_LARGE_PAYMENT`) | `HoldPaymentsFromAmount`; `VerifiedHoldPaymentsFromAmount` | from 20,000; from 75,000 |
 | Its card or UPI address was declined, or failed the bank's check, several times in the hour before, with any merchant (`RISK_AFTER_DECLINES`; a customer refusing their own UPI request does not count) | `HoldAfterDeclines`, within `InstrumentWindowMinutes` | 2 |
 
-A reviewer approves such a payment (the merchant is then settled) or rejects it, as any held payment. The merchant sees it as
-on hold, never why; the alerts for held payments cover it too.
+A reviewer approves such a payment (the merchant is then settled), rejects it as any held payment, or, when only these rules
+held it, refunds it to the customer at once without a report (`POST /v1/review/orders/{id}/refund`, or "Refund the customer"
+in the console). The merchant sees it as on hold, never why, then as settled or refunded; the alerts for held payments cover
+it too.
 
 ### Email alerts
 
@@ -769,6 +771,7 @@ storage keeps them with its own retention rules.
 | `POST /v1/sandbox/orders/{id}/pay`, `/confirm` | Simulate the customer's payment and on-chain confirmations. |
 | `GET /v1/review/queue`, `GET /v1/review/orders/{id}` | Reviewers only: held payments, longest-waiting first, with an overdue flag; full screening reasons and the review log. |
 | `POST /v1/review/orders/{id}/approve`, `/reject`, `/freeze`, `/release` | Reviewer decisions. Each needs a `reason`; `/freeze` also needs the `reportReference` of the report filed. |
+| `POST /v1/review/orders/{id}/refund` | Reviewers only, with a `reason`: refund at once a card or UPI payment held by the risk rules alone (every reason `RISK_`), without a report. Refused (`REFUND_NOT_ALLOWED`) for one the compliance screening held, which is rejected, then frozen and reported; the database refuses it too. |
 | `GET /v1/review/orders/{id}/webhooks` | Reviewers only: each merchant notification for the order, with its delivery state, attempts and last error. |
 | `GET /v1/settlement/wallets`, `POST /v1/settlement/wallets` | The merchant's settlement wallets, newest first; register one (`network`, `address`, optional `label`). |
 | `POST /v1/settlement/wallets/{id}/disable` | Withdraw one of the merchant's wallets. |

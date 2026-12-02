@@ -75,6 +75,18 @@ public sealed partial class ReviewConsoleTests(GatewayApiFactory factory) : ICla
     }
 
     [Fact]
+    public async Task ConsolePage_OffersARefund_OnlyForACardOrUpiPaymentHeldByTheRiskRulesAlone()
+    {
+        using var browser = factory.CreateClient();
+
+        var page = await browser.GetStringAsync(new Uri("/review", UriKind.Relative));
+
+        Assert.Contains("const heldForRiskAlone = (item) => item.kind === 'order' && item.reasons.length > 0 && item.reasons.every((reason) => reason.startsWith('RISK_'));", page, StringComparison.Ordinal);
+        Assert.Contains("heldForRiskAlone(item) ? decision('Refund the customer', item.base + '/refund', { danger: true }) : null", page, StringComparison.Ordinal);
+        Assert.Contains("can instead be refunded to the customer at once", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ConsolePage_ListsPayoutsWaitingForAPerson_AndOffersOnlyTheDecisionsThatCanBeTaken()
     {
         using var browser = factory.CreateClient();
