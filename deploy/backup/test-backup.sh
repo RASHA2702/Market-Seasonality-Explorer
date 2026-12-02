@@ -106,7 +106,13 @@ if restore "$newest" "$work/wrong-key.txt" gateway_restore_wrong_key > "$work/wr
 grep -q 'could not decrypt' "$work/wrong.log" || { cat "$work/wrong.log"; failed "a wrong key was not reported as such"; }
 passed "no other key opens the backup"
 
-"${compose[@]}" exec -T backup sh -c "cp /backups/$newest /backups/damaged-test.dump.age && printf 'x' | dd of=/backups/damaged-test.dump.age bs=1 seek=400 conv=notrunc 2>/dev/null"
+# Damage one byte of a copy. The ciphertext is different every time, so a fixed byte would, now and then (1 in 256), be the byte
+# already there and damage nothing: if the copy is still identical to the original, write another byte.
+"${compose[@]}" exec -T backup sh -c "
+  cp /backups/$newest /backups/damaged-test.dump.age
+  printf 'x' | dd of=/backups/damaged-test.dump.age bs=1 seek=400 conv=notrunc 2>/dev/null
+  if cmp -s /backups/$newest /backups/damaged-test.dump.age; then printf 'y' | dd of=/backups/damaged-test.dump.age bs=1 seek=400 conv=notrunc 2>/dev/null; fi
+  ! cmp -s /backups/$newest /backups/damaged-test.dump.age"
 if restore damaged-test.dump.age "$key_file" gateway_restore_damaged > "$work/damaged.log"; then failed "a damaged backup was restored"; fi
 "${compose[@]}" exec -T backup rm -f /backups/damaged-test.dump.age
 passed "a damaged backup is refused"
