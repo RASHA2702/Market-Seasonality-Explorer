@@ -19,6 +19,9 @@ namespace FiatCryptoGateway.Domain.Payments;
 /// <param name="MaxTriesPerMerchant">The most tries all customers of one merchant get in <paramref name="MerchantWindow"/>.</param>
 /// <param name="MerchantWindow">How far back a merchant's tries are counted.</param>
 /// <param name="VerifiedMerchants">The merchants that have passed full business verification.</param>
+/// <param name="HoldFrom">A payment taken of at least this much waits for a reviewer before the merchant is settled.</param>
+/// <param name="VerifiedHoldFrom">The same, for a verified merchant.</param>
+/// <param name="HoldAfterDeclines">A payment taken with a card or UPI address declined at least this often in the instrument window just before it waits for a reviewer.</param>
 public sealed record RiskPolicy(
     IReadOnlySet<string> AllowedCurrencies,
     IReadOnlySet<string> AllowedCardIssuerCountries,
@@ -30,7 +33,10 @@ public sealed record RiskPolicy(
     TimeSpan InstrumentWindow,
     int MaxTriesPerMerchant,
     TimeSpan MerchantWindow,
-    IReadOnlySet<string> VerifiedMerchants)
+    IReadOnlySet<string> VerifiedMerchants,
+    decimal HoldFrom,
+    decimal VerifiedHoldFrom,
+    int HoldAfterDeclines)
 {
     public bool IsVerified(string clientId) => VerifiedMerchants.Contains(clientId);
 }
@@ -45,6 +51,27 @@ public sealed record RiskPolicy(
 /// <param name="MerchantVolume">What the merchant has taken, or has in progress, in the last 24 hours, in the payment's currency.</param>
 public sealed record RiskFacts(
     string ClientId, Money Amount, PaymentMethod Method, string? CardIssuerCountry, int InstrumentTries, int MerchantTries, decimal MerchantVolume);
+
+/// <summary>
+/// What is known about a payment that was taken: the merchant, the amount, and how often the card or UPI address it was paid with
+/// had been declined in the instrument window just before it (a customer declining their own UPI request does not count).
+/// </summary>
+public sealed record TakenPaymentFacts(string ClientId, Money Amount, int DeclinesJustBefore);
+
+/// <summary>
+/// Why a payment that was taken waits for a reviewer before the merchant is settled. Each begins with <c>RISK_</c>, so a hold made
+/// only by these rules can be told from one the compliance screening made.
+/// </summary>
+public static class RiskHoldReasons
+{
+    /// <summary>The payment is at least the amount from which payments are held.</summary>
+    public const string LargePayment = "RISK_LARGE_PAYMENT";
+
+    /// <summary>The card or UPI address it was paid with had been declined several times just before: perhaps guessed until it worked.</summary>
+    public const string AfterDeclines = "RISK_AFTER_DECLINES";
+
+    public static bool IsRiskReason(string reason) => reason is not null && reason.StartsWith("RISK_", StringComparison.Ordinal);
+}
 
 /// <summary>What the risk rules decided: let the payment go on, or decline it for the reason in <see cref="DeclineCode"/>.</summary>
 public sealed record RiskDecision(string? DeclineCode)
@@ -101,6 +128,30 @@ public static class PaymentRiskRules
         }
 
         return RiskDecision.Allow;
+    }
+
+    /// <summary>
+    /// Why a payment that went through should wait for a reviewer before the merchant is settled: it is large (at least the hold
+    /// amount, higher for a verified merchant), or its card or UPI address was declined several times just before it. Empty when
+    /// nothing looks risky. Unlike a decline, the money has been taken; a person decides whether it goes on to the merchant.
+    /// </summary>
+    public static IReadOnlyList<string> HoldReasons(RiskPolicy policy, TakenPaymentFacts facts)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        ArgumentNullException.ThrowIfNull(facts);
+
+        var reasons = new List<string>();
+        if (facts.Amount.Amount >= (policy.IsVerified(facts.ClientId) ? policy.VerifiedHoldFrom : policy.HoldFrom))
+        {
+            reasons.Add(RiskHoldReasons.LargePayment);
+        }
+
+        if (facts.DeclinesJustBefore >= policy.HoldAfterDeclines)
+        {
+            reasons.Add(RiskHoldReasons.AfterDeclines);
+        }
+
+        return reasons.AsReadOnly();
     }
 
     private static RiskDecision Decline(string code) => new(code);

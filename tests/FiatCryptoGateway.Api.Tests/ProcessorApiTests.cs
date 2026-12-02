@@ -87,6 +87,27 @@ public sealed class ProcessorApiTests(GatewayApiFactory factory) : IClassFixture
     }
 
     [Fact]
+    public async Task ALargePayment_IsHeldForAReviewer_WhoSeesWhy_AndSettledOnceApproved()
+    {
+        using var host = Host("Processor");
+        using var merchant = Merchant(host);
+        using var reviewer = await host.SignInReviewerAsync();
+        var order = await ApiFlows.CreateOrderAsync(merchant, amount: "20000.00");
+
+        var held = await ApiFlows.PostAsync<OrderResponse>(merchant, $"/v1/sandbox/orders/{order.OrderId}/pay", new { });
+
+        Assert.Equal("OnHold", held.Status);                                                 // the merchant sees a hold, not why
+        var item = Assert.Single((await reviewer.GetFromJsonAsync<List<ReviewQueueItemResponse>>("/v1/review/queue"))!, entry => entry.OrderId == order.OrderId);
+        Assert.Equal(["RISK_LARGE_PAYMENT"], item.Reasons);
+        var full = (await reviewer.GetFromJsonAsync<ReviewOrderResponse>($"/v1/review/orders/{order.OrderId}"))!;
+        Assert.Equal(("ManualReview", "sandbox-wallet-screening+risk-rules"), (full.ComplianceHistory[^1].Outcome, full.ComplianceHistory[^1].Screener));
+
+        var approved = await ApiFlows.PostAsync<ReviewOrderResponse>(reviewer, $"/v1/review/orders/{order.OrderId}/approve", new { reason = "A known customer's large order." });
+
+        Assert.Equal("CryptoSent", approved.Order.Status);
+    }
+
+    [Fact]
     public async Task ARejectedPayment_IsRefundedThroughTheProcessor_AndTheCustomerSeesIt()
     {
         using var host = Host("Processor");

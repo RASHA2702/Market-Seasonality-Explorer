@@ -257,7 +257,19 @@ payment appears in the order's attempt history with one of these reasons: `CURRE
 `CARD_COUNTRY_NOT_ACCEPTED`, `AMOUNT_ABOVE_LIMIT`, `MERCHANT_DAILY_LIMIT`, `INSTRUMENT_VELOCITY_LIMIT` or
 `MERCHANT_VELOCITY_LIMIT`. The country of the bank that issued each card, as the card network reports it, is kept with the
 attempt. The sandbox has two test cards issued abroad, `4000 0082 6000 0000` (United Kingdom) and `4000 0084 0000 0001`
-(United States); the other test cards count as issued in India. Holding risky payments for the reviewer is still to come.
+(United States); the other test cards count as issued in India.
+
+Some payments that go through still wait for a person before the merchant is settled: the money is taken and booked, and the
+order waits in the reviewer console's held payments, with the reason, like a payment the compliance screening held. These
+rules apply to payments taken by the gateway's own processor:
+
+| A payment taken is held when | Setting (`Gateway__Risk__...`) | Starts at |
+|---|---|---|
+| It is large (`RISK_LARGE_PAYMENT`) | `HoldPaymentsFromAmount`; `VerifiedHoldPaymentsFromAmount` | from 20,000; from 75,000 |
+| Its card or UPI address was declined, or failed the bank's check, several times in the hour before, with any merchant (`RISK_AFTER_DECLINES`; a customer refusing their own UPI request does not count) | `HoldAfterDeclines`, within `InstrumentWindowMinutes` | 2 |
+
+A reviewer approves such a payment (the merchant is then settled) or rejects it, as any held payment. The merchant sees it as
+on hold, never why; the alerts for held payments cover it too.
 
 ### Email alerts
 

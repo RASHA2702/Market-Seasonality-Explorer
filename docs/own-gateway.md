@@ -179,9 +179,22 @@ network is asked, with its own code (`CARD_COUNTRY_NOT_ACCEPTED`) and wording th
 count as issued in India, and two more are issued abroad (United Kingdom, United States). Taking cards issued abroad is a
 cross-border question for the lawyer (A12 in the compliance backlog); until then only cards issued in India are taken.
 
-**Next in M2:** risky payments that are allowed through are held for the reviewer after they are taken, shown in the console
-and decided like any other held payment (a large amount, or a success after several declines on the same card or address),
-and a way to refund a payment held only for risk.
+**Built (third slice, 2026-12-02): risky payments held after they are taken.** Right after a payment is taken, when the order is
+screened, two more rules can hold it for the reviewer, with reasons beginning `RISK_` beside the screening's own:
+
+| Rule | Holds a payment taken when | Starting value (setting) |
+|---|---|---|
+| Large payment | it is at least this much (`RISK_LARGE_PAYMENT`) | ₹20,000 (`HoldPaymentsFromAmount`); ₹75,000 for a verified merchant (`VerifiedHoldPaymentsFromAmount`) |
+| After declines | its card or UPI address was declined, or failed the bank's check, at least this often in the instrument window up to it, with any merchant (`RISK_AFTER_DECLINES`). A customer refusing their own UPI request does not count. | 2 (`HoldAfterDeclines`, within `InstrumentWindowMinutes`) |
+
+- The money is taken and booked (`FIAT_RECEIVED`), and nothing is bought for the merchant until a reviewer approves. A
+  rejection goes the way of any held payment today (frozen and reported, then released for refund).
+- The screening still runs: its decision keeps its own name, with `+risk-rules` added when these rules held the payment, so the
+  history shows where each reason came from. A payment the screening rejected stays rejected.
+- These are the processor's rules: a payment taken by the earlier simulated partner is never held by them.
+- The held payments' alerts and console section need no change: such a payment is a held payment like any other.
+
+**Next in M2:** a way to refund a payment held only for risk, without the freeze and report a compliance rejection needs.
 
 ### M8: customers pay in stablecoins (started 2026-12-01)
 

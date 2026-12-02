@@ -205,6 +205,12 @@ public interface IPaymentAttemptStore
     Task<InstrumentActivity> GetInstrumentActivityAsync(PaymentMethod method, string instrumentLabel, DateTimeOffset since, CancellationToken cancellationToken);
 
     /// <summary>
+    /// How often one card or UPI address was declined, or failed the bank's check, from <paramref name="since"/> up to and including
+    /// <paramref name="until"/>, across every merchant. A customer declining their own UPI request is not counted.
+    /// </summary>
+    Task<int> CountDeclinesAsync(PaymentMethod method, string instrumentLabel, DateTimeOffset since, DateTimeOffset until, CancellationToken cancellationToken);
+
+    /// <summary>
     /// A merchant's tries since <paramref name="triesSince"/>, and the amount in <paramref name="amountAsset"/> it has taken
     /// or has in progress (waiting for the customer's bank, approved, or captured) since <paramref name="volumeSince"/>.
     /// </summary>

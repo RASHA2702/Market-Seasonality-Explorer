@@ -162,6 +162,22 @@ public sealed class PostgresPaymentAttemptStore(NpgsqlDataSource dataSource, Ass
         return new InstrumentActivity((int)reader.GetInt64(0), (int)reader.GetInt64(1));
     }
 
+    public async Task<int> CountDeclinesAsync(
+        PaymentMethod method, string instrumentLabel, DateTimeOffset since, DateTimeOffset until, CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(
+            """
+            SELECT count(*)
+              FROM gateway.payment_attempt
+             WHERE method = @method AND instrument_label = @label AND created_at >= @since AND created_at <= @until
+               AND status IN ('DECLINED', 'AUTHENTICATION_FAILED') AND decline_code IS DISTINCT FROM 'CUSTOMER_DECLINED'
+            """,
+            connection);
+        command.With("method", DbNames.Of(method)).With("label", instrumentLabel).With("since", since.Utc()).With("until", until.Utc());
+        return (int)(long)(await command.ExecuteScalarAsync(cancellationToken))!;
+    }
+
     public async Task<MerchantActivity> GetMerchantActivityAsync(
         string clientId, AssetId amountAsset, DateTimeOffset triesSince, DateTimeOffset volumeSince, CancellationToken cancellationToken)
     {

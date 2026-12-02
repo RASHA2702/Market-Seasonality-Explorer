@@ -86,6 +86,7 @@ public static class GatewayServiceCollectionExtensions
             .Bind(configuration.GetSection(Payments.RiskOptions.SectionName))
             .ValidateOnStart();
         services.AddSingleton<Payments.PaymentRiskEvaluator>();
+        services.AddSingleton<Payments.PaymentRiskHolds>();
         services.AddSingleton<Payments.PaymentRailSet>();
         services.AddSingleton<Payments.GatewayProcessorProvider>();
         services.AddSingleton<Payments.PaymentProcessor>();

@@ -1,5 +1,16 @@
 # Change log
 
+## 2026-12-02 — M2, third slice: risky payments wait for a reviewer after they are taken
+
+- **A large payment** (from ₹20,000, or ₹75,000 for a verified merchant: `HoldPaymentsFromAmount`,
+  `VerifiedHoldPaymentsFromAmount`) **or one taken after several declines** on its card or UPI address (2 in the hour before,
+  with any merchant: `HoldAfterDeclines`) now waits for a reviewer before the merchant is settled. The money is taken and
+  booked; nothing is bought for the merchant until a reviewer approves.
+- **The reviewer sees why** (`RISK_LARGE_PAYMENT`, `RISK_AFTER_DECLINES`), beside any reason the compliance screening gave;
+  the merchant sees only that the payment is on hold. A customer refusing their own UPI request is not a decline.
+- **Only the processor's payments** are held by these rules.
+- **Checked by breaking it on purpose:** the numbers are in the commit message.
+
 ## 2026-12-02 — M2, second slice: cards issued abroad are declined
 
 - **A rule on the card's country:** a card is taken only if the bank that issued it is in one of the allowed countries

@@ -3,6 +3,7 @@ using FiatCryptoGateway.Application.Payments;
 using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Application.Reconciliation;
 using FiatCryptoGateway.Domain;
+using FiatCryptoGateway.Domain.Compliance;
 using FiatCryptoGateway.Domain.Ledger;
 using FiatCryptoGateway.Domain.Orders;
 using FiatCryptoGateway.Domain.Payments;
@@ -39,6 +40,62 @@ public sealed class PostgresProcessorTests(PostgresFixture fixture)
         Assert.Equal(OrderStatus.CryptoSent, (await services.GetRequiredService<IOrderStore>().FindAsync(order.OrderId, None))!.Status);
         var entry = Assert.Single(await services.GetRequiredService<ILedgerStore>().ListAsync(order.OrderId, None), line => line.Kind == EntryKinds.FiatReceived);
         Assert.Equal((GatewayProcessorProvider.ProviderName, stored.ProviderPaymentId), (entry.External!.Provider, entry.External.Id));
+    }
+
+    [Fact]
+    public async Task ALargePayment_IsHeldForAReviewer_AndStaysHeldWhenReadBack()
+    {
+        await using var services = fixture.BuildServices(TimeProvider.System, Processor);
+        var processor = services.GetRequiredService<PaymentProcessor>();
+        var order = await PostgresOrders.CreateAsync(services, amount: 20_000m);
+
+        var paid = await processor.StartAsync(order.OrderId, new CardInput("4111 1111 1111 1111", 12, DateTime.UtcNow.Year + 2, "737", null), None);
+
+        Assert.True(paid.IsPaid);
+        await using var other = fixture.BuildServices(TimeProvider.System, Processor);
+        var held = (await other.GetRequiredService<IOrderStore>().FindAsync(order.OrderId, None))!;
+        Assert.Equal(OrderStatus.ComplianceReview, held.Status);
+        var decision = held.ComplianceHistory[^1];
+        Assert.Equal((ComplianceOutcome.ManualReview, "sandbox-wallet-screening+risk-rules"), (decision.Outcome, decision.Screener));
+        Assert.Equal([RiskHoldReasons.LargePayment], decision.Reasons);
+    }
+
+    [Fact]
+    public async Task TheDeclinesBeforeAPayment_AreCountedFromTheDatabase_AsTheRuleDefinesThem()
+    {
+        await using var services = fixture.BuildServices(TimeProvider.System, Processor);
+        var store = services.GetRequiredService<IPaymentAttemptStore>();
+        var order = await PostgresOrders.CreateAsync(services);
+        var at = new DateTimeOffset(2035, 6, 1, 9, 0, 0, TimeSpan.Zero);                  // far from any other test's times
+        var label = $"Visa ····{Random.Shared.Next(1000, 9999)}";
+        var card = new PaymentInstrument(PaymentMethod.Card, label, "Visa", label[^4..], "IN");
+        async Task TryAsync(PaymentInstrument instrument, DateTimeOffset when, string code, bool failedTheBanksCheck = false)
+        {
+            var attempt = PaymentAttempt.Start(Guid.NewGuid(), order.OrderId, order.ClientId, order.Quote.SourceAmount, instrument, when, TimeSpan.FromMinutes(10));
+            await store.AddAsync(attempt, None);
+            if (failedTheBanksCheck)
+            {
+                attempt.RequireAuthentication("card_1", ChallengeKind.Otp, 3, when);
+                attempt.FailAuthentication(code, when);
+            }
+            else
+            {
+                attempt.Decline(code, when);
+            }
+
+            await store.SaveAsync(attempt, None);
+        }
+
+        await TryAsync(card, at.AddMinutes(-61), DeclineCodes.DoNotHonor);                   // before the window
+        await TryAsync(card, at.AddMinutes(-60), DeclineCodes.DoNotHonor);                   // at its start
+        await TryAsync(card, at.AddMinutes(-2), DeclineCodes.AuthenticationFailed, failedTheBanksCheck: true);
+        await TryAsync(card, at.AddMinutes(-1), DeclineCodes.CustomerDeclined);              // the customer said no: not counted
+        await TryAsync(card, at, DeclineCodes.InsufficientFunds);                            // at its end
+        await TryAsync(card, at.AddSeconds(1), DeclineCodes.DoNotHonor);                     // after it
+        await TryAsync(new PaymentInstrument(PaymentMethod.Card, "Mastercard ····" + label[^4..], "Mastercard", label[^4..], "IN"), at, DeclineCodes.DoNotHonor);   // another card
+
+        Assert.Equal(3, await store.CountDeclinesAsync(PaymentMethod.Card, label, at.AddMinutes(-60), at, None));
+        Assert.Equal(0, await store.CountDeclinesAsync(PaymentMethod.Upi, label, at.AddMinutes(-60), at, None));
     }
 
     [Fact]

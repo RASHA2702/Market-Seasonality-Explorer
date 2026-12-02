@@ -54,6 +54,22 @@ public sealed class RiskOptions
     /// </summary>
     public string? VerifiedMerchants { get; set; }
 
+    /// <summary>
+    /// A payment of at least this much is held for a reviewer after it is taken, before the merchant is settled: below the cap on
+    /// one payment, so a person looks at the largest. At most <see cref="MaxPaymentAmount"/>.
+    /// </summary>
+    public decimal HoldPaymentsFromAmount { get; set; } = 20_000m;
+
+    /// <summary>The same, for a verified merchant. At least <see cref="HoldPaymentsFromAmount"/> and at most <see cref="VerifiedMaxPaymentAmount"/>.</summary>
+    public decimal VerifiedHoldPaymentsFromAmount { get; set; } = 75_000m;
+
+    /// <summary>
+    /// A payment taken with a card or UPI address that was declined at least this many times in the <see cref="InstrumentWindowMinutes"/>
+    /// before it is held for a reviewer: someone may have been guessing the card's details until they worked. From 1 to 100. While it is
+    /// not below <see cref="MaxTriesPerInstrument"/> it never applies, as the velocity rule stops such a card first.
+    /// </summary>
+    public int HoldAfterDeclines { get; set; } = 2;
+
     public RiskPolicy ToPolicy() =>
         new(
             List(AllowedCurrencies).ToHashSet(StringComparer.Ordinal),
@@ -66,7 +82,10 @@ public sealed class RiskOptions
             TimeSpan.FromMinutes(InstrumentWindowMinutes),
             MaxTriesPerMerchant,
             TimeSpan.FromMinutes(MerchantWindowMinutes),
-            List(VerifiedMerchants).ToHashSet(StringComparer.Ordinal));
+            List(VerifiedMerchants).ToHashSet(StringComparer.Ordinal),
+            HoldPaymentsFromAmount,
+            VerifiedHoldPaymentsFromAmount,
+            HoldAfterDeclines);
 
     internal static IEnumerable<string> List(string? commaSeparated) =>
         (commaSeparated ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -126,6 +145,19 @@ public sealed class RiskOptionsValidator : IValidateOptions<RiskOptions>
         if (options.InstrumentWindowMinutes is < 1 or > 1_440 || options.MerchantWindowMinutes is < 1 or > 1_440)
         {
             failures.Add("Risk InstrumentWindowMinutes and MerchantWindowMinutes must be 1 to 1440.");
+        }
+
+        if (options.HoldPaymentsFromAmount <= 0 || options.HoldPaymentsFromAmount > options.MaxPaymentAmount ||
+            options.VerifiedHoldPaymentsFromAmount < options.HoldPaymentsFromAmount || options.VerifiedHoldPaymentsFromAmount > options.VerifiedMaxPaymentAmount)
+        {
+            failures.Add(
+                "Risk HoldPaymentsFromAmount must be more than 0 and at most MaxPaymentAmount, and VerifiedHoldPaymentsFromAmount at least " +
+                "HoldPaymentsFromAmount and at most VerifiedMaxPaymentAmount, or no payment could ever be held.");
+        }
+
+        if (options.HoldAfterDeclines is < 1 or > 100)
+        {
+            failures.Add("Risk HoldAfterDeclines must be 1 to 100.");
         }
 
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);

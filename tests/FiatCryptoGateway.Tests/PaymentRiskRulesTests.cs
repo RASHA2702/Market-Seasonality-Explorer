@@ -95,6 +95,31 @@ public sealed class PaymentRiskRulesTests
         Assert.Equal(DeclineCodes.MerchantVelocityLimit, Judge(10_000m, merchantTries: 999).DeclineCode);
     }
 
+    [Theory]
+    [InlineData("acme", 19_999.99, 0, new string[0])]
+    [InlineData("acme", 20_000, 0, new[] { RiskHoldReasons.LargePayment })]                 // from the hold amount exactly
+    [InlineData("kyb-ok", 74_999.99, 0, new string[0])]                                    // a verified merchant's is higher
+    [InlineData("kyb-ok", 75_000, 0, new[] { RiskHoldReasons.LargePayment })]
+    [InlineData("acme", 10_000, 1, new string[0])]
+    [InlineData("acme", 10_000, 2, new[] { RiskHoldReasons.AfterDeclines })]               // from two declines exactly
+    [InlineData("acme", 25_000, 4, new[] { RiskHoldReasons.LargePayment, RiskHoldReasons.AfterDeclines })]
+    public void APaymentTaken_IsHeldWhenLarge_OrAfterDeclines(string client, double amount, int declines, string[] reasons)
+    {
+        var held = PaymentRiskRules.HoldReasons(Policy, new TakenPaymentFacts(client, new Money((decimal)amount, Fixtures.Inr), declines));
+
+        Assert.Equal(reasons, held);
+        Assert.All(held, reason => Assert.True(RiskHoldReasons.IsRiskReason(reason)));
+    }
+
+    [Fact]
+    public void ARiskReason_IsToldApartFromAScreeningOne()
+    {
+        Assert.True(RiskHoldReasons.IsRiskReason("RISK_LARGE_PAYMENT"));
+        Assert.False(RiskHoldReasons.IsRiskReason("WALLET_HIGH_RISK"));
+        Assert.False(RiskHoldReasons.IsRiskReason("risk_large_payment"));
+        Assert.False(RiskHoldReasons.IsRiskReason(null!));
+    }
+
     [Fact]
     public void TheShippedDefaults_AreConservative_AndNobodyIsVerified()
     {
@@ -104,6 +129,7 @@ public sealed class PaymentRiskRulesTests
         Assert.Equal(["IN"], policy.AllowedCardIssuerCountries.Order());
         Assert.Equal((25_000m, 100_000m, 100_000m, 1_000_000m), (policy.MaxPayment, policy.VerifiedMaxPayment, policy.MerchantDailyLimit, policy.VerifiedMerchantDailyLimit));
         Assert.Equal((5, TimeSpan.FromHours(1), 60, TimeSpan.FromMinutes(10)), (policy.MaxTriesPerInstrument, policy.InstrumentWindow, policy.MaxTriesPerMerchant, policy.MerchantWindow));
+        Assert.Equal((20_000m, 75_000m, 2), (policy.HoldFrom, policy.VerifiedHoldFrom, policy.HoldAfterDeclines));
         Assert.Empty(policy.VerifiedMerchants);
         Assert.False(policy.IsVerified("acme"));
         Assert.True(new RiskOptionsValidator().Validate(null, new RiskOptions()).Succeeded);
@@ -143,6 +169,12 @@ public sealed class PaymentRiskRulesTests
     [InlineData("InstrumentWindowMinutes", "1441")]
     [InlineData("MerchantWindowMinutes", "0")]
     [InlineData("MerchantWindowMinutes", "1441")]
+    [InlineData("HoldPaymentsFromAmount", "0")]
+    [InlineData("HoldPaymentsFromAmount", "25000.01")]       // above the cap: nothing could ever be held for its size
+    [InlineData("VerifiedHoldPaymentsFromAmount", "19999")]  // lower than everyone else's
+    [InlineData("VerifiedHoldPaymentsFromAmount", "100000.01")]
+    [InlineData("HoldAfterDeclines", "0")]
+    [InlineData("HoldAfterDeclines", "101")]
     public void ASettingThatMakesTheRulesMeaninglessOrImpossible_IsRefused_AndNamed(string setting, string value)
     {
         var options = With(setting, value);
@@ -176,6 +208,12 @@ public sealed class PaymentRiskRulesTests
     [InlineData("MaxTriesPerMerchant", "100000")]
     [InlineData("InstrumentWindowMinutes", "1")]
     [InlineData("MerchantWindowMinutes", "1440")]
+    [InlineData("HoldPaymentsFromAmount", "25000")]          // only the largest payments
+    [InlineData("HoldPaymentsFromAmount", "0.01")]           // every payment
+    [InlineData("VerifiedHoldPaymentsFromAmount", "20000")]
+    [InlineData("VerifiedHoldPaymentsFromAmount", "100000")]
+    [InlineData("HoldAfterDeclines", "1")]
+    [InlineData("HoldAfterDeclines", "100")]
     public void ASettingAtTheEdgeOfItsRange_IsAccepted(string setting, string value)
     {
         var options = With(setting, value);
@@ -218,6 +256,9 @@ public sealed class PaymentRiskRulesTests
             case "MaxTriesPerMerchant": options.MaxTriesPerMerchant = (int)Number(value); break;
             case "InstrumentWindowMinutes": options.InstrumentWindowMinutes = (int)Number(value); break;
             case "MerchantWindowMinutes": options.MerchantWindowMinutes = (int)Number(value); break;
+            case "HoldPaymentsFromAmount": options.HoldPaymentsFromAmount = Number(value); break;
+            case "VerifiedHoldPaymentsFromAmount": options.VerifiedHoldPaymentsFromAmount = Number(value); break;
+            case "HoldAfterDeclines": options.HoldAfterDeclines = (int)Number(value); break;
             default: throw new ArgumentOutOfRangeException(nameof(setting), setting, "Not a risk setting.");
         }
 

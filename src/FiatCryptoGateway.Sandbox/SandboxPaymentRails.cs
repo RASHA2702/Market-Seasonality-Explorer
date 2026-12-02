@@ -366,6 +366,13 @@ public sealed class InMemoryPaymentAttemptStore : IPaymentAttemptStore
                 tries.Count, tries.Count(attempt => attempt.Status is PaymentAttemptStatus.Declined or PaymentAttemptStatus.AuthenticationFailed));
         }));
 
+    public Task<int> CountDeclinesAsync(
+        PaymentMethod method, string instrumentLabel, DateTimeOffset since, DateTimeOffset until, CancellationToken cancellationToken) =>
+        Task.FromResult(Read(() => _attempts.Values.Count(attempt =>
+            attempt.Method == method && attempt.Instrument.Label == instrumentLabel && attempt.CreatedAt >= since && attempt.CreatedAt <= until &&
+            attempt.Status is PaymentAttemptStatus.Declined or PaymentAttemptStatus.AuthenticationFailed &&
+            attempt.DeclineCode != DeclineCodes.CustomerDeclined)));
+
     public Task<MerchantActivity> GetMerchantActivityAsync(
         string clientId, AssetId amountAsset, DateTimeOffset triesSince, DateTimeOffset volumeSince, CancellationToken cancellationToken) =>
         Task.FromResult(Read(() =>

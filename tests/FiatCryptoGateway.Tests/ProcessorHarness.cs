@@ -153,6 +153,9 @@ public sealed class FlakyAttemptStore(IPaymentAttemptStore inner) : IPaymentAtte
     public Task<InstrumentActivity> GetInstrumentActivityAsync(PaymentMethod method, string instrumentLabel, DateTimeOffset since, CancellationToken cancellationToken) =>
         inner.GetInstrumentActivityAsync(method, instrumentLabel, since, cancellationToken);
 
+    public Task<int> CountDeclinesAsync(PaymentMethod method, string instrumentLabel, DateTimeOffset since, DateTimeOffset until, CancellationToken cancellationToken) =>
+        inner.CountDeclinesAsync(method, instrumentLabel, since, until, cancellationToken);
+
     /// <summary>
     /// Called after the processor has read what a merchant has been doing and before it acts on it, so a test can make two
     /// payments overlap: both read the same day before either has saved its attempt.

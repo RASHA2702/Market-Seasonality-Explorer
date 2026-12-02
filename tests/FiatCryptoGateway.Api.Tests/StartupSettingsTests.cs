@@ -78,6 +78,8 @@ public sealed class StartupSettingsTests
     [InlineData("Gateway:Risk:MerchantWindowMinutes", "1441")]
     [InlineData("Gateway:Risk:AllowedCardIssuerCountries", "in")]
     [InlineData("Gateway:Risk:AllowedCardIssuerCountries", "IND")]
+    [InlineData("Gateway:Risk:HoldPaymentsFromAmount", "25000.01")]              // above the cap: nothing could be held for its size
+    [InlineData("Gateway:Risk:HoldAfterDeclines", "0")]
     [InlineData("Gateway:Pricing:GstBasisPoints", "-1")]
     [InlineData("Gateway:Pricing:GstBasisPoints", "5001")]
     [InlineData("Gateway:Alerts:StuckPaymentAfterMinutes", "4")]

@@ -14,6 +14,42 @@ public sealed class PaymentAttemptStoreTests
     private readonly InMemoryPaymentAttemptStore _store = new();
 
     [Fact]
+    public async Task TheDeclinesBeforeAPayment_AreCountedAsTheRuleDefinesThem()
+    {
+        var at = Start.AddHours(2);
+        var card = new PaymentInstrument(PaymentMethod.Card, "Visa ····4242", "Visa", "4242", "IN");
+        async Task TryAsync(PaymentInstrument instrument, DateTimeOffset when, string code, bool failedTheBanksCheck = false)
+        {
+            var attempt = PaymentAttempt.Start(Guid.NewGuid(), Guid.NewGuid(), "client-a", new Money(10_000m, Fixtures.Inr), instrument, when, Window);
+            await _store.AddAsync(attempt, None);
+            if (failedTheBanksCheck)
+            {
+                attempt.RequireAuthentication("card_1", ChallengeKind.Otp, 3, when);
+                attempt.FailAuthentication(code, when);
+            }
+            else
+            {
+                attempt.Decline(code, when);
+            }
+
+            await _store.SaveAsync(attempt, None);
+        }
+
+        await TryAsync(card, at.AddMinutes(-61), DeclineCodes.DoNotHonor);                      // before the window
+        await TryAsync(card, at.AddMinutes(-60), DeclineCodes.DoNotHonor);                      // at its start
+        await TryAsync(card, at.AddMinutes(-2), DeclineCodes.AuthenticationFailed, failedTheBanksCheck: true);
+        await TryAsync(card, at.AddMinutes(-1), DeclineCodes.CustomerDeclined);                 // the customer said no: not counted
+        await TryAsync(card, at, DeclineCodes.InsufficientFunds);                               // at its end
+        await TryAsync(card, at.AddSeconds(1), DeclineCodes.DoNotHonor);                        // after it
+        await TryAsync(new PaymentInstrument(PaymentMethod.Card, "Mastercard ····4444", "Mastercard", "4444", "IN"), at, DeclineCodes.DoNotHonor);
+        var paid = PaymentAttempt.Start(Guid.NewGuid(), Guid.NewGuid(), "client-a", new Money(10_000m, Fixtures.Inr), card, at, Window);
+        await _store.AddAsync(paid, None);                                                       // a try that did not end in a decline
+
+        Assert.Equal(3, await _store.CountDeclinesAsync(PaymentMethod.Card, "Visa ····4242", at.AddMinutes(-60), at, None));
+        Assert.Equal(0, await _store.CountDeclinesAsync(PaymentMethod.Upi, "Visa ····4242", at.AddMinutes(-60), at, None));
+    }
+
+    [Fact]
     public async Task ASavedAttempt_IsFoundAsACopy_NotTheSameObject()
     {
         var attempt = New(Guid.NewGuid(), Start);

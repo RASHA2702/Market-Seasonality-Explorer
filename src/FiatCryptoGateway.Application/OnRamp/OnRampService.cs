@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using FiatCryptoGateway.Application.Compliance;
 using FiatCryptoGateway.Application.Configuration;
+using FiatCryptoGateway.Application.Payments;
 using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Application.Settlement;
 using FiatCryptoGateway.Domain;
@@ -40,6 +41,7 @@ public sealed partial class OnRampService(
     OnRampProviders providers,
     OnRampStores stores,
     ComplianceScreeningService compliance,
+    PaymentRiskHolds riskHolds,
     SettlementService settlement,
     IOrderLocks locks,
     IOptions<PricingOptions> pricing,
@@ -264,7 +266,11 @@ public sealed partial class OnRampService(
                     order.DestinationAddress,
                     order.Quote.PivotAmount,
                     cancellationToken);
-                order.ApplyCompliance(decision, time.GetUtcNow());
+
+                // A payment the screening let through can still look risky (large, or taken after several declines on its card or
+                // UPI address): then it waits for a reviewer too, like any held payment.
+                var holds = await riskHolds.ReasonsAsync(order, cancellationToken);
+                order.ApplyCompliance(PaymentRiskHolds.Combine(decision, holds), time.GetUtcNow());
                 return [];
             }
 
