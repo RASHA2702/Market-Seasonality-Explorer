@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using FiatCryptoGateway.Application.Payouts;
 using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Application.Reconciliation;
 using FiatCryptoGateway.Application.Settlement;
@@ -7,6 +8,7 @@ using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Domain.Compliance;
 using FiatCryptoGateway.Domain.Ledger;
 using FiatCryptoGateway.Domain.Orders;
+using FiatCryptoGateway.Domain.Payouts;
 using FiatCryptoGateway.Domain.Pricing;
 using FiatCryptoGateway.Domain.Settlement;
 
@@ -387,6 +389,66 @@ public sealed class InMemoryOutbox : IOutbox
         public DateTimeOffset? DeadAt { get; set; }
 
         public string? LastError { get; set; }
+    }
+}
+
+/// <summary>
+/// Keeps copies, so a change is visible only once saved and a stale copy cannot overwrite a newer one. Saving
+/// queues the merchant's notifications together with the change.
+/// </summary>
+public sealed class InMemoryPayoutDestinationStore(InMemoryOutbox outbox) : IPayoutDestinationStore
+{
+    private readonly Dictionary<string, MerchantPayouts> _payouts = new(StringComparer.Ordinal);
+    private readonly Lock _gate = new();
+
+    public Task<MerchantPayouts> GetAsync(string clientId, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            return Task.FromResult(_payouts.TryGetValue(clientId, out var stored) ? stored.Copy() : MerchantPayouts.Empty(clientId));
+        }
+    }
+
+    public Task SaveAsync(MerchantPayouts payouts, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(payouts);
+        lock (_gate)
+        {
+            var storedVersion = _payouts.TryGetValue(payouts.ClientId, out var stored) ? stored.Version : 0;
+            if (storedVersion != payouts.Version)
+            {
+                throw new PayoutDestinationConcurrencyException();
+            }
+
+            var storedActions = stored?.Destinations.ToDictionary(destination => destination.DestinationId, destination => destination.History.Count) ?? [];
+            payouts.Version++;
+            _payouts[payouts.ClientId] = payouts.Copy();
+            outbox.Enqueue(PayoutDestinationNotifications.ForNewActions(payouts, storedActions));
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public Task<string?> FindOwnerAsync(Guid destinationId, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            return Task.FromResult(_payouts.Values.FirstOrDefault(payouts => payouts.Find(destinationId) is not null)?.ClientId);
+        }
+    }
+
+    public Task<IReadOnlyList<PayoutDestination>> ListUnderReviewAsync(CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            IReadOnlyList<PayoutDestination> destinations = _payouts.Values
+                .SelectMany(payouts => payouts.Copy().Destinations)
+                .Where(destination => destination.Status == PayoutDestinationStatus.UnderReview)
+                .OrderBy(destination => destination.RegisteredAt)
+                .ToList()
+                .AsReadOnly();
+            return Task.FromResult(destinations);
+        }
     }
 }
 

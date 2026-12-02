@@ -1,5 +1,24 @@
 # Change log
 
+## 2026-12-01 — M9, second slice (part a): where a merchant is paid in rupees
+
+- **A merchant's bank account or UPI address** can now be registered (rules and service, in memory; the API comes next). It is
+  checked with the payout partner, which confirms the account exists and is open and says whose it is. The gateway keeps the
+  partner's reference and a masked form such as `Test Bank XXXX0001`, never the account number.
+- **Whose account it is.** The name on the account is compared with the merchant's name. An account in the merchant's own
+  name, with a clean screening, is approved at once; a similar or different name, or a risky holder, waits for a reviewer; a
+  holder on a sanctions list can never be approved; a closed account, or a partner that does not answer, means nothing is
+  registered.
+- **Cooling-off, like settlement wallets:** 24 hours before a destination can be paid into (a setting, 0 to 720 hours), one
+  destination in use for each kind (a bank account, a UPI address), a replacement takes over when it becomes usable, and only one
+  change of each kind can wait. The merchant is told of every change by webhook, in its own terms only.
+- **Test accounts only in the sandbox:** the simulated partner accepts the published test accounts and refuses anything else,
+  even a real account number. They are listed in `docs/own-gateway.md`.
+- **Not yet:** storage in PostgreSQL, the merchant API, the reviewer's console and alerts for destinations (parts b and c).
+  New questions for your lawyer and accountant: A10 (whose account a merchant may be paid into) and C11 (bank details as
+  personal data) in `docs/compliance-backlog.md`.
+- **Checked by breaking it on purpose:** the numbers and what was found are in the commit message.
+
 ## 2026-12-01 — M9, first slice: a merchant can be paid in rupees (the domain)
 
 - **The quote.** A quote can now say the merchant is paid in rupees, not in the stablecoin the customer sent. The merchant's

@@ -345,8 +345,43 @@ the reconciliation of the payout network. Each slice is built, tested and broken
 - *Database:* migration 018 adds the three states and their moves to the state machine the database enforces. Storing a
   payment settled in rupees comes with slice 4; until then the database still refuses anything but stablecoin settlement.
 
-**Not yet:** a payout destination; the exchange and the payout network (simulated); the steps that call them; storage; API;
-console; alerts; reconciliation of the payout network. A payment settled in rupees cannot be created through the API yet.
+**Slice 2, part a (built 2026-12-01), where a merchant is paid: the rules and the service, in memory.** A merchant registers
+a bank account (the account number and the IFSC code) or a UPI address, built on the same ideas as settlement wallets:
+
+- *The partner holds the details; we keep a reference.* The account is checked with the payout partner
+  (`IBeneficiaryDirectory`), which confirms it exists and is open and says whose it is. The gateway keeps the partner's
+  reference and a masked form (`Test Bank XXXX0001`, `t***@testbank`), never the account number. The masked form is shown to
+  the merchant, in webhooks and in logs; a partner that sent back anything with more than four digits in a row would be
+  refused, so a mistake there cannot put a whole number in a webhook or the console. The name the bank holds on the account
+  is kept for reviewers only.
+- *Whose account it is.* The name on the account is compared with the merchant's name (`NameMatcher`: the same words in any
+  order, ignoring "Private Limited" and the like, an initial matching a word that starts with it). An account in the
+  merchant's own name, with a clean screening by the partner, is approved at once. One in a name that is only similar or
+  different, or whose holder looks risky, waits for a reviewer; one whose holder is on a sanctions list can never be approved.
+  An account that does not exist or is closed is refused, and so is anything when the partner cannot be reached: nothing is
+  registered then.
+- *Cooling-off.* An approved destination can be paid into only after 24 hours (`Gateway:Payouts:CoolingOffHours`, 0 to 720),
+  so a merchant can spot and disable one it did not add, for example with a stolen API key. Each kind (a bank account, a UPI
+  address) has one destination in use at a time, so a payment can go by UPI when it is small and by bank transfer when it is
+  large; a replacement takes over from the one in use the moment it becomes usable, and only one change of each kind can be
+  waiting. The merchant is told about every change by webhook (`payout_destination.status_changed`), in its own terms only.
+- *Test accounts only, in the sandbox.* The simulated partner accepts the published test accounts (below) and refuses anything
+  else, even a real account number, before it goes anywhere. The first test account is in the merchant's own name for any
+  merchant; the others give each outcome.
+
+| Account (IFSC `TEST0000001`) | UPI address | The partner says |
+|---|---|---|
+| `100000000001`, `100000000007` | `test.merchant@testbank`, `test.merchant2@testbank` | In the merchant's own name: approved. |
+| `100000000002` | `partial.match@testbank` | In the merchant's name with more words: a reviewer decides. |
+| `100000000003` | `third.party@testbank` | Another business: a reviewer decides. |
+| `100000000004` | `blocked.holder@testbank` | The holder is on a sanctions list: never approved. |
+| `100000000005` | `closed.account@testbank` | Closed: refused. |
+| `100000000006` | `outage.partner@testbank` | The partner does not answer: refused, try again later. |
+
+Not built in this part: PostgreSQL storage, the merchant API, the reviewer's console and alerts (parts b and c).
+
+**Not yet:** storage, API and console for payout destinations; the exchange and the payout network (simulated); the steps that
+call them; alerts; reconciliation of the payout network. A payment settled in rupees cannot be created through the API yet.
 
 ## Beyond the sample: for your lawyer and accountant
 

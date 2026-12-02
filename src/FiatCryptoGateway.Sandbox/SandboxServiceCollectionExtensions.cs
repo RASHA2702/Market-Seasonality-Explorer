@@ -47,6 +47,7 @@ public static class SandboxServiceCollectionExtensions
         services.AddSingleton<ISettlementReportSource, SandboxCustodyReport>();   // reconciled with the books like the fiat provider's
         services.AddSingleton<ICustomerDirectory, SandboxCustomerDirectory>();
         services.AddSingleton<IWalletScreening, SandboxWalletScreening>();
+        services.AddSingleton<IBeneficiaryDirectory, SandboxBeneficiaryDirectory>();   // test accounts only
 
         services.AddSingleton<SandboxFiatWebhookHandler>();
         return services;
@@ -68,6 +69,7 @@ public static class SandboxServiceCollectionExtensions
         services.AddSingleton<IOrderLocks, InMemoryOrderLocks>();
         services.AddSingleton<IReconciliationStore, InMemoryReconciliationStore>();
         services.AddSingleton<ISettlementStore, InMemorySettlementStore>();
+        services.AddSingleton<IPayoutDestinationStore, InMemoryPayoutDestinationStore>();
         services.AddSingleton<Application.Reviewers.IReviewerAccessStore, InMemoryReviewerAccessStore>();
         services.AddSingleton<Application.Alerts.IBackupRunStore, InMemoryBackupRunStore>();
         services.AddSingleton<Application.Payments.IPaymentAttemptStore, InMemoryPaymentAttemptStore>();

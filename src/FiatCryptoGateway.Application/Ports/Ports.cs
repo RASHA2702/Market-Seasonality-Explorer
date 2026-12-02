@@ -3,6 +3,7 @@ using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Domain.Compliance;
 using FiatCryptoGateway.Domain.Ledger;
 using FiatCryptoGateway.Domain.Orders;
+using FiatCryptoGateway.Domain.Payouts;
 using FiatCryptoGateway.Domain.Pricing;
 using FiatCryptoGateway.Domain.Settlement;
 
@@ -294,6 +295,94 @@ public sealed class SettlementConcurrencyException : Exception
     }
 
     public SettlementConcurrencyException(string message, Exception innerException)
+        : base(message, innerException)
+    {
+    }
+}
+
+/// <summary>
+/// A bank account or UPI address as a merchant gave it, already checked for shape. It is held in memory only, long enough to ask
+/// the payout partner about it: it is never stored, and never written to a log (its text form is masked).
+/// </summary>
+public sealed record BeneficiaryDetails
+{
+    private BeneficiaryDetails(PayoutDestinationKind kind, string? accountNumber, string? ifsc, string? upiAddress)
+    {
+        Kind = kind;
+        AccountNumber = accountNumber;
+        Ifsc = ifsc;
+        UpiAddress = upiAddress;
+    }
+
+    public PayoutDestinationKind Kind { get; }
+
+    public string? AccountNumber { get; }
+
+    public string? Ifsc { get; }
+
+    public string? UpiAddress { get; }
+
+    public static BeneficiaryDetails Bank(string accountNumber, string ifsc)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(accountNumber);
+        ArgumentException.ThrowIfNullOrWhiteSpace(ifsc);
+        return new BeneficiaryDetails(PayoutDestinationKind.BankAccount, accountNumber, ifsc, null);
+    }
+
+    public static BeneficiaryDetails Upi(string upiAddress)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(upiAddress);
+        return new BeneficiaryDetails(PayoutDestinationKind.UpiAddress, null, null, upiAddress);
+    }
+
+    public override string ToString() =>
+        Kind == PayoutDestinationKind.BankAccount
+            ? $"BankAccount {PayoutDestinationFormats.Mask(AccountNumber!)}"
+            : $"UpiAddress {PayoutDestinationFormats.MaskUpi(UpiAddress!)}";
+}
+
+/// <summary>
+/// The payout partner's directory of beneficiaries. The partner holds a merchant's bank account or UPI details; the gateway
+/// keeps its reference and a masked form, never the whole account number.
+/// </summary>
+public interface IBeneficiaryDirectory
+{
+    /// <summary>
+    /// Checks that the account or UPI address exists and is open, and says whose it is and what the partner's screening of the
+    /// holder found. Returns null when there is no such open account. <paramref name="expectedName"/> is the name the merchant
+    /// is known by, for the partner's own name check. Throws when the partner cannot be reached.
+    /// </summary>
+    Task<BeneficiaryCheck?> CheckAsync(BeneficiaryDetails details, string expectedName, CancellationToken cancellationToken);
+}
+
+/// <summary>Merchants' payout destinations. Each merchant's destinations are loaded and saved as one unit.</summary>
+public interface IPayoutDestinationStore
+{
+    /// <summary>The merchant's destinations; empty (version 0) if it has none yet.</summary>
+    Task<MerchantPayouts> GetAsync(string clientId, CancellationToken cancellationToken);
+
+    /// <summary>Saves every change in one transaction. Throws <see cref="PayoutDestinationConcurrencyException"/> if they changed since they were loaded.</summary>
+    Task SaveAsync(MerchantPayouts payouts, CancellationToken cancellationToken);
+
+    Task<string?> FindOwnerAsync(Guid destinationId, CancellationToken cancellationToken);
+
+    /// <summary>Destinations waiting for a reviewer, longest-waiting first.</summary>
+    Task<IReadOnlyList<PayoutDestination>> ListUnderReviewAsync(CancellationToken cancellationToken);
+}
+
+public sealed class PayoutDestinationConcurrencyException : Exception
+{
+    public PayoutDestinationConcurrencyException()
+        : this("The merchant's payout destinations were changed by another process.")
+    {
+    }
+
+    public PayoutDestinationConcurrencyException(string message)
+        : base(message)
+    {
+    }
+
+    public PayoutDestinationConcurrencyException(string message, Exception innerException)
         : base(message, innerException)
     {
     }

@@ -47,6 +47,10 @@ public static class OrderLockKeys
     public static Guid Settlement(string clientId) =>
         new(SHA256.HashData(Encoding.UTF8.GetBytes($"settlement\n{clientId}")).AsSpan(0, 16));
 
+    /// <summary>One change to a merchant's payout destinations at a time, on every instance.</summary>
+    public static Guid Payouts(string clientId) =>
+        new(SHA256.HashData(Encoding.UTF8.GetBytes($"payouts\n{clientId}")).AsSpan(0, 16));
+
     /// <summary>
     /// One payment operation per order at a time (starting an attempt, answering the bank's check, capturing), on every
     /// instance. It is not the order's own lock, which recording a payment takes: no code holds both at once, so the two
