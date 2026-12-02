@@ -212,6 +212,7 @@ public sealed partial class CryptoPaymentServiceTests
             _services.GetRequiredService<ICustodyProvider>(),
             _services.GetRequiredService<IOptions<AlertOptions>>(),
             _services.GetRequiredService<IOptions<ComplianceOptions>>(),
+            _services.GetRequiredService<IOptions<RupeeSettlementOptions>>(),
             _time);
         _time.Advance(TimeSpan.FromDays(3));
 

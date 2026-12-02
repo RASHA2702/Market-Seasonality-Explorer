@@ -559,8 +559,20 @@ the bank sent back, sent to the merchant's new address and paid at once; a sold 
 nothing until the merchant added a bank account, then sent there by IMPS and confirmed by the background worker a minute later;
 and the same list on a phone in dark mode.
 
-**Not yet:** alerts (a payout that failed for good, a payment waiting with a withdrawn account, a payout that cannot be followed;
-slice 6c) and the reconciliation of the exchange and the payout network (slice 6d). Returning undelivered rupees to the customer
+**Slice 6c (built 2026-12-02), alerts.** The alert check (and the console's open problems) now covers payouts of rupees:
+
+- *Waiting for a person:* a warning at once, since nobody else will decide it, and urgent once it has waited past the review
+  limit (24 hours). The text says why: the bank sent it back, a limit, the number of times it failed, or that the merchant
+  withdrew the account it was for, and whether the merchant has another in use (if not, the merchant has to add one first).
+- *Cannot be sent:* urgent when a sold payment has not been paid out within 30 minutes, or a failed payout has not been sent
+  again 30 minutes after its retry was due. This closes a gap: a send that never reaches the payout network uses up no attempt,
+  so such a payout would otherwise never come to a person.
+- *Never confirmed:* a warning when the network has not confirmed a payout 2 hours after it was sent
+  (`Gateway:Alerts:RupeePayoutUnconfirmedAfterMinutes`): it may be lost, or no longer followed (the simulated network forgets
+  payouts when the gateway restarts). The person checks it with the payout partner by its reference.
+- Texts name the payment by its first eight characters and the merchant by ID: no customer, account or reference.
+
+**Not yet:** the reconciliation of the exchange and the payout network (slice 6d). Returning undelivered rupees to the customer
 is not built: see A11 in the compliance backlog.
 
 ## Beyond the sample: for your lawyer and accountant

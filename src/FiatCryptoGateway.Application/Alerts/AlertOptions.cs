@@ -46,6 +46,13 @@ public sealed class AlertOptions
     /// </summary>
     public int DepositUnconfirmedAfterMinutes { get; set; } = 120;
 
+    /// <summary>
+    /// A payout of rupees to a merchant that the payout network has still not confirmed this long after it was sent is reported:
+    /// the network may have lost it, or the gateway can no longer follow it (the simulated network forgets payouts when the
+    /// gateway restarts). UPI and IMPS take seconds, RTGS minutes, and NEFT goes in half-hourly batches.
+    /// </summary>
+    public int RupeePayoutUnconfirmedAfterMinutes { get; set; } = 120;
+
     /// <summary>The reviewer console's address, linked from every email.</summary>
     public Uri? ConsoleUrl { get; set; }
 
@@ -91,6 +98,11 @@ public sealed class AlertOptionsValidator : IValidateOptions<AlertOptions>
         if (options.DepositUnconfirmedAfterMinutes is < 10 or > 1_440)
         {
             failures.Add("Alerts DepositUnconfirmedAfterMinutes must be 10 to 1440.");
+        }
+
+        if (options.RupeePayoutUnconfirmedAfterMinutes is < 10 or > 1_440)
+        {
+            failures.Add("Alerts RupeePayoutUnconfirmedAfterMinutes must be 10 to 1440.");
         }
 
         if (options.ConsoleUrl is { } console && (!console.IsAbsoluteUri || console.Scheme is not ("https" or "http")))

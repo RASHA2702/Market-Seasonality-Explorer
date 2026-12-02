@@ -82,6 +82,8 @@ public sealed class StartupSettingsTests
     [InlineData("Gateway:Alerts:LapsedApprovalReportDays", "0")]
     [InlineData("Gateway:Alerts:DepositUnconfirmedAfterMinutes", "9")]
     [InlineData("Gateway:Alerts:DepositUnconfirmedAfterMinutes", "1441")]
+    [InlineData("Gateway:Alerts:RupeePayoutUnconfirmedAfterMinutes", "9")]
+    [InlineData("Gateway:Alerts:RupeePayoutUnconfirmedAfterMinutes", "1441")]
     [InlineData("Gateway:RupeeSettlement:SpreadBasisPoints", "2001")]
     [InlineData("Gateway:RupeeSettlement:Rails", "Upi:1-100000")]                                // no charge given
     [InlineData("Gateway:RupeeSettlement:Rails", "Cheque:1-100000:0")]                           // not a payout network

@@ -1,5 +1,15 @@
 # Change log
 
+## 2026-12-02 — M9, sixth slice (part c): alerts for payouts of rupees
+
+- **A payout waiting for a person** is reported at once as a warning, and as urgent once past the 24-hour review limit, saying
+  why it waits and whether the merchant has another account in use.
+- **A payout the gateway cannot send** (a sold payment not paid out, or a failed payout not sent again when due) is urgent after
+  30 minutes. Such a payout used up no attempt, so before this it would never have reached a person.
+- **A payout the network never confirms** is a warning after 2 hours (`Gateway:Alerts:RupeePayoutUnconfirmedAfterMinutes`, 10 to
+  1440); for example one the simulated network forgot when the gateway restarted.
+- **Checked by breaking it on purpose:** the numbers are in the commit message.
+
 ## 2026-12-02 — M9, sixth slice (part b): the console shows payouts waiting for a person
 
 - **A "Payouts waiting" tile and section** in the reviewer console: why each payout waits, how often it was sent, the payment's

@@ -269,6 +269,9 @@ it checks for:
 | A payment in crypto held for a person | The same as a held payment above: after 18 hours, and URGENT once its 24-hour limit passes. |
 | A payment in crypto the gateway cannot move on | URGENT, once it has been stuck for 30 minutes (`StuckPaymentAfterMinutes`): the customer's crypto was received but cannot be screened, the payment was approved but the merchant has not been paid, or a refund has not gone out. A refund worth no more than what the network charges to send it is a warning instead (nothing is sent until a person decides). |
 | A transfer in crypto that does not confirm | A warning, once the customer's transfer, or the payout to the merchant, still lacks its blocks 2 hours after it was seen or sent (`DepositUnconfirmedAfterMinutes`): it may have been dropped or replaced on the network. |
+| A payout of rupees waiting for a person | A warning at once (nobody else will decide it), URGENT once it has waited past the 24-hour review limit: the merchant withdrew the account it was for (the alert says whether the merchant has another), or it failed in a way the gateway will not retry (the bank sent it back, a limit, or no attempts left). |
+| A payout of rupees the gateway cannot send | URGENT, once a sold payment has not been paid out for 30 minutes (`StuckPaymentAfterMinutes`), or a failed payout has not been sent again 30 minutes after its retry was due: the payout network may be unreachable. Such a send uses up no attempt, so it would never reach a person by itself. The gateway keeps trying. |
+| A payout of rupees never confirmed | A warning, once the payout network has not confirmed a payout 2 hours after it was sent (`RupeePayoutUnconfirmedAfterMinutes`): check it with the payout partner by its reference. |
 | An approval the gateway gave up on | URGENT, for 7 days (`LapsedApprovalReportDays`) after the gateway gave up (24 hours after the approval): the customer may have been debited, so check the payment network's own report. |
 | A reconciliation difference | As soon as a run finds one; URGENT when the provider reports money the books do not have. |
 | A merchant notification the gateway gave up on | Within the last day. |
@@ -292,7 +295,7 @@ Gateway__Alerts__Smtp__Username=<from your email provider>
 Gateway__Alerts__Smtp__Password=<from your email provider>
 ```
 
-Several addresses are separated by commas. How long things may wait is also a setting: `Gateway__Alerts__ReviewWarnAfterHours` (18), `Gateway__Alerts__StuckPaymentAfterMinutes` (30, from 5 to 1440), `Gateway__Alerts__LapsedApprovalReportDays` (7, from 1 to 90), `Gateway__Alerts__DepositUnconfirmedAfterMinutes` (120, from 10 to 1440) and `Gateway__Alerts__RemindAfterHours` (12). The settings are checked at startup; unencrypted SMTP is accepted only for
+Several addresses are separated by commas. How long things may wait is also a setting: `Gateway__Alerts__ReviewWarnAfterHours` (18), `Gateway__Alerts__StuckPaymentAfterMinutes` (30, from 5 to 1440), `Gateway__Alerts__LapsedApprovalReportDays` (7, from 1 to 90), `Gateway__Alerts__DepositUnconfirmedAfterMinutes` (120, from 10 to 1440), `Gateway__Alerts__RupeePayoutUnconfirmedAfterMinutes` (120, from 10 to 1440) and `Gateway__Alerts__RemindAfterHours` (12). The settings are checked at startup; unencrypted SMTP is accepted only for
 a mail server on the same machine. If an email cannot be sent, the next check tries again.
 
 ### Merchant webhooks
