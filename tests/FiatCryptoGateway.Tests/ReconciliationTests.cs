@@ -221,15 +221,19 @@ public sealed class ReconciliationServiceTests
 
         Assert.Equal(0, await reconciliation.RunDueAsync(None)); // reports may not be ready before 06:00
         time.Advance(TimeSpan.FromHours(1));
-        Assert.Equal(4, await reconciliation.RunDueAsync(None)); // the 24th, and the 23rd again, for each of the two providers
+        Assert.Equal(8, await reconciliation.RunDueAsync(None)); // the 24th, and the 23rd again, for each of the four providers
         Assert.Equal(0, await reconciliation.RunDueAsync(None)); // already done today
         time.Advance(TimeSpan.FromDays(1));
-        Assert.Equal(4, await reconciliation.RunDueAsync(None)); // the 25th, and the 24th again
+        Assert.Equal(8, await reconciliation.RunDueAsync(None)); // the 25th, and the 24th again
 
+        // The payment network's, the custodian's, the exchange's and the payout network's reports, each day.
         var runs = await services.GetRequiredService<IReconciliationStore>().ListAsync(null, 20, None);
         Assert.Equal(
-            ["11-23", "11-23", "11-24", "11-24", "11-24", "11-24", "11-25", "11-25"],
+            [.. Enumerable.Repeat("11-23", 4), .. Enumerable.Repeat("11-24", 8), .. Enumerable.Repeat("11-25", 4)],
             runs.Select(run => run.Day.ToString("MM-dd", CultureInfo.InvariantCulture)).Order(StringComparer.Ordinal));
+        Assert.Equal(
+            ["sandbox-custody", "sandbox-exchange", "sandbox-fiat", "sandbox-payout-network"],
+            runs.Select(run => run.Provider).Distinct().Order(StringComparer.Ordinal));
     }
 
     private static async Task<PaymentOrder> CreateOrderAsync(OnRampService onRamp, IServiceProvider services)

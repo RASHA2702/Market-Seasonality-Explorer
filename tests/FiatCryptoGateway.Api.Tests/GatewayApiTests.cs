@@ -191,7 +191,7 @@ public sealed class GatewayApiTests(GatewayApiFactory factory) : IClassFixture<G
             (discrepancy.Type, discrepancy.Kind, discrepancy.OrderId, discrepancy.ReportAmount, discrepancy.ReportAsset, discrepancy.LedgerAmount));
         var listed = await nextMorning.GetFromJsonAsync<List<ReconciliationRunResponse>>("/v1/review/reconciliation/runs?day=2026-11-24");
         Assert.Equal(run.RunId, Assert.Single(listed!, entry => entry.Provider == "sandbox-fiat").RunId);
-        Assert.Equal(2, listed!.Count);
+        Assert.Equal(4, listed!.Count);                                                                // also the exchange's and the payout network's
 
         using var badDay = await nextMorning.PostAsJsonAsync(new Uri("/v1/review/reconciliation/runs", UriKind.Relative), new { day = "24/11/2026" });
         Assert.Equal("INVALID_DAY", (await badDay.Content.ReadFromJsonAsync<ErrorResponse>())!.Error.Code);

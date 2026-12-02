@@ -53,6 +53,8 @@ public static class SandboxServiceCollectionExtensions
         services.AddSingleton<IExchangeProvider>(provider => provider.GetRequiredService<SandboxExchange>());
         services.AddSingleton<SandboxPayoutNetwork>();
         services.AddSingleton<IPayoutNetwork>(provider => provider.GetRequiredService<SandboxPayoutNetwork>());
+        services.AddSingleton<ISettlementReportSource, SandboxExchangeReport>();      // both reconciled with the books, like the custodian
+        services.AddSingleton<ISettlementReportSource, SandboxPayoutReport>();
 
         services.AddSingleton<SandboxFiatWebhookHandler>();
         return services;

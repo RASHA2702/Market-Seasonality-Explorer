@@ -2,8 +2,10 @@ using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using FiatCryptoGateway.Application.Ports;
+using FiatCryptoGateway.Application.Reconciliation;
 using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Domain.CryptoPayments;
+using FiatCryptoGateway.Domain.Ledger;
 using FiatCryptoGateway.Domain.Payouts;
 
 namespace FiatCryptoGateway.Sandbox;
@@ -26,6 +28,10 @@ public sealed class SandboxExchange(IPriceFeed prices, TimeProvider time) : IExc
     public string Name => ProviderName;
 
     public int SaleCount => _sales.Count;
+
+    /// <summary>Every sale made, as the exchange's own report lists them: its reference, the payment, what it paid in rupees, and when.</summary>
+    public IReadOnlyList<SettlementLine> Movements() =>
+        [.. _sales.Values.Select(sale => new SettlementLine(EntryKinds.CryptoSold, sale.ExecutionId, sale.PaymentId, sale.Proceeds, sale.ExecutedAt))];
 
     public async Task<CryptoSale> SellAsync(CryptoPaymentOrder payment, CancellationToken cancellationToken)
     {
@@ -151,16 +157,39 @@ public sealed class SandboxPayoutNetwork(SandboxBeneficiaryDirectory beneficiari
             return Task.FromResult(new PayoutProgress(PayoutOutcome.Pending, null, null));
         }
 
-        var failure = instruction.Behavior switch
-        {
-            PayoutBehavior.Returned => "BENEFICIARY_RETURNED",
-            PayoutBehavior.FailsOnce when instruction.Request.Attempt == 1 => "NETWORK_TIMEOUT",
-            _ => null,
-        };
+        var failure = FailureOf(instruction);
         return Task.FromResult(failure is null
             ? new PayoutProgress(PayoutOutcome.Completed, due, null)
             : new PayoutProgress(PayoutOutcome.Failed, due, failure));
     }
+
+    /// <summary>
+    /// Every payout that went through, as the network's own report lists them, at the time the network says it did. One still on its
+    /// way, or one that failed or came back, moved no money for good and is not listed.
+    /// </summary>
+    public IReadOnlyList<SettlementLine> Movements()
+    {
+        List<Instruction> instructions;
+        lock (_gate)
+        {
+            instructions = [.. _instructions.Values];
+        }
+
+        var now = time.GetUtcNow();
+        return [.. instructions
+            .Select(instruction => (Instruction: instruction, Due: instruction.InitiatedAt + ProcessingTime(instruction.Request.Rail)))
+            .Where(entry => entry.Due <= now && FailureOf(entry.Instruction) is null)
+            .Select(entry => new SettlementLine(
+                EntryKinds.RupeePayout, entry.Instruction.Reference, entry.Instruction.Request.PaymentId, entry.Instruction.Request.Amount, entry.Due))];
+    }
+
+    /// <summary>Why a payout fails, once its time is up: never for a normal account.</summary>
+    private static string? FailureOf(Instruction instruction) => instruction.Behavior switch
+    {
+        PayoutBehavior.Returned => "BENEFICIARY_RETURNED",
+        PayoutBehavior.FailsOnce when instruction.Request.Attempt == 1 => "NETWORK_TIMEOUT",
+        _ => null,
+    };
 
     private static PayoutSent Sent(Instruction instruction, Asset rupees) =>
         new(ProviderName, instruction.Reference, new Money(Charge(instruction.Request.Rail), rupees), instruction.InitiatedAt);

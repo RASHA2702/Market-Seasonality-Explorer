@@ -2,6 +2,7 @@ using FiatCryptoGateway.Application.Compliance;
 using FiatCryptoGateway.Application.CryptoPayments;
 using FiatCryptoGateway.Application.Payouts;
 using FiatCryptoGateway.Application.Ports;
+using FiatCryptoGateway.Application.Reconciliation;
 using FiatCryptoGateway.Domain.Compliance;
 using FiatCryptoGateway.Domain.CryptoPayments;
 using FiatCryptoGateway.Domain.Ledger;
@@ -229,6 +230,33 @@ public sealed class PostgresRupeePaymentTests(PostgresFixture fixture)
 
         Assert.Equal("LG004", refusal.SqlState);
         Assert.Equal(paid.PayoutDestinationId, (await services.GetRequiredService<ICryptoPaymentStore>().FindAsync(paid.PaymentId, None))!.PayoutDestinationId);
+    }
+
+    [Fact]
+    public async Task TheExchangesAndThePayoutNetworksReports_MatchTheRealBooks()
+    {
+        // A day of its own, so the other tests' entries (kept in the same database) are not in the books being compared.
+        var day = new DateOnly(2034, 5, 20);
+        var time = new ManualTimeProvider(new DateTimeOffset(2034, 5, 20, 6, 0, 0, TimeSpan.Zero));       // 11:30 in India
+        await using var services = BuildServices(time);
+        var merchant = await NewRupeeMerchantAsync(services, SandboxBeneficiaries.BankMatching, SandboxBeneficiaries.UpiPayoutReturned);
+        var service = services.GetRequiredService<CryptoPaymentService>();
+        var returned = await PayAsync(services, await service.CreateAsync(merchant, RupeeCommand(), None));   // UPI, sent back at once
+        var imps = await PayAsync(services, await service.CreateAsync(merchant, RupeeCommand() with { PriceAmount = 200_000m }, None));
+        time.Advance(TimeSpan.FromMinutes(1));
+        imps = await service.ProcessAsync(imps.PaymentId, None);
+        Assert.Equal((CryptoPaymentStatus.PayoutFailed, CryptoPaymentStatus.Completed), (returned.Status, imps.Status));
+        time.Advance(TimeSpan.FromDays(1));
+
+        var runs = await services.GetRequiredService<ReconciliationService>().RunAsync(day, None);
+
+        var exchange = Assert.Single(runs, run => run.Provider == SandboxExchange.ProviderName);
+        var network = Assert.Single(runs, run => run.Provider == SandboxPayoutNetwork.ProviderName);
+        Assert.Equal((2, 2, 2, true), (exchange.ReportLines, exchange.LedgerEntries, exchange.Matched, exchange.Clean));
+        Assert.Equal((1, 1, 1, true), (network.ReportLines, network.LedgerEntries, network.Matched, network.Clean));   // the payout sent back moved nothing
+        Assert.All(runs, run => Assert.True(run.Clean, $"{run.Provider}: {run.Discrepancies.Count} differences"));
+        var stored = await services.GetRequiredService<IReconciliationStore>().ListAsync(day, 10, None);
+        Assert.Contains(stored, run => run.RunId == network.RunId);
     }
 
     [Fact]

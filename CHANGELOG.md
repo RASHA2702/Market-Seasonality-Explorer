@@ -1,5 +1,14 @@
 # Change log
 
+## 2026-12-02 — M9, sixth slice (part d): the exchange and the payout network are reconciled with the books
+
+- **Two more daily reports:** the exchange's (each sale, with what it paid in rupees) and the payout network's (each payout that
+  went through, at the network's own time). A payout still on its way, or one that failed or came back, is in neither.
+- **Differences:** a sale the books do not have, or a payout the network made that the gateway has not yet seen go through,
+  shows as `MISSING_IN_LEDGER`; the second clears once the gateway catches up.
+- **Not yet:** the payout network's charges to the gateway are not reconciled.
+- **Checked by breaking it on purpose:** the numbers are in the commit message.
+
 ## 2026-12-02 — M9, sixth slice (part c): alerts for payouts of rupees
 
 - **A payout waiting for a person** is reported at once as a warning, and as urgent once past the 24-hour review limit, saying

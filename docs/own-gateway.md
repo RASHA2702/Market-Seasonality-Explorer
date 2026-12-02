@@ -572,8 +572,20 @@ and the same list on a phone in dark mode.
   payouts when the gateway restarts). The person checks it with the payout partner by its reference.
 - Texts name the payment by its first eight characters and the merchant by ID: no customer, account or reference.
 
-**Not yet:** the reconciliation of the exchange and the payout network (slice 6d). Returning undelivered rupees to the customer
-is not built: see A11 in the compliance backlog.
+**Slice 6d (built 2026-12-02), reconciliation.** The daily reconciliation now also compares the exchange's report (each sale,
+by its reference, with what it paid in rupees) and the payout network's report (each payout that went through, by its UTR, at
+the network's own time) with the books. A payout still on its way, or one that failed or came back, moved no money for good and
+is in neither. A sale the books do not have, or a payout the network made that the gateway has not yet seen go through, shows
+as `MISSING_IN_LEDGER`; the second clears once the gateway catches up, since the payout is booked at the network's time, on the
+right day, and the day before is checked again each morning. Checked through the real flow in memory and on a real database.
+The network's charges to the gateway are not part of these reports yet: a real partner's statement lists them, and they would
+be reconciled against the payout cost the books record.
+
+**M9's planned slices are built, in the sandbox.** A merchant can ask to be paid in rupees; the customer pays in a stablecoin; the gateway sells
+it and pays the merchant's bank account or UPI address, follows the payout, retries what waiting can mend, and hands the rest to
+a person, who can send it again or to the merchant's account in use; alerts and the daily reconciliation cover each step.
+Returning undelivered rupees to the customer is not built: see A11 in the compliance backlog. Everything here is simulated: no
+exchange, payout partner or bank is connected, and none can be without the licensing answers in the compliance backlog.
 
 ## Beyond the sample: for your lawyer and accountant
 

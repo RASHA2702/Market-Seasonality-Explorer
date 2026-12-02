@@ -130,8 +130,10 @@ public sealed class ProcessorSettingsTests
         Assert.IsType(expected, provider);
         Assert.Same(provider, Assert.Single(sources.OfType<IFiatPaymentProvider>()));      // the other way of collecting rupees is not reported
         Assert.Same(provider, services.GetRequiredService<OnRampProviders>().Fiat);
-        Assert.Equal(2, sources.Count);                                                      // the fiat provider, and the custody partner
+        Assert.Equal(4, sources.Count);                                                      // the fiat provider, the custody partner, the exchange and the payout network
         Assert.Single(sources.OfType<SandboxCustodyReport>());
+        Assert.Single(sources.OfType<SandboxExchangeReport>());
+        Assert.Single(sources.OfType<SandboxPayoutReport>());
     }
 
     // ---- the sandbox-only guard for payment rails ----
