@@ -1,5 +1,21 @@
 # Change log
 
+## 2026-12-02 — M9, third slice (part a): a simulated exchange and payout network
+
+- **Two new ports** the payment flow will use: an exchange that sells the customer's stablecoin for rupees, and a payout
+  network that sends rupees to a beneficiary the payout partner holds (by its reference, never account details) and later says
+  whether the payout went through. Both can be asked again safely: one sale per payment, one payout per payment and attempt.
+- **Simulated exchange:** pays the sandbox market rate less 0.1%, so a sale is a little short of what the quote assumed; the
+  books will show the difference as a loss on the exchange.
+- **Simulated payout network:** UPI takes no time, IMPS a minute, RTGS five and NEFT half an hour (by the gateway's clock), each
+  with the charge the default settings assume. It pays only accounts the simulated partner has checked, over a network that fits
+  them. Two more test accounts of each kind fail on purpose: one whose bank returns every payout, and one whose first payout
+  times out and whose retry goes through.
+- **Settings** `Gateway:RupeeSettlement` (spread, networks with their limits and charges, retry time, attempts), checked when the
+  API starts. The limits and charges are placeholders, not any bank's rules.
+- **Not yet:** the steps that sell and send (next part), storage, the merchant API, the console.
+- **Checked by breaking it on purpose:** the numbers and what was found are in the commit message.
+
 ## 2026-12-02 — M9, second slice (part c): payout accounts in the reviewer's console, and an alert
 
 - **Reviewer API:** the payout accounts waiting for review (`GET /v1/review/payout-destinations`), one in any state, the

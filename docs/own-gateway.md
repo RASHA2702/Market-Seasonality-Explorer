@@ -78,7 +78,7 @@ Customer ─► hosted checkout (card | UPI | netbanking | bank transfer)
 |---|---|---|---|
 | Fiat to crypto | Rupees, by card or UPI | Stablecoins, to the merchant's wallet | Built in the sandbox (M1, M2) |
 | Crypto to crypto | Stablecoins, to a deposit address | Stablecoins, to the merchant's wallet | Built in the sandbox (M8) |
-| Crypto to fiat | Stablecoins, to a deposit address | Rupees, to the merchant's bank account or UPI address | Started (M9: the quote, the payment's states and the books are built; the merchant's bank account, the simulated exchange and payout network, storage, API and console are next; M8 is its first half) |
+| Crypto to fiat | Stablecoins, to a deposit address | Rupees, to the merchant's bank account or UPI address | Started (M9: the quote, the payment's states and the books, the merchant's bank account and the simulated exchange and payout network are built; the steps that use them, storage, API and console are next; M8 is its first half) |
 
 **What "like Visa and Mastercard" means here** (an assumption; say if you meant something else). Visa and Mastercard are
 card networks: licensed schemes that connect thousands of banks, with rules, fees and settlement between them. A start-up
@@ -377,6 +377,8 @@ a bank account (the account number and the IFSC code) or a UPI address, built on
 | `100000000004` | `blocked.holder@testbank` | The holder is on a sanctions list: never approved. |
 | `100000000005` | `closed.account@testbank` | Closed: refused. |
 | `100000000006` | `outage.partner@testbank` | The partner does not answer: refused, try again later. |
+| `100000000008` | `returned.payout@testbank` | In the merchant's own name, but its bank returns every payout sent to it. |
+| `100000000009` | `flaky.payout@testbank` | In the merchant's own name; the first payout to it times out and the second goes through. |
 
 **Slice 2, part b (built 2026-12-02), storage and the merchant API.**
 
@@ -412,7 +414,34 @@ a bank account (the account number and the IFSC code) or a UPI address, built on
 by name, a person decides the doubtful ones, and every change is notified to the merchant. What it still cannot do is be paid:
 the exchange, the payout network and the steps that use them are slice 3.
 
-**Not yet:** the exchange and the payout network (simulated); the steps that call them; the merchant's payments in rupees through the API;
+**Slice 3, part a (built 2026-12-02), the exchange and the payout network, simulated.**
+
+- *Two ports.* An exchange (`IExchangeProvider`) sells the stablecoin a customer paid and returns the sale: what was sold, the
+  rupees received, the rate and the exchange's own reference. A payout network (`IPayoutNetwork`) sends rupees to a
+  beneficiary the payout partner holds, named by its reference and never by account details, over a chosen network, returns its
+  own reference and what it charged, and later says whether the payout is pending, completed or failed, with a code. Both can
+  be asked again safely: there is one sale for a payment and one payout for a payment and attempt, so a retry after a crash
+  cannot sell or pay twice.
+- *The simulated exchange.* It pays the sandbox market rate less 0.1% (10 basis points), so a sale comes out a little short of
+  what the quote assumed, as real ones often do; the books show the difference as a loss on the exchange. It uses the rate route
+  the quotes use, so a sale at a price the quote was made from comes out exactly, not a paisa short from a rate that cannot be
+  written in decimals.
+- *The simulated payout network.* It takes each network's own time, by the gateway's clock (UPI at once, IMPS one minute, RTGS
+  five minutes, NEFT half an hour), and charges what the default settings assume (UPI nothing, IMPS ₹5, RTGS ₹25, NEFT ₹2). It
+  pays only a beneficiary the simulated partner has checked, only over a network that fits it (UPI to a UPI address, the others
+  to a bank account) and only in rupees. Two test accounts of each kind (table above) fail on purpose: one whose bank returns
+  every payout, and one whose first payout times out and whose second goes through. It forgets everything when the gateway
+  restarts, like the other simulated partners, so a payout that was in flight then can no longer be followed.
+- *Settings* (`Gateway:RupeeSettlement`, checked when the API starts): `SpreadBasisPoints` (50), `Rails` (the networks in the
+  order they are tried, each as `Rail:minimum-maximum:charge` in rupees, for example `Upi:1-100000:0, Imps:1-500000:5`; the
+  default is the one in the working assumptions above), `PayoutRetryMinutes` (15) and `MaximumPayoutAttempts` (5, counting the
+  first). A mistyped network, an amount with more than two decimals or limits no bank has stop the start-up. **The limits and
+  charges stay placeholders** (compliance backlog A9).
+- *What a failure is called.* A network's own failure code becomes one of four reasons in a payment's history, which say what
+  to do and nothing about the gateway's partners: `PAYOUT_DESTINATION_REJECTED` (the account returned it or does not exist),
+  `PAYOUT_NETWORK_UNAVAILABLE`, `PAYOUT_LIMIT_EXCEEDED` and `PAYOUT_FAILED`.
+
+**Not yet:** the steps that call them (the next part); the merchant's payments in rupees through the API;
 the console, alerts and reconciliation for those payments. A payment settled in rupees cannot be created through the API yet.
 
 ## Beyond the sample: for your lawyer and accountant

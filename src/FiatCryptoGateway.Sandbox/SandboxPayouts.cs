@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using FiatCryptoGateway.Application.Ports;
@@ -38,6 +39,12 @@ public static class SandboxBeneficiaries
     /// <summary>The partner does not answer.</summary>
     public const string BankOutage = "100000000006";
 
+    /// <summary>An account in the merchant's own name whose bank returns every payout sent to it.</summary>
+    public const string BankPayoutReturned = "100000000008";
+
+    /// <summary>An account in the merchant's own name whose first payout fails (the network times out) and whose retry goes through.</summary>
+    public const string BankPayoutFailsOnce = "100000000009";
+
     public const string UpiMatching = "test.merchant@testbank";
     public const string UpiMatchingOther = "test.merchant2@testbank";
     public const string UpiSimilar = "partial.match@testbank";
@@ -46,9 +53,31 @@ public static class SandboxBeneficiaries
     public const string UpiClosed = "closed.account@testbank";
     public const string UpiOutage = "outage.partner@testbank";
 
+    /// <summary>An address in the merchant's own name whose bank returns every payout sent to it.</summary>
+    public const string UpiPayoutReturned = "returned.payout@testbank";
+
+    /// <summary>An address in the merchant's own name whose first payout fails (the network times out) and whose retry goes through.</summary>
+    public const string UpiPayoutFailsOnce = "flaky.payout@testbank";
+
     internal const string BlockedHolderName = "Sanctioned Test Holder";
     internal const string UnrelatedHolderName = "Unrelated Holder Traders";
 }
+
+/// <summary>How a test account behaves when a payout is sent to it.</summary>
+public enum PayoutBehavior
+{
+    /// <summary>The payout goes through.</summary>
+    Normal,
+
+    /// <summary>The beneficiary's bank returns the payout.</summary>
+    Returned,
+
+    /// <summary>The first attempt fails because the network times out; a later attempt goes through.</summary>
+    FailsOnce,
+}
+
+/// <summary>What the simulated partner knows about a beneficiary it has checked: its kind, and how payouts to it behave.</summary>
+public sealed record KnownBeneficiary(PayoutDestinationKind Kind, PayoutBehavior Behavior);
 
 /// <summary>
 /// The simulated payout partner's directory. It accepts only the published test accounts (see
@@ -57,6 +86,11 @@ public static class SandboxBeneficiaries
 /// </summary>
 public sealed class SandboxBeneficiaryDirectory : IBeneficiaryDirectory
 {
+    private readonly ConcurrentDictionary<string, KnownBeneficiary> _known = new(StringComparer.Ordinal);
+
+    /// <summary>What the partner knows about a beneficiary it has checked, by its reference; null for one it has never seen.</summary>
+    public KnownBeneficiary? Describe(string reference) => _known.TryGetValue(reference, out var known) ? known : null;
+
     public Task<BeneficiaryCheck?> CheckAsync(BeneficiaryDetails details, string expectedName, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(details);
@@ -64,7 +98,7 @@ public sealed class SandboxBeneficiaryDirectory : IBeneficiaryDirectory
         return Task.FromResult(details.Kind == PayoutDestinationKind.BankAccount ? CheckBankAccount(details, expectedName) : CheckUpiAddress(details, expectedName));
     }
 
-    private static BeneficiaryCheck? CheckBankAccount(BeneficiaryDetails details, string expectedName)
+    private BeneficiaryCheck? CheckBankAccount(BeneficiaryDetails details, string expectedName)
     {
         var account = details.AccountNumber ?? string.Empty;
         if (!string.Equals(details.Ifsc, SandboxBeneficiaries.TestIfsc, StringComparison.Ordinal) || !IsTestBankAccount(account))
@@ -81,11 +115,11 @@ public sealed class SandboxBeneficiaryDirectory : IBeneficiaryDirectory
             SandboxBeneficiaries.BankSimilar => Check(PayoutDestinationKind.BankAccount, identity, display, expectedName + " Enterprises", DestinationRisk.Low),
             SandboxBeneficiaries.BankDifferent => Check(PayoutDestinationKind.BankAccount, identity, display, SandboxBeneficiaries.UnrelatedHolderName, DestinationRisk.Low),
             SandboxBeneficiaries.BankBlocked => Check(PayoutDestinationKind.BankAccount, identity, display, SandboxBeneficiaries.BlockedHolderName, DestinationRisk.Blocked),
-            _ => Check(PayoutDestinationKind.BankAccount, identity, display, expectedName, DestinationRisk.Low),
+            _ => Check(PayoutDestinationKind.BankAccount, identity, display, expectedName, DestinationRisk.Low, BankBehavior(account)),
         };
     }
 
-    private static BeneficiaryCheck? CheckUpiAddress(BeneficiaryDetails details, string expectedName)
+    private BeneficiaryCheck? CheckUpiAddress(BeneficiaryDetails details, string expectedName)
     {
         var address = details.UpiAddress ?? string.Empty;
         if (!IsTestUpiAddress(address))
@@ -101,29 +135,47 @@ public sealed class SandboxBeneficiaryDirectory : IBeneficiaryDirectory
             SandboxBeneficiaries.UpiSimilar => Check(PayoutDestinationKind.UpiAddress, address, display, expectedName + " Enterprises", DestinationRisk.Low),
             SandboxBeneficiaries.UpiDifferent => Check(PayoutDestinationKind.UpiAddress, address, display, SandboxBeneficiaries.UnrelatedHolderName, DestinationRisk.Low),
             SandboxBeneficiaries.UpiBlocked => Check(PayoutDestinationKind.UpiAddress, address, display, SandboxBeneficiaries.BlockedHolderName, DestinationRisk.Blocked),
-            _ => Check(PayoutDestinationKind.UpiAddress, address, display, expectedName, DestinationRisk.Low),
+            _ => Check(PayoutDestinationKind.UpiAddress, address, display, expectedName, DestinationRisk.Low, UpiBehavior(address)),
         };
     }
 
     private static bool IsTestBankAccount(string account) =>
         account is SandboxBeneficiaries.BankMatching or SandboxBeneficiaries.BankMatchingOther or SandboxBeneficiaries.BankSimilar
             or SandboxBeneficiaries.BankDifferent or SandboxBeneficiaries.BankBlocked or SandboxBeneficiaries.BankClosed
-            or SandboxBeneficiaries.BankOutage;
+            or SandboxBeneficiaries.BankOutage or SandboxBeneficiaries.BankPayoutReturned or SandboxBeneficiaries.BankPayoutFailsOnce;
+
+    private static PayoutBehavior BankBehavior(string account) => account switch
+    {
+        SandboxBeneficiaries.BankPayoutReturned => PayoutBehavior.Returned,
+        SandboxBeneficiaries.BankPayoutFailsOnce => PayoutBehavior.FailsOnce,
+        _ => PayoutBehavior.Normal,
+    };
+
+    private static PayoutBehavior UpiBehavior(string address) => address switch
+    {
+        SandboxBeneficiaries.UpiPayoutReturned => PayoutBehavior.Returned,
+        SandboxBeneficiaries.UpiPayoutFailsOnce => PayoutBehavior.FailsOnce,
+        _ => PayoutBehavior.Normal,
+    };
 
     private static bool IsTestUpiAddress(string address) =>
         address is SandboxBeneficiaries.UpiMatching or SandboxBeneficiaries.UpiMatchingOther or SandboxBeneficiaries.UpiSimilar
             or SandboxBeneficiaries.UpiDifferent or SandboxBeneficiaries.UpiBlocked or SandboxBeneficiaries.UpiClosed
-            or SandboxBeneficiaries.UpiOutage;
+            or SandboxBeneficiaries.UpiOutage or SandboxBeneficiaries.UpiPayoutReturned or SandboxBeneficiaries.UpiPayoutFailsOnce;
 
     /// <summary>The same account always gets the same reference, as a real partner's beneficiary would.</summary>
-    private static BeneficiaryCheck Check(PayoutDestinationKind kind, string identity, string display, string holderName, DestinationRisk risk) =>
-        new(
+    private BeneficiaryCheck Check(PayoutDestinationKind kind, string identity, string display, string holderName, DestinationRisk risk, PayoutBehavior behavior = PayoutBehavior.Normal)
+    {
+        var check = new BeneficiaryCheck(
             SandboxBeneficiaries.Provider,
             "bnf_" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{SandboxBeneficiaries.Provider}\n{kind}\n{identity}")))[..16],
             kind,
             display,
             holderName,
             risk);
+        _known[check.Reference] = new KnownBeneficiary(kind, behavior);
+        return check;
+    }
 
     private static GatewayRuleException TestAccountsOnly() =>
         new("TEST_ACCOUNTS_ONLY", "In the sandbox only the published test bank accounts and UPI addresses are accepted.");

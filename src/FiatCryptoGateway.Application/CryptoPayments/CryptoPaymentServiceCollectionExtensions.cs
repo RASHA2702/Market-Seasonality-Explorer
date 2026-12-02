@@ -18,6 +18,8 @@ public static class CryptoPaymentServiceCollectionExtensions
 
         services.AddSingleton<IValidateOptions<CryptoPaymentOptions>, CryptoPaymentOptionsValidator>();
         services.AddOptions<CryptoPaymentOptions>().Bind(configuration.GetSection(CryptoPaymentOptions.SectionName)).ValidateOnStart();
+        services.AddSingleton<IValidateOptions<RupeeSettlementOptions>, RupeeSettlementOptionsValidator>();
+        services.AddOptions<RupeeSettlementOptions>().Bind(configuration.GetSection(RupeeSettlementOptions.SectionName)).ValidateOnStart();
         services.AddSingleton(provider => new CryptoPaymentProviders(
             provider.GetRequiredService<IPriceFeed>(),
             provider.GetRequiredService<ICryptoPaymentProvider>(),

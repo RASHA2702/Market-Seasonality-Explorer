@@ -82,9 +82,25 @@ public sealed class StartupSettingsTests
     [InlineData("Gateway:Alerts:LapsedApprovalReportDays", "0")]
     [InlineData("Gateway:Alerts:DepositUnconfirmedAfterMinutes", "9")]
     [InlineData("Gateway:Alerts:DepositUnconfirmedAfterMinutes", "1441")]
+    [InlineData("Gateway:RupeeSettlement:SpreadBasisPoints", "2001")]
+    [InlineData("Gateway:RupeeSettlement:Rails", "Upi:1-100000")]                                // no charge given
+    [InlineData("Gateway:RupeeSettlement:Rails", "Cheque:1-100000:0")]                           // not a payout network
+    [InlineData("Gateway:RupeeSettlement:Rails", "Upi:1-100000.005:0")]                          // smaller than a paisa
+    [InlineData("Gateway:RupeeSettlement:PayoutRetryMinutes", "0")]
+    [InlineData("Gateway:RupeeSettlement:MaximumPayoutAttempts", "21")]
     public void InvalidLimitsOrDeliverySettings_StopStartup(string key, string value)
     {
         Assert.Throws<OptionsValidationException>(() => Validate((key, value)));
+    }
+
+    [Fact]
+    public void RupeeSettlementSettings_AreReadFromConfiguration_AndAcceptedWhenTheyMakeSense()
+    {
+        Validate(
+            ("Gateway:RupeeSettlement:SpreadBasisPoints", "75"),
+            ("Gateway:RupeeSettlement:Rails", "Upi:1-100000:0, Imps:1-500000:5"),
+            ("Gateway:RupeeSettlement:PayoutRetryMinutes", "30"),
+            ("Gateway:RupeeSettlement:MaximumPayoutAttempts", "3"));
     }
 
     [Fact]

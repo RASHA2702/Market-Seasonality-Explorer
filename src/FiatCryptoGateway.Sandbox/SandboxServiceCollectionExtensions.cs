@@ -47,7 +47,12 @@ public static class SandboxServiceCollectionExtensions
         services.AddSingleton<ISettlementReportSource, SandboxCustodyReport>();   // reconciled with the books like the fiat provider's
         services.AddSingleton<ICustomerDirectory, SandboxCustomerDirectory>();
         services.AddSingleton<IWalletScreening, SandboxWalletScreening>();
-        services.AddSingleton<IBeneficiaryDirectory, SandboxBeneficiaryDirectory>();   // test accounts only
+        services.AddSingleton<SandboxBeneficiaryDirectory>();                          // test accounts only; the payout network asks it who is who
+        services.AddSingleton<IBeneficiaryDirectory>(provider => provider.GetRequiredService<SandboxBeneficiaryDirectory>());
+        services.AddSingleton<SandboxExchange>();
+        services.AddSingleton<IExchangeProvider>(provider => provider.GetRequiredService<SandboxExchange>());
+        services.AddSingleton<SandboxPayoutNetwork>();
+        services.AddSingleton<IPayoutNetwork>(provider => provider.GetRequiredService<SandboxPayoutNetwork>());
 
         services.AddSingleton<SandboxFiatWebhookHandler>();
         return services;
