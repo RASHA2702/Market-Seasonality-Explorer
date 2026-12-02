@@ -20,7 +20,7 @@ provider setting that looks live (a non-test environment or URL, or a live-looki
 | Quotes | Price route with freshness and no-look-ahead checks, service fee (rounded up) with GST on it (18%, `Gateway__Pricing__GstBasisPoints`) as a separate figure, spread, network fee, crypto rounded down, min/max limits, 60-second expiry. |
 | Orders | Paid out only to the merchant's active settlement wallet for the quote's network, which is screened again on every order. Explicit state machine: fiat captured → compliance → buy → send → confirmations. Late or wrong-amount payments are refunded, never converted. |
 | Payments in crypto | A merchant asks for a price in rupees and says which stablecoin the customer pays in (USDC or USDT on Ethereum, Polygon, Solana or Tron). The customer is given an address for that payment alone and the exact amount to send within 30 minutes; the gateway watches it, counts confirmations, screens the paying wallet, and pays the merchant in the same stablecoin to its active settlement wallet, less the fee, the GST on it and the network fee. A wrong amount or a late deposit is refunded to the paying wallet. In the sandbox the network is simulated; nothing here moves real crypto. Merchants see the same neutral statuses and signed notifications as for orders. The customer pays on a page the gateway hosts, which shows what to send and where (with buttons to copy them), counts down the time, shows the confirmations as they come and explains a refund. |
-| Rupee settlement (in progress) | Paying a merchant in rupees instead of the stablecoin (crypto to fiat, milestone M9) is partly built: a quote fixes the merchant's share from the price (spread, fee, GST on the fee and the payout network's charge taken from it, each rounded up, adding up to the price exactly) and picks the payout network (UPI, IMPS, NEFT or RTGS) whose limits hold what is left; a payment can be sold, paid out, retried after a failed payout and completed; the books show the sale and the payout. The merchant's bank account (below), a simulated exchange and payout network (UPI at once, IMPS, RTGS and NEFT with their own times and charges, and test accounts whose payouts fail on purpose), and the steps that use them are built: once the customer's payment is confirmed and approved, the stablecoin is sold, the rupees go to the account the payment was created for, and a payout that fails because the network is down is sent again; one the bank sends back waits for a person. Such payments are stored in PostgreSQL, with every payout attempt (migration 020). **It cannot be used through the API yet**: the API is the next slice. The payout limits and charges are placeholders, not the banks' rules. |
+| Rupee settlement (in progress) | Paying a merchant in rupees instead of the stablecoin (crypto to fiat, milestone M9) is partly built: a quote fixes the merchant's share from the price (spread, fee, GST on the fee and the payout network's charge taken from it, each rounded up, adding up to the price exactly) and picks the payout network (UPI, IMPS, NEFT or RTGS) whose limits hold what is left; a payment can be sold, paid out, retried after a failed payout and completed; the books show the sale and the payout. The merchant's bank account (below), a simulated exchange and payout network (UPI at once, IMPS, RTGS and NEFT with their own times and charges, and test accounts whose payouts fail on purpose), and the steps that use them are built: once the customer's payment is confirmed and approved, the stablecoin is sold, the rupees go to the account the payment was created for, and a payout that fails because the network is down is sent again; one the bank sends back waits for a person. Such payments are stored in PostgreSQL, with every payout attempt (migration 020), and merchants ask for them through the API (`"settleIn":"INR"`), with the payout and its bank reference in the answer. The console, alerts and reconciliation for them are the next slice. The payout limits and charges are placeholders, not the banks' rules. |
 | Ledger | Double entry, balanced per asset, append-only. Every order leaves the customer liability at exactly zero. |
 | Compliance | KYC level with per-payment, rolling 24-hour and rolling 30-day limits per customer; a country allow-list (India only by default) or block-list; sanctions match; wallet screening. Fails closed: a screening outage means human review, never approval. A reviewer queue (with a 24-hour overdue flag) and an append-only log of every decision; money from rejected orders is frozen and reported, and refunded only after an explicit release. |
 | API | API-key auth (only SHA-256 hashes are stored), idempotent order creation, signed and deduplicated webhooks, per-client data isolation. |
@@ -37,7 +37,7 @@ provider setting that looks live (a non-test environment or URL, or a live-looki
 | Containers and HTTPS | The API as a small container image (no shell, non-root, read-only), started with PostgreSQL behind an HTTPS proxy (Caddy) by one command. Caddy gets and renews certificates by itself: a local one for this machine, a public one for a real domain. The reviewer console and review API answer only from private networks (configurable), and per-client sign-in limits use the address the proxy saw, which clients cannot fake. Checked end to end in CI. |
 | Database backups | Every night (and at start), the database is dumped, restored into a scratch database and checked (the ledger balances, nothing is missing), then encrypted to a key you keep off the server. Old local copies are pruned; new ones can be copied off-site. A restore command recovers any backup into a new database, never over the live one. CI backs up, restores and compares on every push. |
 | Email alerts | Every 5 minutes the gateway checks for held payments and new wallets and payout accounts waiting long for review (and again when the 24-hour limit passes), payments stuck between the payment network and their order, reconciliation differences, notifications given up on, and failed or missing backups. Someone is emailed when something new appears, reminded while problems stay open, and told once when all is clear. Emails carry no customer details and link to the console. |
-| Tests and CI | 1,686 .NET tests (80 of them against a real PostgreSQL in Docker), 231 database constraint tests, a check of the whole container stack through the HTTPS proxy, and a secret scan, run on every push. |
+| Tests and CI | 1,705 .NET tests (80 of them against a real PostgreSQL in Docker), 231 database constraint tests, a check of the whole container stack through the HTTPS proxy, and a secret scan, run on every push. |
 
 What it does **not** do yet, and what is needed to get there, is in
 [docs/decisions.md](docs/decisions.md).
@@ -127,6 +127,28 @@ Prerequisites: .NET SDK 10.
 
    Add `{"amount": 100}` to the deposit to see a wrong amount refunded, or `{"from": "0x7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e"}`
    to see a risky wallet held (the merchant just sees `OnHold`).
+
+   To have the merchant **paid in rupees** instead, register a bank account or UPI address first (see
+   [Payout destinations](#payout-destinations); for local testing `Gateway__Payouts__CoolingOffHours=0` makes it usable at
+   once), then ask for rupees. No settlement wallet is needed:
+
+   ```bash
+   curl -s -X POST http://127.0.0.1:5080/v1/crypto-payments \
+     -H "Authorization: Bearer $key" -H "Content-Type: application/json" \
+     -H "Idempotency-Key: $(uuidgen)" \
+     -d '{"priceCurrency":"INR","priceAmount":"10000.00","payAsset":"USDC@ethereum","customerId":"cust_verified","settleIn":"INR"}'
+   ```
+
+   The customer pays exactly as before. The answer's `terms` show the rupee split (`spread`, `serviceFee`, `gst`, `payoutFee`
+   and `settlementAmount`, in `INR`) and the `payoutNetwork` (`UPI`, `IMPS`, `NEFT` or `RTGS`, the first whose limits hold the
+   amount among those reaching a destination the merchant has in use), with `payoutDestinationId`. Once the customer's payment
+   is confirmed, the stablecoin is sold and the rupees are paid out; the payment then shows `payout`: the network, the amount,
+   the masked destination, the network's `reference` (a UTR, to find it on a bank statement), the `attempts` and when it was
+   sent and confirmed. Over UPI this happens at once; IMPS takes a minute, RTGS five and NEFT half an hour in the sandbox, and
+   the background worker carries the payment on. The statuses go `Sold`, `PayoutInitiated`, then `Completed`, or
+   `PayoutFailed` with a reason (`PAYOUT_NETWORK_UNAVAILABLE` and `PAYOUT_FAILED` are retried by themselves;
+   `PAYOUT_DESTINATION_REJECTED` and `PAYOUT_LIMIT_EXCEEDED` wait for a person). Refusals: `NO_PAYOUT_DESTINATION`,
+   `PAYOUT_AMOUNT_NOT_SUPPORTED`, `PRICE_MUST_BE_IN_SETTLEMENT_CURRENCY` and `UNSUPPORTED_SETTLEMENT`.
 
 ### Keep data in PostgreSQL
 
@@ -351,6 +373,10 @@ the bank holds, a reviewer's reasons or any screening:
 }
 ```
 
+Payments in crypto are notified as `crypto_payment.status_changed`, with the same fields as orders (`paymentId` in place of
+`orderId`). A merchant paid in rupees also sees `Sold`, `PayoutInitiated`, `PayoutFailed` (with its reason) and `Completed`;
+the payout's bank reference is in `GET /v1/crypto-payments/{id}`, never in a notification.
+
 Any 2xx answer counts as delivered; redirects are not followed. Delivery is
 at least once, so the merchant should ignore an `id` it has already processed. The merchant verifies the
 signature over the raw body before parsing it, for example in Python:
@@ -539,7 +565,7 @@ bank's rules**, and have to come from the payout partner before they mean anythi
 | `Gateway:RupeeSettlement:MaximumPayoutAttempts` | `5` | How many times a payout is sent, counting the first, before a person decides (1 to 20). |
 
 A mistyped setting stops the API at start-up. A payment is paid out in rupees, and its steps (sale, payout, retries) run, in the
-sandbox's own services and is stored in PostgreSQL, but such a payment cannot be created through the API yet. The simulated exchange
+sandbox and is stored in PostgreSQL; a merchant asks for it with `"settleIn":"INR"` (see the walkthrough above). The simulated exchange
 and payout network, the test accounts that make a payout fail on purpose, and the rules for retries are described in
 [docs/own-gateway.md](docs/own-gateway.md).
 
@@ -713,8 +739,8 @@ storage keeps them with its own retention rules.
 | `POST /v1/orders` | Accept a quote (`quoteId`, `customerId`). Pays out to the merchant's active settlement wallet for the quote's network. Requires an `Idempotency-Key` header. |
 | `GET /v1/orders/{id}`, `GET /v1/orders/{id}/ledger` | Order status and history; its journal entries. |
 | `GET /v1/crypto-payments/assets` | The stablecoins a customer may pay in. |
-| `POST /v1/crypto-payments` | Create a payment in crypto (`priceCurrency`, `priceAmount`, `payAsset`, `customerId`). The answer has the deposit address, the exact amount to send, the deadline and how the amount splits (fee, GST, network fee, what the merchant receives). Requires an `Idempotency-Key` header. |
-| `GET /v1/crypto-payments/{id}`, `GET /v1/crypto-payments/{id}/ledger` | The payment's status, deposit, settlement, refund and history, and its `checkoutUrl`; its journal entries. |
+| `POST /v1/crypto-payments` | Create a payment in crypto (`priceCurrency`, `priceAmount`, `payAsset`, `customerId`, and `settleIn: "INR"` to pay the merchant in rupees). The answer has the deposit address, the exact amount to send, the deadline and how the amount splits (fee, GST, network fee or, in rupees, spread and payout charge, and what the merchant receives). Requires an `Idempotency-Key` header. |
+| `GET /v1/crypto-payments/{id}`, `GET /v1/crypto-payments/{id}/ledger` | The payment's status, deposit, settlement (or, paid in rupees, `payoutDestinationId` and the `payout` with its bank reference), refund and history, and its `checkoutUrl`; its journal entries. |
 | `POST /v1/sandbox/crypto-payments/{id}/deposit`, `/confirm` | Simulate the customer's transfer (optional `amount`, `from`, `confirmed`) and the blocks that confirm it (optional `blocks`). |
 | `POST /v1/webhooks/sandbox-fiat` | Payment-provider webhook (signature-verified, no API key). |
 | `POST /v1/sandbox/orders/{id}/pay`, `/confirm` | Simulate the customer's payment and on-chain confirmations. |

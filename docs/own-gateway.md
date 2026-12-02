@@ -78,7 +78,7 @@ Customer ─► hosted checkout (card | UPI | netbanking | bank transfer)
 |---|---|---|---|
 | Fiat to crypto | Rupees, by card or UPI | Stablecoins, to the merchant's wallet | Built in the sandbox (M1, M2) |
 | Crypto to crypto | Stablecoins, to a deposit address | Stablecoins, to the merchant's wallet | Built in the sandbox (M8) |
-| Crypto to fiat | Stablecoins, to a deposit address | Rupees, to the merchant's bank account or UPI address | Started (M9: the quote, the payment's states and the books, the merchant's bank account, the simulated exchange and payout network, the steps that use them and their storage in PostgreSQL are built; the API and console are next; M8 is its first half) |
+| Crypto to fiat | Stablecoins, to a deposit address | Rupees, to the merchant's bank account or UPI address | Started (M9: the quote, the payment's states and the books, the merchant's bank account, the simulated exchange and payout network, the steps that use them, their storage in PostgreSQL and the merchant API are built; the console, alerts and reconciliation are next; M8 is its first half) |
 
 **What "like Visa and Mastercard" means here** (an assumption; say if you meant something else). Visa and Mastercard are
 card networks: licensed schemes that connect thousands of banks, with rules, fees and settlement between them. A start-up
@@ -501,10 +501,33 @@ any payment in crypto, so it survives a restart and works with several API insta
 - *Still simulations:* the exchange and the payout network forget everything when the gateway restarts, so a payout in flight at
   that moment can no longer be followed; it waits (and slice 6 adds an alert for it).
 
-**Not yet:** the merchant API, webhooks and the customer's page for these payments (slice 5); the console, alerts (a payout that
-failed for good, a payment waiting with a withdrawn account, a payout that cannot be followed) and the reconciliation of the
-exchange and the payout network (slice 6), including a way for a person to send undelivered rupees to another of the merchant's
-accounts. A payment settled in rupees cannot be created through the API yet.
+**Slice 5 (built 2026-12-02), the merchant API, webhooks and the customer's page.**
+
+- *Asking for rupees:* `POST /v1/crypto-payments` takes `"settleIn": "INR"`. The answer's `terms` give the rupee split (`spread`,
+  `serviceFee`, `gst`, `payoutFee`, `settlementAmount` in `INR`) and the `payoutNetwork`, with `payoutDestinationId`; there is no
+  `networkFee`. A payment in the stablecoin answers as before, without these fields. The refusals from slice 3 come back as
+  `422` with their codes, and the way the merchant is paid is part of what an `Idempotency-Key` stands for.
+- *What the merchant sees of the payout:* `payout` gives the network, the amount, the masked destination, the network's own
+  reference (a UTR, so the merchant can find it on its bank statement), how many times it was sent and when it was sent and
+  confirmed. It never shows the account number, the name the bank holds, the exchange or the payout network the gateway uses,
+  the sale or what the network charged the gateway.
+- *Webhooks* need no change: `crypto_payment.status_changed` already follows every step a merchant sees, now including `Sold`,
+  `PayoutInitiated`, `PayoutFailed` with its reason, and `Completed`. The bank reference stays out of notifications.
+- *The customer's page* needs no change either: a customer sees "payment received" from the moment the deposit is confirmed, and
+  nothing of how the merchant is paid (checked: no account, network, amount or reference on the page).
+- *Reviewers* see a held payment paid in rupees in the queue and in full, and approving it sells and pays out at once. The
+  console's own view of sales and payouts is slice 6.
+- *Checked on a real database with the real API:* ₹10,000 paid out by UPI at once and ₹2,00,000 by IMPS a minute later by the
+  background worker, with the rows, the books and the customer's page as expected; after a restart the stored payments read back
+  unchanged, and a payout that was in flight is kept but can no longer be followed by the simulated network (it waits; slice 6
+  alerts on it).
+- *A decision for you:* the payment's ledger (`GET /v1/crypto-payments/{id}/ledger`) shows the books as kept, so for a payment
+  paid in rupees a merchant also sees the gateway's spread and its gain or loss on the sale (and, as for every payment in crypto,
+  the partners' names in the account codes). If merchants should see only their own lines, that is a small change.
+
+**Not yet:** the console's view of sales and payouts, alerts (a payout that failed for good, a payment waiting with a withdrawn
+account, a payout that cannot be followed) and the reconciliation of the exchange and the payout network (slice 6), including a
+way for a person to send undelivered rupees to another of the merchant's accounts.
 
 ## Beyond the sample: for your lawyer and accountant
 

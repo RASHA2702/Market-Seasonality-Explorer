@@ -5,8 +5,12 @@ using FiatCryptoGateway.Domain.CryptoPayments;
 
 namespace FiatCryptoGateway.Api.Contracts;
 
-/// <summary>A payment for one of the merchant's customers: a price in a fiat currency, paid in one of the accepted stablecoins.</summary>
-public sealed record CreateCryptoPaymentRequest(string? PriceCurrency, decimal? PriceAmount, string? PayAsset, string? CustomerId);
+/// <summary>
+/// A payment for one of the merchant's customers: a price in a fiat currency, paid in one of the accepted stablecoins.
+/// <c>SettleIn</c> says how the merchant is paid: left out, in that stablecoin, to its settlement wallet; <c>INR</c>, in rupees, to its
+/// bank account or UPI address (the price must then be in rupees).
+/// </summary>
+public sealed record CreateCryptoPaymentRequest(string? PriceCurrency, decimal? PriceAmount, string? PayAsset, string? CustomerId, string? SettleIn = null);
 
 /// <summary>
 /// A test customer's transfer to a payment's deposit address. All optional: the exact amount, from a made-up wallet, confirmed
@@ -16,9 +20,61 @@ public sealed record SimulateCryptoDepositRequest(decimal? Amount, string? From,
 
 public sealed record SimulateBlocksRequest(int? Blocks);
 
-/// <summary>How the customer's amount splits: the merchant is paid <c>SettlementAmount</c>, in the same asset.</summary>
+/// <summary>
+/// How the payment splits, fixed when it was created. Paid in the stablecoin: what the customer sends is the fee, the GST on it, the
+/// network fee and <c>SettlementAmount</c>, all in that stablecoin. Paid in rupees: the price is the spread, the fee, the GST on it,
+/// the payout network's charge (<c>PayoutFee</c>) and <c>SettlementAmount</c>, all in rupees, paid out over <c>PayoutNetwork</c>
+/// (<c>UPI</c>, <c>IMPS</c>, <c>NEFT</c> or <c>RTGS</c>); there is no network fee.
+/// </summary>
 public sealed record CryptoPaymentTermsResponse(
-    string MarketRate, string ServiceFee, string Gst, string NetworkFee, string SettlementAmount, string SettlementAsset);
+    string MarketRate,
+    string ServiceFee,
+    string Gst,
+    string? NetworkFee,
+    string SettlementAmount,
+    string SettlementAsset,
+    string? Spread = null,
+    string? PayoutFee = null,
+    string? PayoutNetwork = null)
+{
+    public static CryptoPaymentTermsResponse From(CryptoPaymentQuote quote)
+    {
+        ArgumentNullException.ThrowIfNull(quote);
+        var rate = quote.MarketRate.ToString(CultureInfo.InvariantCulture);
+        return quote.Settlement switch
+        {
+            StablecoinTerms terms => new(
+                rate, terms.ServiceFee.ToFixedString(), terms.Gst.ToFixedString(), terms.NetworkFee.ToFixedString(), terms.Amount.ToFixedString(),
+                terms.Amount.Asset.Id.ToString()),
+            RupeeTerms terms => new(
+                rate, terms.ServiceFee.ToFixedString(), terms.Gst.ToFixedString(), null, terms.Amount.ToFixedString(), terms.Amount.Asset.Id.ToString(),
+                terms.Spread.ToFixedString(), terms.PayoutFee.ToFixedString(), CryptoPayoutResponse.NetworkName(terms.Rail)),
+            _ => throw new NotSupportedException("A payment settled this way cannot be shown."),
+        };
+    }
+}
+
+/// <summary>
+/// The latest payout of a merchant paid in rupees: the network, the amount, where it went (masked, as the payout destination shows
+/// it), the network's own reference for it (a UTR, for example, to find it on a bank statement), how many times it has been sent,
+/// and when the network confirmed it. What the gateway's partners charged it is not the merchant's: its charge is in the terms.
+/// </summary>
+public sealed record CryptoPayoutResponse(
+    string Network, string Amount, string Destination, string Reference, int Attempts, DateTimeOffset SentAt, DateTimeOffset? CompletedAt)
+{
+    public static CryptoPayoutResponse? From(CryptoPaymentOrder payment)
+    {
+        ArgumentNullException.ThrowIfNull(payment);
+        return payment.Payout is { } payout
+            ? new CryptoPayoutResponse(
+                NetworkName(payout.Rail), payout.Amount.ToFixedString(), payout.DestinationLabel, payout.Reference, payment.PayoutAttempts,
+                payout.InitiatedAt, payout.CompletedAt)
+            : null;
+    }
+
+    /// <summary>A payout network as banks write it: UPI, IMPS, NEFT or RTGS.</summary>
+    public static string NetworkName(PayoutRail rail) => rail.ToString().ToUpperInvariant();
+}
 
 public sealed record CryptoDepositResponse(string TransactionHash, string Amount, int Confirmations, DateTimeOffset SeenAt);
 
@@ -29,8 +85,10 @@ public sealed record CryptoRefundResponse(string TransactionHash, string Amount,
 /// <summary>
 /// A payment made in crypto, as its merchant sees it: review, rejection and freezing all appear as <c>OnHold</c> (see
 /// <see cref="CryptoPaymentMerchantView"/>), and the paying wallet is not shown. <c>CheckoutUrl</c> is the gateway's hosted
-/// page the merchant sends its customer to: it shows what to send and where, and how the payment is getting on. A reviewer
-/// gets the full view (<c>fullDetail</c>): the real status and every step, including review, rejection and freezing.
+/// page the merchant sends its customer to: it shows what to send and where, and how the payment is getting on. A merchant paid
+/// in rupees sees the payout destination the payment is paid into and, once sent, the payout; one paid in the stablecoin sees the
+/// transfer to its wallet (<c>Settlement</c>). A reviewer gets the full view (<c>fullDetail</c>): the real status and every step,
+/// including review, rejection and freezing.
 /// </summary>
 public sealed record CryptoPaymentResponse(
     Guid PaymentId,
@@ -48,7 +106,9 @@ public sealed record CryptoPaymentResponse(
     CryptoDepositResponse? Deposit,
     CryptoSettlementResponse? Settlement,
     CryptoRefundResponse? Refund,
-    IReadOnlyList<OrderEventResponse> Events)
+    IReadOnlyList<OrderEventResponse> Events,
+    Guid? PayoutDestinationId = null,
+    CryptoPayoutResponse? Payout = null)
 {
     public static CryptoPaymentResponse From(CryptoPaymentOrder payment, CheckoutLinks links, bool fullDetail = false)
     {
@@ -58,8 +118,6 @@ public sealed record CryptoPaymentResponse(
             ? payment.Events.Select(e => new OrderEventResponse(e.Sequence, e.From?.ToString(), e.To.ToString(), e.OccurredAt, e.Reason))
             : CryptoPaymentMerchantView.Events(payment).Select(e => new OrderEventResponse(e.Sequence, e.From, e.To, e.OccurredAt, e.Reason));
         var quote = payment.Quote;
-        var terms = quote.Settlement as StablecoinTerms
-            ?? throw new NotSupportedException("Only payments settled in a stablecoin can be shown yet.");
         return new CryptoPaymentResponse(
             payment.PaymentId,
             fullDetail ? payment.Status.ToString() : CryptoPaymentMerchantView.Status(payment.Status),
@@ -72,13 +130,7 @@ public sealed record CryptoPaymentResponse(
             payment.DepositAddress ?? string.Empty,
             payment.PayBy,
             links.CryptoUrl(payment.PaymentId),
-            new CryptoPaymentTermsResponse(
-                quote.MarketRate.ToString(CultureInfo.InvariantCulture),
-                terms.ServiceFee.ToFixedString(),
-                terms.Gst.ToFixedString(),
-                terms.NetworkFee.ToFixedString(),
-                terms.Amount.ToFixedString(),
-                terms.Amount.Asset.Id.ToString()),
+            CryptoPaymentTermsResponse.From(quote),
             payment.Deposit is { } deposit
                 ? new CryptoDepositResponse(deposit.TransactionHash, deposit.Amount.ToFixedString(), deposit.Confirmations, deposit.SeenAt)
                 : null,
@@ -88,7 +140,9 @@ public sealed record CryptoPaymentResponse(
             payment.Refund is { } refund
                 ? new CryptoRefundResponse(refund.TransactionHash, refund.Amount.ToFixedString(), refund.FeeKept.ToFixedString())
                 : null,
-            [.. events]);
+            [.. events],
+            payment.PayoutDestinationId,
+            CryptoPayoutResponse.From(payment));
     }
 }
 

@@ -1,5 +1,19 @@
 # Change log
 
+## 2026-12-02 — M9, fifth slice: merchants ask to be paid in rupees through the API
+
+- **`POST /v1/crypto-payments` takes `"settleIn": "INR"`.** The answer shows the rupee split (spread, fee, GST, payout charge and
+  the merchant's share, in rupees), the payout network and the payout destination. Payments in the stablecoin answer as before.
+- **The payment shows its payout:** the network, the amount, the masked destination, the network's reference (a UTR), the attempts
+  and when it was sent and confirmed. Never the account number, the holder's name, the gateway's partners or the sale.
+- **Webhooks and the customer's page** needed no change; tests show the new statuses reach the merchant and that the customer
+  sees only "payment received".
+- **Reviewers** see held rupee payments in the queue and in full; approving one sells and pays out at once.
+- **Checked with the real API on a real database**, including a restart while a payout was in flight.
+- **For you to decide:** whether a merchant's view of a payment's ledger should leave out the gateway's spread and its gain or loss
+  on the sale.
+- **Checked by breaking it on purpose:** the numbers are in the commit message.
+
 ## 2026-12-02 — M9, fourth slice: payments paid out in rupees are stored in PostgreSQL
 
 - **Migration 020.** A payment's settlement can be in the stablecoin or in rupees, each with its own figures that the database

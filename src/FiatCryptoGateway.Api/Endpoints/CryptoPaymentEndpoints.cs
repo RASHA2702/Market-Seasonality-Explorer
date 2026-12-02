@@ -117,7 +117,7 @@ public static class CryptoPaymentEndpoints
             }
 
             var payment = await payments.CreateAsync(
-                clientId, new CreateCryptoPaymentCommand(request.PriceCurrency, amount, request.PayAsset, request.CustomerId), cancellationToken);
+                clientId, new CreateCryptoPaymentCommand(request.PriceCurrency, amount, request.PayAsset, request.CustomerId, request.SettleIn), cancellationToken);
             return new StoredResponse(StatusCodes.Status201Created, JsonSerializer.Serialize(CryptoPaymentResponse.From(payment, links), json));
         }
         catch (JsonException)
