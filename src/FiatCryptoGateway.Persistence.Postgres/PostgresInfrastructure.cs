@@ -233,6 +233,7 @@ public static class PostgresServiceCollectionExtensions
         services.AddSingleton<IOutbox, PostgresOutbox>();
         services.AddSingleton<IReconciliationStore, PostgresReconciliationStore>();
         services.AddSingleton<ISettlementStore, PostgresSettlementStore>();
+        services.AddSingleton<IPayoutDestinationStore, PostgresPayoutDestinationStore>();
         services.AddSingleton<Application.Reviewers.IReviewerAccessStore, PostgresReviewerAccessStore>();
         services.AddSingleton<Application.Alerts.IBackupRunStore, PostgresBackupRunStore>();
         services.AddSingleton<Application.Payments.IPaymentAttemptStore, PostgresPaymentAttemptStore>();

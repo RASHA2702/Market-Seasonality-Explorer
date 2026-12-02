@@ -378,9 +378,23 @@ a bank account (the account number and the IFSC code) or a UPI address, built on
 | `100000000005` | `closed.account@testbank` | Closed: refused. |
 | `100000000006` | `outage.partner@testbank` | The partner does not answer: refused, try again later. |
 
-Not built in this part: PostgreSQL storage, the merchant API, the reviewer's console and alerts (parts b and c).
+**Slice 2, part b (built 2026-12-02), storage and the merchant API.**
 
-**Not yet:** storage, API and console for payout destinations; the exchange and the payout network (simulated); the steps that
+- *PostgreSQL* (migration 019): the destinations and their history, with the same guarantees as settlement wallets: the
+  history cannot be changed, only a destination's status and retirement can change, a closed destination stays closed, an
+  approved one can only be disabled, a destination whose holder is blocked can never be approved, a reviewer's decision always
+  has a reason, and a change and its webhook notification are saved in one transaction. The database also refuses a masked form
+  with more than four digits in a row, so a whole account number can never be stored there by mistake; a test looks for the
+  account number in the tables and in the queued webhooks, and finds it nowhere.
+- *The merchant API:* `GET` and `POST /v1/payout-destinations` and `POST /v1/payout-destinations/{id}/disable`: the masked form
+  and a neutral status come back, never the name on the account or anything about the check. The merchant's name for the
+  comparison is the `DisplayName` of its API client (or its client ID). When the partner cannot be reached the answer is `503`
+  with `Retry-After`, because nothing is wrong with the request.
+- *Webhooks:* `payout_destination.status_changed`, signed and delivered like the other notifications.
+
+Not built in this part: the reviewer's API, console and alerts (part c).
+
+**Not yet:** the reviewer's API, console and alerts for payout destinations; the exchange and the payout network (simulated); the steps that
 call them; alerts; reconciliation of the payout network. A payment settled in rupees cannot be created through the API yet.
 
 ## Beyond the sample: for your lawyer and accountant

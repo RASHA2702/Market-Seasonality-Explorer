@@ -1,5 +1,22 @@
 # Change log
 
+## 2026-12-02 — M9, second slice (part b): payout destinations are stored, and merchants register them by API
+
+- **Stored in PostgreSQL** (migration 019), with the guarantees settlement wallets have: history that cannot be changed, a
+  closed destination stays closed, an approved one can only be disabled, a blocked holder can never be approved, a decision
+  always has a reason, and a change and its notification are saved together. The database refuses a masked form with more than
+  four digits in a row, so an account number cannot end up in it by mistake; a test searches the tables and the queued webhooks
+  for the account number and finds it nowhere.
+- **Merchant API:** `GET` and `POST /v1/payout-destinations` (a bank account with `accountNumber` and `ifsc`, or a UPI address)
+  and `POST /v1/payout-destinations/{id}/disable`. What comes back is the masked form and a neutral status
+  (`UnderReview`, `CoolingOff`, `Active`, `Replaced`, `NotAccepted`, `Disabled`), never the name on the account or anything about
+  the check. A request that mixes the fields of the two kinds is refused.
+- **When the payout partner cannot be reached,** nothing is registered and the answer is `503` with `Retry-After: 30`, so a
+  client retries instead of treating it as a mistake in its request.
+- **Webhook** `payout_destination.status_changed`, signed like the others, with the masked form only.
+- **Not yet:** the reviewer's API, console and alerts for destinations (part c).
+- **Checked on the real database and by breaking it on purpose:** the numbers and what was found are in the commit message.
+
 ## 2026-12-01 — M9, second slice (part a): where a merchant is paid in rupees
 
 - **A merchant's bank account or UPI address** can now be registered (rules and service, in memory; the API comes next). It is

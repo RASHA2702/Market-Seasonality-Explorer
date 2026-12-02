@@ -461,6 +461,9 @@ public static class GatewayEndpoints
 /// <summary>Turns rule violations into 422 and missing resources into 404, with a stable error code.</summary>
 internal sealed class GatewayErrorFilter : IEndpointFilter
 {
+    /// <summary>Refusals that mean "try again later", not "this request is wrong".</summary>
+    private static readonly HashSet<string> TemporaryCodes = new(StringComparer.Ordinal) { "PAYOUT_VERIFICATION_UNAVAILABLE" };
+
     public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {
         try
@@ -469,9 +472,16 @@ internal sealed class GatewayErrorFilter : IEndpointFilter
         }
         catch (GatewayRuleException exception)
         {
+            // Nothing is wrong with the request when a partner cannot be reached: say so with a status a client retries on.
+            var temporary = TemporaryCodes.Contains(exception.Code);
+            if (temporary)
+            {
+                context.HttpContext.Response.Headers.RetryAfter = "30";
+            }
+
             return Results.Json(
                 new ErrorResponse(new ErrorDetail(exception.Code, exception.Message)),
-                statusCode: StatusCodes.Status422UnprocessableEntity);
+                statusCode: temporary ? StatusCodes.Status503ServiceUnavailable : StatusCodes.Status422UnprocessableEntity);
         }
         catch (ResourceNotFoundException exception)
         {

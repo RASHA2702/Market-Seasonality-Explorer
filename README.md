@@ -28,7 +28,7 @@ provider setting that looks live (a non-test environment or URL, or a live-looki
 | Risk rules | Before the payment network is asked, a payment is checked against settings: rupees only, a cap on one payment, a daily limit per merchant, and limits on tries with one card or UPI address and by one merchant. A merchant you list as verified gets higher caps. A payment over a limit is declined and recorded with its own reason, and nothing is charged. The numbers are placeholders for your lawyer and accountant. |
 | Hosted checkout | Every order comes with a signed link to a mobile-first page the gateway hosts. The customer sees the merchant, the amount in rupees and the deadline, and pays by UPI or card. The details go to the gateway's own processor; the page handles the bank's check (a one-time password, or approving a UPI request) and says in plain words why a payment did not go through, with the forms back to try again. Nothing typed is ever put back into a page or an address. Customers see only "waiting for payment", "payment received", "refund started", "refunded" or "expired": compliance holds look like any received payment. The page loads nothing from other sites and cannot be framed. |
 | Settlement wallets | Each merchant registers one wallet per network to be paid into. Every new wallet is screened: a clean one can receive payments only after a 24-hour cooling-off period, so a merchant can disable a wallet it did not add; a risky one, or one whose screening could not finish, waits for a reviewer; a sanctioned one can never be approved. Merchants see only neutral statuses. |
-| Payout destinations (in progress) | A merchant paid in rupees registers a bank account (account number and IFSC) or a UPI address. The payout partner confirms the account exists and says whose it is; the gateway keeps only the partner's reference and a masked form (`Test Bank XXXX0001`), never the account number. An account in the merchant's own name is usable after a 24-hour cooling-off period; any other name, or a risky holder, waits for a reviewer; a sanctioned holder can never be approved. One destination of each kind is in use at a time, and the merchant is told of every change by webhook. In the sandbox only the published test accounts are accepted (listed in [docs/own-gateway.md](docs/own-gateway.md)). **Rules and service only so far**: storage in PostgreSQL, the merchant API and the console come next. |
+| Payout destinations (in progress) | A merchant paid in rupees registers a bank account (account number and IFSC) or a UPI address. The payout partner confirms the account exists and says whose it is; the gateway keeps only the partner's reference and a masked form (`Test Bank XXXX0001`), never the account number. An account in the merchant's own name is usable after a 24-hour cooling-off period; any other name, or a risky holder, waits for a reviewer; a sanctioned holder can never be approved. One destination of each kind is in use at a time, and the merchant is told of every change by webhook. In the sandbox only the published test accounts are accepted (listed in [docs/own-gateway.md](docs/own-gateway.md)). Stored in PostgreSQL (migration 019) and registered through the merchant API (`/v1/payout-destinations`); the reviewer's console and alerts for them come next. |
 | Reconciliation | Every morning (India time), each provider's settlement report for the previous day (the one that collects rupees, and the custody partner for crypto in both directions) is compared with the books by the provider's own IDs. Movements missing on either side, different amounts and duplicates are recorded for a person to check; the books are never changed automatically. The day before is checked again, so a movement reported a day late clears. |
 | Merchant webhooks | Every order status change a merchant may see, and every change to its settlement wallets, is posted to its webhook URL, signed with its own secret. A notification is saved in the same transaction as the change, so it is never lost or invented; one order's notifications arrive in order; failures are retried with backoff for about 3 hours, then recorded as given up. Reviewers can see each delivery's state and send a given-up notification again. |
 | Reviewer console | One page at `/review` for the compliance officer: held payments to decide, frozen payments to release, wallets to review, reconciliation differences, notifications that failed, whether the ledger balances, and the state of the backups and alerts (the last backup, the problems the alert check sees now, and the alert emails sent). Reviewers sign in with their own username, password and a code from an authenticator app; the session lives only in the page's memory and ends after 30 minutes without activity. |
@@ -37,7 +37,7 @@ provider setting that looks live (a non-test environment or URL, or a live-looki
 | Containers and HTTPS | The API as a small container image (no shell, non-root, read-only), started with PostgreSQL behind an HTTPS proxy (Caddy) by one command. Caddy gets and renews certificates by itself: a local one for this machine, a public one for a real domain. The reviewer console and review API answer only from private networks (configurable), and per-client sign-in limits use the address the proxy saw, which clients cannot fake. Checked end to end in CI. |
 | Database backups | Every night (and at start), the database is dumped, restored into a scratch database and checked (the ledger balances, nothing is missing), then encrypted to a key you keep off the server. Old local copies are pruned; new ones can be copied off-site. A restore command recovers any backup into a new database, never over the live one. CI backs up, restores and compares on every push. |
 | Email alerts | Every 5 minutes the gateway checks for held payments and new wallets waiting long for review (and again when the 24-hour limit passes), payments stuck between the payment network and their order, reconciliation differences, notifications given up on, and failed or missing backups. Someone is emailed when something new appears, reminded while problems stay open, and told once when all is clear. Emails carry no customer details and link to the console. |
-| Tests and CI | 1,463 .NET tests (62 of them against a real PostgreSQL in Docker), 112 database constraint tests, a check of the whole container stack through the HTTPS proxy, and a secret scan, run on every push. |
+| Tests and CI | 1,502 .NET tests (72 of them against a real PostgreSQL in Docker), 146 database constraint tests, a check of the whole container stack through the HTTPS proxy, and a secret scan, run on every push. |
 
 What it does **not** do yet, and what is needed to get there, is in
 [docs/decisions.md](docs/decisions.md).
@@ -328,6 +328,28 @@ merchant learns of a wallet it did not register while it is still cooling off an
 
 Wallet notifications carry the merchant's statuses only, never screening results or a reviewer's reasons.
 
+Changes to a merchant's payout destinations (a bank account or UPI address it is paid into in rupees) are notified the same
+way, as `payout_destination.status_changed`, with the masked form of the destination and never the account number, the name
+the bank holds, a reviewer's reasons or any screening:
+
+```json
+{
+  "id": "0f6b2c1e-4a85-4f0e-b7d2-8e53a1c9d6f4",
+  "type": "payout_destination.status_changed",
+  "createdAt": "2026-12-01T06:00:00+00:00",
+  "data": {
+    "destinationId": "3d7f9a52-6b1e-4c80-9f4a-2e8b5c7d1a63",
+    "kind": "BankAccount",
+    "display": "Test Bank XXXX0001",
+    "label": "Main account",
+    "status": "CoolingOff",
+    "usableFrom": "2026-12-02T06:00:00+00:00",
+    "sequence": 1,
+    "occurredAt": "2026-12-01T06:00:00+00:00"
+  }
+}
+```
+
 Any 2xx answer counts as delivered; redirects are not followed. Delivery is
 at least once, so the merchant should ignore an `id` it has already processed. The merchant verifies the
 signature over the raw body before parsing it, for example in Python:
@@ -473,6 +495,38 @@ payments. Only one change per network can be waiting at a time. Reviewers see wa
 `GET /v1/review/settlement-wallets` and decide with `/approve`, `/reject` or `/disable`, each with a `reason`.
 Settings are under `Gateway:Settlement`: `CoolingOffHours` (24) and `Networks` (`tron,polygon,ethereum,solana`).
 For local testing, `Gateway__Settlement__CoolingOffHours=0` makes clean wallets usable at once.
+
+### Payout destinations
+
+A merchant that is to be paid in rupees (crypto to fiat, milestone M9) registers the bank account or UPI address it is paid
+into, with its merchant key. Two kinds, one in use at a time for each:
+
+```bash
+curl -s -X POST http://127.0.0.1:5080/v1/payout-destinations -H "Authorization: Bearer $key" -H "Content-Type: application/json" -d '{"kind":"BankAccount","accountNumber":"100000000001","ifsc":"TEST0000001","label":"Main account"}'
+curl -s -X POST http://127.0.0.1:5080/v1/payout-destinations -H "Authorization: Bearer $key" -H "Content-Type: application/json" -d '{"kind":"UpiAddress","upiAddress":"test.merchant@testbank"}'
+```
+
+The details go to the payout partner, which confirms the account exists and is open and says whose it is. The gateway keeps the
+partner's reference and a masked form (`Test Bank XXXX0001`, `t***@testbank`), never the account number; the response and every
+notification show only the masked form. The name the bank holds on the account is compared with the merchant's name (the
+`DisplayName` of its API client, or its client ID): an account in the merchant's own name is accepted, any other waits for a
+reviewer. The merchant sees one of these statuses, never the name on the account or anything about the check:
+
+| Status | Meaning |
+|---|---|
+| `CoolingOff` | Checked and in the merchant's own name; it can be paid into from `usableFrom` (24 hours after registration by default). A merchant that did not register it should disable it at once. |
+| `UnderReview` | Waiting for a reviewer: the name on the account is not the merchant's, or the holder looks risky. A holder on a sanctions list stays here until a reviewer rejects it; it can never be approved. |
+| `Active` | Paid into, for its kind. |
+| `Replaced` | A newer destination of the same kind took over when it became usable. Until then this one stayed active. |
+| `NotAccepted`, `Disabled` | Declined by a reviewer, or withdrawn by the merchant (`POST /v1/payout-destinations/{id}/disable`) or a reviewer. |
+
+Registering the same account again returns it (200). Only one change of each kind can be waiting at a time
+(`PAYOUT_DESTINATION_CHANGE_PENDING`). Refusals: `INVALID_REQUEST` (no `kind`, or fields of the other kind), `INVALID_PAYOUT_DESTINATION`
+(not the shape of an account number, an IFSC code or a UPI address), `PAYOUT_DESTINATION_NOT_VERIFIED` (no such open account),
+`TEST_ACCOUNTS_ONLY` (the sandbox accepts only the published test accounts, in [docs/own-gateway.md](docs/own-gateway.md)). When the
+partner cannot be reached nothing is registered and the answer is `503` with `Retry-After: 30` and the code
+`PAYOUT_VERIFICATION_UNAVAILABLE`; try again later. Setting: `Gateway:Payouts:CoolingOffHours` (24, from 0 to 720). Payouts
+themselves, the sale of the stablecoin and the merchant's payments in rupees are not built yet.
 
 ### Daily reconciliation
 
@@ -654,6 +708,8 @@ storage keeps them with its own retention rules.
 | `GET /v1/review/orders/{id}/webhooks` | Reviewers only: each merchant notification for the order, with its delivery state, attempts and last error. |
 | `GET /v1/settlement/wallets`, `POST /v1/settlement/wallets` | The merchant's settlement wallets, newest first; register one (`network`, `address`, optional `label`). |
 | `POST /v1/settlement/wallets/{id}/disable` | Withdraw one of the merchant's wallets. |
+| `GET /v1/payout-destinations`, `POST /v1/payout-destinations` | The merchant's payout destinations, newest first; register one (`kind` `BankAccount` with `accountNumber` and `ifsc`, or `UpiAddress` with `upiAddress`; optional `label`). 201 when new, 200 when already registered; 503 with `Retry-After` when the payout partner cannot be reached. |
+| `POST /v1/payout-destinations/{id}/disable` | Withdraw one of the merchant's destinations. |
 | `GET /v1/review/settlement-wallets`, `GET /v1/review/settlement-wallets/{id}` | Reviewers only: wallets waiting for review, with their screening and history. |
 | `GET /v1/review/settlement-wallets/{id}/webhooks` | Reviewers only: the merchant notifications about a wallet, with their delivery state. |
 | `POST /v1/review/settlement-wallets/{id}/approve`, `/reject`, `/disable` | Reviewer decisions on a wallet, each with a `reason`. A sanctioned wallet cannot be approved. |

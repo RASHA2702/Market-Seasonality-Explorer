@@ -390,6 +390,11 @@ The schema enforces in the database what the domain enforces in code:
 - the states a payment in crypto passes through when the merchant is paid in rupees (sold, payout sent, payout failed) are in
   the same state machine (migration 018), compared with the code by the same test. The tables do not store such a payment's
   figures, its sale or its payout yet, so the database still refuses anything but stablecoin settlement;
+- a merchant's payout destinations (migration 019) are kept like its settlement wallets: their history is append-only, only a
+  destination's status and retirement can change, a closed one stays closed, an approved one can only be disabled, one whose
+  holder is blocked can never be approved, and a reviewer's decision always has a reason. The masked form the gateway shows
+  cannot hold more than four digits in a row, so a whole account number cannot be stored by mistake (the payout partner holds the
+  details);
 - a journal entry belongs to an order or to a crypto payment: the foreign key to orders was replaced by a check at commit
   that the entry's subject exists in either table, so an entry for neither is refused (and its payment's change with it).
 

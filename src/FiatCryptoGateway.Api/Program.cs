@@ -21,6 +21,7 @@ app.UseRateLimiter();
 app.MapHealthChecks("/health");
 app.MapGatewayEndpoints();
 app.MapCryptoPaymentEndpoints();
+app.MapPayoutDestinationEndpoints();
 app.MapCheckout();
 app.MapCryptoCheckout();
 app.MapReviewConsole();
