@@ -78,7 +78,7 @@ Customer ─► hosted checkout (card | UPI | netbanking | bank transfer)
 |---|---|---|---|
 | Fiat to crypto | Rupees, by card or UPI | Stablecoins, to the merchant's wallet | Built in the sandbox (M1, M2) |
 | Crypto to crypto | Stablecoins, to a deposit address | Stablecoins, to the merchant's wallet | Built in the sandbox (M8) |
-| Crypto to fiat | Stablecoins, to a deposit address | Rupees, to the merchant's bank account or UPI address | Started (M9: the quote, the payment's states and the books, the merchant's bank account, the simulated exchange and payout network and the steps that use them are built; storage, API and console are next; M8 is its first half) |
+| Crypto to fiat | Stablecoins, to a deposit address | Rupees, to the merchant's bank account or UPI address | Started (M9: the quote, the payment's states and the books, the merchant's bank account, the simulated exchange and payout network, the steps that use them and their storage in PostgreSQL are built; the API and console are next; M8 is its first half) |
 
 **What "like Visa and Mastercard" means here** (an assumption; say if you meant something else). Visa and Mastercard are
 card networks: licensed schemes that connect thousands of banks, with rules, fees and settlement between them. A start-up
@@ -343,7 +343,7 @@ the reconciliation of the payout network. Each slice is built, tested and broken
 - *The customer sees nothing new:* the sale and the payout look like any received payment. A merchant sees `Sold`,
   `PayoutInitiated`, `PayoutFailed` and `Completed` with their own numbering, like the other statuses.
 - *Database:* migration 018 adds the three states and their moves to the state machine the database enforces. Storing a
-  payment settled in rupees comes with slice 4; until then the database still refuses anything but stablecoin settlement.
+  payment settled in rupees came with slice 4 (migration 020).
 
 **Slice 2, part a (built 2026-12-01), where a merchant is paid: the rules and the service, in memory.** A merchant registers
 a bank account (the account number and the IFSC code) or a UPI address, built on the same ideas as settlement wallets:
@@ -442,7 +442,7 @@ the exchange, the payout network and the steps that use them are slice 3.
   `PAYOUT_NETWORK_UNAVAILABLE`, `PAYOUT_LIMIT_EXCEEDED` and `PAYOUT_FAILED`.
 
 **Slice 3, part b (built 2026-12-02), the payment flow to the bank.** The payment service now takes a payment paid out in rupees
-from start to end, in memory (storage is slice 4):
+from start to end (in memory here; slice 4 stores it in PostgreSQL):
 
 - *Asking for rupees.* A payment asks for them with `SettleIn = "INR"` (any case); left out, the merchant is paid in the stablecoin
   as before, and anything else is refused (`UNSUPPORTED_SETTLEMENT`). The price must then be in rupees. The merchant needs a bank
@@ -476,8 +476,33 @@ from start to end, in memory (storage is slice 4):
   sweep carries on; nothing is sold, sent or booked twice, even when the gateway is asked to process the same payment many times
   at once.
 
-**Not yet:** storage of these payments in PostgreSQL (slice 4); the merchant API, webhooks and the customer's page for them (slice
-5); the console, alerts (a payout that failed for good, a payment waiting with a withdrawn account) and the reconciliation of the
+**Slice 4 (built 2026-12-02), storage in PostgreSQL** (migration 020). A payment paid in rupees is stored and read back like
+any payment in crypto, so it survives a restart and works with several API instances:
+
+- *Its own figures.* Each way of paying the merchant has its own rule, which the database checks: in the stablecoin, the
+  customer's coins make up the fee, the GST, the network fee and the merchant's share, as before; in rupees, the spread, the fee,
+  the GST, the payout network's charge and the merchant's share make up the price, the price is in rupees, there is no wallet
+  and no network fee, and the payment names its payout network and the account it is paid into.
+- *Only the merchant's own account.* A payment names the destination together with its merchant, so the database refuses a
+  payment pointing at another merchant's bank account, whatever the code does.
+- *The quote never changes.* Once stored, no part of a payment's quote (the price, the figures, the network, the account, the
+  prices it was made from, the time to pay) can be changed, by the gateway or by anyone else with access to the database; each of
+  its 24 parts was tried on its own. A sale, once recorded, cannot change either.
+- *The sale and every payout.* The sale is kept with the exchange's reference, what it brought in and the rate; one trade sells
+  one payment only, and nothing is paid out before the sale. Every payout sent is kept in order, the failed ones too, with the
+  network's own reference and times, so each can be checked against the network's records. Each must be exactly the merchant's
+  share over the network the quote chose; only the latest can be confirmed, once; a payment is paid out at most once; and nothing
+  about a payout can be edited or deleted.
+- *The sweep* looks at sold payments and at payouts on their way or failed, as the in-memory one does.
+- *Checked on a real database:* a payment read back by a second instance at each step is identical; a retried payout keeps both
+  attempts; a payout the bank sent back still leaves the merchant owed after a reload; two instances racing on one payment sell and
+  pay once; a payment whose stored payouts disagree with its history is refused rather than trusted; and the times of a payout
+  network whose clock is a few seconds off are kept as the network gave them.
+- *Still simulations:* the exchange and the payout network forget everything when the gateway restarts, so a payout in flight at
+  that moment can no longer be followed; it waits (and slice 6 adds an alert for it).
+
+**Not yet:** the merchant API, webhooks and the customer's page for these payments (slice 5); the console, alerts (a payout that
+failed for good, a payment waiting with a withdrawn account, a payout that cannot be followed) and the reconciliation of the
 exchange and the payout network (slice 6), including a way for a person to send undelivered rupees to another of the merchant's
 accounts. A payment settled in rupees cannot be created through the API yet.
 

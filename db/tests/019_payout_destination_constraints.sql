@@ -191,9 +191,11 @@ BEGIN
         RAISE NOTICE 'ok: payout destinations are never deleted';
     END;
 
-    -- Each table's own protection is tried alone: the other's is switched off inside the attempt, which is undone either way.
+    -- Each table's own protection is tried alone: the other's is switched off inside the attempt, which is undone either way. So
+    -- is the reference from payments paid in rupees (migration 020), which would otherwise refuse the truncation before it starts.
     BEGIN
         ALTER TABLE gateway.payout_destination_action DISABLE TRIGGER payout_destination_action_no_truncate;
+        ALTER TABLE gateway.crypto_payment DROP CONSTRAINT fk_crypto_payment_payout_destination;
         TRUNCATE gateway.payout_destination, gateway.payout_destination_action;
         RAISE EXCEPTION 'FAILED: the payout destinations were truncated';
     EXCEPTION WHEN SQLSTATE 'LG003' THEN
@@ -202,6 +204,7 @@ BEGIN
 
     BEGIN
         ALTER TABLE gateway.payout_destination DISABLE TRIGGER payout_destination_no_truncate;
+        ALTER TABLE gateway.crypto_payment DROP CONSTRAINT fk_crypto_payment_payout_destination;
         TRUNCATE gateway.payout_destination, gateway.payout_destination_action;
         RAISE EXCEPTION 'FAILED: the history of the payout destinations was truncated';
     EXCEPTION WHEN SQLSTATE 'LG003' THEN

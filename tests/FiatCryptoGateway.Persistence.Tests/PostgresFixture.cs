@@ -52,7 +52,8 @@ public sealed class PostgresFixture : IAsyncLifetime
     /// A separate gateway instance: its own connection pool and its own sandbox providers. Most tests pay by the simulated
     /// partner's webhook, so that is the default; processor tests ask for <c>Processor</c>.
     /// </summary>
-    public ServiceProvider BuildServices(TimeProvider time, string fiatProvider = "SandboxPartner", IDictionary<string, string?>? settings = null)
+    public ServiceProvider BuildServices(
+        TimeProvider time, string fiatProvider = "SandboxPartner", IDictionary<string, string?>? settings = null, Action<IServiceCollection>? configure = null)
     {
         // New settlement wallets are usable at once here; the cooling-off period has its own tests. Every test shares one
         // database and the sandbox accepts only a few test cards and UPI addresses, so the limit on tries with one card or
@@ -76,6 +77,7 @@ public sealed class PostgresFixture : IAsyncLifetime
         services.AddSandboxProviders(configuration);
         services.AddPostgresStores(ConnectionString, applyMigrationsOnStartup: true);
         services.AddCryptoPayments(configuration);
+        configure?.Invoke(services);
         return services.BuildServiceProvider(validateScopes: true);
     }
 }

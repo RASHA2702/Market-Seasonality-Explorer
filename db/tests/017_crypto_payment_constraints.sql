@@ -64,9 +64,9 @@ BEGIN
 
     BEGIN
         PERFORM pg_temp.new_payment('a1700000-0000-0000-0000-000000000004', settlement_kind => 'RUPEES');
-        RAISE EXCEPTION 'FAILED: a settlement kind that is not built yet was accepted';
+        RAISE EXCEPTION 'FAILED: a payment paid in rupees was stored with the stablecoin''s figures';
     EXCEPTION WHEN check_violation THEN
-        RAISE NOTICE 'ok: only stablecoin settlement is stored';
+        RAISE NOTICE 'ok: a payment paid in rupees needs its own figures (migration 020 has the rest)';
     END;
 
     BEGIN

@@ -221,6 +221,26 @@ public sealed class RupeeSettlementOrderTests
     }
 
     [Fact]
+    public void EveryPayoutSent_IsKeptInOrder_TheFailedOnesUnconfirmed_AndOnlyTheLatestConfirmed()
+    {
+        var payment = CryptoFixtures.Sold();
+        var first = CryptoFixtures.Payout(payment, "UTR0001");
+        var second = CryptoFixtures.Payout(payment, "UTR0002") with { InitiatedAt = Later.AddMinutes(1) };
+
+        payment.RecordPayoutInitiated(first, Later);
+        payment.RecordPayoutFailed("PAYOUT_NETWORK_UNAVAILABLE", Later);
+        payment.RecordPayoutInitiated(second with { CompletedAt = Later }, Later.AddMinutes(1));      // a completion sent along is ignored
+        Assert.Equal([first, second], payment.Payouts);
+        payment.RecordPayoutCompleted("UTR0002", Later.AddMinutes(3));
+
+        Assert.Equal([first, second with { CompletedAt = Later.AddMinutes(3) }], payment.Payouts);
+        Assert.Equal(payment.Payouts[^1], payment.Payout);
+        Assert.Equal(2, payment.PayoutAttempts);
+        Assert.Empty(CryptoFixtures.Sold().Payouts);
+        Assert.Null(CryptoFixtures.Sold().Payout);
+    }
+
+    [Fact]
     public void TheTimeTheNetworkGives_IsKeptWithThePayout_WhileTheStepIsRecordedNow()
     {
         var payment = CryptoFixtures.PayoutInitiated();                          // sent at Start + 5 minutes

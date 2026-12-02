@@ -119,6 +119,7 @@ public sealed class CryptoPaymentOrder
     private readonly List<CryptoPaymentEvent> _events = [];
     private readonly List<ComplianceDecision> _complianceHistory = [];
     private readonly List<ReviewAction> _reviewActions = [];
+    private readonly List<RupeePayout> _payouts = [];
 
     private CryptoPaymentOrder(
         Guid paymentId,
@@ -190,8 +191,11 @@ public sealed class CryptoPaymentOrder
     /// <summary>The sale of the customer's stablecoin for rupees (a merchant paid in rupees).</summary>
     public CryptoSale? Sale { get; private set; }
 
-    /// <summary>The latest payout of the merchant's rupees; its history is in <see cref="Events"/>.</summary>
-    public RupeePayout? Payout { get; private set; }
+    /// <summary>The latest payout of the merchant's rupees; every one sent is in <see cref="Payouts"/>.</summary>
+    public RupeePayout? Payout => _payouts.Count == 0 ? null : _payouts[^1];
+
+    /// <summary>Every payout sent for this payment, in order: the failed ones, then the latest (see <see cref="Payout"/>).</summary>
+    public IReadOnlyList<RupeePayout> Payouts => _payouts.AsReadOnly();
 
     /// <summary>How many times the payout has been sent, counting the first.</summary>
     public int PayoutAttempts => _events.Count(step => step.To == CryptoPaymentStatus.PayoutInitiated);
@@ -454,7 +458,7 @@ public sealed class CryptoPaymentOrder
         }
 
         var retry = Status == CryptoPaymentStatus.PayoutFailed;
-        Payout = payout with { CompletedAt = null };
+        _payouts.Add(payout with { CompletedAt = null });
         MoveTo(CryptoPaymentStatus.PayoutInitiated, now, retry ? "PAYOUT_RETRIED" : "PAYOUT_INITIATED");
     }
 
@@ -476,7 +480,7 @@ public sealed class CryptoPaymentOrder
             throw new GatewayRuleException("PAYOUT_MISMATCH", "A payout cannot have gone through before it was sent.");
         }
 
-        Payout = Payout with { CompletedAt = completedAt is { } reported && reported < now ? reported : now };
+        _payouts[^1] = Payout with { CompletedAt = completedAt is { } reported && reported < now ? reported : now };
         MoveTo(CryptoPaymentStatus.Completed, now, "PAYOUT_COMPLETED");
     }
 
@@ -604,7 +608,7 @@ public sealed class CryptoPaymentOrder
         int version,
         Guid? payoutDestinationId = null,
         CryptoSale? sale = null,
-        RupeePayout? payout = null)
+        IEnumerable<RupeePayout>? payouts = null)
     {
         var payment = new CryptoPaymentOrder(paymentId, clientId, customerId, quote, merchantAddress, payoutDestinationId, createdAt)
         {
@@ -616,12 +620,12 @@ public sealed class CryptoPaymentOrder
             SettlementConfirmations = settlementConfirmations,
             Refund = refund,
             Sale = sale,
-            Payout = payout,
             Version = version,
         };
         payment._complianceHistory.AddRange(complianceHistory);
         payment._reviewActions.AddRange(reviewActions.OrderBy(action => action.Sequence));
         payment._events.AddRange(events.OrderBy(step => step.Sequence));
+        payment._payouts.AddRange(payouts ?? []);
         if (payment._events.Count == 0)
         {
             throw new InvalidOperationException($"Stored payment {paymentId} has no history.");

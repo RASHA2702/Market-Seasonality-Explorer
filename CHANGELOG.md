@@ -1,5 +1,20 @@
 # Change log
 
+## 2026-12-02 — M9, fourth slice: payments paid out in rupees are stored in PostgreSQL
+
+- **Migration 020.** A payment's settlement can be in the stablecoin or in rupees, each with its own figures that the database
+  checks: in rupees, the spread, the fee, the GST, the payout charge and the merchant's share add up to the price, which is in
+  rupees, with no wallet and no network fee.
+- **A payment can only name its own merchant's bank account or UPI address**, enforced by the database.
+- **The quote cannot change once stored**, and a recorded sale cannot change: every part was tried on its own.
+- **Every payout sent is kept**, failed ones included, with the network's own reference and times; only the latest can be
+  confirmed, once, and a payment is paid out at most once. Payouts cannot be edited or deleted.
+- **The store** writes and reads the rupee figures, the destination, the sale and the payouts, refuses a payment whose payouts
+  disagree with its history, and its sweep includes the new steps. A payment now keeps all its payouts in order, not only the
+  latest.
+- **Not yet:** the merchant API, webhooks and page (slice 5), the console, alerts and reconciliation (slice 6).
+- **Checked by breaking it on purpose:** the numbers and what was found are in the commit message.
+
 ## 2026-12-02 — M9, third slice (part b): a payment paid out in rupees, from start to end
 
 - **A payment can ask for the merchant to be paid in rupees** (`SettleIn = "INR"` on the service; the API comes with slice 5). The
