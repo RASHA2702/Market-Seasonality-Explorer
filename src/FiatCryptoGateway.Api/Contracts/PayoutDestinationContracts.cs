@@ -37,3 +37,53 @@ public sealed record PayoutDestinationResponse(
             destination.UsableFrom);
     }
 }
+
+public sealed record PayoutDestinationActionResponse(int Sequence, string Action, string Actor, string? Reason, DateTimeOffset OccurredAt);
+
+/// <summary>
+/// A payout destination as a reviewer sees it: the merchant's own name beside the name the bank holds on the account, how they
+/// compare, the partner's screening of the holder, what the merchant sees, and the whole history. Never an account number: the
+/// partner holds it, and the gateway does not.
+/// </summary>
+public sealed record ReviewPayoutDestinationResponse(
+    Guid DestinationId,
+    string Merchant,
+    string MerchantName,
+    string Kind,
+    string Display,
+    string? Label,
+    string Status,
+    string MerchantSees,
+    string HolderName,
+    string NameMatch,
+    string Screening,
+    string Provider,
+    string Reference,
+    DateTimeOffset RegisteredAt,
+    DateTimeOffset UsableFrom,
+    DateTimeOffset? RetiredAt,
+    IReadOnlyList<PayoutDestinationActionResponse> History)
+{
+    public static ReviewPayoutDestinationResponse From(PayoutDestination destination, string merchantName, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        return new ReviewPayoutDestinationResponse(
+            destination.DestinationId,
+            destination.ClientId,
+            merchantName,
+            destination.Kind.ToString(),
+            destination.Display,
+            destination.Label,
+            destination.Status.ToString(),
+            PayoutDestinationView.Status(destination, now),
+            destination.HolderName,
+            destination.NameMatch.ToString(),
+            destination.Risk.ToString(),
+            destination.Provider,
+            destination.Reference,
+            destination.RegisteredAt,
+            destination.UsableFrom,
+            destination.RetiredAt,
+            [.. destination.History.Select(action => new PayoutDestinationActionResponse(action.Sequence, action.Kind.ToString(), action.Actor, action.Reason, action.OccurredAt))]);
+    }
+}

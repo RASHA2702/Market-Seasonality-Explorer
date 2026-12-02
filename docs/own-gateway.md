@@ -392,10 +392,28 @@ a bank account (the account number and the IFSC code) or a UPI address, built on
   with `Retry-After`, because nothing is wrong with the request.
 - *Webhooks:* `payout_destination.status_changed`, signed and delivered like the other notifications.
 
-Not built in this part: the reviewer's API, console and alerts (part c).
+**Slice 2, part c (built 2026-12-02), the reviewer's side.**
 
-**Not yet:** the reviewer's API, console and alerts for payout destinations; the exchange and the payout network (simulated); the steps that
-call them; alerts; reconciliation of the payout network. A payment settled in rupees cannot be created through the API yet.
+- *The reviewer's API:* `GET /v1/review/payout-destinations` (the ones waiting, oldest first), `GET .../{id}` (one, in any state),
+  `GET .../{id}/webhooks` (the merchant notifications about it, with their delivery state) and `POST .../{id}/approve`,
+  `/reject` and `/disable`, each with a reason. The record shows the merchant's own name beside the name the bank holds on the
+  account, how they compare (matched, similar or different), the partner's screening of the holder, the partner's reference,
+  what the merchant sees, and the whole history; it never shows an account number. An approval of a holder on a sanctions list
+  is refused, as for wallets.
+- *The console:* a "Payout accounts to review" tile and section, built like the wallets one: each waiting account with the two
+  names to compare, badges for the name comparison and the screening, and Approve and Reject (a sanctioned holder can only be
+  rejected). The "Failed notifications" list now says what each is about (an order, a payment, a wallet or a payout account).
+  Checked in a real browser: the tile and the list, the decisions with a reason, what the merchant sees afterwards, that an
+  account in the merchant's own name is never listed, and a phone-width screen in dark mode without sideways scrolling.
+- *Alerts:* a destination waiting for review longer than `Gateway:Alerts:ReviewWarnAfterHours` (18) is a warning, like a new
+  wallet. The text carries the kind, the merchant and the hours, and nothing from the bank.
+
+**Slice 2 is complete in the sandbox:** a merchant can register where it is paid in rupees, the account is checked and compared
+by name, a person decides the doubtful ones, and every change is notified to the merchant. What it still cannot do is be paid:
+the exchange, the payout network and the steps that use them are slice 3.
+
+**Not yet:** the exchange and the payout network (simulated); the steps that call them; the merchant's payments in rupees through the API;
+the console, alerts and reconciliation for those payments. A payment settled in rupees cannot be created through the API yet.
 
 ## Beyond the sample: for your lawyer and accountant
 

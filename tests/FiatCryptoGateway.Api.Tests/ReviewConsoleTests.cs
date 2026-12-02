@@ -75,6 +75,84 @@ public sealed partial class ReviewConsoleTests(GatewayApiFactory factory) : ICla
     }
 
     [Fact]
+    public async Task ConsolePage_ListsPayoutAccountsToReview_WithTheTwoNamesToCompare_AndDecidesThemThroughTheirOwnRoutes()
+    {
+        using var browser = factory.CreateClient();
+
+        var page = await browser.GetStringAsync(new Uri("/review", UriKind.Relative));
+
+        foreach (var id in new[] { "destinations", "count-destinations", "destination-list" })
+        {
+            Assert.Contains($"id=\"{id}\"", page, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("api('/v1/review/payout-destinations')", page, StringComparison.Ordinal);
+        Assert.Contains("renderDestinations(destinations);", page, StringComparison.Ordinal);
+        Assert.Contains("['Name on the account', destination.holderName]", page, StringComparison.Ordinal);     // the bank's name, beside the merchant's own
+        Assert.Contains("destination.merchantName", page, StringComparison.Ordinal);
+        Assert.Contains("decision('Approve', '/v1/review/payout-destinations/' + destination.destinationId + '/approve')", page, StringComparison.Ordinal);
+        Assert.Contains("decision('Reject', '/v1/review/payout-destinations/' + destination.destinationId + '/reject', { danger: true })", page, StringComparison.Ordinal);
+        Assert.Contains("destination.screening === 'Blocked' ? null : decision('Approve'", page, StringComparison.Ordinal);   // a sanctioned holder can only be rejected
+        Assert.Contains("'wallet-list', 'destination-list',", page, StringComparison.Ordinal);                               // forgotten at sign-out like the rest
+        Assert.Contains("byId('count-destinations').textContent = destinations.length;", page, StringComparison.Ordinal);
+        Assert.Contains("'No payout accounts are waiting for review.'", page, StringComparison.Ordinal);
+        Assert.Contains("text: 'Name: ' + destination.nameMatch.toLowerCase()", page, StringComparison.Ordinal);
+        Assert.Contains("(destination.nameMatch === 'Matched' ? '' : ' warn')", page, StringComparison.Ordinal);                // anything but a match is flagged
+        Assert.Contains("text: 'Screening: ' + destination.screening", page, StringComparison.Ordinal);
+        Assert.Contains("(destination.screening === 'Low' ? '' : ' warn')", page, StringComparison.Ordinal);
+        Assert.Contains("destination.kind === 'UpiAddress' ? 'UPI address' : 'Bank account'", page, StringComparison.Ordinal);
+        Assert.Contains("h('code', { text: destination.display })", page, StringComparison.Ordinal);                             // the masked form, in code type like an address
+        Assert.Contains("wallets, destinations, runs", page, StringComparison.Ordinal);                                           // asked for, and taken, in the same order
+        Assert.Contains("api('/v1/review/settlement-wallets'),\n      api('/v1/review/payout-destinations'),\n      api('/v1/review/reconciliation/runs?limit=60')", page.Replace("\r\n", "\n", StringComparison.Ordinal), StringComparison.Ordinal);
+        Assert.Contains("renderWallets(wallets);\n    renderDestinations(destinations);\n    renderReconciliation(runs);", page.Replace("\r\n", "\n", StringComparison.Ordinal), StringComparison.Ordinal);
+        Assert.Contains("class=\"tile\" href=\"#destinations\"", page, StringComparison.Ordinal);
+        Assert.Contains("Payout accounts to review</span>", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task FailedNotifications_SayWhatEachOneIsAbout_WhateverItIsAbout()
+    {
+        using var browser = factory.CreateClient();
+
+        var page = await browser.GetStringAsync(new Uri("/review", UriKind.Relative));
+
+        Assert.Contains("payment_order: 'Order', crypto_payment: 'Payment', settlement_wallet: 'Wallet', payout_destination: 'Payout account'", page, StringComparison.Ordinal);
+        Assert.Contains("(aboutNames[delivery.about] ?? 'Item')", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AGivenUpNotificationAboutAPayoutAccount_IsListedForReviewers_AndCanBeSentAgain()
+    {
+        var sender = new SwitchableSender();
+        using var host = factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("Gateway:Webhooks:MaxAttempts", "1");
+            builder.UseSetting("Gateway:ApiKeys:Clients:0:WebhookUrl", "https://merchant.example/hooks");
+            builder.UseSetting("Gateway:ApiKeys:Clients:0:WebhookSecret", "test-only-merchant-webhook-secret-0123456789");
+            builder.ConfigureTestServices(services => services.AddSingleton<IWebhookSender>(sender));
+        });
+        var (merchantA, _, reviewer) = await ClientsAsync(host);
+        using var registered = await merchantA.PostAsJsonAsync(
+            new Uri("/v1/payout-destinations", UriKind.Relative), new { kind = "UpiAddress", upiAddress = SandboxBeneficiaries.UpiMatching });
+        var destination = (await registered.Content.ReadFromJsonAsync<PayoutDestinationResponse>())!;
+        var dispatcher = host.Services.GetRequiredService<MerchantWebhookDispatcher>();
+        while (await dispatcher.DispatchDueAsync(CancellationToken.None) > 0)
+        {
+        }
+
+        var failed = await reviewer.GetFromJsonAsync<List<FailedDeliveryResponse>>("/v1/review/webhooks/failed");
+
+        var failure = Assert.Single(failed!, delivery => delivery.About == "payout_destination");
+        Assert.Equal((destination.DestinationId, "client-a", "payout_destination.status_changed", "HTTP_500"), (failure.AboutId, failure.Merchant, failure.EventType, failure.LastError));
+        sender.Fail = false;
+        using var retried = await reviewer.PostAsync(new Uri($"/v1/review/webhooks/{failure.EventId}/retry", UriKind.Relative), null);
+        Assert.Equal(HttpStatusCode.NoContent, retried.StatusCode);
+        await dispatcher.DispatchDueAsync(CancellationToken.None);
+        var deliveries = await reviewer.GetFromJsonAsync<List<WebhookDeliveryResponse>>($"/v1/review/payout-destinations/{destination.DestinationId}/webhooks");
+        Assert.Equal("Delivered", Assert.Single(deliveries!).Status);
+    }
+
+    [Fact]
     public async Task ConsolePage_CanBeTurnedOff()
     {
         using var host = factory.WithWebHostBuilder(builder => builder.UseSetting("Gateway:Review:ConsoleEnabled", "false"));

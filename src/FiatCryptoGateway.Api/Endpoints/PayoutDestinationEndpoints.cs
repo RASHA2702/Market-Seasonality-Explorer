@@ -2,6 +2,7 @@ using System.Security.Claims;
 using FiatCryptoGateway.Api.Auth;
 using FiatCryptoGateway.Api.Contracts;
 using FiatCryptoGateway.Application.Payouts;
+using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Domain;
 using FiatCryptoGateway.Domain.Payouts;
 using Microsoft.Extensions.Options;
@@ -19,8 +20,62 @@ public static class PayoutDestinationEndpoints
         api.MapGet("/payout-destinations", List);
         api.MapPost("/payout-destinations", Register);
         api.MapPost("/payout-destinations/{destinationId:guid}/disable", Disable);
+
+        // The compliance officer's queue and decisions on payout destinations, across all merchants. Reviewers only.
+        var review = app.MapGroup("/v1/review/payout-destinations").RequireAuthorization(ApiPolicies.Reviewer).AddEndpointFilter<GatewayErrorFilter>();
+        review.MapGet(string.Empty, ListForReview);
+        review.MapGet("/{destinationId:guid}", GetForReview);
+        review.MapGet("/{destinationId:guid}/webhooks", GetWebhookDeliveries);
+        review.MapPost("/{destinationId:guid}/approve", (Guid destinationId, ReasonRequest? request, ClaimsPrincipal user, PayoutDestinationService payouts, IOptions<ApiKeyOptions> merchants, TimeProvider time, CancellationToken ct) =>
+            Decide(payouts.ApproveAsync(destinationId, user.GetClientId(), request?.Reason, ct), merchants.Value, time));
+        review.MapPost("/{destinationId:guid}/reject", (Guid destinationId, ReasonRequest? request, ClaimsPrincipal user, PayoutDestinationService payouts, IOptions<ApiKeyOptions> merchants, TimeProvider time, CancellationToken ct) =>
+            Decide(payouts.RejectAsync(destinationId, user.GetClientId(), request?.Reason, ct), merchants.Value, time));
+        review.MapPost("/{destinationId:guid}/disable", (Guid destinationId, ReasonRequest? request, ClaimsPrincipal user, PayoutDestinationService payouts, IOptions<ApiKeyOptions> merchants, TimeProvider time, CancellationToken ct) =>
+            Decide(payouts.DisableByReviewerAsync(destinationId, user.GetClientId(), request?.Reason, ct), merchants.Value, time));
         return app;
     }
+
+    private static async Task<IEnumerable<ReviewPayoutDestinationResponse>> ListForReview(
+        PayoutDestinationService payouts,
+        IOptions<ApiKeyOptions> merchants,
+        TimeProvider time,
+        CancellationToken cancellationToken)
+    {
+        var now = time.GetUtcNow();
+        return (await payouts.ListForReviewAsync(cancellationToken))
+            .Select(destination => ReviewPayoutDestinationResponse.From(destination, MerchantName(merchants.Value, destination.ClientId), now));
+    }
+
+    private static async Task<ReviewPayoutDestinationResponse> GetForReview(
+        Guid destinationId,
+        PayoutDestinationService payouts,
+        IOptions<ApiKeyOptions> merchants,
+        TimeProvider time,
+        CancellationToken cancellationToken)
+    {
+        var destination = await payouts.GetForReviewAsync(destinationId, cancellationToken);
+        return ReviewPayoutDestinationResponse.From(destination, MerchantName(merchants.Value, destination.ClientId), time.GetUtcNow());
+    }
+
+    private static async Task<IEnumerable<WebhookDeliveryResponse>> GetWebhookDeliveries(
+        Guid destinationId,
+        PayoutDestinationService payouts,
+        IOutbox outbox,
+        CancellationToken cancellationToken)
+    {
+        await payouts.GetForReviewAsync(destinationId, cancellationToken);              // 404 for an unknown destination
+        return (await outbox.ListForAggregateAsync(destinationId, cancellationToken)).Select(WebhookDeliveryResponse.From);
+    }
+
+    private static async Task<ReviewPayoutDestinationResponse> Decide(Task<PayoutDestination> decision, ApiKeyOptions merchants, TimeProvider time)
+    {
+        var destination = await decision;
+        return ReviewPayoutDestinationResponse.From(destination, MerchantName(merchants, destination.ClientId), time.GetUtcNow());
+    }
+
+    /// <summary>The name customers see for a merchant, which a blank one is refused at startup; without one, its client ID.</summary>
+    private static string MerchantName(ApiKeyOptions merchants, string clientId) =>
+        merchants.Clients.FirstOrDefault(client => client.ClientId == clientId)?.DisplayName ?? clientId;
 
     private static async Task<IEnumerable<PayoutDestinationResponse>> List(
         ClaimsPrincipal user,
@@ -42,8 +97,7 @@ public static class PayoutDestinationEndpoints
         CancellationToken cancellationToken)
     {
         var clientId = user.GetClientId();
-        // The name customers see for the merchant, which a blank one is refused at startup; without one, its client ID.
-        var merchantName = merchants.Value.Clients.FirstOrDefault(client => client.ClientId == clientId)?.DisplayName ?? clientId;
+        var merchantName = MerchantName(merchants.Value, clientId);
         var kind = ParseKind(request);
         var (destination, created) = kind == PayoutDestinationKind.BankAccount
             ? await payouts.RegisterBankAccountAsync(clientId, merchantName, request!.AccountNumber, request.Ifsc, request.Label, cancellationToken)

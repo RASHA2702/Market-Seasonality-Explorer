@@ -106,6 +106,7 @@ ul.plain li:last-child { border-bottom: 0; }
     <nav class="summary" aria-label="Summary">
       <a class="tile" href="#held"><span class="count" id="count-held">0</span><span class="label">Held payments</span><span class="hint" id="hint-held"></span></a>
       <a class="tile" href="#wallets"><span class="count" id="count-wallets">0</span><span class="label">Wallets to review</span><span class="hint"></span></a>
+      <a class="tile" href="#destinations"><span class="count" id="count-destinations">0</span><span class="label">Payout accounts to review</span><span class="hint"></span></a>
       <a class="tile" href="#frozen"><span class="count" id="count-frozen">0</span><span class="label">Frozen payments</span><span class="hint"></span></a>
       <a class="tile" href="#reconciliation"><span class="count" id="count-differences">0</span><span class="label">Reconciliation differences</span><span class="hint"></span></a>
       <a class="tile" href="#failed"><span class="count" id="count-failed">0</span><span class="label">Failed notifications</span><span class="hint"></span></a>
@@ -126,6 +127,12 @@ ul.plain li:last-child { border-bottom: 0; }
       <h2>Wallets to review</h2>
       <p class="lead">Merchants' new settlement wallets whose screening found risk or could not finish. A wallet on a sanctions list can only be rejected.</p>
       <div id="wallet-list"></div>
+    </section>
+
+    <section class="card" id="destinations">
+      <h2>Payout accounts to review</h2>
+      <p class="lead">Bank accounts and UPI addresses merchants want to be paid in rupees into, where the name the bank holds is not the merchant's own, or the holder looks risky. Compare the two names. A holder on a sanctions list can only be rejected. An approved account can be paid into after its cooling-off period.</p>
+      <div id="destination-list"></div>
     </section>
 
     <section class="card" id="frozen">
@@ -392,6 +399,28 @@ ul.plain li:last-child { border-bottom: 0; }
       'No wallets are waiting for review.');
   }
 
+  function renderDestinations(destinations) {
+    byId('count-destinations').textContent = destinations.length;
+    fill('destination-list', destinations, (destination) => h('article', { class: 'item' },
+      h('div', { class: 'row' },
+        h('strong', { text: destination.kind === 'UpiAddress' ? 'UPI address' : 'Bank account' }),
+        h('span', { class: 'badge' + (destination.nameMatch === 'Matched' ? '' : ' warn'), text: 'Name: ' + destination.nameMatch.toLowerCase() }),
+        h('span', { class: 'badge' + (destination.screening === 'Low' ? '' : ' warn'), text: 'Screening: ' + destination.screening })),
+      pairs([
+        ['Merchant', destination.merchant + (destination.merchantName === destination.merchant ? '' : ' (' + destination.merchantName + ')')],
+        ['Name on the account', destination.holderName], ['Account', h('code', { text: destination.display })], ['Label', destination.label],
+        ['Checked by', destination.provider + ' (' + destination.reference + ')'],
+        ['Registered', when(destination.registeredAt)], ['Usable from', when(destination.usableFrom) + ' if approved'],
+      ]),
+      h('div', { class: 'decisions' }, [
+        destination.screening === 'Blocked' ? null : decision('Approve', '/v1/review/payout-destinations/' + destination.destinationId + '/approve'),
+        decision('Reject', '/v1/review/payout-destinations/' + destination.destinationId + '/reject', { danger: true }),
+      ])),
+      'No payout accounts are waiting for review.');
+  }
+
+  const aboutNames = { payment_order: 'Order', crypto_payment: 'Payment', settlement_wallet: 'Wallet', payout_destination: 'Payout account' };
+
   const differenceNames = {
     MISSING_IN_LEDGER: 'Not in our books', MISSING_IN_REPORT: 'Not in the provider’s report', AMOUNT_MISMATCH: 'Different amounts',
     DUPLICATE_IN_LEDGER: 'Booked twice', DUPLICATE_IN_REPORT: 'Reported twice',
@@ -430,7 +459,7 @@ ul.plain li:last-child { border-bottom: 0; }
     });
     byId('failed-list').replaceChildren(deliveries.length
       ? table(['Notification', 'About', 'Merchant', 'Error', 'Attempts', 'Gave up', ''], deliveries.map((delivery) => [
-        delivery.eventType, (delivery.about === 'payment_order' ? 'Order ' : 'Wallet ') + short(delivery.aboutId), delivery.merchant,
+        delivery.eventType, (aboutNames[delivery.about] ?? 'Item') + ' ' + short(delivery.aboutId), delivery.merchant,
         h('span', { class: 'badge warn', text: delivery.lastError ?? 'Failed' }), delivery.attempts, when(delivery.gaveUpAt), sendAgain(delivery),
       ]))
       : h('p', { class: 'empty', text: 'No failed notifications in the last 7 days.' }));
@@ -508,7 +537,7 @@ ul.plain li:last-child { border-bottom: 0; }
 
     byId('alert-summary').replaceChildren(h('p', null, alerts.emailOn
       ? 'Alert emails are on: sent to ' + alerts.recipients + (alerts.recipients === 1 ? ' address' : ' addresses') + ', checked every '
-        + alerts.checkIntervalMinutes + (alerts.checkIntervalMinutes === 1 ? ' minute' : ' minutes') + '. A held payment or wallet is reported '
+        + alerts.checkIntervalMinutes + (alerts.checkIntervalMinutes === 1 ? ' minute' : ' minutes') + '. A held payment, wallet or payout account is reported '
         + (alerts.reviewWarnAfterHours === 0 ? 'as soon as it is waiting.' : 'after ' + alerts.reviewWarnAfterHours + ' hours.')
       : 'Alert emails are off: nobody is emailed. Set Gateway:Alerts:To and the mail server to turn them on (README, Email alerts).'));
     byId('email-list').replaceChildren(alerts.recentEmails.length
@@ -519,16 +548,18 @@ ul.plain li:last-child { border-bottom: 0; }
   }
 
   async function refresh() {
-    const [held, frozen, cryptoHeld, cryptoFrozen, wallets, runs, failed, ledger, system] = await Promise.all([
+    const [held, frozen, cryptoHeld, cryptoFrozen, wallets, destinations, runs, failed, ledger, system] = await Promise.all([
       api('/v1/review/queue'), api('/v1/review/frozen'),
       api('/v1/review/crypto-payments/queue'), api('/v1/review/crypto-payments/frozen'),
       api('/v1/review/settlement-wallets'),
+      api('/v1/review/payout-destinations'),
       api('/v1/review/reconciliation/runs?limit=60'), api('/v1/review/webhooks/failed?days=7'), api('/v1/review/ledger/balances'),
       api('/v1/review/system'),
     ]);
     renderHeld(held, cryptoHeld);
     renderFrozen(frozen, cryptoFrozen);
     renderWallets(wallets);
+    renderDestinations(destinations);
     renderReconciliation(runs);
     renderFailed(failed);
     renderLedger(ledger);
@@ -554,7 +585,7 @@ ul.plain li:last-child { border-bottom: 0; }
     token = null;
     byId('who').textContent = '';
     byId('sign-in-notice').hidden = true;
-    for (const id of ['held-list', 'wallet-list', 'frozen-list', 'reconciliation-list', 'failed-list', 'open-list', 'backup-summary', 'backup-list', 'alert-summary', 'email-list']) { byId(id).replaceChildren(); }
+    for (const id of ['held-list', 'wallet-list', 'destination-list', 'frozen-list', 'reconciliation-list', 'failed-list', 'open-list', 'backup-summary', 'backup-list', 'alert-summary', 'email-list']) { byId(id).replaceChildren(); }
     byId('console').hidden = true;
     byId('session').hidden = true;
     byId('sign-in').hidden = false;

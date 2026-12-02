@@ -178,7 +178,7 @@ public sealed record ReviewerSignInResponse(
     DateTimeOffset? PreviousSignInAt,
     int FailedAttemptsSincePrevious);
 
-/// <summary>A notification the gateway gave up delivering. <c>About</c> is <c>payment_order</c> or <c>settlement_wallet</c>.</summary>
+/// <summary>A notification the gateway gave up delivering. <c>About</c> is <c>payment_order</c>, <c>crypto_payment</c>, <c>settlement_wallet</c> or <c>payout_destination</c>.</summary>
 public sealed record FailedDeliveryResponse(
     Guid EventId,
     string Merchant,

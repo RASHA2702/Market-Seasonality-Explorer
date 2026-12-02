@@ -276,7 +276,7 @@ public sealed partial class AlertService(
         if (outcome == AlertOutcome.SentAllClear)
         {
             subject = $"{tag} All clear";
-            body.AppendLine("Everything the alert check watches is back to normal: no payment or wallet has waited too long for review,")
+            body.AppendLine("Everything the alert check watches is back to normal: no payment, wallet or payout account has waited too long for review,")
                 .AppendLine("no payment is stuck or was given up, no reconciliation differences are open, no notification has failed in the last day,")
                 .AppendLine("and backups are succeeding.");
         }

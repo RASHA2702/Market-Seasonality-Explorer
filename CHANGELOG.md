@@ -1,5 +1,21 @@
 # Change log
 
+## 2026-12-02 — M9, second slice (part c): payout accounts in the reviewer's console, and an alert
+
+- **Reviewer API:** the payout accounts waiting for review (`GET /v1/review/payout-destinations`), one in any state, the
+  merchant notifications about it, and approve, reject and withdraw, each with a reason. A reviewer sees the merchant's own name
+  beside the name the bank holds on the account, how they compare, the partner's screening and the history, never an account
+  number. A holder on a sanctions list cannot be approved.
+- **Console:** a "Payout accounts to review" tile and section, built like the one for wallets: the two names side by side,
+  badges for the comparison and the screening, Approve and Reject (a sanctioned holder can only be rejected). The failed
+  notifications list now says whether each is about an order, a payment, a wallet or a payout account (a payment in crypto
+  used to be labelled a wallet). Checked in a real browser, including a phone in dark mode.
+- **Alert:** a payout account waiting for review longer than the review warning time (18 hours) is reported, like a new wallet,
+  with the kind, the merchant and the hours only.
+- **Slice 2 is complete in the sandbox.** A merchant is not paid in rupees yet: the exchange, the payout network and the steps
+  that use them are the next slice.
+- **Checked by breaking it on purpose:** the numbers and what was found are in the commit message.
+
 ## 2026-12-02 — M9, second slice (part b): payout destinations are stored, and merchants register them by API
 
 - **Stored in PostgreSQL** (migration 019), with the guarantees settlement wallets have: history that cannot be changed, a

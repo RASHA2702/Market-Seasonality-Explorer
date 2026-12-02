@@ -68,6 +68,7 @@ public static class GatewayServiceCollectionExtensions
             .Bind(configuration.GetSection(Payouts.PayoutOptions.SectionName))
             .ValidateOnStart();
         services.AddSingleton<Payouts.PayoutDestinationService>();
+        services.AddSingleton<Alerts.IAlertCheck, Payouts.PayoutDestinationAlertChecks>();
 
         // The gateway's own payment processor. Which provider the order flow uses is chosen by Gateway:Fiat:Provider;
         // rails register with the sandbox providers, and the guard below refuses to start if any is not a sandbox rail.
