@@ -30,6 +30,13 @@ public enum PayoutRail
     Rtgs,
 }
 
+public static class PayoutRails
+{
+    /// <summary>The kind of destination a network pays into: a UPI address for UPI, a bank account for IMPS, NEFT and RTGS.</summary>
+    public static Payouts.PayoutDestinationKind DestinationKind(this PayoutRail rail) =>
+        rail == PayoutRail.Upi ? Payouts.PayoutDestinationKind.UpiAddress : Payouts.PayoutDestinationKind.BankAccount;
+}
+
 /// <summary>One payout network's limits and charge, in rupees. The amount the merchant is left with has to be within the limits.</summary>
 public sealed record PayoutRailRule(PayoutRail Rail, decimal MinimumAmount, decimal MaximumAmount, decimal Fee);
 

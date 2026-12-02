@@ -1,5 +1,19 @@
 # Change log
 
+## 2026-12-02 — M9, sixth slice (part a): a person sends a stuck payout again, or to the merchant's account in use
+
+- **A list of payouts waiting for a person** (`GET /v1/review/crypto-payments/payouts`): a sold payment whose account was
+  withdrawn, and a failed payout the gateway will not send again by itself (sent back by the bank, a limit, or no attempts left).
+- **Two decisions, each with a reason:** send the payout again to the same account (`/retry-payout`), or to the merchant's account
+  of the same kind in use now (`/redirect-payout`), never to one still in its cooling-off period.
+- **Nothing is recorded unless the payout was sent:** if the payout network cannot be reached, the answer is `503` and nothing
+  changes; a refused decision sends nothing; two reviewers at once send it once.
+- **Migration 021:** the two decisions are review actions; a payment's destination can change only by a redirect, from a sold
+  payment or a failed payout, to an approved destination of the same merchant and kind.
+- **Reviewers see the sale and every payout** in a payment's full view, with the partners and what the network charged.
+- **Not yet:** the console (6b), alerts (6c) and reconciliation (6d) for payouts in rupees.
+- **Checked by breaking it on purpose:** the numbers are in the commit message.
+
 ## 2026-12-02 — M9, fifth slice: merchants ask to be paid in rupees through the API
 
 - **`POST /v1/crypto-payments` takes `"settleIn": "INR"`.** The answer shows the rupee split (spread, fee, GST, payout charge and

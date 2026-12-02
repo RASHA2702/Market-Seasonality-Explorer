@@ -152,7 +152,7 @@ public sealed class CryptoPaymentOrder
     public string MerchantAddress { get; }
 
     /// <summary>The merchant's payout destination (bank account or UPI address) the rupees are sent to. Null for a merchant paid in a stablecoin.</summary>
-    public Guid? PayoutDestinationId { get; }
+    public Guid? PayoutDestinationId { get; private set; }
 
     public DateTimeOffset CreatedAt { get; }
 
@@ -493,6 +493,71 @@ public sealed class CryptoPaymentOrder
         ArgumentException.ThrowIfNullOrWhiteSpace(reason);
         EnsureStatus(CryptoPaymentStatus.PayoutInitiated);
         MoveTo(CryptoPaymentStatus.PayoutFailed, now, reason);
+    }
+
+    /// <summary>
+    /// A person's decision on a payout that waits for one, recorded with who decided and why: send it again to the same
+    /// destination after a failure (<see cref="ReviewActionKind.RetryPayout"/>), or send it to another of the merchant's
+    /// destinations (<see cref="ReviewActionKind.RedirectPayout"/>, after a failure or while the payment waits, sold, because its
+    /// destination was withdrawn). The new destination must be the merchant's and of the kind the quoted network pays into; the
+    /// service checks that before calling this. The payout itself is sent by the service first, and recorded together with this
+    /// decision only once the network has taken it.
+    /// </summary>
+    public void ReviewPayout(ReviewActionKind kind, string reviewer, string reason, Guid? destinationId, DateTimeOffset now)
+    {
+        EnsurePayoutReviewable(kind, reviewer, reason, destinationId);
+        if (kind == ReviewActionKind.RedirectPayout)
+        {
+            PayoutDestinationId = destinationId;
+        }
+
+        _reviewActions.Add(new ReviewAction(_reviewActions.Count + 1, kind, reviewer, reason, null, now));
+        UpdatedAt = now;
+    }
+
+    /// <summary>
+    /// Checks, without changing anything, that a person may decide <paramref name="kind"/> on this payment's payout now: checked before
+    /// anything is sent, so a decision that is not allowed never moves money.
+    /// </summary>
+    public void EnsurePayoutReviewable(ReviewActionKind kind, string reviewer, string reason, Guid? destinationId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(reviewer);
+        if (string.IsNullOrWhiteSpace(reason) || reason.Length > 2000)
+        {
+            throw new GatewayRuleException("REASON_REQUIRED", "Every review action needs a reason (at most 2,000 characters).");
+        }
+
+        if (Quote.Settlement is not RupeeTerms)
+        {
+            throw new GatewayRuleException("PAYMENT_STATE_CONFLICT", "Only a payment paid out in rupees has a payout for a person to decide on.");
+        }
+
+        switch (kind)
+        {
+            case ReviewActionKind.RetryPayout:
+                EnsureStatus(CryptoPaymentStatus.PayoutFailed);
+                if (destinationId is not null)
+                {
+                    throw new ArgumentException("A payout sent again goes where it went before.", nameof(destinationId));
+                }
+
+                break;
+            case ReviewActionKind.RedirectPayout:
+                EnsureStatus(CryptoPaymentStatus.Sold, CryptoPaymentStatus.PayoutFailed);
+                if (destinationId is not { } target || target == Guid.Empty)
+                {
+                    throw new ArgumentException("A payout is redirected to a destination.", nameof(destinationId));
+                }
+
+                if (target == PayoutDestinationId)
+                {
+                    throw new GatewayRuleException("SAME_PAYOUT_DESTINATION", "The payout already goes to that destination; send it again instead.");
+                }
+
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(kind), kind, "Not a decision on a payout.");
+        }
     }
 
     /// <summary>Returns true when the payment expired because nothing was seen at the deposit address in time.</summary>

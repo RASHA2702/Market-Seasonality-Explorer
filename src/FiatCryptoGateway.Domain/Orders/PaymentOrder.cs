@@ -55,6 +55,12 @@ public enum ReviewActionKind
     Reject,
     FreezeAndReport,
     ReleaseForRefund,
+
+    /// <summary>A payment in crypto paid out in rupees: send a payout that failed once more, to the same destination.</summary>
+    RetryPayout,
+
+    /// <summary>A payment in crypto paid out in rupees: send its payout to another of the merchant's destinations of the same kind.</summary>
+    RedirectPayout,
 }
 
 /// <summary>One reviewer action, kept forever: who did what, when, and why.</summary>

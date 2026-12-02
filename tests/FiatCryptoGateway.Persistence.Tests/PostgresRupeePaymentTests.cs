@@ -5,6 +5,7 @@ using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Domain.Compliance;
 using FiatCryptoGateway.Domain.CryptoPayments;
 using FiatCryptoGateway.Domain.Ledger;
+using FiatCryptoGateway.Domain.Orders;
 using FiatCryptoGateway.Domain.Payouts;
 using FiatCryptoGateway.Sandbox;
 using Microsoft.Extensions.DependencyInjection;
@@ -172,6 +173,62 @@ public sealed class PostgresRupeePaymentTests(PostgresFixture fixture)
         Assert.Null(Assert.Single(reloaded.Payouts).CompletedAt);
         var balances = LedgerBalances.Compute(await services.GetRequiredService<ILedgerStore>().ListAsync(payment.PaymentId, None));
         Assert.Equal(-9_768.00m, balances.Where(balance => balance.Account == "liabilities:payable_to_merchants").Sum(balance => balance.DebitMinusCredit));
+    }
+
+    [Fact]
+    public async Task APayoutAPersonSendsElsewhere_IsKeptWithTheDecisionAndTheNewDestination_AfterAReload()
+    {
+        var time = new ManualTimeProvider(Start);
+        await using var services = BuildServices(time);
+        var merchant = await NewRupeeMerchantAsync(services, SandboxBeneficiaries.BankPayoutReturned);
+        var service = services.GetRequiredService<CryptoPaymentService>();
+        var payment = await service.CreateAsync(merchant, RupeeCommand(), None);
+        await PayAsync(services, payment);
+        time.Advance(TimeSpan.FromMinutes(1));
+        var failed = await service.ProcessAsync(payment.PaymentId, None);                 // the bank sends it back
+        var (replacement, _) = await services.GetRequiredService<PayoutDestinationService>().RegisterBankAccountAsync(
+            merchant, merchant, SandboxBeneficiaries.BankMatchingOther, SandboxBeneficiaries.TestIfsc, null, None);
+        var reviews = services.GetRequiredService<CryptoPaymentReviewService>();
+        Assert.Contains(await reviews.GetPayoutQueueAsync(None), item => item.Payment.PaymentId == payment.PaymentId);
+
+        await reviews.RedirectPayoutAsync(payment.PaymentId, "officer", "The merchant's first account was closed.", None);
+
+        await using var other = BuildServices(time);
+        var reloaded = (await other.GetRequiredService<ICryptoPaymentStore>().FindAsync(payment.PaymentId, None))!;
+        Assert.Equal((CryptoPaymentStatus.PayoutInitiated, replacement.DestinationId, 2), (reloaded.Status, reloaded.PayoutDestinationId, reloaded.PayoutAttempts));
+        Assert.Equal(["Test Bank XXXX0008", "Test Bank XXXX0007"], reloaded.Payouts.Select(payout => payout.DestinationLabel));
+        Assert.Equal(failed.Payouts[0], reloaded.Payouts[0]);
+        var action = Assert.Single(reloaded.ReviewActions);
+        Assert.Equal((ReviewActionKind.RedirectPayout, "officer", "The merchant's first account was closed.", Start.AddMinutes(1)),
+            (action.Kind, action.Reviewer, action.Reason, action.OccurredAt));
+        Assert.DoesNotContain(await other.GetRequiredService<CryptoPaymentReviewService>().GetPayoutQueueAsync(None), item => item.Payment.PaymentId == payment.PaymentId);
+
+        time.Advance(TimeSpan.FromMinutes(1));
+        var done = await service.ProcessAsync(payment.PaymentId, None);                    // followed by the instance that sent it
+        Assert.Equal((CryptoPaymentStatus.Completed, replacement.DestinationId), (done.Status, done.PayoutDestinationId));
+        var balances = LedgerBalances.Compute(await other.GetRequiredService<ILedgerStore>().ListAsync(payment.PaymentId, None));
+        Assert.Equal(0m, balances.Where(balance => balance.Account == "liabilities:payable_to_merchants").Sum(balance => balance.DebitMinusCredit));
+    }
+
+    [Fact]
+    public async Task APayoutDecisionTheDatabaseRefuses_LeavesThePaymentAsItWas()
+    {
+        // The database's own guard: a destination change from a payment whose payout is on its way is refused there too.
+        await using var services = BuildServices(new ManualTimeProvider(Start));
+        var merchant = await NewRupeeMerchantAsync(services);
+        var paid = await PayAsync(services, await services.GetRequiredService<CryptoPaymentService>().CreateAsync(merchant, RupeeCommand(), None));
+        Assert.Equal(CryptoPaymentStatus.PayoutInitiated, paid.Status);
+        var (other, _) = await services.GetRequiredService<PayoutDestinationService>().RegisterBankAccountAsync(
+            merchant, merchant, SandboxBeneficiaries.BankMatchingOther, SandboxBeneficiaries.TestIfsc, null, None);
+        await using var connection = await services.GetRequiredService<NpgsqlDataSource>().OpenConnectionAsync();
+        await using var command = new NpgsqlCommand("UPDATE gateway.crypto_payment SET payout_destination_id = @destination WHERE payment_id = @id", connection);
+        command.Parameters.AddWithValue("destination", other.DestinationId);
+        command.Parameters.AddWithValue("id", paid.PaymentId);
+
+        var refusal = await Assert.ThrowsAsync<PostgresException>(() => command.ExecuteNonQueryAsync());
+
+        Assert.Equal("LG004", refusal.SqlState);
+        Assert.Equal(paid.PayoutDestinationId, (await services.GetRequiredService<ICryptoPaymentStore>().FindAsync(paid.PaymentId, None))!.PayoutDestinationId);
     }
 
     [Fact]

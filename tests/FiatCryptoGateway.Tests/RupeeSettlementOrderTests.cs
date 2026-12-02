@@ -313,6 +313,113 @@ public sealed class RupeeSettlementOrderTests
         Assert.Equal("PAYMENT_STATE_CONFLICT", Assert.Throws<GatewayRuleException>(() => completed.RecordPayoutFailed("PAYOUT_FAILED", Later)).Code);
     }
 
+    // ---- a person's decisions on a payout that waits ----
+
+    private static readonly Guid OtherDestination = Guid.Parse("00000000-0000-0000-0000-0000000000d2");
+
+    [Fact]
+    public void AFailedPayout_CanBeSentAgainByAPerson_WhoIsRecordedWithTheirReason()
+    {
+        var payment = Failed();
+
+        payment.ReviewPayout(ReviewActionKind.RetryPayout, "officer", "The merchant mended its account.", null, Later.AddMinutes(1));
+
+        var action = Assert.Single(payment.ReviewActions);
+        Assert.Equal((1, ReviewActionKind.RetryPayout, "officer", "The merchant mended its account.", (string?)null, Later.AddMinutes(1)),
+            (action.Sequence, action.Kind, action.Reviewer, action.Reason, action.ReportReference, action.OccurredAt));
+        Assert.Equal((CryptoPaymentStatus.PayoutFailed, CryptoFixtures.Destination, Later.AddMinutes(1)), (payment.Status, payment.PayoutDestinationId, payment.UpdatedAt));
+        payment.RecordPayoutInitiated(CryptoFixtures.Payout(payment, "UTR0002"), Later.AddMinutes(1));
+        Assert.Equal((CryptoPaymentStatus.PayoutInitiated, "PAYOUT_RETRIED", 2), (payment.Status, payment.Events[^1].Reason, payment.PayoutAttempts));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void APayout_CanBeSentToAnotherDestination_AfterAFailureOrWhileTheSoldPaymentWaits(bool failed)
+    {
+        var payment = failed ? Failed() : CryptoFixtures.Sold();
+
+        payment.ReviewPayout(ReviewActionKind.RedirectPayout, "officer", "The account was closed.", OtherDestination, Later.AddMinutes(1));
+
+        Assert.Equal(OtherDestination, payment.PayoutDestinationId);
+        Assert.Equal((ReviewActionKind.RedirectPayout, "officer"), (payment.ReviewActions[^1].Kind, payment.ReviewActions[^1].Reviewer));
+        Assert.Equal(failed ? CryptoPaymentStatus.PayoutFailed : CryptoPaymentStatus.Sold, payment.Status);
+    }
+
+    [Fact]
+    public void APayoutIsSentAgainOnlyAfterAFailure_AndToTheSameDestination()
+    {
+        Assert.Equal("PAYMENT_STATE_CONFLICT", Assert.Throws<GatewayRuleException>(
+            () => CryptoFixtures.Sold().ReviewPayout(ReviewActionKind.RetryPayout, "officer", "Again.", null, Later)).Code);
+        Assert.Equal("PAYMENT_STATE_CONFLICT", Assert.Throws<GatewayRuleException>(
+            () => CryptoFixtures.PayoutInitiated().ReviewPayout(ReviewActionKind.RetryPayout, "officer", "Again.", null, Later)).Code);
+        Assert.Throws<ArgumentException>(() => Failed().ReviewPayout(ReviewActionKind.RetryPayout, "officer", "Again.", OtherDestination, Later));
+    }
+
+    [Fact]
+    public void APayoutIsSentElsewhereOnlyWhileItWaits_AndOnlyToAnotherDestination()
+    {
+        foreach (var notWaiting in new[] { CryptoFixtures.PayoutInitiated(), CryptoFixtures.RupeeReadyToSell(), Completed() })
+        {
+            Assert.Equal("PAYMENT_STATE_CONFLICT", Assert.Throws<GatewayRuleException>(
+                () => notWaiting.ReviewPayout(ReviewActionKind.RedirectPayout, "officer", "Elsewhere.", OtherDestination, Later)).Code);
+            Assert.Equal(CryptoFixtures.Destination, notWaiting.PayoutDestinationId);
+        }
+
+        Assert.Equal("SAME_PAYOUT_DESTINATION", Assert.Throws<GatewayRuleException>(
+            () => Failed().ReviewPayout(ReviewActionKind.RedirectPayout, "officer", "Elsewhere.", CryptoFixtures.Destination, Later)).Code);
+        Assert.Throws<ArgumentException>(() => Failed().ReviewPayout(ReviewActionKind.RedirectPayout, "officer", "Elsewhere.", null, Later));
+        Assert.Throws<ArgumentException>(() => Failed().ReviewPayout(ReviewActionKind.RedirectPayout, "officer", "Elsewhere.", Guid.Empty, Later));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    public void APayoutDecision_NeedsAReasonAndAReviewer(string blank)
+    {
+        Assert.Equal("REASON_REQUIRED", Assert.Throws<GatewayRuleException>(
+            () => Failed().ReviewPayout(ReviewActionKind.RetryPayout, "officer", blank, null, Later)).Code);
+        Assert.Equal("REASON_REQUIRED", Assert.Throws<GatewayRuleException>(
+            () => Failed().ReviewPayout(ReviewActionKind.RetryPayout, "officer", new string('x', 2001), null, Later)).Code);
+        Assert.Throws<ArgumentException>(() => Failed().ReviewPayout(ReviewActionKind.RetryPayout, blank, "Again.", null, Later));
+        var fine = Failed();
+        fine.ReviewPayout(ReviewActionKind.RetryPayout, "officer", new string('x', 2000), null, Later);
+        Assert.Single(fine.ReviewActions);
+    }
+
+    [Fact]
+    public void OnlyAPaymentPaidOutInRupees_HasAPayoutToDecideOn_AndOnlyPayoutDecisionsAreMadeThisWay()
+    {
+        Assert.Equal("PAYMENT_STATE_CONFLICT", Assert.Throws<GatewayRuleException>(
+            () => CryptoFixtures.ReadyToSettle().ReviewPayout(ReviewActionKind.RedirectPayout, "officer", "Elsewhere.", OtherDestination, Later)).Code);
+        Assert.Throws<ArgumentOutOfRangeException>(() => Failed().ReviewPayout(ReviewActionKind.Approve, "officer", "Fine.", null, Later));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Failed().Review(ReviewActionKind.RetryPayout, "officer", "Again.", null, Later));
+    }
+
+    [Fact]
+    public void CheckingADecision_ChangesNothing()
+    {
+        var payment = Failed();
+
+        payment.EnsurePayoutReviewable(ReviewActionKind.RedirectPayout, "officer", "Elsewhere.", OtherDestination);
+
+        Assert.Equal((CryptoFixtures.Destination, 0, Later), (payment.PayoutDestinationId, payment.ReviewActions.Count, payment.UpdatedAt));
+    }
+
+    private static CryptoPaymentOrder Failed()
+    {
+        var payment = CryptoFixtures.PayoutInitiated();
+        payment.RecordPayoutFailed("PAYOUT_DESTINATION_REJECTED", Later);
+        return payment;
+    }
+
+    private static CryptoPaymentOrder Completed()
+    {
+        var payment = CryptoFixtures.PayoutInitiated();
+        payment.RecordPayoutCompleted("UTR0001", Later);
+        return payment;
+    }
+
     // ---- the two kinds of settlement stay apart ----
 
     [Fact]

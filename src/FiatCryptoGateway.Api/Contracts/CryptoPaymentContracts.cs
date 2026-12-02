@@ -1,7 +1,9 @@
 using System.Globalization;
 using FiatCryptoGateway.Application.Checkout;
 using FiatCryptoGateway.Application.CryptoPayments;
+using FiatCryptoGateway.Application.Payouts;
 using FiatCryptoGateway.Domain.CryptoPayments;
+using FiatCryptoGateway.Domain.Payouts;
 
 namespace FiatCryptoGateway.Api.Contracts;
 
@@ -187,14 +189,20 @@ public sealed record CryptoReviewQueueItemResponse(
     }
 }
 
-/// <summary>One payment in crypto as the reviewer sees it: the full payment, the paying wallet, every screening decision and every review action.</summary>
+/// <summary>
+/// One payment in crypto as the reviewer sees it: the full payment, the paying wallet, every screening decision and every review
+/// action, and for a merchant paid in rupees the sale of the customer's stablecoin and every payout sent, failed ones included,
+/// with the partners the gateway used and what the payout network charged it.
+/// </summary>
 public sealed record ReviewCryptoPaymentResponse(
     CryptoPaymentResponse Payment,
     string Merchant,
     string? PayingWallet,
     string? ReportReference,
     IReadOnlyList<ComplianceDecisionResponse> ComplianceHistory,
-    IReadOnlyList<ReviewActionResponse> ReviewActions)
+    IReadOnlyList<ReviewActionResponse> ReviewActions,
+    CryptoSaleResponse? Sale,
+    IReadOnlyList<ReviewPayoutResponse> Payouts)
 {
     public static ReviewCryptoPaymentResponse From(CryptoPaymentOrder payment, CheckoutLinks links)
     {
@@ -205,6 +213,74 @@ public sealed record ReviewCryptoPaymentResponse(
             payment.Deposit?.FromAddress,
             payment.ReportReference,
             [.. payment.ComplianceHistory.Select(d => new ComplianceDecisionResponse(d.Outcome.ToString(), d.Reasons, d.Screener, d.DecidedAt))],
-            [.. payment.ReviewActions.Select(a => new ReviewActionResponse(a.Sequence, a.Kind.ToString(), a.Reviewer, a.Reason, a.ReportReference, a.OccurredAt))]);
+            [.. payment.ReviewActions.Select(a => new ReviewActionResponse(a.Sequence, a.Kind.ToString(), a.Reviewer, a.Reason, a.ReportReference, a.OccurredAt))],
+            payment.Sale is { } sale
+                ? new CryptoSaleResponse(
+                    sale.Provider, sale.ExecutionId, sale.Sold.ToFixedString(), sale.Proceeds.ToFixedString(), sale.Rate.ToString(CultureInfo.InvariantCulture), sale.ExecutedAt)
+                : null,
+            [.. payment.Payouts.Select((payout, index) => new ReviewPayoutResponse(
+                index + 1,
+                payout.Provider,
+                payout.Reference,
+                CryptoPayoutResponse.NetworkName(payout.Rail),
+                payout.Amount.ToFixedString(),
+                payout.NetworkFeePaid.ToFixedString(),
+                payout.DestinationLabel,
+                payout.InitiatedAt,
+                payout.CompletedAt))]);
+    }
+}
+
+/// <summary>The sale of the customer's stablecoin for rupees, as a reviewer sees it: the exchange, its reference, what was sold, what it brought in and at what rate.</summary>
+public sealed record CryptoSaleResponse(string Exchange, string Reference, string Sold, string Proceeds, string Rate, DateTimeOffset SoldAt);
+
+/// <summary>One payout sent, in the order sent, as a reviewer sees it: with the payout network's provider and what it charged the gateway.</summary>
+public sealed record ReviewPayoutResponse(
+    int Attempt, string Provider, string Reference, string Network, string Amount, string NetworkFeePaid, string Destination, DateTimeOffset SentAt, DateTimeOffset? CompletedAt);
+
+/// <summary>
+/// A payout of rupees that waits for a person, as a reviewer sees it: why (<c>Problem</c>: <c>DESTINATION_WITHDRAWN</c> or
+/// <c>RETRIES_STOPPED</c>), the last reason given, the payment's destination and its status, and the merchant's destination of that
+/// kind in use now. <c>CanRetry</c> and <c>CanRedirect</c> say which decision can be taken.
+/// </summary>
+public sealed record CryptoPayoutQueueItemResponse(
+    Guid PaymentId,
+    string Merchant,
+    string Status,
+    string Problem,
+    string Reason,
+    string Amount,
+    string Network,
+    int Attempts,
+    string? Destination,
+    string? DestinationStatus,
+    string? MerchantsCurrentDestination,
+    bool CanRetry,
+    bool CanRedirect,
+    DateTimeOffset WaitingSince,
+    double WaitingHours)
+{
+    public static CryptoPayoutQueueItemResponse From(CryptoPayoutQueueItem item, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        var payment = item.Payment;
+        var terms = (RupeeTerms)payment.Quote.Settlement;
+        var destinationApproved = item.Destination?.Status == PayoutDestinationStatus.Approved;
+        return new CryptoPayoutQueueItemResponse(
+            payment.PaymentId,
+            payment.ClientId,
+            payment.Status.ToString(),
+            item.Problem,
+            payment.Events[^1].Reason,
+            terms.Amount.ToFixedString(),
+            CryptoPayoutResponse.NetworkName(terms.Rail),
+            payment.PayoutAttempts,
+            item.Destination?.Display,
+            item.Destination is { } destination ? PayoutDestinationView.Status(destination, now) : null,
+            item.MerchantsCurrent?.Display,
+            payment.Status == CryptoPaymentStatus.PayoutFailed && destinationApproved,
+            item.MerchantsCurrent is { } current && current.DestinationId != payment.PayoutDestinationId,
+            item.WaitingSince,
+            Math.Round(item.Waiting.TotalHours, 1));
     }
 }

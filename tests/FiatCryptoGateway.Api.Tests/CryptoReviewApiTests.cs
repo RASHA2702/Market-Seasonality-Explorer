@@ -272,6 +272,9 @@ public sealed class CryptoReviewApiTests(GatewayApiFactory factory) : IClassFixt
     [InlineData("POST", "11111111-1111-1111-1111-111111111111/reject")]
     [InlineData("POST", "11111111-1111-1111-1111-111111111111/freeze")]
     [InlineData("POST", "11111111-1111-1111-1111-111111111111/release")]
+    [InlineData("GET", "payouts")]
+    [InlineData("POST", "11111111-1111-1111-1111-111111111111/retry-payout")]
+    [InlineData("POST", "11111111-1111-1111-1111-111111111111/redirect-payout")]
     public async Task OnlyAReviewerMayUseThem(string method, string path)
     {
         using var host = Host();

@@ -85,7 +85,6 @@ public sealed class PostgresCryptoPaymentStore(NpgsqlDataSource dataSource, Asse
                 .With("spread", terms.Spread)
                 .With("payout_fee", terms.PayoutFee)
                 .With("payout_rail", terms.Rail)
-                .With("payout_destination", payment.PayoutDestinationId)
                 .With("pivot_amount", quote.PivotAmount.Amount)
                 .With("pivot_asset", quote.PivotAmount.Asset.Id.ToString())
                 .WithJson("price_path", RecordMapper.Serialize(quote.PricePath))
@@ -150,7 +149,7 @@ public sealed class PostgresCryptoPaymentStore(NpgsqlDataSource dataSource, Asse
                    settlement_transfer = @settlement_transfer, settlement_transaction_hash = @settlement_hash,
                    settlement_confirmations = @settlement_confirmations, refund = @refund,
                    sale_provider = @sale_provider, sale_execution_id = @sale_execution_id, sale_proceeds = @sale_proceeds,
-                   sale_rate = @sale_rate, sold_at = @sold_at,
+                   sale_rate = @sale_rate, sold_at = @sold_at, payout_destination_id = @payout_destination,
                    updated_at = @updated_at, row_version = row_version + 1
              WHERE payment_id = @id
             """,
@@ -489,6 +488,7 @@ public sealed class PostgresCryptoPaymentStore(NpgsqlDataSource dataSource, Asse
             .With("sale_proceeds", payment.Sale?.Proceeds.Amount)
             .With("sale_rate", payment.Sale?.Rate)
             .With("sold_at", payment.Sale?.ExecutedAt.Utc())
+            .With("payout_destination", payment.PayoutDestinationId)          // changes only when a person sends a payout elsewhere
             .With("updated_at", payment.UpdatedAt.Utc());
 
     /// <summary>

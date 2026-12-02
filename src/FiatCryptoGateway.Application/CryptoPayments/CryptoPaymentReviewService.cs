@@ -1,13 +1,40 @@
+using System.Diagnostics.CodeAnalysis;
 using FiatCryptoGateway.Application.Configuration;
+using FiatCryptoGateway.Application.Payouts;
 using FiatCryptoGateway.Application.Ports;
+using FiatCryptoGateway.Domain;
 using FiatCryptoGateway.Domain.CryptoPayments;
 using FiatCryptoGateway.Domain.Orders;
+using FiatCryptoGateway.Domain.Payouts;
 using Microsoft.Extensions.Options;
 
 namespace FiatCryptoGateway.Application.CryptoPayments;
 
 /// <summary>A payment in crypto that waits for a person, and for how long. <see cref="Overdue"/> is past the review time limit.</summary>
 public sealed record CryptoReviewQueueItem(CryptoPaymentOrder Payment, DateTimeOffset HeldSince, TimeSpan Waiting, bool Overdue);
+
+/// <summary>
+/// A payout of rupees that the gateway will not send by itself, and why (<see cref="CryptoPayoutProblems"/>): the payment's own
+/// destination (<see cref="Destination"/>, in any state) and the merchant's destination of that kind in use now
+/// (<see cref="MerchantsCurrent"/>, if there is one), which a person can redirect the payout to.
+/// </summary>
+public sealed record CryptoPayoutQueueItem(
+    CryptoPaymentOrder Payment,
+    string Problem,
+    DateTimeOffset WaitingSince,
+    TimeSpan Waiting,
+    PayoutDestination? Destination,
+    PayoutDestination? MerchantsCurrent);
+
+/// <summary>Why a payout waits for a person.</summary>
+public static class CryptoPayoutProblems
+{
+    /// <summary>The bank account or UPI address the payment is paid into is no longer approved: the merchant or a reviewer withdrew it.</summary>
+    public const string DestinationWithdrawn = "DESTINATION_WITHDRAWN";
+
+    /// <summary>The payout failed and the gateway will not send it again by itself: the bank sent it back, a limit, or no attempts left.</summary>
+    public const string RetriesStopped = "RETRIES_STOPPED";
+}
 
 /// <summary>
 /// The compliance officer's work list and decisions on payments in crypto, the same as for orders. Held payments are those
@@ -20,10 +47,13 @@ public sealed class CryptoPaymentReviewService(
     ICryptoPaymentStore payments,
     IOrderLocks locks,
     CryptoPaymentService service,
+    PayoutDestinationService destinations,
     IOptions<ComplianceOptions> options,
+    IOptions<RupeeSettlementOptions> rupeeSettlement,
     TimeProvider time)
 {
     private static readonly CryptoPaymentStatus[] HeldStatuses = [CryptoPaymentStatus.ComplianceReview, CryptoPaymentStatus.ComplianceRejected];
+    private static readonly CryptoPaymentStatus[] PayoutStatuses = [CryptoPaymentStatus.Sold, CryptoPaymentStatus.PayoutFailed];
 
     /// <summary>Held payments, longest-waiting first, flagged when they exceed the review time limit.</summary>
     public async Task<IReadOnlyList<CryptoReviewQueueItem>> GetQueueAsync(CancellationToken cancellationToken)
@@ -86,5 +116,112 @@ public sealed class CryptoPaymentReviewService(
 
         // An approval lets the merchant be paid; a release lets the refund go out.
         return await service.ProcessAsync(paymentId, cancellationToken);
+    }
+
+    /// <summary>
+    /// Payouts of rupees that the gateway will not send by itself, longest-waiting first: their destination was withdrawn, or they
+    /// failed in a way that waiting does not mend (the bank sent the payout back, a limit) or ran out of attempts. A person sends them
+    /// again (<see cref="RetryPayoutAsync"/>) or to the merchant's current destination (<see cref="RedirectPayoutAsync"/>).
+    /// </summary>
+    public async Task<IReadOnlyList<CryptoPayoutQueueItem>> GetPayoutQueueAsync(CancellationToken cancellationToken)
+    {
+        var now = time.GetUtcNow();
+        var maximumAttempts = rupeeSettlement.Value.MaximumPayoutAttempts;
+        var items = new List<CryptoPayoutQueueItem>();
+        foreach (var paymentId in await payments.FindByStatusAsync(PayoutStatuses, cancellationToken))
+        {
+            if (await payments.FindAsync(paymentId, cancellationToken) is not { } payment || !PayoutStatuses.Contains(payment.Status) ||
+                payment.Quote.Settlement is not RupeeTerms terms || payment.PayoutDestinationId is not { } destinationId)
+            {
+                continue;
+            }
+
+            var destination = await destinations.FindAsync(payment.ClientId, destinationId, cancellationToken);
+            var problem = destination?.Status != PayoutDestinationStatus.Approved ? CryptoPayoutProblems.DestinationWithdrawn
+                : payment.Status == CryptoPaymentStatus.PayoutFailed &&
+                  (!PayoutFailureReasons.IsWorthRetrying(payment.Events[^1].Reason) || payment.PayoutAttempts >= maximumAttempts)
+                    ? CryptoPayoutProblems.RetriesStopped
+                    : null;
+            if (problem is null)
+            {
+                continue;
+            }
+
+            var current = await destinations.CurrentAsync(payment.ClientId, terms.Rail.DestinationKind(), cancellationToken);
+            var since = payment.Events[^1].OccurredAt;
+            items.Add(new CryptoPayoutQueueItem(payment, problem, since, now - since, destination, current));
+        }
+
+        return items.OrderBy(item => item.WaitingSince).ToList().AsReadOnly();
+    }
+
+    /// <summary>A person sends a failed payout once more, to the same destination, now: for example once the merchant has mended its account.</summary>
+    public Task<CryptoPaymentOrder> RetryPayoutAsync(Guid paymentId, string reviewer, string reason, CancellationToken cancellationToken) =>
+        DecidePayoutAsync(paymentId, ReviewActionKind.RetryPayout, reviewer, reason, cancellationToken);
+
+    /// <summary>
+    /// A person sends the payout to the merchant's destination of the same kind in use now (a bank account for IMPS, NEFT and RTGS, a
+    /// UPI address for UPI): after the bank sent it back, or when the payment's own destination was withdrawn.
+    /// </summary>
+    public Task<CryptoPaymentOrder> RedirectPayoutAsync(Guid paymentId, string reviewer, string reason, CancellationToken cancellationToken) =>
+        DecidePayoutAsync(paymentId, ReviewActionKind.RedirectPayout, reviewer, reason, cancellationToken);
+
+    /// <summary>
+    /// Under the payment's lock: checks the decision is allowed, sends the payout, and only once the network has taken it records the
+    /// decision and the payout in one save. When the network cannot be reached, nothing is sent or recorded and the person is told to
+    /// try again.
+    /// </summary>
+    [SuppressMessage(
+        "Design",
+        "CA1031:Do not catch general exception types",
+        Justification = "Any failure of the payout network leaves nothing recorded and must reach the person as 'try again', not as an error of their request.")]
+    private async Task<CryptoPaymentOrder> DecidePayoutAsync(
+        Guid paymentId, ReviewActionKind kind, string reviewer, string reason, CancellationToken cancellationToken)
+    {
+        await using (await locks.AcquireAsync(paymentId, cancellationToken))
+        {
+            var payment = await GetPaymentAsync(paymentId, cancellationToken);
+            Guid? target = kind == ReviewActionKind.RedirectPayout ? await CurrentDestinationAsync(payment, cancellationToken) : null;
+            payment.EnsurePayoutReviewable(kind, reviewer, reason, target);
+            var destinationId = target ?? payment.PayoutDestinationId!.Value;
+
+            RupeePayout? payout;
+            try
+            {
+                payout = await service.SendPayoutForReviewerAsync(payment, destinationId, cancellationToken);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException and not GatewayRuleException)
+            {
+                throw new GatewayRuleException(
+                    "PAYOUT_NETWORK_UNAVAILABLE", "The payout network could not be reached. Nothing was sent or recorded; try again shortly.");
+            }
+
+            if (payout is null)
+            {
+                throw new GatewayRuleException(
+                    "PAYOUT_DESTINATION_NOT_USABLE", "The payout's destination is no longer approved. Redirect the payout to the merchant's current one instead.");
+            }
+
+            var now = time.GetUtcNow();
+            payment.ReviewPayout(kind, reviewer, reason, target, now);
+            payment.RecordPayoutInitiated(payout, now);
+            await payments.SaveAsync(payment, [], cancellationToken);
+        }
+
+        // Over UPI the payout is confirmed at once; the others are followed by the sweep.
+        return await service.ProcessAsync(paymentId, cancellationToken);
+    }
+
+    /// <summary>The merchant's destination in use now of the kind the payment's network pays into.</summary>
+    private async Task<Guid> CurrentDestinationAsync(CryptoPaymentOrder payment, CancellationToken cancellationToken)
+    {
+        var terms = payment.Quote.Settlement as RupeeTerms
+            ?? throw new GatewayRuleException("PAYMENT_STATE_CONFLICT", "Only a payment paid out in rupees has a payout for a person to decide on.");
+        var kind = terms.Rail.DestinationKind();
+        var current = await destinations.CurrentAsync(payment.ClientId, kind, cancellationToken)
+            ?? throw new GatewayRuleException(
+                "NO_PAYOUT_DESTINATION",
+                $"The merchant has no {(kind == PayoutDestinationKind.UpiAddress ? "UPI address" : "bank account")} in use to send the payout to.");
+        return current.DestinationId;
     }
 }

@@ -462,7 +462,7 @@ public static class GatewayEndpoints
 internal sealed class GatewayErrorFilter : IEndpointFilter
 {
     /// <summary>Refusals that mean "try again later", not "this request is wrong".</summary>
-    private static readonly HashSet<string> TemporaryCodes = new(StringComparer.Ordinal) { "PAYOUT_VERIFICATION_UNAVAILABLE" };
+    private static readonly HashSet<string> TemporaryCodes = new(StringComparer.Ordinal) { "PAYOUT_VERIFICATION_UNAVAILABLE", "PAYOUT_NETWORK_UNAVAILABLE" };
 
     public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {

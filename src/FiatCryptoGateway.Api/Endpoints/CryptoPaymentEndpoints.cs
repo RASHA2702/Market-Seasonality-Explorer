@@ -46,7 +46,21 @@ public static class CryptoPaymentEndpoints
             Review(paymentId, request, ReviewActionKind.FreezeAndReport, user, reviews, links, ct));
         review.MapPost("/{paymentId:guid}/release", (Guid paymentId, ReviewActionRequest? request, ClaimsPrincipal user, CryptoPaymentReviewService reviews, CheckoutLinks links, CancellationToken ct) =>
             Review(paymentId, request, ReviewActionKind.ReleaseForRefund, user, reviews, links, ct));
+
+        // Payouts of rupees that the gateway will not send by itself: sent again, or to the merchant's current destination.
+        review.MapGet("/payouts", GetPayoutQueue);
+        review.MapPost("/{paymentId:guid}/retry-payout", async (Guid paymentId, ReviewActionRequest? request, ClaimsPrincipal user, CryptoPaymentReviewService reviews, CheckoutLinks links, CancellationToken ct) =>
+            ReviewCryptoPaymentResponse.From(await reviews.RetryPayoutAsync(paymentId, user.GetClientId(), request?.Reason ?? string.Empty, ct), links));
+        review.MapPost("/{paymentId:guid}/redirect-payout", async (Guid paymentId, ReviewActionRequest? request, ClaimsPrincipal user, CryptoPaymentReviewService reviews, CheckoutLinks links, CancellationToken ct) =>
+            ReviewCryptoPaymentResponse.From(await reviews.RedirectPayoutAsync(paymentId, user.GetClientId(), request?.Reason ?? string.Empty, ct), links));
         return app;
+    }
+
+    private static async Task<IEnumerable<CryptoPayoutQueueItemResponse>> GetPayoutQueue(
+        CryptoPaymentReviewService reviews, TimeProvider time, CancellationToken cancellationToken)
+    {
+        var now = time.GetUtcNow();
+        return (await reviews.GetPayoutQueueAsync(cancellationToken)).Select(item => CryptoPayoutQueueItemResponse.From(item, now));
     }
 
     private static async Task<IEnumerable<CryptoReviewQueueItemResponse>> GetReviewQueue(CryptoPaymentReviewService reviews, CancellationToken cancellationToken) =>

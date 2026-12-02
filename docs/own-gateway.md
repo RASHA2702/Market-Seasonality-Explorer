@@ -525,9 +525,32 @@ any payment in crypto, so it survives a restart and works with several API insta
   paid in rupees a merchant also sees the gateway's spread and its gain or loss on the sale (and, as for every payment in crypto,
   the partners' names in the account codes). If merchants should see only their own lines, that is a small change.
 
-**Not yet:** the console's view of sales and payouts, alerts (a payout that failed for good, a payment waiting with a withdrawn
-account, a payout that cannot be followed) and the reconciliation of the exchange and the payout network (slice 6), including a
-way for a person to send undelivered rupees to another of the merchant's accounts.
+**Slice 6a (built 2026-12-02), a person's decisions on payouts that wait for one** (migration 021).
+
+- *The list:* `GET /v1/review/crypto-payments/payouts` shows the payouts the gateway will not send by itself, longest-waiting
+  first: a sold payment whose bank account or UPI address was withdrawn (`DESTINATION_WITHDRAWN`), and a failed payout that
+  waiting will not mend, such as one the bank sent back, or that has used all its attempts (`RETRIES_STOPPED`). A payout the
+  gateway will still try again is not listed. Each shows the payment's destination and its status, and the merchant's
+  destination of the same kind in use now.
+- *Send it again* (`/retry-payout`): once more, to the same destination, now; for example after the merchant's bank has mended
+  the account. Only after a failure, and only to a destination still approved (a replaced one counts; a withdrawn one does not).
+- *Send it elsewhere* (`/redirect-payout`): to the merchant's destination in use now, of the kind the quoted network pays into (a
+  bank account for IMPS, NEFT and RTGS, a UPI address for UPI). Never to an account still in its cooling-off period, which
+  protects a merchant whose login was taken over; until the new account is in use, the old one is still "the one in use", and the
+  request is refused as the same destination. The reviewer cannot pick an account; the merchant chooses where it is paid.
+- *Recorded only once sent:* the decision is checked first, then the payout is sent, and only once the network has taken it are
+  the decision (who, why, when) and the payout saved together. If the network cannot be reached, nothing is sent or recorded and
+  the reviewer is told to try again (`503`); a refused decision sends nothing. Two reviewers deciding at once send the payout once.
+- *In the database:* the two decisions are review actions like the others. Where a payment is paid out may now change, but only
+  that way: from a sold payment or a failed payout, to an approved destination of the same merchant and of the same kind; the rest
+  of the quote and the sale stay fixed.
+- *What the reviewer sees:* a payment's full view now shows the sale (exchange, reference, what was sold, what it brought in, the
+  rate) and every payout sent, failed ones included, with the payout network and what it charged the gateway. The merchant's view
+  is unchanged: it shows the latest payout and how many times it was sent.
+
+**Not yet:** the console's view of all this (slice 6b), alerts (a payout that failed for good, a payment waiting with a withdrawn
+account, a payout that cannot be followed; slice 6c) and the reconciliation of the exchange and the payout network (slice 6d).
+Returning undelivered rupees to the customer is not built: see A11 in the compliance backlog.
 
 ## Beyond the sample: for your lawyer and accountant
 

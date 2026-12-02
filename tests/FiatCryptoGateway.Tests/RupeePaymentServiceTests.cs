@@ -767,6 +767,9 @@ public sealed class ScriptedPayoutNetwork(SandboxPayoutNetwork inner) : IPayoutN
     /// <summary>How far the network's clock is from the gateway's: the times it gives are moved by this much.</summary>
     public TimeSpan ClockOffset { get; set; }
 
+    /// <summary>How long sending takes, in real time: lets callers that run at once overlap, as they would on a slow network.</summary>
+    public TimeSpan SendDelay { get; set; }
+
     public IReadOnlyList<PayoutRequest> Requests
     {
         get
@@ -790,6 +793,11 @@ public sealed class ScriptedPayoutNetwork(SandboxPayoutNetwork inner) : IPayoutN
         lock (_requests)
         {
             _requests.Add(request);
+        }
+
+        if (SendDelay > TimeSpan.Zero)
+        {
+            await Task.Delay(SendDelay, cancellationToken);
         }
 
         var sent = await inner.SendAsync(request, cancellationToken);

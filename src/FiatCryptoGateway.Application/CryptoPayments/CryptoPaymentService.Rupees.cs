@@ -68,13 +68,35 @@ public sealed partial class CryptoPaymentService
     /// </summary>
     private async Task<Step?> SendPayoutAsync(CryptoPaymentOrder payment, DateTimeOffset now, CancellationToken cancellationToken)
     {
-        var terms = (RupeeTerms)payment.Quote.Settlement;
-        var destination = payment.PayoutDestinationId is { } destinationId
-            ? await destinations.FindAsync(payment.ClientId, destinationId, cancellationToken)
-            : null;
-        if (destination?.Status != PayoutDestinationStatus.Approved)
+        if (await SendToDestinationAsync(payment, payment.PayoutDestinationId, cancellationToken) is not { } payout)
         {
             LogPayoutDestinationWithdrawn(logger, payment.PaymentId);
+            return null;
+        }
+
+        payment.RecordPayoutInitiated(payout, now);
+        return new Step([], Again: true);
+    }
+
+    /// <summary>
+    /// For a person's decision (<see cref="CryptoPaymentReviewService"/>): sends the payout now to <paramref name="destinationId"/>
+    /// (the payment's own for a retry, the merchant's current one for a redirect), without the wait and the limit of the retries the
+    /// gateway makes by itself. Nothing about the payment changes here: the caller records the decision and the payout together.
+    /// Returns null, and sends nothing, when that destination is not one of the merchant's approved ones.
+    /// </summary>
+    internal Task<RupeePayout?> SendPayoutForReviewerAsync(CryptoPaymentOrder payment, Guid destinationId, CancellationToken cancellationToken) =>
+        SendToDestinationAsync(payment, destinationId, cancellationToken);
+
+    /// <summary>
+    /// Sends the merchant's share over the quoted network to <paramref name="destinationId"/>, if it is one of the merchant's approved
+    /// destinations, and returns what was sent; otherwise sends nothing and returns null.
+    /// </summary>
+    private async Task<RupeePayout?> SendToDestinationAsync(CryptoPaymentOrder payment, Guid? destinationId, CancellationToken cancellationToken)
+    {
+        var terms = (RupeeTerms)payment.Quote.Settlement;
+        var destination = destinationId is { } id ? await destinations.FindAsync(payment.ClientId, id, cancellationToken) : null;
+        if (destination?.Status != PayoutDestinationStatus.Approved)
+        {
             return null;
         }
 
@@ -82,10 +104,8 @@ public sealed partial class CryptoPaymentService
         var attempt = payment.PayoutAttempts + 1;
         var sent = await providers.Payouts.SendAsync(
             new PayoutRequest(payment.PaymentId, attempt, terms.Rail, terms.Amount, destination.Reference, destination.Display), cancellationToken);
-        payment.RecordPayoutInitiated(
-            new RupeePayout(sent.Provider, sent.Reference, payment.PaymentId, terms.Rail, terms.Amount, sent.NetworkFeePaid, destination.Display, sent.InitiatedAt, CompletedAt: null),
-            now);
-        return new Step([], Again: true);
+        return new RupeePayout(
+            sent.Provider, sent.Reference, payment.PaymentId, terms.Rail, terms.Amount, sent.NetworkFeePaid, destination.Display, sent.InitiatedAt, CompletedAt: null);
     }
 
     /// <summary>Asks the network how the payout is going. It is booked as paid only once the network confirms it.</summary>

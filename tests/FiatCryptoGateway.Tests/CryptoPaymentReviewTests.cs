@@ -58,7 +58,14 @@ public sealed partial class CryptoPaymentServiceTests
         await Reviews.ReviewAsync(frozen.PaymentId, ReviewActionKind.FreezeAndReport, "officer", "Reported.", "STR-1", None);
         var completed = await PayInFullAsync(10_000m);
         var stale = new StaleList(Store, [held.PaymentId, frozen.PaymentId, completed.PaymentId]);
-        var reviews = new CryptoPaymentReviewService(stale, _locks, Service, Microsoft.Extensions.Options.Options.Create(new FiatCryptoGateway.Application.Configuration.ComplianceOptions()), _time);
+        var reviews = new CryptoPaymentReviewService(
+            stale,
+            _locks,
+            Service,
+            _services.GetRequiredService<FiatCryptoGateway.Application.Payouts.PayoutDestinationService>(),
+            Microsoft.Extensions.Options.Options.Create(new FiatCryptoGateway.Application.Configuration.ComplianceOptions()),
+            Microsoft.Extensions.Options.Options.Create(new RupeeSettlementOptions()),
+            _time);
 
         var queue = await reviews.GetQueueAsync(None);
         var frozenNow = await reviews.GetFrozenAsync(None);
