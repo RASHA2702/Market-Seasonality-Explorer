@@ -70,4 +70,16 @@ public static class OrderLockKeys
     /// <summary>One reconciliation of a provider's day at a time, on every instance.</summary>
     public static Guid Reconciliation(string provider, DateOnly day) =>
         new(SHA256.HashData(Encoding.UTF8.GetBytes($"reconciliation\n{provider}\n{day:yyyy-MM-dd}")).AsSpan(0, 16));
+
+    /// <summary>
+    /// One decision at a time on a merchant's refunds, on every instance, so two refunds cannot both fit under what the merchant
+    /// may owe, or under what is left of one payment. Held only while a refund is judged and recorded, never while a payment
+    /// network is asked.
+    /// </summary>
+    public static Guid Refunds(string clientId) =>
+        new(SHA256.HashData(Encoding.UTF8.GetBytes($"refunds\n{clientId}")).AsSpan(0, 16));
+
+    /// <summary>One try at a time to send one refund, on every instance: the merchant's own request and the sweep never overlap.</summary>
+    public static Guid Refund(Guid refundId) =>
+        new(SHA256.HashData(Encoding.UTF8.GetBytes($"refund\n{refundId:N}")).AsSpan(0, 16));
 }

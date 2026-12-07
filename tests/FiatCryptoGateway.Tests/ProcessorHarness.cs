@@ -5,6 +5,7 @@ using FiatCryptoGateway.Application.Payments;
 using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Application.Settlement;
 using FiatCryptoGateway.Domain.Assets;
+using FiatCryptoGateway.Domain.Ledger;
 using FiatCryptoGateway.Domain.Orders;
 using FiatCryptoGateway.Domain.Payments;
 using FiatCryptoGateway.Domain.Settlement;
@@ -209,9 +210,13 @@ public sealed class ProbingLiquidity(ILiquidityProvider inner) : ILiquidityProvi
 public sealed class FlakyRail(IPaymentRail inner) : IPaymentRail
 {
     private int _captureCalls;
+    private int _refundCalls;
 
     /// <summary>How many of the next captures fail with a network error.</summary>
     public int FailCaptures { get; set; }
+
+    /// <summary>How many of the next refunds fail with a network error.</summary>
+    public int FailRefunds { get; set; }
 
     /// <summary>Called as the processor asks the network to start a payment.</summary>
     public Action? OnStart { get; set; }
@@ -226,6 +231,8 @@ public sealed class FlakyRail(IPaymentRail inner) : IPaymentRail
     public Action? OnCapture { get; set; }
 
     public int CaptureCalls => Volatile.Read(ref _captureCalls);
+
+    public int RefundCalls => Volatile.Read(ref _refundCalls);
 
     public string Name => inner.Name;
 
@@ -262,8 +269,49 @@ public sealed class FlakyRail(IPaymentRail inner) : IPaymentRail
         return inner.CaptureAsync(railReference, amount, cancellationToken);
     }
 
-    public Task<DateTimeOffset> RefundAsync(string railReference, Money amount, string idempotencyKey, CancellationToken cancellationToken) =>
-        inner.RefundAsync(railReference, amount, idempotencyKey, cancellationToken);
+    public Task<DateTimeOffset> RefundAsync(string railReference, Money amount, string idempotencyKey, CancellationToken cancellationToken)
+    {
+        Interlocked.Increment(ref _refundCalls);
+        if (FailRefunds > 0)
+        {
+            FailRefunds--;
+            throw new HttpRequestException("The payment network did not answer.");
+        }
+
+        return inner.RefundAsync(railReference, amount, idempotencyKey, cancellationToken);
+    }
+}
+
+/// <summary>Merchants' refunds with a save that can be made to fail once, as a database outage would.</summary>
+public sealed class FlakyRefundStore(IMerchantRefundStore inner) : IMerchantRefundStore
+{
+    /// <summary>The next save fails, and then this is cleared.</summary>
+    public bool FailNextSave { get; set; }
+
+    public Task AddAsync(MerchantRefund refund, CancellationToken cancellationToken) => inner.AddAsync(refund, cancellationToken);
+
+    public Task SaveAsync(MerchantRefund refund, IReadOnlyList<JournalEntry> journalEntries, CancellationToken cancellationToken)
+    {
+        if (FailNextSave)
+        {
+            FailNextSave = false;
+            throw new TimeoutException("The database did not answer.");
+        }
+
+        return inner.SaveAsync(refund, journalEntries, cancellationToken);
+    }
+
+    public Task<MerchantRefund?> FindAsync(Guid refundId, CancellationToken cancellationToken) => inner.FindAsync(refundId, cancellationToken);
+
+    public Task<IReadOnlyList<MerchantRefund>> ListForOrderAsync(Guid orderId, CancellationToken cancellationToken) => inner.ListForOrderAsync(orderId, cancellationToken);
+
+    public Task<IReadOnlyList<MerchantRefund>> ListPendingAsync(int limit, CancellationToken cancellationToken) => inner.ListPendingAsync(limit, cancellationToken);
+
+    public Task<IReadOnlyList<MerchantRefund>> ListRefundedBetweenAsync(DateTimeOffset windowStart, DateTimeOffset windowEnd, CancellationToken cancellationToken) =>
+        inner.ListRefundedBetweenAsync(windowStart, windowEnd, cancellationToken);
+
+    public Task<decimal> GetOwedByMerchantAsync(string clientId, AssetId asset, CancellationToken cancellationToken) =>
+        inner.GetOwedByMerchantAsync(clientId, asset, cancellationToken);
 }
 
 /// <summary>
@@ -305,6 +353,9 @@ public sealed class ProcessorHarness : IDisposable
         services.AddSingleton<IOrderLocks>(Locks);
         services.RemoveAll<IPaymentAttemptStore>();
         services.AddSingleton<IPaymentAttemptStore>(AttemptStore);
+        services.RemoveAll<IMerchantRefundStore>();
+        services.AddSingleton<IMerchantRefundStore>(provider => new FlakyRefundStore(
+            new InMemoryMerchantRefundStore(provider.GetRequiredService<InMemoryLedgerStore>(), provider.GetRequiredService<InMemoryOutbox>())));
         services.RemoveAll<ILiquidityProvider>();
         services.AddSingleton<ILiquidityProvider>(provider => new ProbingLiquidity(provider.GetRequiredService<SandboxLiquidityProvider>()));
         Services = services.BuildServiceProvider(validateScopes: true);
@@ -338,6 +389,10 @@ public sealed class ProcessorHarness : IDisposable
 
     public ILedgerStore Ledger => Services.GetRequiredService<ILedgerStore>();
 
+    public MerchantRefundService Refunds => Services.GetRequiredService<MerchantRefundService>();
+
+    public FlakyRefundStore RefundStore => (FlakyRefundStore)Services.GetRequiredService<IMerchantRefundStore>();
+
     public void Dispose() => Services.Dispose();
 
     public static CardInput Card(string number, string securityCode = "737") => new(number, 12, 2028, securityCode, "Asha Verma");
@@ -354,6 +409,28 @@ public sealed class ProcessorHarness : IDisposable
 
         var quote = await OnRamp.CreateQuoteAsync(Client, new CreateQuoteCommand(currency, amount, "USDC@ethereum"), None);
         return await OnRamp.CreateOrderAsync(Client, new CreateOrderCommand(quote.QuoteId, SandboxCustomerDirectory.Verified), None);
+    }
+
+    /// <summary>
+    /// An order paid through the processor (by a card needing no code, or by UPI) and completed: the crypto reached the
+    /// merchant's wallet, so the merchant has been paid for it.
+    /// </summary>
+    public async Task<PaymentOrder> CompletedOrderAsync(decimal amount = 10_000m, PaymentMethod method = PaymentMethod.Card)
+    {
+        var order = await CreateOrderAsync(amount);
+        var paid = method == PaymentMethod.Card
+            ? await StartCardAsync(order, "4111 1111 1111 1111")
+            : await ApproveAsync(order, await StartUpiAsync(order));
+        if (!paid.IsPaid)
+        {
+            throw new InvalidOperationException($"The test payment was not taken: {paid.Status}.");
+        }
+
+        var sent = await Orders.FindAsync(order.OrderId, None) ?? throw new InvalidOperationException("The order is not stored.");
+        var completed = await OnRamp.RecordConfirmationsAsync(Client, order.OrderId, sent.Transfer!.TransactionHash, 100, None);
+        return completed.Status == OrderStatus.Completed
+            ? completed
+            : throw new InvalidOperationException($"The test order did not complete: {completed.Status}.");
     }
 
     public Task<PaymentAttemptView> StartCardAsync(PaymentOrder order, string number, string securityCode = "737") =>

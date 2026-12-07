@@ -90,6 +90,11 @@ public static class GatewayServiceCollectionExtensions
         services.AddSingleton<Payments.PaymentRailSet>();
         services.AddSingleton<Payments.GatewayProcessorProvider>();
         services.AddSingleton<Payments.PaymentProcessor>();
+        services.AddSingleton<IValidateOptions<Payments.RefundOptions>, Payments.RefundOptionsValidator>();
+        services.AddOptions<Payments.RefundOptions>()
+            .Bind(configuration.GetSection(Payments.RefundOptions.SectionName))
+            .ValidateOnStart();
+        services.AddSingleton<Payments.MerchantRefundService>();
         services.AddSingleton<IValidateOptions<Reconciliation.ReconciliationOptions>, Reconciliation.ReconciliationOptionsValidator>();
         services.AddOptions<Reconciliation.ReconciliationOptions>()
             .Bind(configuration.GetSection(Reconciliation.ReconciliationOptions.SectionName))

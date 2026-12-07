@@ -143,4 +143,7 @@ public static class PaymentIdentifiers
     public static string Payment(Guid attemptId) => $"gp_pay_{attemptId:N}";
 
     public static string Refund(Guid attemptId) => $"gp_rfd_{attemptId:N}";
+
+    /// <summary>A merchant's refund after it was paid; one payment may have several.</summary>
+    public static string MerchantRefund(Guid refundId) => $"gp_mrf_{refundId:N}";
 }

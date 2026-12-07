@@ -94,9 +94,21 @@ public sealed class StartupSettingsTests
     [InlineData("Gateway:RupeeSettlement:Rails", "Upi:1-100000.005:0")]                          // smaller than a paisa
     [InlineData("Gateway:RupeeSettlement:PayoutRetryMinutes", "0")]
     [InlineData("Gateway:RupeeSettlement:MaximumPayoutAttempts", "21")]
+    [InlineData("Gateway:Refunds:WindowDays", "0")]
+    [InlineData("Gateway:Refunds:WindowDays", "541")]
+    [InlineData("Gateway:Refunds:MaxOwedByMerchant", "0")]
+    [InlineData("Gateway:Refunds:MaxOwedByMerchant", "10000000.01")]
+    [InlineData("Gateway:Refunds:MaxOwedByMerchant", "50000.005")]                              // smaller than a paisa
     public void InvalidLimitsOrDeliverySettings_StopStartup(string key, string value)
     {
         Assert.Throws<OptionsValidationException>(() => Validate((key, value)));
+    }
+
+    [Fact]
+    public void RefundSettings_AreAcceptedAtTheirLimits()
+    {
+        Validate(("Gateway:Refunds:WindowDays", "1"), ("Gateway:Refunds:MaxOwedByMerchant", "0.01"));
+        Validate(("Gateway:Refunds:WindowDays", "540"), ("Gateway:Refunds:MaxOwedByMerchant", "10000000"));
     }
 
     [Fact]

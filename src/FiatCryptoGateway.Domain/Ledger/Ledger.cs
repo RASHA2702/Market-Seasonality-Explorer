@@ -1,6 +1,7 @@
 using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Domain.CryptoPayments;
 using FiatCryptoGateway.Domain.Orders;
+using FiatCryptoGateway.Domain.Payments;
 
 namespace FiatCryptoGateway.Domain.Ledger;
 
@@ -68,6 +69,12 @@ public sealed record LedgerAccount(string Code, AssetId Asset)
     public static LedgerAccount FxGainLoss(AssetId asset) => new("revenue:fx_gain_loss", asset);
 
     public static LedgerAccount OwnerFunding(AssetId asset) => new("equity:owner_funding", asset);
+
+    /// <summary>
+    /// What merchants owe the gateway: refunds the gateway paid their customers after the merchant had been paid. An asset (a
+    /// claim on the merchant) until the merchant pays it back. Each line carries its order, and so its merchant.
+    /// </summary>
+    public static LedgerAccount ReceivableFromMerchants(AssetId asset) => new("assets:receivable_from_merchants", asset);
 }
 
 public sealed record JournalLine(LedgerAccount Account, EntrySide Side, Money Amount);
@@ -317,6 +324,30 @@ public static class OnRampPostings
                 order.OrderId,
                 at,
                 new ExternalReference(refund.Provider, refund.RefundId, refund.Amount, refund.RefundedAt));
+    }
+}
+
+/// <summary>
+/// The journal entry of a merchant's refund after it was paid. The processor's money went back to the customer, and the
+/// merchant owes it to the gateway; nothing the customer is owed or the merchant is owed changes, because both were settled.
+/// The gateway's fee and the GST on it stay as they were: they are not reversed (a credit note is for the accountant to decide).
+/// </summary>
+public static class MerchantRefundPostings
+{
+    public static JournalEntry Refunded(MerchantRefund refund, string provider, DateTimeOffset at)
+    {
+        ArgumentNullException.ThrowIfNull(refund);
+        ArgumentException.ThrowIfNullOrWhiteSpace(provider);
+        var refundedAt = refund.RefundedAt ?? throw new InvalidOperationException("A refund is booked once the network has returned the money.");
+        var fiat = refund.Amount.Asset.Id;
+        return new JournalEntryBuilder()
+            .Debit(LedgerAccount.ReceivableFromMerchants(fiat), refund.Amount)
+            .Credit(LedgerAccount.PspClearing(provider, fiat), refund.Amount)
+            .Build(
+                EntryKinds.FiatRefunded,
+                refund.OrderId,
+                at,
+                new ExternalReference(provider, refund.ProviderRefundId, refund.Amount, refundedAt));
     }
 }
 

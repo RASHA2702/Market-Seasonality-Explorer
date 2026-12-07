@@ -1,0 +1,323 @@
+using FiatCryptoGateway.Application;
+using FiatCryptoGateway.Application.OnRamp;
+using FiatCryptoGateway.Application.Payments;
+using FiatCryptoGateway.Application.Ports;
+using FiatCryptoGateway.Application.Reconciliation;
+using FiatCryptoGateway.Application.Webhooks;
+using FiatCryptoGateway.Domain;
+using FiatCryptoGateway.Domain.Ledger;
+using FiatCryptoGateway.Domain.Orders;
+using FiatCryptoGateway.Domain.Payments;
+using FiatCryptoGateway.Sandbox;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace FiatCryptoGateway.Tests;
+
+/// <summary>Merchants refunding paid orders through the real services, the gateway's processor and the sandbox card and UPI networks.</summary>
+public sealed class MerchantRefundServiceTests : IDisposable
+{
+    private const string Client = ProcessorHarness.Client;
+    private static readonly CancellationToken None = CancellationToken.None;
+    private static readonly DateOnly Day = new(2026, 11, 24); // the harness clock starts at 17:30 IST on this day
+
+    private readonly ProcessorHarness _h = new(Settings());
+
+    public void Dispose() => _h.Dispose();
+
+    [Fact]
+    public async Task APartRefund_GoesBackToTheCardAtOnce_AndIsBookedListedAndNotified()
+    {
+        var order = await _h.CompletedOrderAsync();
+        var taken = (await _h.Attempts.FindCapturedForOrderAsync(order.OrderId, None))!;
+        await DrainRefundMessagesAsync();
+
+        var refund = await Refund(order, 2_500m);
+
+        Assert.Equal((MerchantRefundStatus.Succeeded, 2_500m, taken.AttemptId), (refund.Status, refund.Amount.Amount, refund.AttemptId));
+        Assert.Equal(_h.Time.GetUtcNow(), refund.RefundedAt); // the sandbox network returns the money at once
+        Assert.Equal(1, _h.CardRail.RefundCalls);
+        var booked = Assert.Single(await _h.Ledger.ListAsync(order.OrderId, None), entry => entry.Kind == EntryKinds.FiatRefunded);
+        Assert.Equal((refund.ProviderRefundId, 2_500m), (booked.External!.Id, booked.External.Amount.Amount));
+        Assert.Equal([refund.RefundId], (await _h.Refunds.ListAsync(Client, order.OrderId, None)).Select(listed => listed.RefundId));
+        Assert.Equal(
+            [(1, "Pending"), (2, "Succeeded")],
+            (await DrainRefundMessagesAsync()).Select(message => (message.Sequence, StatusOf(message))));
+    }
+
+    [Fact]
+    public async Task AUpiPayment_IsRefundedInFullInTwoParts_AndNotAPaisaMore()
+    {
+        var order = await _h.CompletedOrderAsync(method: PaymentMethod.Upi);
+
+        var first = await Refund(order, 6_000m);
+        var second = await Refund(order, 4_000m);
+
+        Assert.Equal((MerchantRefundStatus.Succeeded, MerchantRefundStatus.Succeeded), (first.Status, second.Status));
+        Assert.Equal("REFUND_EXCEEDS_PAYMENT", await RefusedAsync(() => Refund(order, 0.01m)));
+        Assert.Equal(2, (await _h.Refunds.ListAsync(Client, order.OrderId, None)).Count);
+        Assert.Equal(2, await _h.LedgerEntriesAsync(order, EntryKinds.FiatRefunded));
+        Assert.Equal(2, _h.UpiRail.RefundCalls);
+    }
+
+    [Fact]
+    public async Task AnOrderTheMerchantWasNotPaidFor_IsNotRefundedByTheMerchant()
+    {
+        var unpaid = await _h.CreateOrderAsync();
+        var paidNotSettled = await _h.CreateOrderAsync();
+        await _h.StartCardAsync(paidNotSettled, "4111 1111 1111 1111"); // the crypto is sent but not yet confirmed
+
+        Assert.Equal("REFUND_NOT_ALLOWED", await RefusedAsync(() => Refund(unpaid, 1m)));
+        Assert.Equal("REFUND_NOT_ALLOWED", await RefusedAsync(() => Refund(paidNotSettled, 1m)));
+        Assert.Equal(OrderStatus.CryptoSent, (await _h.Orders.FindAsync(paidNotSettled.OrderId, None))!.Status);
+        Assert.Empty(await _h.RefundStore.ListForOrderAsync(paidNotSettled.OrderId, None));
+        Assert.Equal(0, _h.CardRail.RefundCalls);
+    }
+
+    [Fact]
+    public async Task AnotherMerchantsOrder_OrNoOrder_IsNotFound()
+    {
+        var order = await _h.CompletedOrderAsync();
+
+        var other = await Assert.ThrowsAsync<ResourceNotFoundException>(
+            () => _h.Refunds.RefundAsync("client-b", order.OrderId, new RefundCommand(1m, "INR", "Returned."), None));
+        var missing = await Assert.ThrowsAsync<ResourceNotFoundException>(
+            () => _h.Refunds.RefundAsync(Client, Guid.NewGuid(), new RefundCommand(1m, "INR", "Returned."), None));
+        var listed = await Assert.ThrowsAsync<ResourceNotFoundException>(() => _h.Refunds.ListAsync("client-b", order.OrderId, None));
+
+        Assert.Equal(["ORDER_NOT_FOUND", "ORDER_NOT_FOUND", "ORDER_NOT_FOUND"], new[] { other.Code, missing.Code, listed.Code });
+        Assert.Empty(await _h.RefundStore.ListForOrderAsync(order.OrderId, None));
+    }
+
+    [Fact]
+    public async Task APaymentThePartnerTook_IsNotRefundedThroughTheProcessor()
+    {
+        var order = await _h.CreateOrderAsync();
+        await _h.OnRamp.RecordFiatPaymentAsync(
+            new FiatPaymentConfirmation("sandbox-fiat", "sbx_pay_1", order.OrderId, order.Quote.SourceAmount, _h.Time.GetUtcNow()), None);
+        var sent = (await _h.Orders.FindAsync(order.OrderId, None))!;
+        await _h.OnRamp.RecordConfirmationsAsync(Client, order.OrderId, sent.Transfer!.TransactionHash, 100, None);
+
+        Assert.Equal("REFUND_NOT_SUPPORTED", await RefusedAsync(() => Refund(order, 1m)));
+    }
+
+    [Theory]
+    [InlineData("USDC@ethereum", "REFUND_CURRENCY_MISMATCH")]
+    [InlineData("USD", "REFUND_CURRENCY_MISMATCH")]
+    [InlineData("XYZ", "UNSUPPORTED_ASSET")]
+    [InlineData("rupees", "INVALID_ASSET")]
+    [InlineData(" ", "INVALID_REQUEST")]
+    public async Task ARefund_IsInTheCurrencyTheCustomerPaidIn(string currency, string code)
+    {
+        var order = await _h.CompletedOrderAsync();
+
+        Assert.Equal(code, await RefusedAsync(() => _h.Refunds.RefundAsync(Client, order.OrderId, new RefundCommand(1m, currency, "Returned."), None)));
+    }
+
+    [Fact]
+    public async Task AnAmountWithMoreDecimalsThanTheCurrencyHas_IsRefused()
+    {
+        var order = await _h.CompletedOrderAsync();
+
+        Assert.Equal("AMOUNT_PRECISION", await RefusedAsync(() => Refund(order, 1.001m)));
+    }
+
+    [Fact]
+    public async Task TheWindow_ClosesAMomentAfterTheLastAllowedDay()
+    {
+        var order = await _h.CompletedOrderAsync();
+
+        _h.Time.Advance(TimeSpan.FromDays(180));
+        var lastDay = await Refund(order, 1_000m);
+        _h.Time.Advance(TimeSpan.FromTicks(1));
+
+        Assert.Equal(MerchantRefundStatus.Succeeded, lastDay.Status);
+        Assert.Equal("REFUND_WINDOW_CLOSED", await RefusedAsync(() => Refund(order, 1_000m)));
+    }
+
+    [Fact]
+    public async Task WhatAMerchantMayOwe_CountsEveryRefund_PendingOnesToo()
+    {
+        using var h = new ProcessorHarness(Settings(new() { ["Gateway:Refunds:MaxOwedByMerchant"] = "15000" }));
+        var first = await h.CompletedOrderAsync();
+        var second = await h.CompletedOrderAsync();
+        h.CardRail.FailRefunds = 1;
+
+        var waiting = await h.Refunds.RefundAsync(Client, first.OrderId, new RefundCommand(10_000m, "INR", "Returned."), None);
+
+        Assert.Equal(MerchantRefundStatus.Pending, waiting.Status); // not yet sent, but already owed
+        Assert.Equal(
+            "MERCHANT_REFUND_LIMIT",
+            await RefusedAsync(() => h.Refunds.RefundAsync(Client, second.OrderId, new RefundCommand(5_000.01m, "INR", "Returned."), None)));
+        var upToTheLimit = await h.Refunds.RefundAsync(Client, second.OrderId, new RefundCommand(5_000m, "INR", "Returned."), None);
+        Assert.Equal(MerchantRefundStatus.Succeeded, upToTheLimit.Status);
+        Assert.Equal(
+            "MERCHANT_REFUND_LIMIT",
+            await RefusedAsync(() => h.Refunds.RefundAsync(Client, second.OrderId, new RefundCommand(0.01m, "INR", "Returned."), None)));
+    }
+
+    [Fact]
+    public async Task WhenTheNetworkIsDown_TheRefundWaits_AndTheSweepSendsItOnce()
+    {
+        var order = await _h.CompletedOrderAsync();
+        await DrainRefundMessagesAsync();
+        _h.CardRail.FailRefunds = 2;
+
+        var refund = await Refund(order, 2_500m);
+
+        Assert.Equal(MerchantRefundStatus.Pending, refund.Status);
+        Assert.Equal(0, await _h.LedgerEntriesAsync(order, EntryKinds.FiatRefunded));
+        Assert.Contains(_h.Logs.Lines, line => line.Contains($"Refund {refund.RefundId}", StringComparison.Ordinal) && line.Contains("stays pending", StringComparison.Ordinal));
+        Assert.Equal([(1, "Pending")], (await DrainRefundMessagesAsync()).Select(message => (message.Sequence, StatusOf(message))));
+
+        Assert.Equal(new RefundSweepResult(0, 1), await _h.Refunds.SendPendingAsync(None)); // still down
+        Assert.Equal(new RefundSweepResult(1, 0), await _h.Refunds.SendPendingAsync(None));
+        Assert.Equal(new RefundSweepResult(0, 0), await _h.Refunds.SendPendingAsync(None));
+
+        Assert.Equal(MerchantRefundStatus.Succeeded, (await _h.RefundStore.FindAsync(refund.RefundId, None))!.Status);
+        Assert.Equal(1, await _h.LedgerEntriesAsync(order, EntryKinds.FiatRefunded));
+        Assert.Equal([(2, "Succeeded")], (await DrainRefundMessagesAsync()).Select(message => (message.Sequence, StatusOf(message))));
+        Assert.Equal(3, _h.CardRail.RefundCalls);
+    }
+
+    [Fact]
+    public async Task WhenTheBooksCannotBeWritten_AfterTheNetworkReturnedTheMoney_TheSweepBooksItOnce_AndTheCustomerIsPaidOnce()
+    {
+        var order = await _h.CompletedOrderAsync();
+        var networkTime = _h.Time.GetUtcNow();
+        _h.RefundStore.FailNextSave = true;
+
+        var refund = await Refund(order, 2_500m); // recorded, so the merchant's request succeeds; the sweep finishes it
+
+        Assert.Equal(MerchantRefundStatus.Pending, refund.Status);
+        Assert.Equal(0, await _h.LedgerEntriesAsync(order, EntryKinds.FiatRefunded));
+        _h.Time.Advance(TimeSpan.FromMinutes(1));
+
+        Assert.Equal(new RefundSweepResult(1, 0), await _h.Refunds.SendPendingAsync(None));
+
+        var done = (await _h.RefundStore.FindAsync(refund.RefundId, None))!;
+        Assert.Equal((MerchantRefundStatus.Succeeded, networkTime), (done.Status, done.RefundedAt!.Value)); // the network's own record
+        Assert.Equal(1, await _h.LedgerEntriesAsync(order, EntryKinds.FiatRefunded));
+        // The network gave back 2,500 once, not twice: the remaining 7,500 can still be refunded.
+        Assert.Equal(MerchantRefundStatus.Succeeded, (await Refund(order, 7_500m)).Status);
+    }
+
+    [Fact]
+    public async Task TwoRefundsAtOnce_ThatTogetherExceedThePayment_AreDecidedOneAtATime()
+    {
+        var order = await _h.CompletedOrderAsync();
+
+        var outcomes = await Task.WhenAll(TryRefundAsync(order, 6_000m), TryRefundAsync(order, 6_000m));
+
+        Assert.Equal(["REFUND_EXCEEDS_PAYMENT", "Succeeded"], outcomes.Order(StringComparer.Ordinal));
+        Assert.Single(await _h.Refunds.ListAsync(Client, order.OrderId, None));
+    }
+
+    [Fact]
+    public async Task TheMerchantsDecision_AndTheSending_EachTakeTheirOwnLock_AndReleaseIt()
+    {
+        var order = await _h.CompletedOrderAsync();
+
+        var refund = await Refund(order, 1_000m);
+
+        Assert.Equal(1, _h.Locks.Acquisitions(OrderLockKeys.Refunds(Client)));
+        Assert.Equal(1, _h.Locks.Acquisitions(OrderLockKeys.Refund(refund.RefundId)));
+        Assert.False(_h.Locks.IsHeld(OrderLockKeys.Refunds(Client)));
+        Assert.False(_h.Locks.IsHeld(OrderLockKeys.Refund(refund.RefundId)));
+        Assert.NotEqual(OrderLockKeys.Refunds(Client), OrderLockKeys.Refunds("client-b"));
+    }
+
+    [Fact]
+    public async Task TheDailyReport_ListsADoneRefund_AndTheBooksMatchIt()
+    {
+        var order = await _h.CompletedOrderAsync();
+        var refund = await Refund(order, 2_500m);
+
+        _h.Time.Advance(TimeSpan.FromHours(13)); // 06:30 IST the next day
+        var run = Assert.Single(
+            await _h.Services.GetRequiredService<ReconciliationService>().RunAsync(Day, None),
+            entry => entry.Provider == GatewayProcessorProvider.ProviderName);
+
+        Assert.Equal((2, 2, 2), (run.ReportLines, run.LedgerEntries, run.Matched));
+        Assert.Empty(run.Discrepancies);
+        var line = Assert.Single((await DayReportAsync()).Lines, line => line.Kind == EntryKinds.FiatRefunded);
+        Assert.Equal((refund.ProviderRefundId, (Guid?)order.OrderId, 2_500m), (line.Reference, line.OrderId, line.Amount.Amount));
+    }
+
+    [Fact]
+    public async Task APendingRefund_IsNotOnTheReport_UntilTheNetworkReturnsTheMoney_AndThenAtTheTimeItDid()
+    {
+        var order = await _h.CompletedOrderAsync();
+        _h.CardRail.FailRefunds = 1;
+        var asked = await Refund(order, 2_500m);
+
+        Assert.DoesNotContain((await DayReportAsync()).Lines, line => line.Kind == EntryKinds.FiatRefunded);
+
+        _h.Time.Advance(TimeSpan.FromHours(1));
+        await _h.Refunds.SendPendingAsync(None);
+        var line = Assert.Single((await DayReportAsync()).Lines, line => line.Kind == EntryKinds.FiatRefunded);
+        Assert.Equal((asked.ProviderRefundId, asked.CreatedAt.AddHours(1)), (line.Reference, line.OccurredAt)); // when the money went back
+    }
+
+    private Task<SettlementReport> DayReportAsync() =>
+        _h.Provider.GetReportAsync(
+            Day, new DateTimeOffset(2026, 11, 23, 18, 30, 0, TimeSpan.Zero), new DateTimeOffset(2026, 11, 24, 18, 30, 0, TimeSpan.Zero), None);
+
+    private static Dictionary<string, string?> Settings(Dictionary<string, string?>? more = null)
+    {
+        // These tests pay many orders of one merchant with one test card; the limits on that have their own tests.
+        var settings = new Dictionary<string, string?>
+        {
+            ["Gateway:Risk:MaxTriesPerInstrument"] = "10000",
+            ["Gateway:Risk:MaxTriesPerMerchant"] = "100000",
+            ["Gateway:Risk:MerchantDailyLimit"] = "1000000000",
+            ["Gateway:Risk:VerifiedMerchantDailyLimit"] = "1000000000",
+        };
+        foreach (var (key, value) in more ?? [])
+        {
+            settings[key] = value;
+        }
+
+        return settings;
+    }
+
+    private Task<MerchantRefund> Refund(PaymentOrder order, decimal amount) =>
+        _h.Refunds.RefundAsync(Client, order.OrderId, new RefundCommand(amount, "INR", "Item returned by the customer."), None);
+
+    private async Task<string> TryRefundAsync(PaymentOrder order, decimal amount)
+    {
+        try
+        {
+            return (await Refund(order, amount)).Status.ToString();
+        }
+        catch (GatewayRuleException refused)
+        {
+            return refused.Code;
+        }
+    }
+
+    private static async Task<string> RefusedAsync(Func<Task> action) => (await Assert.ThrowsAsync<GatewayRuleException>(action)).Code;
+
+    /// <summary>The refund notifications waiting to be delivered, in order, marked delivered so the next call sees only newer ones.</summary>
+    private async Task<List<OutboxMessage>> DrainRefundMessagesAsync()
+    {
+        var outbox = _h.Services.GetRequiredService<InMemoryOutbox>();
+        var at = _h.Time.GetUtcNow().AddDays(1);
+        var drained = new List<OutboxMessage>();
+        for (var claimed = await outbox.ClaimDueAsync(at, TimeSpan.FromSeconds(1), 100, None); claimed.Count > 0; claimed = await outbox.ClaimDueAsync(at, TimeSpan.FromSeconds(1), 100, None))
+        {
+            foreach (var message in claimed)
+            {
+                drained.Add(message);
+                await outbox.MarkDeliveredAsync(message.MessageId, at, None);
+            }
+        }
+
+        return [.. drained.Where(message => message.AggregateType == MerchantRefundNotifications.RefundAggregate)];
+    }
+
+    private static string StatusOf(OutboxMessage message)
+    {
+        using var payload = System.Text.Json.JsonDocument.Parse(message.Payload);
+        return payload.RootElement.GetProperty("data").GetProperty("status").GetString()!;
+    }
+}

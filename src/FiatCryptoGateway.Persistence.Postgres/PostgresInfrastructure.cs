@@ -237,6 +237,7 @@ public static class PostgresServiceCollectionExtensions
         services.AddSingleton<Application.Reviewers.IReviewerAccessStore, PostgresReviewerAccessStore>();
         services.AddSingleton<Application.Alerts.IBackupRunStore, PostgresBackupRunStore>();
         services.AddSingleton<Application.Payments.IPaymentAttemptStore, PostgresPaymentAttemptStore>();
+        services.AddSingleton<Application.Payments.IMerchantRefundStore, PostgresMerchantRefundStore>();
         services.AddSingleton<Application.Alerts.IAlertLog, PostgresAlertLog>();
         services.AddSingleton<IStorageInitializer>(provider => new PostgresStorageInitializer(
             provider.GetRequiredService<NpgsqlDataSource>(),
