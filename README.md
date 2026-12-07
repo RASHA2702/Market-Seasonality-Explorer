@@ -26,6 +26,7 @@ provider setting that looks live (a non-test environment or URL, or a live-looki
 | API | API-key auth (only SHA-256 hashes are stored), idempotent order creation, signed and deduplicated webhooks, per-client data isolation. |
 | Payment processor | The gateway collects rupees with its own processor, which takes cards and UPI. In the sandbox it talks to two simulated networks that accept **test numbers only**: any other card number, even a valid one, is refused, and nothing typed is ever stored or logged (an attempt keeps only the brand and last four digits, or the UPI address). Each try to pay is kept as a payment attempt with its full history, an order is charged once, and a background sweep finishes whatever a crash left half done. |
 | Risk rules | Before the payment network is asked, a payment is checked against settings: rupees only, a cap on one payment, a daily limit per merchant, and limits on tries with one card or UPI address and by one merchant. A merchant you list as verified gets higher caps. A payment over a limit is declined and recorded with its own reason, and nothing is charged. The numbers are placeholders for your lawyer and accountant. |
+| Merchant refunds | A merchant refunds all or part of a card or UPI payment it has been paid for, through the API (`POST /v1/orders/{id}/refunds`), in several parts if it likes, within 180 days, and never more than was taken. The gateway's processor returns the money to the customer at once, and the merchant owes it to the gateway from then on, up to a limit (₹50,000 to start); taking it out of later settlements comes with M4. Each refund is booked, listed on the processor's daily report and reconciled, and the merchant is notified by webhook. If the payment network cannot be reached, the refund waits and is sent later, never twice. The figures are placeholders for your lawyer and accountant. |
 | Hosted checkout | Every order comes with a signed link to a mobile-first page the gateway hosts. The customer sees the merchant, the amount in rupees and the deadline, and pays by UPI or card. The details go to the gateway's own processor; the page handles the bank's check (a one-time password, or approving a UPI request) and says in plain words why a payment did not go through, with the forms back to try again. Nothing typed is ever put back into a page or an address. Customers see only "waiting for payment", "payment received", "refund started", "refunded" or "expired": compliance holds look like any received payment. The page loads nothing from other sites and cannot be framed. |
 | Settlement wallets | Each merchant registers one wallet per network to be paid into. Every new wallet is screened: a clean one can receive payments only after a 24-hour cooling-off period, so a merchant can disable a wallet it did not add; a risky one, or one whose screening could not finish, waits for a reviewer; a sanctioned one can never be approved. Merchants see only neutral statuses. |
 | Payout destinations (in progress) | A merchant paid in rupees registers a bank account (account number and IFSC) or a UPI address. The payout partner confirms the account exists and says whose it is; the gateway keeps only the partner's reference and a masked form (`Test Bank XXXX0001`), never the account number. An account in the merchant's own name is usable after a 24-hour cooling-off period; any other name, or a risky holder, waits for a reviewer; a sanctioned holder can never be approved. One destination of each kind is in use at a time, and the merchant is told of every change by webhook. In the sandbox only the published test accounts are accepted (listed in [docs/own-gateway.md](docs/own-gateway.md)). Stored in PostgreSQL (migration 019) and registered through the merchant API (`/v1/payout-destinations`). A reviewer sees the ones waiting in the console, with the name the bank holds beside the merchant's own, and approves or rejects them; one left waiting too long raises an alert. |
@@ -37,7 +38,7 @@ provider setting that looks live (a non-test environment or URL, or a live-looki
 | Containers and HTTPS | The API as a small container image (no shell, non-root, read-only), started with PostgreSQL behind an HTTPS proxy (Caddy) by one command. Caddy gets and renews certificates by itself: a local one for this machine, a public one for a real domain. The reviewer console and review API answer only from private networks (configurable), and per-client sign-in limits use the address the proxy saw, which clients cannot fake. Checked end to end in CI. |
 | Database backups | Every night (and at start), the database is dumped, restored into a scratch database and checked (the ledger balances, nothing is missing), then encrypted to a key you keep off the server. Old local copies are pruned; new ones can be copied off-site. A restore command recovers any backup into a new database, never over the live one. CI backs up, restores and compares on every push. |
 | Email alerts | Every 5 minutes the gateway checks for held payments and new wallets and payout accounts waiting long for review (and again when the 24-hour limit passes), payments stuck between the payment network and their order, payouts of rupees that wait for a person, cannot be sent or never confirm, reconciliation differences, notifications given up on, and failed or missing backups. Someone is emailed when something new appears, reminded while problems stay open, and told once when all is clear. Emails carry no customer details and link to the console. |
-| Tests and CI | 1,705 .NET tests (80 of them against a real PostgreSQL in Docker), 231 database constraint tests, a check of the whole container stack through the HTTPS proxy, and a secret scan, run on every push. |
+| Tests and CI | 1,933 .NET tests (96 of them against a real PostgreSQL in Docker), 288 database constraint tests, a check of the whole container stack through the HTTPS proxy, and a secret scan, run on every push. |
 
 What it does **not** do yet, and what is needed to get there, is in
 [docs/decisions.md](docs/decisions.md).
@@ -398,6 +399,10 @@ Payments in crypto are notified as `crypto_payment.status_changed`, with the sam
 `orderId`). A merchant paid in rupees also sees `Sold`, `PayoutInitiated`, `PayoutFailed` (with its reason) and `Completed`;
 the payout's bank reference is in `GET /v1/crypto-payments/{id}`, never in a notification.
 
+Merchants' refunds are notified as `refund.status_changed`, one notification for each step: `Pending` when the refund is
+recorded, then `Succeeded` when the payment network has returned the money. Each carries `refundId`, `orderId`, `sequence`,
+`status`, `previousStatus`, `amount`, `currency` and `occurredAt`; the merchant's reason is never in a notification.
+
 Any 2xx answer counts as delivered; redirects are not followed. Delivery is
 at least once, so the merchant should ignore an `id` it has already processed. The merchant verifies the
 signature over the raw body before parsing it, for example in Python:
@@ -448,6 +453,39 @@ The sweep runs with the other background work (`Gateway:Processing`). It ends at
 approved payments and records captured payments on their orders. In the sandbox, `POST /v1/sandbox/orders/{id}/pay`
 pays an order through the processor with the test UPI address that is always approved. Wrong-amount and late payments
 can only be simulated with `SandboxPartner`.
+
+### Merchant refunds
+
+Once a merchant has been paid for an order (its status is `Completed`), it can refund all or part of the payment:
+
+```bash
+curl -s -X POST http://127.0.0.1:5080/v1/orders/<orderId>/refunds \
+  -H "Authorization: Bearer $key" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: $(uuidgen)" \
+  -d '{"amount":"2500.00","currency":"INR","reason":"Item returned by the customer."}'
+```
+
+A payment can be refunded in several parts, as long as together they come to no more than was taken. The gateway's
+processor returns the money over the network it came by (card or UPI) at once, and the merchant owes it to the gateway from
+then on; taking it out of the merchant's later settlements comes with M4. The answer is the refund, `Succeeded` with the
+time the network returned the money. If the network cannot be reached, the refund is kept as `Pending` and the background
+sweep sends it later; it is always sent under its own identifier, so the customer is never paid twice. The same request
+sent again with the same `Idempotency-Key` gets the first answer and refunds nothing more.
+
+| Setting (`Gateway__Refunds__...`) | Default | Meaning |
+|---|---|---|
+| `WindowDays` | 180 | How many days after a payment was taken it may still be refunded (1 to 540) |
+| `MaxOwedByMerchant` | 50000 | The most one merchant may owe the gateway for refunds at a time, in rupees (more than 0, at most 10,000,000, two decimals at most) |
+
+Both are checked at startup and are placeholders for your lawyer and accountant (compliance backlog A14 and A15). A refund
+that breaks a rule is refused with `422` and its own code: `REFUND_NOT_ALLOWED` (the merchant has not been paid for the order
+yet; until then the gateway itself refunds an order that does not complete), `REFUND_NOT_SUPPORTED` (the earlier simulated
+partner took the payment), `REFUND_CURRENCY_MISMATCH`, `REFUND_WINDOW_CLOSED`, `REFUND_EXCEEDS_PAYMENT` (the message says how
+much is left), `MERCHANT_REFUND_LIMIT`, `AMOUNT_PRECISION`, or `REASON_REQUIRED` and `INVALID_REASON` (a reason is plain text
+of up to 500 characters and may never hold a card number). The books show each refund as money the merchant owes, paid out
+of the processor's clearing account (`FIAT_REFUNDED`), and the processor's daily report lists it at the time the network
+returned the money, so the daily reconciliation matches it. In the sandbox the simulated networks forget payments when the
+API restarts: a refund of a payment taken before a restart stays `Pending` and is tried again, and logged, on every sweep.
 
 ### Hosted checkout page
 
@@ -763,6 +801,8 @@ storage keeps them with its own retention rules.
 | `POST /v1/quotes` | Price a fiat amount into a crypto asset. The answer shows the service fee and the GST on it as separate figures, then the amount converted (`serviceFee`, `gst`, `netSourceAmount`). |
 | `POST /v1/orders` | Accept a quote (`quoteId`, `customerId`). Pays out to the merchant's active settlement wallet for the quote's network. Requires an `Idempotency-Key` header. |
 | `GET /v1/orders/{id}`, `GET /v1/orders/{id}/ledger` | Order status and history; its journal entries. |
+| `POST /v1/orders/{id}/refunds` | Refund all or part of a card or UPI payment the merchant has been paid for (`amount`, `currency`, `reason`). Requires an `Idempotency-Key` header. `201` with the refund: `Succeeded` once the network has returned the money, `Pending` while it waits. |
+| `GET /v1/orders/{id}/refunds` | The order's refunds, oldest first. |
 | `GET /v1/crypto-payments/assets` | The stablecoins a customer may pay in. |
 | `POST /v1/crypto-payments` | Create a payment in crypto (`priceCurrency`, `priceAmount`, `payAsset`, `customerId`, and `settleIn: "INR"` to pay the merchant in rupees). The answer has the deposit address, the exact amount to send, the deadline and how the amount splits (fee, GST, network fee or, in rupees, spread and payout charge, and what the merchant receives). Requires an `Idempotency-Key` header. |
 | `GET /v1/crypto-payments/{id}`, `GET /v1/crypto-payments/{id}/ledger` | The payment's status, deposit, settlement (or, paid in rupees, `payoutDestinationId` and the `payout` with its bank reference), refund and history, and its `checkoutUrl`; its journal entries. |

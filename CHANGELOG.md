@@ -1,5 +1,27 @@
 # Change log
 
+## 2026-12-07 — M3, first part: merchants refund payments they have been paid for
+
+- **A merchant can refund** all or part of a card or UPI payment once it has been paid for the order
+  (`POST /v1/orders/{id}/refunds` with an amount and a reason; `GET` lists an order's refunds). The money goes back over the
+  network it came by. A payment can be refunded in several parts, never more in all than was taken, and only within 180 days
+  of being taken (`Gateway:Refunds:WindowDays`).
+- **The gateway pays the customer at once and the merchant owes it the amount**, up to ₹50,000 owed per merchant
+  (`Gateway:Refunds:MaxOwedByMerchant`). Taking it out of later settlements comes with M4; until then the limit counts every
+  refund the merchant has made.
+- **Never paid twice:** a refund the network has not confirmed stays `Pending` and is sent again by the background sweep
+  under its own identifier. Migration 024 makes the database refuse refunds that come to more than was taken, a refund of a
+  payment the merchant was not paid for, any change to a refund's history, and a full refund by the gateway of a payment the
+  merchant has refunded part of.
+- **In the books, the report and the webhooks:** each refund that went through is booked as money the merchant owes
+  (`FIAT_REFUNDED`), is a line on the processor's daily report at the time the network returned the money, and each step is
+  sent to the merchant as `refund.status_changed`.
+- **For your lawyer:** whether the gateway may pay a refund before the merchant pays it back (compliance backlog A14), and the
+  refund window and timelines (A15). **For your accountant:** how to account for what merchants owe (D7), and whether the
+  gateway keeps its fee and the GST on it when a merchant refunds (D3). The M3 plan assumes it keeps them, with no credit note;
+  the 2026-11-28 decisions assumed the opposite. This needs your decision.
+- **Checked by breaking it on purpose:** the numbers are in the commit message.
+
 ## 2026-12-02 — M2, fourth slice: refund a payment held only for risk
 
 - **A reviewer can refund** a card or UPI payment held by the risk rules alone straight from review, with a reason

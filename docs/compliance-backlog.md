@@ -5,7 +5,7 @@ advice.** Every rule, figure and period below is as you gave it (see [own-gatewa
 [decisions.md](decisions.md)); I have not checked any of them. These are **backlog items, not code**, unless the status
 says that something is built.
 
-Last updated: 2026-12-01.
+Last updated: 2026-12-07.
 
 ## How to read it
 
@@ -40,6 +40,8 @@ Last updated: 2026-12-01.
 | A11 | **Payouts that cannot be delivered** (M9): when the merchant's bank sends a payout back, or the merchant or a reviewer withdraws the account after the customer has paid, the rupees stay on the gateway's side, owed to the merchant, until a person decides. How long they may be held, whether they must go back to the customer after a time, what the merchant must be told and when, and who may send them to another of the merchant's accounts are policy questions; if we ever hold funds ourselves, the settlement timelines in A4 apply too. | Real money | Lawyer (what the rules require); You (policy); Engineering (the reviewer's action, M9 slice 6) | Built in the sandbox (M9, 2026-12-02): such a payout is never sent again on its own, the merchant sees the failure and its reason, and the books show the rupees still owed. A reviewer can send it again, or to the account the merchant has in use now (never one still cooling off), with a reason that is kept. Returning the rupees to the customer, and any time limit on holding them, are not built: they wait for the policy answers. |
 | A12 | **Cards issued abroad** (M2): whether taking a card issued outside India for an Indian merchant is a cross-border payment that needs its own authorisation (for example the payment aggregator's cross-border route), and which countries, if any, should then be allowed. | Real money from cards issued abroad | Lawyer (what the rules require); You (which countries) | Built in the sandbox (M2, 2026-12-02): a card issued outside India, or whose country is not known, is declined before the card network is asked (`Gateway:Risk:AllowedCardIssuerCountries`, IN). Widen the list only on the lawyer's advice. |
 | A13 | **Refunding a payment held for risk** (M2): a card or UPI payment the risk rules held (large, or taken after several declines) can be refunded by a reviewer without a report, when the compliance screening found nothing against it. Whether a suspected-fraud payment must still be reported (and to whom), and how long the evidence is kept, are for the lawyer. | Real money | Lawyer (what must be reported); You (as compliance officer) | Built in the sandbox (M2, 2026-12-02): the refund needs a reason that is kept with the reviewer's name; a payment the screening held is refused and keeps the reject, freeze and report path, in the code and in the database. |
+| A14 | **Refunds paid before the merchant pays them back** (M3): when a merchant refunds a payment it has already been paid for, the gateway's processor returns the money to the customer at once and the merchant owes it to the gateway from then on, up to a limit. Whether a payment aggregator may pay a refund out of its own or the escrowed funds before recovering it from the merchant, how it must be recovered (from the next settlements, or by invoice), what happens when a merchant does not pay it back, and whether the limit should be lower, higher or per merchant, are for the lawyer and you. | Real money | Lawyer (what the rules allow); You (the limit and the recovery policy); Engineering (recovery from settlements, M4) | Built in the sandbox (M3, 2026-12-07): refunds through the merchant API, full or in parts, card or UPI; what each merchant owes is counted, pending refunds included, and capped at ₹50,000 (`Gateway__Refunds__MaxOwedByMerchant`, a placeholder). Recovery from later settlements is not built (M4), so in the sandbox the cap works as a limit for all time. |
+| A15 | **The refund window and how fast a refund must arrive** (M3): a merchant may refund for 180 days after a payment (`Gateway__Refunds__WindowDays`). Whether the card networks' or NPCI's rules set another window, how soon a refund must reach the customer, and what the customer must be told while it is on its way, are for the lawyer and the partner. | Real money | Lawyer; Partner (its networks' rules); You (the policy) | A setting only (M3, 2026-12-07). In the sandbox a refund reaches the simulated network at once, or waits for the background sweep if the network cannot be reached. |
 
 ## B. Crypto settlement (VDA)
 
@@ -78,10 +80,11 @@ Last updated: 2026-12-01.
 |----|----------------|--------|-------|----------------------|
 | D1 | **Client funds are a liability, never revenue; our revenue is only the fee.** Ledger accounts "funds held for customers" and "payable to merchants", kept apart from our own funds. | Real money | Accountant (signs off the chart of accounts); Engineering (build) | Built 2026-11-28: the two liability accounts replace the old single one, and a test checks that customer money reaches revenue only through the named fee lines. The accountant still signs off the chart of accounts. |
 | D2 | **GST at 18% on our fees,** the fee and the GST as separate lines on every settlement report and invoice. | Real money | Accountant (confirm the rate, the base, the invoice format and the registration); Engineering (settings and lines) | Partly built 2026-11-28: the rate is a setting, and the quote and the ledger show the fee and the GST apart. Settlement reports and invoices are not built (merchant statements come with M4). Open: on top of the fee or inside it, the spread, and rounding. |
-| D3 | **Credit notes:** a refund reverses the fee and its GST in the same period, with a credit-note record. | Real money | Accountant; Engineering | Not started. Today a refund happens only before the purchase, when no fee or GST has been taken, so there is nothing to reverse; credit notes come with refunds after settlement (M3). |
+| D3 | **Credit notes:** whether a refund must reverse the fee and its GST in the same period, with a credit-note record. | Real money | Accountant; Engineering | Working assumption (M3, 2026-12-07): when a merchant refunds a payment after it was paid, the gateway keeps its fee and the GST on it, so no credit note is raised and the books show only the refund and what the merchant owes. The accountant must confirm this, or say what must be reversed and how, before real money. A refund made before the purchase (late, wrong-amount, held or rejected payments) takes no fee or GST, so there is nothing to reverse. |
 | D4 | **Interest or float income** treated as taxable service income, to be confirmed. | Real money, if we hold funds or earn interest | Accountant | The question is open. |
 | D5 | **Records kept immutable for at least 8 years** (the accountant to confirm). | Real money | Accountant (confirm the period and what immutable must mean); Engineering (archive and retention); You | Partly built: the ledger, order and attempt histories, review decisions and logs cannot be changed or deleted in the database. No archive, no retention setting, and backups on the server are deleted after 14 days. |
 | D6 | **Month-end reconciliation report:** customer funds in = merchant payable + fees + GST + refunds in flight. | Real money | Engineering (build); Accountant (format and sign-off) | Not started. The daily reconciliation against the processor's report exists. |
+| D7 | **What merchants owe for refunds** (M3): a refund paid to the customer after the merchant was paid is booked as money the merchant owes the gateway (`assets:receivable_from_merchants`), paid out of the processor's clearing account. How that debt is shown, when it is recovered (M4) and how one a merchant never pays is written off are for the accountant. | Real money | Accountant (the treatment); Engineering (recovery, M4) | Built in the sandbox ledger (M3, 2026-12-07); a test checks each refund's entry. Recovery and write-off are not built. |
 
 ## E. Naming, cover and launch
 
@@ -112,6 +115,10 @@ Last updated: 2026-12-01.
 8. Crypto to fiat (a customer pays stablecoins, the merchant is paid rupees): which authorisations cover receiving the
    customer's stablecoins, selling them and paying rupees out, which of those steps a licensed partner must perform, and
    what Travel Rule duties arise for inbound transfers. The same for a crypto-funded card, if that is ever wanted.
+9. Refunds after the merchant is paid (M3): may a payment aggregator pay a customer's refund before the merchant has paid it
+   back, from which funds, and how must it be recovered? Do the card networks' or NPCI's rules set the refund window (180
+   days today) or how fast a refund must reach the customer? For card disputes (coming next): which rules set the evidence
+   and the deadlines (7 days assumed), and what must the merchant and the customer be told?
 
 **[Accountant]**
 
@@ -124,6 +131,9 @@ Last updated: 2026-12-01.
 5. Is 8 years right, and what does immutable have to mean?
 6. The wording of the 30% VDA tax note for merchants.
 7. The format of the month-end reconciliation report.
+8. Refunds after settlement (M3): may the gateway keep its fee and the GST on it when a merchant refunds, with no credit
+   note, or must the GST be adjusted? How should what a merchant owes for refunds be shown, and written off if it is never
+   paid?
 
 ## G. Safeguards that stay
 

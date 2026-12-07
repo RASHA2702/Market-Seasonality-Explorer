@@ -207,6 +207,51 @@ without a report is always allowed is for the lawyer (A13 in the compliance back
 caps, the merchant's day, velocity), holds for risky payments that went through (large, or after declines), and the reviewer's
 decisions on them. Every threshold is a setting and a placeholder for the lawyer and the accountant to set.
 
+### M3: refunds and disputes (started 2026-12-07)
+
+**WORKING ASSUMPTIONS** (the plan of 2026-12-07), for the lawyer and the accountant to confirm or replace. Every figure is a
+setting, and none is a statement of what the law or the card networks require.
+
+1. **Who pays a refund after the merchant is paid.** The gateway's processor returns the money to the customer at once, and
+   the merchant owes it to the gateway from then on. A merchant may owe at most ₹50,000 at a time
+   (`Gateway:Refunds:MaxOwedByMerchant`); a refund that would take it past that is refused. Taking what a merchant owes out
+   of its later settlements comes with M4. Whether a payment aggregator may pay a refund before the merchant has paid it back
+   is for the lawyer (A14 in the compliance backlog); how to account for it is for the accountant (D7).
+2. **The gateway keeps its fee and the GST on it** when a merchant refunds, so no credit note is raised (D3).
+3. **Refund window:** a payment may be refunded for 180 days after it was taken (`Gateway:Refunds:WindowDays`; A15).
+4. **Disputes cover cards only** (3b, 3c). The disputed amount is taken when a dispute opens and owed by the merchant, and it
+   comes back if the dispute is won. The sandbox charges no dispute fee.
+5. **Evidence is text only** in the sandbox, and the card network's deadline is 7 days.
+6. **No partial captures.** The price lock lasts 15 minutes and the payment is converted as soon as it is taken; a partial
+   refund gives the customer the same result.
+
+**Built (first part, 3a, 2026-12-07): refunds after the merchant is paid.** A merchant refunds all or part of a card or UPI
+payment of an order it has been paid for (`POST /v1/orders/{id}/refunds`, with an `Idempotency-Key`), in several parts if it
+likes; `GET` lists an order's refunds.
+
+- **The rules:** only a completed order whose payment the processor took; in the payment's currency; never more, in all, than
+  was taken; within the window; within what the merchant may owe; and with a reason in the merchant's own words (plain text,
+  at most 500 characters, never a card number). Each refusal has its own code. Refunds of one merchant are decided one at a
+  time, on every instance.
+- **Never twice:** the refund is recorded first, then the network is asked to return the money under the refund's own
+  identifier (`gp_mrf_…`). If the network or the database fails, the refund stays pending and the background sweep finishes
+  it; asking again returns the same refund. The sandbox networks themselves refuse to give back more than they took.
+- **Books, report and reconciliation:** a refund is booked when the network has returned the money (`FIAT_REFUNDED`: what the
+  merchant owes, paid out of the processor's clearing account), and the processor's daily report lists it at the network's
+  time, so the daily reconciliation matches it.
+- **The merchant is notified** of each step by webhook (`refund.status_changed`: pending, then succeeded), without the reason.
+- **The database holds the same rules** (migration 024): refunds of one payment never come to more than was taken, even when
+  two instances add them at once (the payment's row is locked); only a completed order's own captured payment, by the same
+  merchant, in its currency; a reason never holds a card number; the history is append-only; and a payment the merchant has
+  refunded any part of is never also given back in full by the gateway.
+- **Known limits in the sandbox:** what a merchant owes only grows until M4 takes it out of settlements, so the ₹50,000 works
+  as a limit for all time; and the simulated networks forget payments when the API restarts, so a refund of a payment taken
+  before a restart stays pending and is tried again on every sweep. A console view and an alert for refunds that stay
+  pending fit with 3c's alerts.
+
+**Next:** 3b, card disputes arrive (the dispute, the money the card network takes back, the books and the merchant's
+notification), then 3c, evidence and outcome in the console, with alerts before a deadline.
+
 ### M8: customers pay in stablecoins (started 2026-12-01)
 
 **WORKING ASSUMPTIONS**, for the lawyer and the accountant to confirm or replace. Everything below is simulated: there is no

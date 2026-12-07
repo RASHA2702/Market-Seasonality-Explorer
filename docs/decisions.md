@@ -56,7 +56,8 @@ lawyer and a chartered accountant. Not legal or tax advice. The positions are wr
 - **Accounting.** Customer money in transit is a liability, never revenue; our revenue is only the fee. Customer funds are
   kept apart from our own ("payable to merchants", "funds held for customers"). GST at 18% on fees, as its own line on every
   settlement report and invoice; float income is taxable, to be confirmed. Refunds reverse the fee and its GST in the same
-  period with a credit note. Records are kept immutable for at least 8 years. A month-end report shows customer funds in =
+  period with a credit note (but see the M3 note of 2026-12-07 below: for a refund a merchant makes after it was paid, the
+  gateway keeps its fee and the GST until the accountant decides). Records are kept immutable for at least 8 years. A month-end report shows customer funds in =
   merchant payable + fees + GST + refunds in flight.
 - **Open items, working answers:** questions 6, 17, 19, 22, 23, 25 and 27 below.
 
@@ -300,7 +301,9 @@ wallet-screening interface.
   is shown to the payer as a separate line.
 - **WORKING ASSUMPTION** (2026-11-28): GST at 18% on our fees, with the fee and the GST as separate lines on every
   settlement report and invoice. Interest or float income is taxable service income, to be confirmed. Refunds reverse the
-  fee and its GST in the same period, with a credit-note record. 1% TDS under section 194S may arise on the crypto leg: a
+  fee and its GST in the same period, with a credit-note record. **M3 note (2026-12-07):** the M3 plan assumes instead that
+  when a merchant refunds a payment after it was paid, the gateway keeps its fee and the GST on it and raises no credit note;
+  refunds after settlement are built that way. The two assumptions differ, and the accountant decides (compliance backlog D3). 1% TDS under section 194S may arise on the crypto leg: a
   configurable ledger line, off in sandbox. **PROPOSED** default: the GST is added on top of the service fee (the merchant
   pays the fee plus GST) and does not apply to the spread.
 - Built (2026-11-28): the GST is charged as proposed, 18% of the service fee on top of it (`Gateway__Pricing__GstBasisPoints`),

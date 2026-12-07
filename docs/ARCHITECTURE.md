@@ -97,9 +97,11 @@ paid = fee + GST + converted. Quotes made before this change carry no GST.
 
 Each entry balances per asset. After completion `funds_held_for_customers` is zero in INR and `payable_to_merchants` is
 zero in USDC. `gst_payable` is a liability: the GST is owed to the tax authority, so it is neither the gateway's revenue
-nor customer money. With no GST the line is simply not posted. A refund happens only before the purchase, when no fee
-has been taken, so there is no fee or GST to reverse yet; reversing them with a credit note comes with refunds after
-settlement (milestone M3).
+nor customer money. With no GST the line is simply not posted. A refund the gateway makes itself happens before the
+purchase, when no fee has been taken, so there is no fee or GST to reverse. A refund a merchant makes after it was paid
+(milestone M3) is booked when the network has returned the money: `receivable_from_merchants` (what the merchant now owes
+the gateway) is debited and the processor's clearing account credited. The fee and its GST are kept, with no credit note,
+as a working assumption the accountant has to confirm (compliance backlog D3).
 
 **Customer money is kept apart from the company's own** (a working assumption pending the accountant). Two liability
 accounts hold it: `funds_held_for_customers`, what a customer paid in rupees until it is converted or refunded, and
@@ -190,9 +192,15 @@ for its tests. Only the chosen one is the order flow's provider and the source r
   cannot both slip under a limit. The limit on tries with one card or address is counted across merchants and is not
   locked, so tries at the same instant can pass it by a try or two. The look-ups use two indexes (migration 016). The figures are conservative placeholders
   for the lawyer and accountant. The checkout page shows each decline in words that do not give a limit away.
-- **Not yet.** The rails themselves do not check currency (the risk rules do), a payment the processor captured twice at a
-  real network would need a refund of the second, and risky payments that are allowed through are not yet held for the
-  reviewer after they are taken, nor is the card's issuer country checked (both are the rest of milestone M2).
+- **Merchant refunds** (milestone M3). `MerchantRefundService` judges a merchant's refund under a lock on that merchant's
+  refunds (so two refunds cannot both fit under what is left of a payment, or under what the merchant may owe), records it as
+  pending with its history, a notification and its own network identifier, and lets the lock go. Only then is the network
+  asked, under a lock on that one refund, which the background sweep takes too; the refund is completed and booked in one
+  transaction. A failure after the refund is recorded leaves it pending for the sweep, so the merchant's request still
+  succeeds and is never repeated into a second refund. In PostgreSQL the refund's insert locks the payment's row and checks
+  that the payment's refunds stay within what was taken, so the rule holds even without the application's lock.
+- **Not yet.** The rails themselves do not check currency (the risk rules do), and a payment the processor captured twice at
+  a real network would need a refund of the second.
 
 ## Hosted checkout
 
