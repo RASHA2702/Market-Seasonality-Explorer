@@ -166,13 +166,10 @@ public sealed class SandboxCardRail(TimeProvider time) : IPaymentRail
     }
 
     public Task<DateTimeOffset> CaptureAsync(string railReference, Money amount, CancellationToken cancellationToken) =>
-        Task.FromResult(Transaction(railReference).CapturedAt ??= time.GetUtcNow());
+        Task.FromResult(Transaction(railReference).Money.Capture(amount, time.GetUtcNow()));
 
-    public Task<DateTimeOffset> RefundAsync(string railReference, Money amount, string idempotencyKey, CancellationToken cancellationToken)
-    {
-        var transaction = Transaction(railReference);
-        return Task.FromResult(transaction.Refunds.GetOrAdd(idempotencyKey, _ => time.GetUtcNow()));
-    }
+    public Task<DateTimeOffset> RefundAsync(string railReference, Money amount, string idempotencyKey, CancellationToken cancellationToken) =>
+        Task.FromResult(Transaction(railReference).Money.Refund(idempotencyKey, amount, time.GetUtcNow()));
 
     private CardTransaction Transaction(string railReference) =>
         _transactions.TryGetValue(railReference, out var transaction)
@@ -183,9 +180,7 @@ public sealed class SandboxCardRail(TimeProvider time) : IPaymentRail
     {
         public CardScenario Scenario { get; } = scenario;
 
-        public DateTimeOffset? CapturedAt { get; set; }
-
-        public ConcurrentDictionary<string, DateTimeOffset> Refunds { get; } = new(StringComparer.Ordinal);
+        public SandboxMoneyMoved Money { get; } = new();
     }
 }
 
@@ -261,10 +256,10 @@ public sealed partial class SandboxUpiRail(TimeProvider time) : IPaymentRail
 
     // UPI takes the money when the customer approves, so capturing only confirms it.
     public Task<DateTimeOffset> CaptureAsync(string railReference, Money amount, CancellationToken cancellationToken) =>
-        Task.FromResult(Transaction(railReference).CapturedAt ??= time.GetUtcNow());
+        Task.FromResult(Transaction(railReference).Money.Capture(amount, time.GetUtcNow()));
 
     public Task<DateTimeOffset> RefundAsync(string railReference, Money amount, string idempotencyKey, CancellationToken cancellationToken) =>
-        Task.FromResult(Transaction(railReference).Refunds.GetOrAdd(idempotencyKey, _ => time.GetUtcNow()));
+        Task.FromResult(Transaction(railReference).Money.Refund(idempotencyKey, amount, time.GetUtcNow()));
 
     [GeneratedRegex("^[a-z0-9][a-z0-9._-]{1,63}@[a-z0-9]{2,32}$", RegexOptions.CultureInvariant)]
     private static partial Regex AddressPattern();
@@ -278,9 +273,56 @@ public sealed partial class SandboxUpiRail(TimeProvider time) : IPaymentRail
     {
         public string Local { get; } = local;
 
-        public DateTimeOffset? CapturedAt { get; set; }
+        public SandboxMoneyMoved Money { get; } = new();
+    }
+}
 
-        public ConcurrentDictionary<string, DateTimeOffset> Refunds { get; } = new(StringComparer.Ordinal);
+/// <summary>
+/// What a sandbox network took for one payment and what it has given back. It takes the money once, returns each refund once
+/// (a refund asked for again under the same identifier is the same refund), and, like a real network, never returns more in
+/// all than it took. A payment it took nothing for cannot be refunded.
+/// </summary>
+internal sealed class SandboxMoneyMoved
+{
+    private readonly Lock _gate = new();
+    private readonly Dictionary<string, (DateTimeOffset At, decimal Amount)> _refunds = new(StringComparer.Ordinal);
+    private (DateTimeOffset At, Money Amount)? _captured;
+
+    public DateTimeOffset Capture(Money amount, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(amount);
+        lock (_gate)
+        {
+            _captured ??= (now, amount);
+            return _captured.Value.At;
+        }
+    }
+
+    public DateTimeOffset Refund(string idempotencyKey, Money amount, DateTimeOffset now)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(idempotencyKey);
+        ArgumentNullException.ThrowIfNull(amount);
+        lock (_gate)
+        {
+            if (_refunds.TryGetValue(idempotencyKey, out var earlier))
+            {
+                return earlier.At;
+            }
+
+            if (_captured is not { } captured)
+            {
+                throw new InvalidOperationException("The sandbox network took nothing for that payment, so there is nothing to refund.");
+            }
+
+            if (amount.Asset.Id != captured.Amount.Asset.Id || !amount.IsPositive ||
+                _refunds.Values.Sum(refund => refund.Amount) + amount.Amount > captured.Amount.Amount)
+            {
+                throw new InvalidOperationException("The sandbox network refuses the refund: it would give back more than was taken for the payment.");
+            }
+
+            _refunds[idempotencyKey] = (now, amount.Amount);
+            return now;
+        }
     }
 }
 

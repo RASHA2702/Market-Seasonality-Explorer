@@ -157,16 +157,42 @@ public sealed class SandboxPaymentRailTests
         var captured = await rail.CaptureAsync(reference, amount, None);
         _time.Advance(TimeSpan.FromMinutes(5));
         var capturedAgain = await rail.CaptureAsync(reference, amount, None);
-        var refunded = await rail.RefundAsync(reference, amount, "refund-1", None);
+        var refunded = await rail.RefundAsync(reference, new Money(4_000m, Fixtures.Inr), "refund-1", None);
         _time.Advance(TimeSpan.FromMinutes(5));
-        var refundedAgain = await rail.RefundAsync(reference, amount, "refund-1", None);
-        var another = await rail.RefundAsync(reference, amount, "refund-2", None);
+        var refundedAgain = await rail.RefundAsync(reference, new Money(4_000m, Fixtures.Inr), "refund-1", None);
+        var another = await rail.RefundAsync(reference, new Money(6_000m, Fixtures.Inr), "refund-2", None);
 
         Assert.Equal(Fixtures.Start, captured);
         Assert.Equal(captured, capturedAgain);
-        Assert.Equal(refunded, refundedAgain);
+        Assert.Equal(refunded, refundedAgain); // the same refund asked for again is the same refund, not a second one
         Assert.True(another > refunded);
         await Assert.ThrowsAsync<InvalidOperationException>(() => rail.CaptureAsync("card_unknown", amount, None));
+    }
+
+    [Fact]
+    public async Task Refunds_NeverGiveBackMoreThanWasTaken_InPartsOrInAnotherCurrency()
+    {
+        var card = Card();
+        var cardPayment = (await card.StartAsync(Request(Guid.NewGuid(), Typed("4111111111111111", "123")), None)).RailReference!;
+        var upi = Upi();
+        var started = await upi.StartAsync(Request(Guid.NewGuid(), new UpiInput("success@sandbox")), None);
+        var upiPayment = (await upi.CompleteAuthenticationAsync(started.RailReference!, new ApprovalResponse(true), None)).RailReference!;
+        var notCaptured = (await card.StartAsync(Request(Guid.NewGuid(), Typed("4111111111111111", "123")), None)).RailReference!;
+
+        foreach (var (rail, reference) in new (IPaymentRail, string)[] { (card, cardPayment), (upi, upiPayment) })
+        {
+            await rail.CaptureAsync(reference, new Money(10_000m, Fixtures.Inr), None);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => rail.RefundAsync(reference, new Money(0m, Fixtures.Inr), "nothing", None));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => rail.RefundAsync(reference, new Money(-1m, Fixtures.Inr), "negative", None));
+            await rail.RefundAsync(reference, new Money(9_999.99m, Fixtures.Inr), "most", None);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() => rail.RefundAsync(reference, new Money(0.02m, Fixtures.Inr), "too-much", None));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => rail.RefundAsync(reference, new Money(0.01m, Fixtures.Usd), "other-currency", None));
+            Assert.Equal(Fixtures.Start, await rail.RefundAsync(reference, new Money(0.01m, Fixtures.Inr), "the-rest", None));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => rail.RefundAsync(reference, new Money(0.01m, Fixtures.Inr), "after-the-rest", None));
+        }
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => card.RefundAsync(notCaptured, new Money(1m, Fixtures.Inr), "never-taken", None));
     }
 
     [Theory]
