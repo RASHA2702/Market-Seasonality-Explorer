@@ -22,6 +22,7 @@ app.MapHealthChecks("/health");
 app.MapGatewayEndpoints();
 app.MapCryptoPaymentEndpoints();
 app.MapPayoutDestinationEndpoints();
+app.MapRefundEndpoints();
 app.MapCheckout();
 app.MapCryptoCheckout();
 app.MapReviewConsole();

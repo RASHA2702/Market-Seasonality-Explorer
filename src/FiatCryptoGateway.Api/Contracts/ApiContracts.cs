@@ -8,6 +8,7 @@ using FiatCryptoGateway.Application.Settlement;
 using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Domain.Ledger;
 using FiatCryptoGateway.Domain.Orders;
+using FiatCryptoGateway.Domain.Payments;
 using FiatCryptoGateway.Domain.Pricing;
 using FiatCryptoGateway.Domain.Settlement;
 
@@ -136,6 +137,41 @@ public sealed record OrderResponse(
             order.Transfer?.TransactionHash,
             order.Confirmations,
             [.. events]);
+    }
+}
+
+/// <summary>
+/// A merchant's refund of all or part of a payment it has been paid for: the amount in the currency the customer paid
+/// (<c>INR</c>), and why. The reason is kept with the refund.
+/// </summary>
+public sealed record CreateRefundRequest(decimal? Amount, string? Currency, string? Reason);
+
+/// <summary>
+/// A refund as its merchant sees it. <c>Status</c> is <c>Pending</c> until the payment network has returned the money, then
+/// <c>Succeeded</c> with the time it did.
+/// </summary>
+public sealed record RefundResponse(
+    Guid RefundId,
+    Guid OrderId,
+    string Status,
+    string Amount,
+    string Currency,
+    string Reason,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset? RefundedAt)
+{
+    public static RefundResponse From(MerchantRefund refund)
+    {
+        ArgumentNullException.ThrowIfNull(refund);
+        return new RefundResponse(
+            refund.RefundId,
+            refund.OrderId,
+            refund.Status.ToString(),
+            refund.Amount.ToFixedString(),
+            refund.Amount.Asset.Id.ToString(),
+            refund.Reason,
+            refund.CreatedAt,
+            refund.RefundedAt);
     }
 }
 
