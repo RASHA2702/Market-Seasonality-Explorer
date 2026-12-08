@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 using FiatCryptoGateway.Application.Payments;
+using FiatCryptoGateway.Domain;
 using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Domain.Payments;
 
@@ -79,6 +80,9 @@ public static class SandboxTestInstruments
 /// <summary>The sandbox's simulated card network, with the bank's side kept in memory (lost on restart).</summary>
 public sealed class SandboxCardRail(TimeProvider time) : IPaymentRail
 {
+    /// <summary>How long the simulated network gives a merchant to answer a dispute (a working assumption, as is the sandbox).</summary>
+    public static readonly TimeSpan DisputeResponseTime = TimeSpan.FromDays(7);
+
     private readonly ConcurrentDictionary<string, CardTransaction> _transactions = new(StringComparer.Ordinal);
 
     public string Name => "sandbox-card-network";
@@ -170,6 +174,17 @@ public sealed class SandboxCardRail(TimeProvider time) : IPaymentRail
 
     public Task<DateTimeOffset> RefundAsync(string railReference, Money amount, string idempotencyKey, CancellationToken cancellationToken) =>
         Task.FromResult(Transaction(railReference).Money.Refund(idempotencyKey, amount, time.GetUtcNow()));
+
+    /// <summary>
+    /// Sandbox only: the customer's bank disputes a card payment. The network takes the disputed amount back from the
+    /// processor at once, as card networks do, and returns its notice for the gateway: <paramref name="amount"/>, or by default
+    /// all the customer has not had back. A payment is disputed once; asked again, the network sends the same notice.
+    /// </summary>
+    public Task<CardDisputeNotice> OpenDisputeAsync(string railReference, Money? amount, CardDisputeReason reason, CancellationToken cancellationToken) =>
+        Task.FromResult(Transaction(railReference).Money.Dispute(railReference, amount, reason, time.GetUtcNow()));
+
+    /// <summary>Sandbox only: whether the simulated network still knows the payment. It forgets its payments when the API restarts.</summary>
+    public bool Knows(string railReference) => _transactions.ContainsKey(railReference);
 
     private CardTransaction Transaction(string railReference) =>
         _transactions.TryGetValue(railReference, out var transaction)
@@ -279,14 +294,15 @@ public sealed partial class SandboxUpiRail(TimeProvider time) : IPaymentRail
 
 /// <summary>
 /// What a sandbox network took for one payment and what it has given back. It takes the money once, returns each refund once
-/// (a refund asked for again under the same identifier is the same refund), and, like a real network, never returns more in
-/// all than it took. A payment it took nothing for cannot be refunded.
+/// (a refund asked for again under the same identifier is the same refund), takes a disputed amount back once, and, like a
+/// real network, never returns more in all than it took. A payment it took nothing for cannot be refunded or disputed.
 /// </summary>
 internal sealed class SandboxMoneyMoved
 {
     private readonly Lock _gate = new();
     private readonly Dictionary<string, (DateTimeOffset At, decimal Amount)> _refunds = new(StringComparer.Ordinal);
     private (DateTimeOffset At, Money Amount)? _captured;
+    private CardDisputeNotice? _dispute;
 
     public DateTimeOffset Capture(Money amount, DateTimeOffset now)
     {
@@ -314,16 +330,46 @@ internal sealed class SandboxMoneyMoved
                 throw new InvalidOperationException("The sandbox network took nothing for that payment, so there is nothing to refund.");
             }
 
-            if (amount.Asset.Id != captured.Amount.Asset.Id || !amount.IsPositive ||
-                _refunds.Values.Sum(refund => refund.Amount) + amount.Amount > captured.Amount.Amount)
+            if (amount.Asset.Id != captured.Amount.Asset.Id || !amount.IsPositive || GivenBack() + amount.Amount > captured.Amount.Amount)
             {
-                throw new InvalidOperationException("The sandbox network refuses the refund: it would give back more than was taken for the payment.");
+                throw new InvalidOperationException(
+                    "The sandbox network refuses the refund: with what it already gave back, refunds and a dispute, it would come to more than was taken for the payment.");
             }
 
             _refunds[idempotencyKey] = (now, amount.Amount);
             return now;
         }
     }
+
+    public CardDisputeNotice Dispute(string railReference, Money? amount, CardDisputeReason reason, DateTimeOffset now)
+    {
+        lock (_gate)
+        {
+            if (_dispute is not null)
+            {
+                return _dispute;
+            }
+
+            if (_captured is not { } captured)
+            {
+                throw new InvalidOperationException("The sandbox network took nothing for that payment, so there is nothing to dispute.");
+            }
+
+            var left = new Money(captured.Amount.Amount - GivenBack(), captured.Amount.Asset);
+            var disputed = amount ?? left;
+            if (disputed.Asset.Id != left.Asset.Id || !disputed.IsPositive || disputed.Amount > left.Amount)
+            {
+                throw new GatewayRuleException(
+                    "DISPUTE_EXCEEDS_PAYMENT", $"The customer's bank can dispute more than zero and at most the {left} the customer has not had back.");
+            }
+
+            _dispute = new CardDisputeNotice($"sbx_cbk_{Guid.NewGuid():N}", railReference, disputed, reason, now, now + SandboxCardRail.DisputeResponseTime);
+            return _dispute;
+        }
+    }
+
+    /// <summary>What the network has returned to the customer so far: refunds, and a disputed amount. Called under the lock.</summary>
+    private decimal GivenBack() => _refunds.Values.Sum(refund => refund.Amount) + (_dispute?.Amount.Amount ?? 0m);
 }
 
 /// <summary>The processor's records in memory: lost on restart, one instance only. Attempts are stored as copies.</summary>

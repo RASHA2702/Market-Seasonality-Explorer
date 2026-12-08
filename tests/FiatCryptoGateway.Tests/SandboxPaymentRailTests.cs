@@ -1,4 +1,5 @@
 using FiatCryptoGateway.Application.Payments;
+using FiatCryptoGateway.Domain;
 using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Domain.Payments;
 using FiatCryptoGateway.Sandbox;
@@ -285,7 +286,86 @@ public sealed class SandboxPaymentRailTests
         Assert.Equal([PaymentMethod.Card, PaymentMethod.Upi], rails.Select(rail => rail.Method));
     }
 
+    [Fact]
+    public async Task ADispute_TakesBackAllTheCustomerHasNotHadBack_OnceAndUnderItsOwnCase()
+    {
+        var rail = Card();
+        var reference = await CapturedCardAsync(rail);
+        await rail.RefundAsync(reference, new Money(2_500m, Fixtures.Inr), "refund-1", None);
+        _time.Advance(TimeSpan.FromMinutes(5));
+
+        var notice = await rail.OpenDisputeAsync(reference, amount: null, CardDisputeReason.NotReceived, None);
+        _time.Advance(TimeSpan.FromMinutes(5));
+        var again = await rail.OpenDisputeAsync(reference, new Money(1m, Fixtures.Inr), CardDisputeReason.Other, None);
+
+        Assert.Equal(
+            (reference, 7_500m, Fixtures.Inr.Id, CardDisputeReason.NotReceived),
+            (notice.RailReference, notice.Amount.Amount, notice.Amount.Asset.Id, notice.Reason));
+        Assert.Equal((Fixtures.Start.AddMinutes(5), Fixtures.Start.AddMinutes(5).AddDays(7)), (notice.OpenedAt, notice.RespondBy));
+        Assert.Equal(TimeSpan.FromDays(7), SandboxCardRail.DisputeResponseTime);
+        Assert.Matches("^sbx_cbk_[0-9a-f]{32}$", notice.NetworkCaseId);
+        Assert.Equal(notice, again); // a payment is disputed once: asked again, the network sends the same notice
+        Assert.NotEqual(notice.NetworkCaseId, (await rail.OpenDisputeAsync(await CapturedCardAsync(rail), null, CardDisputeReason.Fraud, None)).NetworkCaseId);
+    }
+
+    [Fact]
+    public async Task ADispute_IsForMoreThanNothing_AndNoMoreThanTheCustomerHasNotHadBack()
+    {
+        var rail = Card();
+        var reference = await CapturedCardAsync(rail);
+        await rail.RefundAsync(reference, new Money(2_500m, Fixtures.Inr), "refund-1", None);
+
+        foreach (var amount in new[] { new Money(7_500.01m, Fixtures.Inr), new Money(0m, Fixtures.Inr), new Money(-1m, Fixtures.Inr), new Money(1m, Fixtures.Usd) })
+        {
+            var refused = await Assert.ThrowsAsync<GatewayRuleException>(() => rail.OpenDisputeAsync(reference, amount, CardDisputeReason.Fraud, None));
+            Assert.Equal("DISPUTE_EXCEEDS_PAYMENT", refused.Code);
+            Assert.Contains("7500.00 INR", refused.Message, StringComparison.Ordinal); // says how much can be disputed
+        }
+
+        Assert.Equal(7_500m, (await rail.OpenDisputeAsync(reference, new Money(7_500m, Fixtures.Inr), CardDisputeReason.Fraud, None)).Amount.Amount);
+    }
+
+    [Fact]
+    public async Task AfterADispute_RefundsFitOnlyInWhatIsLeft()
+    {
+        var rail = Card();
+        var reference = await CapturedCardAsync(rail);
+        await rail.OpenDisputeAsync(reference, new Money(6_000m, Fixtures.Inr), CardDisputeReason.NotReceived, None);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => rail.RefundAsync(reference, new Money(4_000.01m, Fixtures.Inr), "too-much", None));
+        Assert.Equal(Fixtures.Start, await rail.RefundAsync(reference, new Money(4_000m, Fixtures.Inr), "the-rest", None));
+    }
+
+    [Fact]
+    public async Task OnlyAPaymentTheNetworkTookMoneyFor_IsDisputed()
+    {
+        var rail = Card();
+        var notCaptured = (await rail.StartAsync(Request(Guid.NewGuid(), Typed("4111111111111111", "123")), None)).RailReference!;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => rail.OpenDisputeAsync(notCaptured, null, CardDisputeReason.Fraud, None));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => rail.OpenDisputeAsync("card_unknown", null, CardDisputeReason.Fraud, None));
+    }
+
+    [Fact]
+    public async Task TheNetworkKnowsThePaymentsItStarted_UntilItIsStartedAgain()
+    {
+        var rail = Card();
+        var reference = await CapturedCardAsync(rail);
+
+        Assert.True(rail.Knows(reference));
+        Assert.False(rail.Knows(reference.ToUpperInvariant())); // known exactly as the network gave it
+        Assert.False(rail.Knows("card_unknown"));
+        Assert.False(Card().Knows(reference)); // as after a restart: a new network has forgotten every payment
+    }
+
     private SandboxCardRail Card() => new(_time);
+
+    private static async Task<string> CapturedCardAsync(SandboxCardRail rail)
+    {
+        var reference = (await rail.StartAsync(Request(Guid.NewGuid(), Typed("4111111111111111", "123")), None)).RailReference!;
+        await rail.CaptureAsync(reference, new Money(10_000m, Fixtures.Inr), None);
+        return reference;
+    }
 
     private SandboxUpiRail Upi() => new(_time);
 
