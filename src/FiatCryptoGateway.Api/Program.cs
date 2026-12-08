@@ -23,6 +23,7 @@ app.MapGatewayEndpoints();
 app.MapCryptoPaymentEndpoints();
 app.MapPayoutDestinationEndpoints();
 app.MapRefundEndpoints();
+app.MapDisputeEndpoints();
 app.MapCheckout();
 app.MapCryptoCheckout();
 app.MapReviewConsole();

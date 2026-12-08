@@ -175,6 +175,48 @@ public sealed record RefundResponse(
     }
 }
 
+/// <summary>
+/// Sandbox only: the simulated card network disputes the order's card payment. <c>Amount</c> is how much the customer's bank
+/// disputes, in the currency the customer paid (<c>INR</c>): all the customer has not had back unless given. <c>Reason</c> is
+/// <c>Fraud</c> unless given: also <c>NotReceived</c>, <c>NotAsDescribed</c>, <c>Duplicate</c>, <c>CreditNotProcessed</c> or
+/// <c>Other</c>.
+/// </summary>
+public sealed record SimulateDisputeRequest(decimal? Amount, string? Reason);
+
+/// <summary>
+/// A card network's dispute of one of the merchant's payments. The network took <c>Amount</c> back from the gateway when it
+/// opened the dispute (<c>OpenedAt</c>), and the merchant owes it while the dispute is <c>Open</c>. <c>RespondBy</c> is the
+/// network's deadline for the merchant's evidence; <c>NetworkCaseId</c> is the network's own reference for the dispute.
+/// </summary>
+public sealed record DisputeResponse(
+    Guid DisputeId,
+    Guid OrderId,
+    string Status,
+    string Amount,
+    string Currency,
+    string Reason,
+    string NetworkCaseId,
+    DateTimeOffset OpenedAt,
+    DateTimeOffset RespondBy,
+    DateTimeOffset CreatedAt)
+{
+    public static DisputeResponse From(CardDispute dispute)
+    {
+        ArgumentNullException.ThrowIfNull(dispute);
+        return new DisputeResponse(
+            dispute.DisputeId,
+            dispute.OrderId,
+            dispute.Status.ToString(),
+            dispute.Amount.ToFixedString(),
+            dispute.Amount.Asset.Id.ToString(),
+            dispute.Reason.ToString(),
+            dispute.NetworkCaseId,
+            dispute.OpenedAt,
+            dispute.RespondBy,
+            dispute.CreatedAt);
+    }
+}
+
 /// <summary>One merchant notification and how its delivery went (reviewer view).</summary>
 public sealed record WebhookDeliveryResponse(
     Guid EventId,
