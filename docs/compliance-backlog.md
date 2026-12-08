@@ -42,6 +42,7 @@ Last updated: 2026-12-07.
 | A13 | **Refunding a payment held for risk** (M2): a card or UPI payment the risk rules held (large, or taken after several declines) can be refunded by a reviewer without a report, when the compliance screening found nothing against it. Whether a suspected-fraud payment must still be reported (and to whom), and how long the evidence is kept, are for the lawyer. | Real money | Lawyer (what must be reported); You (as compliance officer) | Built in the sandbox (M2, 2026-12-02): the refund needs a reason that is kept with the reviewer's name; a payment the screening held is refused and keeps the reject, freeze and report path, in the code and in the database. |
 | A14 | **Refunds paid before the merchant pays them back** (M3): when a merchant refunds a payment it has already been paid for, the gateway's processor returns the money to the customer at once and the merchant owes it to the gateway from then on, up to a limit. Whether a payment aggregator may pay a refund out of its own or the escrowed funds before recovering it from the merchant, how it must be recovered (from the next settlements, or by invoice), what happens when a merchant does not pay it back, and whether the limit should be lower, higher or per merchant, are for the lawyer and you. | Real money | Lawyer (what the rules allow); You (the limit and the recovery policy); Engineering (recovery from settlements, M4) | Built in the sandbox (M3, 2026-12-07): refunds through the merchant API, full or in parts, card or UPI; what each merchant owes is counted, pending refunds included, and capped at ₹50,000 (`Gateway__Refunds__MaxOwedByMerchant`, a placeholder). Recovery from later settlements is not built (M4), so in the sandbox the cap works as a limit for all time. |
 | A15 | **The refund window and how fast a refund must arrive** (M3): a merchant may refund for 180 days after a payment (`Gateway__Refunds__WindowDays`). Whether the card networks' or NPCI's rules set another window, how soon a refund must reach the customer, and what the customer must be told while it is on its way, are for the lawyer and the partner. | Real money | Lawyer; Partner (its networks' rules); You (the policy) | A setting only (M3, 2026-12-07). In the sandbox a refund reaches the simulated network at once, or waits for the background sweep if the network cannot be reached. |
+| A16 | **Card disputes (chargebacks)** (M3): when a customer's bank disputes a card payment, the card network takes the amount back at once and the merchant owes it to the gateway while the dispute runs. Which rules set the merchant's deadline to answer (7 days assumed) and what evidence counts; whether the gateway may hold the merchant liable before the outcome, and how it recovers the amount; what the merchant and the customer must be told; and what to do with a dispute of a payment whose order has not completed (the crypto may already be on its way to the merchant). | Real money | Lawyer (the rules); Partner (its networks' rules and deadlines); You (the policy) | Built in the sandbox (M3, 2026-12-08): disputes of card payments of completed orders arrive, are booked as owed by the merchant, are shown to the merchant and block later refunds. A dispute of an order not yet completed is refused. Evidence, outcomes and deadlines come with 3c. |
 
 ## B. Crypto settlement (VDA)
 
@@ -85,6 +86,7 @@ Last updated: 2026-12-07.
 | D5 | **Records kept immutable for at least 8 years** (the accountant to confirm). | Real money | Accountant (confirm the period and what immutable must mean); Engineering (archive and retention); You | Partly built: the ledger, order and attempt histories, review decisions and logs cannot be changed or deleted in the database. No archive, no retention setting, and backups on the server are deleted after 14 days. |
 | D6 | **Month-end reconciliation report:** customer funds in = merchant payable + fees + GST + refunds in flight. | Real money | Engineering (build); Accountant (format and sign-off) | Not started. The daily reconciliation against the processor's report exists. |
 | D7 | **What merchants owe for refunds** (M3): a refund paid to the customer after the merchant was paid is booked as money the merchant owes the gateway (`assets:receivable_from_merchants`), paid out of the processor's clearing account. How that debt is shown, when it is recovered (M4) and how one a merchant never pays is written off are for the accountant. | Real money | Accountant (the treatment); Engineering (recovery, M4) | Built in the sandbox ledger (M3, 2026-12-07); a test checks each refund's entry. Recovery and write-off are not built. |
+| D8 | **Chargebacks in the books** (M3): the amount a card network takes back when a customer's bank disputes a payment is booked at once as money the merchant owes (`CHARGEBACK`: `assets:receivable_from_merchants`, paid out of the processor's clearing account). Whether the fee and its GST are kept or reversed when a dispute is lost, how a dispute fee (none in the sandbox) is shown and taxed, how the amount is shown while the dispute runs, and how one a merchant never pays is written off, are for the accountant. | Real money | Accountant (the treatment); Engineering (outcomes, 3c; recovery, M4) | Built in the sandbox ledger (M3, 2026-12-08); a test checks each dispute's entry and the daily reconciliation matches it. Outcomes, recovery and write-off are not built. |
 
 ## E. Naming, cover and launch
 
@@ -117,8 +119,10 @@ Last updated: 2026-12-07.
    what Travel Rule duties arise for inbound transfers. The same for a crypto-funded card, if that is ever wanted.
 9. Refunds after the merchant is paid (M3): may a payment aggregator pay a customer's refund before the merchant has paid it
    back, from which funds, and how must it be recovered? Do the card networks' or NPCI's rules set the refund window (180
-   days today) or how fast a refund must reach the customer? For card disputes (coming next): which rules set the evidence
-   and the deadlines (7 days assumed), and what must the merchant and the customer be told?
+   days today) or how fast a refund must reach the customer?
+10. Card disputes (M3, A16): which rules set the merchant's deadline (7 days assumed) and the evidence; may the gateway hold
+    the merchant liable for the disputed amount before the outcome, and how must it recover it; what must the merchant and
+    the customer be told; and what should happen to a dispute of a payment whose order has not completed?
 
 **[Accountant]**
 
@@ -134,6 +138,8 @@ Last updated: 2026-12-07.
 8. Refunds after settlement (M3): may the gateway keep its fee and the GST on it when a merchant refunds, with no credit
    note, or must the GST be adjusted? How should what a merchant owes for refunds be shown, and written off if it is never
    paid?
+9. Chargebacks (M3, D8): how should the amount a card network takes back during a dispute be shown, what happens to the fee
+   and its GST when a dispute is lost, and how are a dispute fee and an unpaid chargeback treated?
 
 ## G. Safeguards that stay
 

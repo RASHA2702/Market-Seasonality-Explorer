@@ -202,6 +202,10 @@ in India; quote-lock length; minimum and maximum amounts; fees; and a test envir
 - Card policy: **PROPOSED** (cards were chosen in question 10): release stablecoins only after the provider
   confirms the payment is captured and 3-D Secure authenticated, and apply lower limits to card payments,
   because a card payment can be charged back weeks later while a crypto transfer cannot be recalled.
+- Chargebacks: **WORKING ASSUMPTION** (the M3 plan, 2026-12-07): the amount a card network takes back when a customer's bank
+  disputes a payment is owed by the merchant, who has already been paid in crypto, and comes back if the merchant wins.
+  Disputes arriving are built in the sandbox (2026-12-08; [own-gateway.md](own-gateway.md), M3); the rules and the books are
+  for the lawyer and the accountant (compliance backlog A16 and D8).
 - **WORKING ASSUMPTION** (2026-11-28): PCI DSS. Our own card fields count as handling card data, so no real card is ever
   accepted until the card fields sit on an isolated, certified origin or a certified provider's hosted fields. This is a hard
   launch blocker. Card numbers, CVV and PINs are never stored.

@@ -249,8 +249,43 @@ likes; `GET` lists an order's refunds.
   before a restart stays pending and is tried again on every sweep. A console view and an alert for refunds that stay
   pending fit with 3c's alerts.
 
-**Next:** 3b, card disputes arrive (the dispute, the money the card network takes back, the books and the merchant's
-notification), then 3c, evidence and outcome in the console, with alerts before a deadline.
+**Built (second part, 3b, 2026-12-08): card disputes arrive.** When a customer's bank disputes a card payment, the card network
+takes the disputed amount back from the processor at once and tells the gateway: its case reference, the payment's reference,
+the amount, a reason and its deadline for the merchant's answer (7 days in the sandbox). The gateway records the dispute as
+open, books it and tells the merchant. In the sandbox the simulated card network opens one when asked
+(`POST /v1/sandbox/orders/{id}/dispute`, with an optional amount and reason); `GET /v1/disputes`, `GET /v1/disputes/{id}` and
+`GET /v1/orders/{id}/disputes` show them.
+
+- **Matching the notice:** the dispute names the payment by the reference the network gave when it approved it. A notice that
+  matches no card payment the processor took is refused (`DISPUTE_PAYMENT_UNKNOWN`). One that matches two payments is not
+  guessed at: nothing is recorded and a person has to match it (a network never gives two payments one reference).
+- **The rules:** a card payment the processor took and kept, of an order the merchant was paid for, in the payment's currency,
+  for more than nothing and no more than was taken. A payment is disputed once: the same notice sent again is the same
+  dispute, and another case for a disputed payment is refused (`DISPUTE_ALREADY_OPEN`). Disputes and refunds of one merchant
+  are decided one at a time, on every instance, under the same lock.
+- **The money:** the network has taken the amount back, so the books show it at once (`CHARGEBACK`: what the merchant owes,
+  paid out of the processor's clearing account), and the processor's daily report lists it on the day the network opened the
+  dispute, under the network's case, so the daily reconciliation matches it.
+- **No refund on top:** a disputed payment is never also refunded by the merchant (`PAYMENT_DISPUTED`) or given back in full
+  by the gateway. A payment the merchant refunded in part can still be disputed; the network knows what it gave back, and the
+  sandbox network takes at most what the customer has not had back. The database lets the gateway record what a real network
+  took, up to all of the payment.
+- **The merchant is notified** by webhook (`dispute.status_changed`, `Open`, with the amount, the reason and the deadline).
+- **The database holds the same rules** (migration 025), also when a dispute and a refund or a full give-back of one payment
+  are recorded at once on two instances, whichever comes first (each locks the payment's row first); a dispute's history is
+  append-only and what it is never changes.
+- **Known limits in the sandbox:**
+  - What merchants owe for disputes is not counted against the ₹50,000 refund limit; M4 takes both out of settlements.
+  - A refund still waiting for the network when the payment is disputed stays pending: the network refuses to give back more
+    than it has left, and the sweep tries again on every run. The alert for refunds that stay pending (3c) will show it.
+  - A dispute of an order that is paid but not completed (its crypto not yet confirmed) is refused. A real network does not
+    wait for that; what the gateway must do then is for 3c and the lawyer (A16).
+  - The simulated card network forgets payments when the API restarts, so a payment taken before a restart cannot be
+    disputed in the sandbox: the simulation is refused with `DISPUTE_NOT_SUPPORTED` and a message saying why.
+  - The network opens a dispute without asking the gateway, as a real one does; the gateway records what it was told.
+
+**Next:** 3c, the merchant's evidence and the network's decision (the money comes back if the merchant wins), shown in the
+console, with alerts before a deadline and for refunds that stay pending.
 
 ### M8: customers pay in stablecoins (started 2026-12-01)
 

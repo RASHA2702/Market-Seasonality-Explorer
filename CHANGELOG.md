@@ -1,5 +1,26 @@
 # Change log
 
+## 2026-12-08 — M3, second part: card disputes arrive
+
+- **When a customer's bank disputes a card payment**, the card network takes the disputed amount back at once and tells the
+  gateway, which records the dispute as `Open` with the network's case reference, the reason and its deadline for the
+  merchant's answer (7 days in the sandbox). The merchant sees its disputes through the API (`GET /v1/disputes`,
+  `GET /v1/disputes/{id}`, `GET /v1/orders/{id}/disputes`) and is told by webhook (`dispute.status_changed`).
+- **In the sandbox,** `POST /v1/sandbox/orders/{id}/dispute` has the simulated card network dispute an order's card payment, for
+  all the customer has not had back or a given amount, with a given reason.
+- **The rules:** only a card payment the processor took and kept, of an order the merchant was paid for, in its currency, for
+  no more than was taken, and once per payment. A disputed payment is never also refunded (`PAYMENT_DISPUTED`). Migration 025
+  makes the database hold the same rules, also when a dispute and a refund or a full give-back of one payment arrive at
+  once.
+- **In the books and the report:** the amount is booked at once as owed by the merchant (`CHARGEBACK`) and is a line on the
+  processor's daily report on the day the network opened the dispute, so the daily reconciliation matches it.
+- **Known limits:** the simulated card network forgets payments when the API restarts, so a payment taken before a restart
+  cannot be disputed in the sandbox (refused with `DISPUTE_NOT_SUPPORTED` and a message saying why). A dispute of an order
+  paid but not yet completed is refused for now; what to do then is for 3c and your lawyer.
+- **For your lawyer:** the dispute rules, deadlines and liability (compliance backlog A16). **For your accountant:** how to
+  show chargebacks, and the fee and its GST when a dispute is lost (D8).
+- **Checked by breaking it on purpose:** the numbers are in the commit message.
+
 ## 2026-12-07 — M3, first part: merchants refund payments they have been paid for
 
 - **A merchant can refund** all or part of a card or UPI payment once it has been paid for the order

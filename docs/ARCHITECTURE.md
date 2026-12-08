@@ -101,7 +101,9 @@ nor customer money. With no GST the line is simply not posted. A refund the gate
 purchase, when no fee has been taken, so there is no fee or GST to reverse. A refund a merchant makes after it was paid
 (milestone M3) is booked when the network has returned the money: `receivable_from_merchants` (what the merchant now owes
 the gateway) is debited and the processor's clearing account credited. The fee and its GST are kept, with no credit note,
-as a working assumption the accountant has to confirm (compliance backlog D3).
+as a working assumption the accountant has to confirm (compliance backlog D3). A card dispute is booked when the network
+opens it, as it has taken the money back by then: `receivable_from_merchants` is debited and the processor's clearing account
+credited (`CHARGEBACK`, under the network's case reference; D8).
 
 **Customer money is kept apart from the company's own** (a working assumption pending the accountant). Two liability
 accounts hold it: `funds_held_for_customers`, what a customer paid in rupees until it is converted or refunded, and
@@ -199,6 +201,15 @@ for its tests. Only the chosen one is the order flow's provider and the source r
   transaction. A failure after the refund is recorded leaves it pending for the sweep, so the merchant's request still
   succeeds and is never repeated into a second refund. In PostgreSQL the refund's insert locks the payment's row and checks
   that the payment's refunds stay within what was taken, so the rule holds even without the application's lock.
+- **Card disputes** (milestone M3). A card network's dispute notice names the payment by the reference the network gave when
+  it approved it; `CardDisputeService` looks it up among card payments the processor took (an index on method and reference,
+  migration 025) and refuses a notice that matches none, and one that matches two is left for a person. It then decides
+  under the same per-merchant lock as refunds, so a refund and a dispute of one payment are never judged side by side, and
+  records the dispute, its first event, its notification and its journal entry in one transaction. The network has already
+  taken the money, so there is nothing to send and nothing pending. In PostgreSQL a new dispute locks the payment's row, as a
+  new refund does, and a refund's insert checks for a dispute after taking that lock, so a refund recorded at the same moment
+  on another instance either waits and is refused or came first. A notice sent again finds the dispute already recorded and
+  returns it.
 - **Not yet.** The rails themselves do not check currency (the risk rules do), and a payment the processor captured twice at
   a real network would need a refund of the second.
 
