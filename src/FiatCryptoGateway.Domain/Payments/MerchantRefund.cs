@@ -50,6 +50,20 @@ public static class MerchantRefundRules
         }
     }
 
+    /// <summary>
+    /// A payment the customer's bank has disputed is not also refunded by the merchant: the card network has already taken the
+    /// disputed amount back for the customer, and the dispute decides where the money goes. Refunding as well could pay the
+    /// customer twice.
+    /// </summary>
+    public static void EnsureNotDisputed(bool disputed)
+    {
+        if (disputed)
+        {
+            throw new GatewayRuleException(
+                "PAYMENT_DISPUTED", "The customer's bank has disputed this payment, so it cannot also be refunded: the card network has already taken the disputed amount back.");
+        }
+    }
+
     public static void EnsureAllowed(MerchantRefundPolicy policy, MerchantRefundFacts facts)
     {
         ArgumentNullException.ThrowIfNull(policy);

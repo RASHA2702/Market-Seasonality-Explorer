@@ -71,8 +71,9 @@ public sealed record LedgerAccount(string Code, AssetId Asset)
     public static LedgerAccount OwnerFunding(AssetId asset) => new("equity:owner_funding", asset);
 
     /// <summary>
-    /// What merchants owe the gateway: refunds the gateway paid their customers after the merchant had been paid. An asset (a
-    /// claim on the merchant) until the merchant pays it back. Each line carries its order, and so its merchant.
+    /// What merchants owe the gateway: refunds the gateway paid their customers, and card disputes the network took back, after
+    /// the merchant had been paid. An asset (a claim on the merchant) until the merchant pays it back. Each line carries its
+    /// order, and so its merchant.
     /// </summary>
     public static LedgerAccount ReceivableFromMerchants(AssetId asset) => new("assets:receivable_from_merchants", asset);
 }
@@ -98,6 +99,9 @@ public static class EntryKinds
 
     /// <summary>A merchant's rupees paid out to its bank account or UPI address, as the payout network confirmed.</summary>
     public const string RupeePayout = "RUPEE_PAYOUT";
+
+    /// <summary>A card network took a disputed payment back from the processor for the customer (a chargeback).</summary>
+    public const string Chargeback = "CHARGEBACK";
 }
 
 /// <summary>
@@ -348,6 +352,29 @@ public static class MerchantRefundPostings
                 refund.OrderId,
                 at,
                 new ExternalReference(provider, refund.ProviderRefundId, refund.Amount, refundedAt));
+    }
+}
+
+/// <summary>
+/// The journal entry of a card dispute. When the dispute opens, the card network takes the disputed amount back from the
+/// processor for the customer, and the merchant, who was already paid for the order, owes it to the gateway while the dispute
+/// runs. As with a refund, the gateway's fee and the GST on it stay as they were.
+/// </summary>
+public static class CardDisputePostings
+{
+    public static JournalEntry Opened(CardDispute dispute, string provider, DateTimeOffset at)
+    {
+        ArgumentNullException.ThrowIfNull(dispute);
+        ArgumentException.ThrowIfNullOrWhiteSpace(provider);
+        var fiat = dispute.Amount.Asset.Id;
+        return new JournalEntryBuilder()
+            .Debit(LedgerAccount.ReceivableFromMerchants(fiat), dispute.Amount)
+            .Credit(LedgerAccount.PspClearing(provider, fiat), dispute.Amount)
+            .Build(
+                EntryKinds.Chargeback,
+                dispute.OrderId,
+                at,
+                new ExternalReference(provider, dispute.NetworkCaseId, dispute.Amount, dispute.OpenedAt));
     }
 }
 
