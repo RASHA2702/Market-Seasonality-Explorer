@@ -414,6 +414,8 @@ BEGIN
         NULL;
     END;
     BEGIN
+        -- With the history's own guard set aside (until this block is undone), the refunds' guard alone stands in the way.
+        ALTER TABLE gateway.merchant_refund_event DISABLE TRIGGER merchant_refund_event_no_truncate;
         TRUNCATE gateway.merchant_refund CASCADE;
         RAISE EXCEPTION 'FAILED: refunds were truncated';
     EXCEPTION WHEN SQLSTATE 'LG003' THEN
