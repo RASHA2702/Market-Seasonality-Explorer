@@ -95,6 +95,7 @@ public static class GatewayServiceCollectionExtensions
             .Bind(configuration.GetSection(Payments.RefundOptions.SectionName))
             .ValidateOnStart();
         services.AddSingleton<Payments.MerchantRefundService>();
+        services.AddSingleton<Payments.CardDisputeService>();
         services.AddSingleton<IValidateOptions<Reconciliation.ReconciliationOptions>, Reconciliation.ReconciliationOptionsValidator>();
         services.AddOptions<Reconciliation.ReconciliationOptions>()
             .Bind(configuration.GetSection(Reconciliation.ReconciliationOptions.SectionName))

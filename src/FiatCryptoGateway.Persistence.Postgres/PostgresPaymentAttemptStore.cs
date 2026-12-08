@@ -129,6 +129,14 @@ public sealed class PostgresPaymentAttemptStore(NpgsqlDataSource dataSource, Ass
         return found.Count == 0 ? null : found[0];
     }
 
+    public Task<IReadOnlyList<PaymentAttempt>> ListCapturedByRailReferenceAsync(PaymentMethod method, string railReference, CancellationToken cancellationToken) =>
+        QueryAsync(
+            "WHERE method = @method AND rail_reference = @reference AND status IN ('CAPTURED', 'REFUNDED')",
+            "captured_at, attempt_id",
+            int.MaxValue,
+            command => command.With("method", DbNames.Of(method)).With("reference", railReference),
+            cancellationToken);
+
     public Task<IReadOnlyList<PaymentAttempt>> ListCapturedNotRecordedAsync(int limit, CancellationToken cancellationToken) =>
         QueryAsync(
             "WHERE status IN ('CAPTURED', 'REFUNDED') AND recorded_on_order_at IS NULL", "captured_at, attempt_id", limit, _ => { }, cancellationToken);

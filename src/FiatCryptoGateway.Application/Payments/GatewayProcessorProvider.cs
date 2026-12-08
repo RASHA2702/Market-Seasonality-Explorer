@@ -10,15 +10,19 @@ namespace FiatCryptoGateway.Application.Payments;
 /// <summary>
 /// The gateway's own processor, seen by the order flow as its payment provider. It makes no checkout session of its own
 /// (customers pay on the gateway's hosted page), refunds the payment the processor captured, and publishes a settlement
-/// report from the processor's own records (payments taken, and refunds, whether the gateway or the merchant made them),
-/// which reconciliation compares with the gateway's books.
+/// report from the processor's own records (payments taken, refunds, whether the gateway or the merchant made them, and card
+/// disputes the network took back), which reconciliation compares with the gateway's books.
 /// </summary>
 /// <remarks>
 /// It takes no payment lock. Refunds are asked for while the order's own lock is held, and the processor takes the
 /// payment lock first and the order lock only after letting it go; taking the payment lock here could make the two
 /// wait on each other. A refund needs none: its identifier comes from the attempt, so repeating it is the same refund.
 /// </remarks>
-public sealed class GatewayProcessorProvider(IPaymentAttemptStore attempts, IMerchantRefundStore merchantRefunds, PaymentRailSet rails) : IFiatPaymentProvider, ISettlementReportSource
+public sealed class GatewayProcessorProvider(
+    IPaymentAttemptStore attempts,
+    IMerchantRefundStore merchantRefunds,
+    ICardDisputeStore disputes,
+    PaymentRailSet rails) : IFiatPaymentProvider, ISettlementReportSource
 {
     public const string ProviderName = "gateway-processor";
 
@@ -92,6 +96,11 @@ public sealed class GatewayProcessorProvider(IPaymentAttemptStore attempts, IMer
         foreach (var refund in await merchantRefunds.ListRefundedBetweenAsync(windowStart, windowEnd, cancellationToken))
         {
             lines.Add(new SettlementLine(EntryKinds.FiatRefunded, refund.ProviderRefundId, refund.OrderId, refund.Amount, refund.RefundedAt!.Value));
+        }
+
+        foreach (var dispute in await disputes.ListOpenedBetweenAsync(windowStart, windowEnd, cancellationToken))
+        {
+            lines.Add(new SettlementLine(EntryKinds.Chargeback, dispute.NetworkCaseId, dispute.OrderId, dispute.Amount, dispute.OpenedAt));
         }
 
         return new SettlementReport(

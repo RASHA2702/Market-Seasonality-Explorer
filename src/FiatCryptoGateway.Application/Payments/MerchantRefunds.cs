@@ -102,13 +102,15 @@ public sealed record RefundSweepResult(int Refunded, int StillPending);
 
 /// <summary>
 /// A merchant refunds a customer after the merchant was paid. The refund is judged and recorded first (one decision at a time
-/// per merchant), then the payment network is asked to return the money with the refund's own identifier, so asking again
-/// can never refund twice. When the network cannot be reached the refund stays pending and the sweep sends it later.
+/// per merchant, card disputes included), then the payment network is asked to return the money with the refund's own
+/// identifier, so asking again can never refund twice. When the network cannot be reached the refund stays pending and the
+/// sweep sends it later. A payment the customer's bank has disputed is not refunded.
 /// </summary>
 public sealed partial class MerchantRefundService(
     IOrderStore orders,
     IPaymentAttemptStore attempts,
     IMerchantRefundStore refunds,
+    ICardDisputeStore disputes,
     PaymentRailSet rails,
     IOrderLocks locks,
     AssetCatalog catalog,
@@ -141,6 +143,7 @@ public sealed partial class MerchantRefundService(
                     "REFUND_NOT_SUPPORTED", "This payment was not taken by the gateway's own processor, so it cannot be refunded here.");
             }
 
+            MerchantRefundRules.EnsureNotDisputed(await disputes.FindForAttemptAsync(taken.AttemptId, cancellationToken) is not null);
             var earlier = await refunds.ListForOrderAsync(orderId, cancellationToken);
             var owed = await refunds.GetOwedByMerchantAsync(clientId, taken.Amount.Asset.Id, cancellationToken);
             var now = time.GetUtcNow();

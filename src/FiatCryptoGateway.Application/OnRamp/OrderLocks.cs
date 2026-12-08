@@ -72,9 +72,9 @@ public static class OrderLockKeys
         new(SHA256.HashData(Encoding.UTF8.GetBytes($"reconciliation\n{provider}\n{day:yyyy-MM-dd}")).AsSpan(0, 16));
 
     /// <summary>
-    /// One decision at a time on a merchant's refunds, on every instance, so two refunds cannot both fit under what the merchant
-    /// may owe, or under what is left of one payment. Held only while a refund is judged and recorded, never while a payment
-    /// network is asked.
+    /// One decision at a time on a merchant's refunds and card disputes, on every instance, so two refunds cannot both fit under
+    /// what the merchant may owe, or under what is left of one payment, and a payment is never refunded while its dispute is
+    /// being recorded. Held only while a refund or a dispute is judged and recorded, never while a payment network is asked.
     /// </summary>
     public static Guid Refunds(string clientId) =>
         new(SHA256.HashData(Encoding.UTF8.GetBytes($"refunds\n{clientId}")).AsSpan(0, 16));

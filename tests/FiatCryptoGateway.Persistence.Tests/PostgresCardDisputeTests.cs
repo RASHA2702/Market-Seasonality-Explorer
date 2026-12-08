@@ -1,0 +1,504 @@
+using FiatCryptoGateway.Application.OnRamp;
+using FiatCryptoGateway.Application.Payments;
+using FiatCryptoGateway.Application.Ports;
+using FiatCryptoGateway.Application.Reconciliation;
+using FiatCryptoGateway.Application.Webhooks;
+using FiatCryptoGateway.Domain.Assets;
+using FiatCryptoGateway.Domain.Ledger;
+using FiatCryptoGateway.Domain.Orders;
+using FiatCryptoGateway.Domain.Payments;
+using FiatCryptoGateway.Sandbox;
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
+
+namespace FiatCryptoGateway.Persistence.Tests;
+
+/// <summary>Card disputes on the real database: stored with their history, books and notifications, and held to the money's rules.</summary>
+[Collection(SharedPostgres.Name)]
+public sealed class PostgresCardDisputeTests(PostgresFixture fixture)
+{
+    private const string Processor = "Processor";
+    private static readonly CancellationToken None = CancellationToken.None;
+
+    [Fact]
+    public async Task ADispute_IsStoredWithItsHistory_BookedAndNotified_AndReadBackByAnotherInstance()
+    {
+        var time = new ManualTimeProvider(new DateTimeOffset(2036, 2, 11, 9, 0, 0, TimeSpan.Zero));
+        await using var services = fixture.BuildServices(time, Processor);
+        var order = await CompletedCardOrderAsync(services);
+        time.Advance(TimeSpan.FromDays(3));
+        var now = time.GetUtcNow();
+
+        var dispute = await services.GetRequiredService<SandboxDisputeSimulator>().OpenAsync(
+            order.ClientId, order.OrderId, 4_000m, CardDisputeReason.NotReceived, None);
+        Assert.Equal(1, dispute.Version); // as stored: the version a later change of the dispute starts from
+
+        await using var other = fixture.BuildServices(time, Processor);
+        var store = other.GetRequiredService<ICardDisputeStore>();
+        var stored = (await store.FindAsync(dispute.DisputeId, None))!;
+        Assert.Equal(
+            (order.OrderId, dispute.AttemptId, order.ClientId, dispute.NetworkCaseId, 4_000m, "INR", CardDisputeReason.NotReceived, CardDisputeStatus.Open),
+            (stored.OrderId, stored.AttemptId, stored.ClientId, stored.NetworkCaseId, stored.Amount.Amount, stored.Amount.Asset.Id.ToString(), stored.Reason, stored.Status));
+        Assert.Equal((now, now.AddDays(7), now, now, 1), (stored.OpenedAt, stored.RespondBy, stored.CreatedAt, stored.UpdatedAt, stored.Version));
+        Assert.Equal(
+            [(1, (CardDisputeStatus?)null, CardDisputeStatus.Open, now, "DISPUTE_OPENED")],
+            stored.Events.Select(entry => (entry.Sequence, entry.From, entry.To, entry.OccurredAt, entry.Reason)));
+        Assert.Equal(dispute.DisputeId, (await store.FindForAttemptAsync(dispute.AttemptId, None))!.DisputeId);
+        Assert.Null(await store.FindForAttemptAsync(Guid.NewGuid(), None));
+        Assert.Null(await store.FindAsync(Guid.NewGuid(), None));
+        Assert.Equal([dispute.DisputeId], Ids(await store.ListForOrderAsync(order.OrderId, None)));
+        Assert.Equal([dispute.DisputeId], Ids(await store.ListForMerchantAsync(order.ClientId, 50, None)));
+        Assert.Contains(dispute.DisputeId, Ids(await store.ListOpenedBetweenAsync(now, now.AddSeconds(1), None)));
+        Assert.DoesNotContain(dispute.DisputeId, Ids(await store.ListOpenedBetweenAsync(now.AddSeconds(1), now.AddDays(1), None)));
+        Assert.DoesNotContain( // a window ends just before its end: a dispute opened at that moment is the next window's
+            dispute.DisputeId, Ids(await store.ListOpenedBetweenAsync(now.AddDays(-1), now, None)));
+
+        var booked = Assert.Single(await other.GetRequiredService<ILedgerStore>().ListAsync(order.OrderId, None), entry => entry.Kind == EntryKinds.Chargeback);
+        Assert.Equal(
+            (GatewayProcessorProvider.ProviderName, dispute.NetworkCaseId, 4_000m, now),
+            (booked.External!.Provider, booked.External.Id, booked.External.Amount.Amount, booked.External.OccurredAt));
+        Assert.Equal([1], await NotificationSequencesAsync(other, dispute.DisputeId));
+    }
+
+    [Fact]
+    public async Task ANetworksReference_FindsTheCardPaymentsTakenWithIt_OldestFirst()
+    {
+        await using var services = fixture.BuildServices(TimeProvider.System, Processor);
+        var attempts = services.GetRequiredService<IPaymentAttemptStore>();
+        var merchant = await PostgresOrders.NewMerchantAsync(services);
+        var reference = $"card_{Guid.NewGuid():N}";
+        var at = new DateTimeOffset(2036, 1, 5, 10, 0, 0, TimeSpan.Zero);
+
+        var newer = await SeedAsync(services, merchant, PaymentMethod.Card, reference, at.AddMinutes(1), "captured"); // stored first
+        var older = await SeedAsync(services, merchant, PaymentMethod.Card, reference, at, "captured");
+        var givenBack = await SeedAsync(services, merchant, PaymentMethod.Card, reference, at.AddMinutes(2), "refunded");
+        await SeedAsync(services, merchant, PaymentMethod.Card, reference, at, "authorized"); // approved but never taken
+        var upi = await SeedAsync(services, merchant, PaymentMethod.Upi, reference, at, "captured");
+        await SeedAsync(services, merchant, PaymentMethod.Card, reference + "0", at, "captured");
+
+        Assert.Equal(
+            [older.AttemptId, newer.AttemptId, givenBack.AttemptId],
+            (await attempts.ListCapturedByRailReferenceAsync(PaymentMethod.Card, reference, None)).Select(attempt => attempt.AttemptId));
+        Assert.Equal([upi.AttemptId], (await attempts.ListCapturedByRailReferenceAsync(PaymentMethod.Upi, reference, None)).Select(attempt => attempt.AttemptId));
+        Assert.Empty(await attempts.ListCapturedByRailReferenceAsync(PaymentMethod.Card, reference[..^1], None));
+    }
+
+    [Fact]
+    public async Task ADisputeReadBack_CarriesTheVersionAndTimeOfChangeStoredWithIt()
+    {
+        // Whole seconds: the database keeps microseconds, the system clock ticks in tenths of them.
+        await using var services = fixture.BuildServices(new ManualTimeProvider(new DateTimeOffset(2036, 1, 1, 8, 0, 0, TimeSpan.Zero)), Processor);
+        var dispute = await DisputeAsync(services, await CompletedCardOrderAsync(services), 1_000m);
+        var changedAt = new DateTimeOffset(2036, 1, 2, 3, 4, 5, TimeSpan.Zero);
+
+        await using (var connection = await services.GetRequiredService<NpgsqlDataSource>().OpenConnectionAsync())
+        await using (var update = new NpgsqlCommand(
+            "UPDATE gateway.card_dispute SET updated_at = @at, row_version = row_version + 1 WHERE dispute_id = @id", connection))
+        {
+            update.Parameters.AddWithValue("at", changedAt);
+            update.Parameters.AddWithValue("id", dispute.DisputeId);
+            Assert.Equal(1, await update.ExecuteNonQueryAsync());
+        }
+
+        var stored = (await services.GetRequiredService<ICardDisputeStore>().FindAsync(dispute.DisputeId, None))!;
+        Assert.Equal((2, changedAt, dispute.CreatedAt), (stored.Version, stored.UpdatedAt, stored.CreatedAt));
+    }
+
+    [Fact]
+    public async Task AReusedIdentifierCaseOrPayment_IsAProgrammingError_AndRecordsNothing()
+    {
+        var time = new ManualTimeProvider(new DateTimeOffset(2036, 2, 20, 9, 0, 0, TimeSpan.Zero));
+        await using var services = fixture.BuildServices(time, Processor);
+        var first = await CompletedCardOrderAsync(services);
+        var second = await CompletedCardOrderForAsync(services, first.ClientId);
+        var dispute = await DisputeAsync(services, first, 1_000m);
+        var store = services.GetRequiredService<ICardDisputeStore>();
+        var attempts = services.GetRequiredService<IPaymentAttemptStore>();
+        var firstPayment = (await attempts.FindAsync(dispute.AttemptId, None))!;
+        var secondPayment = (await attempts.FindCapturedForOrderAsync(second.OrderId, None))!;
+
+        var samePayment = CardDispute.Open(Guid.NewGuid(), firstPayment, Notice($"sbx_cbk_{Guid.NewGuid():N}", firstPayment, time), time.GetUtcNow());
+        var sameCase = CardDispute.Open(Guid.NewGuid(), secondPayment, Notice(dispute.NetworkCaseId, secondPayment, time), time.GetUtcNow());
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => AddAsync(store, dispute.Copy()));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => AddAsync(store, samePayment));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => AddAsync(store, sameCase));
+
+        Assert.Equal([dispute.DisputeId], Ids(await store.ListForMerchantAsync(first.ClientId, 50, None)));
+        var ledger = services.GetRequiredService<ILedgerStore>();
+        Assert.Single(await ledger.ListAsync(first.OrderId, None), entry => entry.Kind == EntryKinds.Chargeback);
+        Assert.DoesNotContain(await ledger.ListAsync(second.OrderId, None), entry => entry.Kind == EntryKinds.Chargeback);
+        Assert.Equal([1], await NotificationSequencesAsync(services, dispute.DisputeId));
+        Assert.Empty(await NotificationSequencesAsync(services, sameCase.DisputeId));
+    }
+
+    [Fact]
+    public async Task ADisputeOfAnOrderTheMerchantWasNotYetPaidFor_IsRefusedByTheDatabase()
+    {
+        await using var services = fixture.BuildServices(TimeProvider.System, Processor);
+        var order = await PostgresOrders.CreateAsync(services);
+        Assert.True((await services.GetRequiredService<PaymentProcessor>().StartAsync(order.OrderId, Card(TimeProvider.System), None)).IsPaid);
+        var payment = (await services.GetRequiredService<IPaymentAttemptStore>().FindCapturedForOrderAsync(order.OrderId, None))!;
+        var store = services.GetRequiredService<ICardDisputeStore>();
+
+        // Straight to the store, past the service's checks: the crypto is sent but not yet confirmed.
+        var dispute = CardDispute.Open(Guid.NewGuid(), payment, Notice($"sbx_cbk_{Guid.NewGuid():N}", payment, TimeProvider.System), DateTimeOffset.UtcNow);
+
+        Assert.Equal("DP003", (await Assert.ThrowsAsync<PostgresException>(() => AddAsync(store, dispute))).SqlState);
+        Assert.Null(await store.FindAsync(dispute.DisputeId, None));
+        Assert.DoesNotContain(await services.GetRequiredService<ILedgerStore>().ListAsync(order.OrderId, None), entry => entry.Kind == EntryKinds.Chargeback);
+    }
+
+    [Fact]
+    public async Task ADisputedPayment_IsNeitherRefundedByTheMerchantNorGivenBackInFull_EvenPastTheServices()
+    {
+        await using var services = fixture.BuildServices(TimeProvider.System, Processor);
+        var order = await CompletedCardOrderAsync(services);
+        var dispute = await DisputeAsync(services, order, 4_000m);
+        var attempts = services.GetRequiredService<IPaymentAttemptStore>();
+        var refunds = services.GetRequiredService<IMerchantRefundStore>();
+        var payment = (await attempts.FindAsync(dispute.AttemptId, None))!;
+
+        Assert.Equal("RF003", await TryRefundAsync(services, order, payment, 1m));
+
+        payment.Refund($"gp_rfd_{Guid.NewGuid():N}", DateTimeOffset.UtcNow);
+        Assert.Equal("DP003", (await Assert.ThrowsAsync<PostgresException>(() => attempts.SaveAsync(payment, None))).SqlState);
+        Assert.Equal(PaymentAttemptStatus.Captured, (await attempts.FindAsync(payment.AttemptId, None))!.Status);
+        Assert.Empty(await refunds.ListForOrderAsync(order.OrderId, None));
+    }
+
+    [Fact]
+    public async Task ARefundOfAPaymentBeingDisputedElsewhere_WaitsForTheDispute_AndIsThenRefused()
+    {
+        await using var services = fixture.BuildServices(TimeProvider.System, Processor);
+        var order = await CompletedCardOrderAsync(services);
+        var payment = (await services.GetRequiredService<IPaymentAttemptStore>().FindCapturedForOrderAsync(order.OrderId, None))!;
+        var dataSource = services.GetRequiredService<NpgsqlDataSource>();
+
+        // Another instance is recording the network's dispute of the payment and has not committed yet.
+        await using var other = await dataSource.OpenConnectionAsync();
+        await using var open = await other.BeginTransactionAsync();
+        await InsertUncommittedDisputeAsync(other, open, order, payment);
+
+        var refund = TryRefundAsync(services, order, payment, 1m);
+        var giveUpAt = DateTime.UtcNow.AddSeconds(30);
+        while (!refund.IsCompleted && !await IsWaitingForALockAsync(dataSource, "INSERT INTO gateway.merchant_refund (%") && DateTime.UtcNow < giveUpAt)
+        {
+            await Task.Delay(20);
+        }
+
+        Assert.False(refund.IsCompleted, "the refund was judged without waiting for the dispute to commit");
+        await open.CommitAsync();
+        Assert.Equal("RF003", await refund); // judged with the dispute recorded: a disputed payment is not also refunded
+    }
+
+    [Fact]
+    public async Task AFullGiveBackOfAPaymentBeingDisputedElsewhere_WaitsForTheDispute_AndIsThenRefused()
+    {
+        await using var services = fixture.BuildServices(TimeProvider.System, Processor);
+        var order = await CompletedCardOrderAsync(services);
+        var attempts = services.GetRequiredService<IPaymentAttemptStore>();
+        var payment = (await attempts.FindCapturedForOrderAsync(order.OrderId, None))!;
+        var dataSource = services.GetRequiredService<NpgsqlDataSource>();
+
+        await using var other = await dataSource.OpenConnectionAsync();
+        await using var open = await other.BeginTransactionAsync();
+        await InsertUncommittedDisputeAsync(other, open, order, payment);
+
+        // Past every service, as a mistake in the code would: the database alone keeps a disputed payment from being given back.
+        payment.Refund($"gp_rfd_{Guid.NewGuid():N}", DateTimeOffset.UtcNow);
+        var giveBack = attempts.SaveAsync(payment, None);
+        var giveUpAt = DateTime.UtcNow.AddSeconds(30);
+        while (!giveBack.IsCompleted && !await IsWaitingForALockAsync(dataSource, "UPDATE gateway.payment_attempt%") && DateTime.UtcNow < giveUpAt)
+        {
+            await Task.Delay(20);
+        }
+
+        Assert.False(giveBack.IsCompleted, "the payment was given back without waiting for the dispute to commit");
+        await open.CommitAsync();
+        Assert.Equal("DP003", (await Assert.ThrowsAsync<PostgresException>(() => giveBack)).SqlState);
+        Assert.Equal(PaymentAttemptStatus.Captured, (await attempts.FindAsync(payment.AttemptId, None))!.Status);
+    }
+
+    [Fact]
+    public async Task ADisputeOfAPaymentBeingGivenBackElsewhere_WaitsForTheGiveBack_AndIsThenRefused()
+    {
+        await using var services = fixture.BuildServices(TimeProvider.System, Processor);
+        var order = await CompletedCardOrderAsync(services);
+        var payment = (await services.GetRequiredService<IPaymentAttemptStore>().FindCapturedForOrderAsync(order.OrderId, None))!;
+        var store = services.GetRequiredService<ICardDisputeStore>();
+        var dataSource = services.GetRequiredService<NpgsqlDataSource>();
+
+        // Another instance is giving the payment back in full and has not committed yet.
+        await using var other = await dataSource.OpenConnectionAsync();
+        await using var giveBack = await other.BeginTransactionAsync();
+        await GiveBackUncommittedAsync(other, giveBack, payment);
+
+        var dispute = CardDispute.Open(
+            Guid.NewGuid(), payment, Notice($"sbx_cbk_{Guid.NewGuid():N}", payment, TimeProvider.System), DateTimeOffset.UtcNow);
+        var recording = AddAsync(store, dispute);
+        var giveUpAt = DateTime.UtcNow.AddSeconds(30);
+        while (!recording.IsCompleted && !await IsWaitingForALockAsync(dataSource, "INSERT INTO gateway.card_dispute (%") && DateTime.UtcNow < giveUpAt)
+        {
+            await Task.Delay(20);
+        }
+
+        Assert.False(recording.IsCompleted, "the dispute was judged without waiting for the give-back to commit");
+        await giveBack.CommitAsync();
+        Assert.Equal("DP003", (await Assert.ThrowsAsync<PostgresException>(() => recording)).SqlState); // judged with the payment given back
+        Assert.Null(await store.FindAsync(dispute.DisputeId, None));
+        Assert.DoesNotContain(await services.GetRequiredService<ILedgerStore>().ListAsync(order.OrderId, None), entry => entry.Kind == EntryKinds.Chargeback);
+    }
+
+    [Fact]
+    public async Task EveryReasonANetworkGives_IsStoredAndReadBack()
+    {
+        await using var services = fixture.BuildServices(TimeProvider.System, Processor);
+        var merchant = await PostgresOrders.NewMerchantAsync(services);
+        var store = services.GetRequiredService<ICardDisputeStore>();
+
+        foreach (var reason in Enum.GetValues<CardDisputeReason>())
+        {
+            var order = await CompletedCardOrderForAsync(services, merchant);
+            var dispute = await services.GetRequiredService<SandboxDisputeSimulator>().OpenAsync(merchant, order.OrderId, null, reason, None);
+
+            Assert.Equal((reason, 10_000m), ((await store.FindAsync(dispute.DisputeId, None))!.Reason, dispute.Amount.Amount));
+        }
+    }
+
+    [Fact]
+    public async Task AMerchantsDisputes_AreListedNewestFirst_UpToTheLimit_AndAnOrdersAreItsOwn()
+    {
+        var time = new ManualTimeProvider(new DateTimeOffset(2036, 3, 17, 9, 0, 0, TimeSpan.Zero));
+        await using var services = fixture.BuildServices(time, Processor);
+        var merchant = await PostgresOrders.NewMerchantAsync(services);
+        var first = await CompletedCardOrderForAsync(services, merchant);
+        var second = await CompletedCardOrderForAsync(services, merchant);
+        var store = services.GetRequiredService<ICardDisputeStore>();
+
+        var older = await DisputeAsync(services, second, 1_000m);
+        time.Advance(TimeSpan.FromMinutes(1));
+        var newer = await DisputeAsync(services, first, 1_000m);
+
+        Assert.Equal([newer.DisputeId, older.DisputeId], Ids(await store.ListForMerchantAsync(merchant, 50, None)));
+        Assert.Equal([newer.DisputeId], Ids(await store.ListForMerchantAsync(merchant, 1, None)));
+        Assert.Equal([older.DisputeId], Ids(await store.ListForOrderAsync(second.OrderId, None)));
+        Assert.Equal([newer.DisputeId], Ids(await store.ListForOrderAsync(first.OrderId, None)));
+        Assert.Empty(await store.ListForOrderAsync(Guid.NewGuid(), None));
+        Assert.Equal(
+            [older.DisputeId, newer.DisputeId],
+            Ids((await store.ListOpenedBetweenAsync(older.OpenedAt, newer.OpenedAt.AddTicks(10), None)).Where(dispute => dispute.ClientId == merchant)));
+    }
+
+    [Fact]
+    public async Task ADisputeOpenedJustBeforeMidnight_IsOnThatDaysReport_EvenWhenTheGatewayHearsOfItAfter()
+    {
+        // Whole seconds, on a day no other test uses: 23:59 IST on 13 May 2036.
+        var time = new ManualTimeProvider(new DateTimeOffset(2036, 5, 13, 18, 29, 0, TimeSpan.Zero));
+        await using var services = fixture.BuildServices(time, Processor);
+        var order = await CompletedCardOrderAsync(services);
+        var payment = (await services.GetRequiredService<IPaymentAttemptStore>().FindCapturedForOrderAsync(order.OrderId, None))!;
+        var notice = await services.GetRequiredService<SandboxCardRail>().OpenDisputeAsync(
+            payment.RailReference!, new Money(1_000m, payment.Amount.Asset), CardDisputeReason.Fraud, None);
+
+        time.Advance(TimeSpan.FromMinutes(2)); // the gateway hears of it at 00:01 IST, the next day
+        var dispute = await services.GetRequiredService<CardDisputeService>().ReceiveAsync(notice, None);
+        Assert.Equal((notice.OpenedAt, notice.OpenedAt.AddMinutes(2)), (dispute.OpenedAt, dispute.CreatedAt));
+
+        var store = services.GetRequiredService<ICardDisputeStore>();
+        var midnight = new DateTimeOffset(2036, 5, 13, 18, 30, 0, TimeSpan.Zero);
+        Assert.Contains(dispute.DisputeId, Ids(await store.ListOpenedBetweenAsync(midnight.AddDays(-1), midnight, None)));
+        Assert.DoesNotContain(dispute.DisputeId, Ids(await store.ListOpenedBetweenAsync(midnight, midnight.AddDays(1), None)));
+    }
+
+    [Fact]
+    public async Task ADayWithADispute_ReconcilesCleanly_AgainstTheRealLedger()
+    {
+        // A day far from every other test's, so only this test's payments are in its report and its books.
+        var time = new ManualTimeProvider(new DateTimeOffset(2036, 4, 22, 12, 0, 0, TimeSpan.Zero));
+        await using var services = fixture.BuildServices(time, Processor);
+        var order = await CompletedCardOrderAsync(services);
+        time.Advance(TimeSpan.FromHours(1));
+        await DisputeAsync(services, order, 4_000m);
+
+        time.Advance(TimeSpan.FromHours(12)); // 06:30 IST the next day
+        var runs = await services.GetRequiredService<ReconciliationService>().RunAsync(new DateOnly(2036, 4, 22), None);
+
+        var run = Assert.Single(runs, entry => entry.Provider == GatewayProcessorProvider.ProviderName);
+        Assert.Equal((2, 2, 2), (run.ReportLines, run.LedgerEntries, run.Matched)); // the payment and the chargeback
+        Assert.Empty(run.Discrepancies);
+    }
+
+    private static CardInput Card(TimeProvider time) => new("4111 1111 1111 1111", 12, time.GetUtcNow().Year + 2, "737", "Asha Verma");
+
+    /// <summary>A new merchant's 10,000 INR order, paid by card through the processor, with its crypto confirmed.</summary>
+    private static async Task<PaymentOrder> CompletedCardOrderAsync(ServiceProvider services) =>
+        await CompleteAsync(services, await PostgresOrders.CreateAsync(services));
+
+    private static async Task<PaymentOrder> CompletedCardOrderForAsync(ServiceProvider services, string merchant) =>
+        await CompleteAsync(services, await PostgresOrders.CreateForAsync(services, merchant));
+
+    private static async Task<PaymentOrder> CompleteAsync(ServiceProvider services, PaymentOrder order)
+    {
+        var paid = await services.GetRequiredService<PaymentProcessor>().StartAsync(order.OrderId, Card(services.GetRequiredService<TimeProvider>()), None);
+        Assert.True(paid.IsPaid);
+        var sent = (await services.GetRequiredService<IOrderStore>().FindAsync(order.OrderId, None))!;
+        var completed = await services.GetRequiredService<OnRampService>().RecordConfirmationsAsync(
+            order.ClientId, order.OrderId, sent.Transfer!.TransactionHash, 100, None);
+        Assert.Equal(OrderStatus.Completed, completed.Status);
+        return completed;
+    }
+
+    /// <summary>The sandbox card network disputes the order's payment, and the gateway records it.</summary>
+    private static Task<CardDispute> DisputeAsync(ServiceProvider services, PaymentOrder order, decimal? amount) =>
+        services.GetRequiredService<SandboxDisputeSimulator>().OpenAsync(order.ClientId, order.OrderId, amount, CardDisputeReason.Fraud, None);
+
+    private static CardDisputeNotice Notice(string caseId, PaymentAttempt payment, TimeProvider time) =>
+        new(caseId, payment.RailReference!, new Money(1_000m, payment.Amount.Asset), CardDisputeReason.Fraud, time.GetUtcNow(), time.GetUtcNow().AddDays(7));
+
+    private static Task AddAsync(ICardDisputeStore store, CardDispute dispute) =>
+        store.AddAsync(dispute, [CardDisputePostings.Opened(dispute, GatewayProcessorProvider.ProviderName, dispute.CreatedAt)], None);
+
+    private static Guid[] Ids(IEnumerable<CardDispute> disputes) => [.. disputes.Select(dispute => dispute.DisputeId)];
+
+    /// <summary>A payment of a new order of the merchant, approved by the network under <paramref name="reference"/> and left as <paramref name="finish"/> says.</summary>
+    private static async Task<PaymentAttempt> SeedAsync(
+        ServiceProvider services, string merchant, PaymentMethod method, string reference, DateTimeOffset at, string finish)
+    {
+        var order = await PostgresOrders.CreateForAsync(services, merchant);
+        var store = services.GetRequiredService<IPaymentAttemptStore>();
+        var attempt = PaymentAttempt.Start(
+            Guid.NewGuid(),
+            order.OrderId,
+            order.ClientId,
+            order.Quote.SourceAmount,
+            method == PaymentMethod.Card
+                ? new PaymentInstrument(PaymentMethod.Card, "Visa ····1111", "Visa", "1111", "IN")
+                : new PaymentInstrument(PaymentMethod.Upi, "success@sandbox"),
+            at,
+            TimeSpan.FromMinutes(10));
+        await store.AddAsync(attempt, None);
+        attempt.Authorize(reference, at);
+        if (finish != "authorized")
+        {
+            attempt.Capture($"gp_pay_{Guid.NewGuid():N}", at);
+            if (finish == "refunded")
+            {
+                attempt.MarkRecordedOnOrder(at);
+                attempt.Refund($"gp_rfd_{Guid.NewGuid():N}", at);
+            }
+        }
+
+        await store.SaveAsync(attempt, None);
+        return attempt;
+    }
+
+    /// <summary>A refund of the payment straight to the store, past the service: "added", or the database's refusal code.</summary>
+    private static async Task<string> TryRefundAsync(ServiceProvider services, PaymentOrder order, PaymentAttempt payment, decimal amount)
+    {
+        var refundId = Guid.NewGuid();
+        var refund = MerchantRefund.Request(
+            refundId, order.OrderId, payment.AttemptId, order.ClientId, new Money(amount, payment.Amount.Asset), "Returned.",
+            PaymentIdentifiers.MerchantRefund(refundId), DateTimeOffset.UtcNow);
+        try
+        {
+            await services.GetRequiredService<IMerchantRefundStore>().AddAsync(refund, None);
+            return "added";
+        }
+        catch (PostgresException refused)
+        {
+            return refused.SqlState;
+        }
+    }
+
+    private static async Task InsertUncommittedDisputeAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, PaymentOrder order, PaymentAttempt payment)
+    {
+        var disputeId = Guid.NewGuid();
+        await using (var insert = new NpgsqlCommand(
+            """
+            INSERT INTO gateway.card_dispute (
+                dispute_id, order_id, attempt_id, client_id, network_case_id, amount_asset_key, amount, reason, status, opened_at, respond_by,
+                created_at, updated_at, row_version)
+            VALUES (@dispute, @order, @attempt, @client, @case, @asset, 4000, 'FRAUD', 'OPEN', now(), now() + interval '7 days', now(), now(), 1)
+            """,
+            connection,
+            transaction))
+        {
+            insert.Parameters.AddWithValue("dispute", disputeId);
+            insert.Parameters.AddWithValue("order", order.OrderId);
+            insert.Parameters.AddWithValue("attempt", payment.AttemptId);
+            insert.Parameters.AddWithValue("client", order.ClientId);
+            insert.Parameters.AddWithValue("case", $"sbx_cbk_{disputeId:N}");
+            insert.Parameters.AddWithValue("asset", payment.Amount.Asset.Id.ToString());
+            await insert.ExecuteNonQueryAsync();
+        }
+
+        await using var history = new NpgsqlCommand(
+            """
+            INSERT INTO gateway.card_dispute_event (dispute_id, sequence, from_status, to_status, occurred_at, reason)
+            VALUES (@dispute, 1, NULL, 'OPEN', now(), 'DISPUTE_OPENED')
+            """,
+            connection,
+            transaction);
+        history.Parameters.AddWithValue("dispute", disputeId);
+        await history.ExecuteNonQueryAsync();
+    }
+
+    /// <summary>The payment given back in full on <paramref name="connection"/>, as the attempt store does it, left uncommitted.</summary>
+    private static async Task GiveBackUncommittedAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, PaymentAttempt payment)
+    {
+        var at = DateTimeOffset.UtcNow;
+        await using (var update = new NpgsqlCommand(
+            """
+            UPDATE gateway.payment_attempt
+               SET status = 'REFUNDED', refund_id = @refund, refunded_at = @at, updated_at = @at, row_version = row_version + 1
+             WHERE attempt_id = @attempt AND status = 'CAPTURED'
+            """,
+            connection,
+            transaction))
+        {
+            update.Parameters.AddWithValue("refund", $"gp_rfd_{Guid.NewGuid():N}");
+            update.Parameters.AddWithValue("at", at);
+            update.Parameters.AddWithValue("attempt", payment.AttemptId);
+            Assert.Equal(1, await update.ExecuteNonQueryAsync());
+        }
+
+        await using var history = new NpgsqlCommand(
+            """
+            INSERT INTO gateway.payment_attempt_event (attempt_id, sequence, from_status, to_status, occurred_at, reason)
+            SELECT @attempt, max(sequence) + 1, 'CAPTURED', 'REFUNDED', @at, 'REFUNDED' FROM gateway.payment_attempt_event WHERE attempt_id = @attempt
+            """,
+            connection,
+            transaction);
+        history.Parameters.AddWithValue("attempt", payment.AttemptId);
+        history.Parameters.AddWithValue("at", at);
+        Assert.Equal(1, await history.ExecuteNonQueryAsync());
+    }
+
+    /// <summary>Whether a statement starting as <paramref name="statement"/> (a LIKE pattern) waits for a lock another transaction holds.</summary>
+    private static async Task<bool> IsWaitingForALockAsync(NpgsqlDataSource dataSource, string statement)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync();
+        await using var command = new NpgsqlCommand(
+            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND ltrim(query) LIKE @statement)", connection);
+        command.Parameters.AddWithValue("statement", statement);
+        return (bool)(await command.ExecuteScalarAsync())!;
+    }
+
+    private static async Task<List<int>> NotificationSequencesAsync(ServiceProvider services, Guid disputeId)
+    {
+        await using var connection = await services.GetRequiredService<NpgsqlDataSource>().OpenConnectionAsync();
+        await using var command = new NpgsqlCommand(
+            "SELECT event_sequence FROM ops.outbox_message WHERE aggregate_type = @type AND aggregate_id = @id ORDER BY event_sequence", connection);
+        command.Parameters.AddWithValue("type", CardDisputeNotifications.DisputeAggregate);
+        command.Parameters.AddWithValue("id", disputeId);
+        var sequences = new List<int>();
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            sequences.Add(reader.GetInt32(0));
+        }
+
+        return sequences;
+    }
+}

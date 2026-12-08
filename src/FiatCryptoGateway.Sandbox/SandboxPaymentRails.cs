@@ -433,6 +433,12 @@ public sealed class InMemoryPaymentAttemptStore : IPaymentAttemptStore
     public Task<PaymentAttempt?> FindCapturedForOrderAsync(Guid orderId, CancellationToken cancellationToken) =>
         Task.FromResult(Read(() => _attempts.Values.FirstOrDefault(attempt => attempt.OrderId == orderId && attempt.WasCaptured)?.Copy()));
 
+    public Task<IReadOnlyList<PaymentAttempt>> ListCapturedByRailReferenceAsync(PaymentMethod method, string railReference, CancellationToken cancellationToken) =>
+        Task.FromResult(List(
+            attempt => attempt.Method == method && attempt.WasCaptured && string.Equals(attempt.RailReference, railReference, StringComparison.Ordinal),
+            attempt => attempt.CapturedAt ?? attempt.CreatedAt,
+            int.MaxValue));
+
     public Task<IReadOnlyList<PaymentAttempt>> ListCapturedNotRecordedAsync(int limit, CancellationToken cancellationToken) =>
         Task.FromResult(List(attempt => attempt.WasCaptured && attempt.RecordedOnOrderAt is null, attempt => attempt.CapturedAt ?? attempt.CreatedAt, limit));
 

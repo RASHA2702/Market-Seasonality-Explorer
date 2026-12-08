@@ -34,9 +34,12 @@ public static class SandboxServiceCollectionExtensions
         services.AddSingleton<ISettlementReportSource>(provider =>
             UsesPartner(provider) ? provider.GetRequiredService<SandboxFiatProvider>() : provider.GetRequiredService<GatewayProcessorProvider>());
 
-        // Simulated payment networks, one per payment method. Test instruments only.
-        services.AddSingleton<IPaymentRail, SandboxCardRail>();
+        // Simulated payment networks, one per payment method. Test instruments only. The card network is also where the
+        // sandbox's simulated disputes come from, so the simulator is given the same instance that takes the payments.
+        services.AddSingleton<SandboxCardRail>();
+        services.AddSingleton<IPaymentRail>(provider => provider.GetRequiredService<SandboxCardRail>());
         services.AddSingleton<IPaymentRail, SandboxUpiRail>();
+        services.AddSingleton<SandboxDisputeSimulator>();
         services.AddSingleton<SandboxLiquidityProvider>();
         services.AddSingleton<ILiquidityProvider>(provider => provider.GetRequiredService<SandboxLiquidityProvider>());
         services.AddSingleton<SandboxCustodyProvider>();
@@ -81,6 +84,7 @@ public static class SandboxServiceCollectionExtensions
         services.AddSingleton<Application.Alerts.IBackupRunStore, InMemoryBackupRunStore>();
         services.AddSingleton<Application.Payments.IPaymentAttemptStore, InMemoryPaymentAttemptStore>();
         services.AddSingleton<Application.Payments.IMerchantRefundStore, InMemoryMerchantRefundStore>();
+        services.AddSingleton<Application.Payments.ICardDisputeStore, InMemoryCardDisputeStore>();
         services.AddSingleton<Application.Alerts.IAlertLog, InMemoryAlertLog>();
         services.AddSingleton<IStorageInitializer, InMemoryStorageInitializer>();
         return services;

@@ -142,6 +142,9 @@ public sealed class FlakyAttemptStore(IPaymentAttemptStore inner) : IPaymentAtte
 
     public Task<PaymentAttempt?> FindCapturedForOrderAsync(Guid orderId, CancellationToken cancellationToken) => inner.FindCapturedForOrderAsync(orderId, cancellationToken);
 
+    public Task<IReadOnlyList<PaymentAttempt>> ListCapturedByRailReferenceAsync(PaymentMethod method, string railReference, CancellationToken cancellationToken) =>
+        inner.ListCapturedByRailReferenceAsync(method, railReference, cancellationToken);
+
     public Task<IReadOnlyList<PaymentAttempt>> ListCapturedNotRecordedAsync(int limit, CancellationToken cancellationToken) =>
         inner.ListCapturedNotRecordedAsync(limit, cancellationToken);
 
@@ -335,7 +338,8 @@ public sealed class ProcessorHarness : IDisposable
         }
 
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
-        CardRail = new FlakyRail(new SandboxCardRail(Time));
+        CardNetwork = new SandboxCardRail(Time);
+        CardRail = new FlakyRail(CardNetwork);
         UpiRail = new FlakyRail(new SandboxUpiRail(Time));
         Locks = new LockWatch(new InMemoryOrderLocks());
         AttemptStore = new FlakyAttemptStore(new InMemoryPaymentAttemptStore());
@@ -349,6 +353,8 @@ public sealed class ProcessorHarness : IDisposable
         services.RemoveAll<IPaymentRail>();
         services.AddSingleton<IPaymentRail>(CardRail);
         services.AddSingleton<IPaymentRail>(UpiRail);
+        services.RemoveAll<SandboxCardRail>();
+        services.AddSingleton(CardNetwork); // the network the disputes simulator asks is the one that took the payments
         services.RemoveAll<IOrderLocks>();
         services.AddSingleton<IOrderLocks>(Locks);
         services.RemoveAll<IPaymentAttemptStore>();
@@ -364,6 +370,9 @@ public sealed class ProcessorHarness : IDisposable
     public ManualTimeProvider Time { get; } = new(Fixtures.Start);
 
     public LogSink Logs { get; } = new();
+
+    /// <summary>The sandbox card network itself, under <see cref="CardRail"/>.</summary>
+    public SandboxCardRail CardNetwork { get; }
 
     public FlakyRail CardRail { get; }
 
@@ -392,6 +401,12 @@ public sealed class ProcessorHarness : IDisposable
     public MerchantRefundService Refunds => Services.GetRequiredService<MerchantRefundService>();
 
     public FlakyRefundStore RefundStore => (FlakyRefundStore)Services.GetRequiredService<IMerchantRefundStore>();
+
+    public CardDisputeService Disputes => Services.GetRequiredService<CardDisputeService>();
+
+    public ICardDisputeStore DisputeStore => Services.GetRequiredService<ICardDisputeStore>();
+
+    public SandboxDisputeSimulator DisputeSimulator => Services.GetRequiredService<SandboxDisputeSimulator>();
 
     public void Dispose() => Services.Dispose();
 
@@ -460,6 +475,27 @@ public sealed class ProcessorHarness : IDisposable
         var attempt = NewAttempt(order);
         await Attempts.AddAsync(attempt, None);
         attempt.Authorize("upi_seeded", Time.GetUtcNow());
+        attempt.Capture(PaymentIdentifiers.Payment(attempt.AttemptId), Time.GetUtcNow());
+        await Attempts.SaveAsync(attempt, None);
+        return attempt;
+    }
+
+    /// <summary>
+    /// A card payment captured for <paramref name="order"/> under the network reference <paramref name="railReference"/>, stored
+    /// without asking the network (which therefore knows nothing of it).
+    /// </summary>
+    public async Task<PaymentAttempt> SeedCapturedCardAsync(PaymentOrder order, string railReference)
+    {
+        var attempt = PaymentAttempt.Start(
+            Guid.NewGuid(),
+            order.OrderId,
+            order.ClientId,
+            order.Quote.SourceAmount,
+            new PaymentInstrument(PaymentMethod.Card, "Visa ····1111", "Visa", "1111", "IN"),
+            Time.GetUtcNow(),
+            TimeSpan.FromMinutes(10));
+        await Attempts.AddAsync(attempt, None);
+        attempt.Authorize(railReference, Time.GetUtcNow());
         attempt.Capture(PaymentIdentifiers.Payment(attempt.AttemptId), Time.GetUtcNow());
         await Attempts.SaveAsync(attempt, None);
         return attempt;

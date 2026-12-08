@@ -186,6 +186,13 @@ public interface IPaymentAttemptStore
     /// <summary>The order's captured (or since refunded) attempt, if there is one.</summary>
     Task<PaymentAttempt?> FindCapturedForOrderAsync(Guid orderId, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Captured (or since refunded) attempts paid by <paramref name="method"/> whose payment network reference is
+    /// <paramref name="railReference"/>, oldest first: how a network's notice about a payment, such as a dispute, is matched to
+    /// it. Normally one; the caller decides what more than one means.
+    /// </summary>
+    Task<IReadOnlyList<PaymentAttempt>> ListCapturedByRailReferenceAsync(PaymentMethod method, string railReference, CancellationToken cancellationToken);
+
     /// <summary>Captured payments not yet recorded on their order, oldest first.</summary>
     Task<IReadOnlyList<PaymentAttempt>> ListCapturedNotRecordedAsync(int limit, CancellationToken cancellationToken);
 
