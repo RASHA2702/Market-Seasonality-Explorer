@@ -39,8 +39,9 @@ public static class GatewayServiceCollectionExtensions
             .ValidateOnStart();
         services.AddSingleton<IValidateOptions<ComplianceOptions>, ComplianceOptionsValidator>();
 
-        // Stores and IOrderLocks are registered by the chosen storage (in memory or PostgreSQL).
-        services.TryAddSingleton(TimeProvider.System);
+        // Stores and IOrderLocks are registered by the chosen storage (in memory or PostgreSQL). The clock reads the time to
+        // the whole microsecond, as the database keeps it; a test may register its own clock first.
+        services.TryAddSingleton<TimeProvider>(new MicrosecondTimeProvider(TimeProvider.System));
         services.AddSingleton<Ports.ICustomerVolumeSource>(provider => provider.GetRequiredService<Ports.IOrderStore>());
         services.AddSingleton<ComplianceScreeningService>();
         services.AddSingleton(provider => new OnRampProviders(

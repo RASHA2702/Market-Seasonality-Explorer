@@ -39,7 +39,7 @@ provider setting that looks live (a non-test environment or URL, or a live-looki
 | Containers and HTTPS | The API as a small container image (no shell, non-root, read-only), started with PostgreSQL behind an HTTPS proxy (Caddy) by one command. Caddy gets and renews certificates by itself: a local one for this machine, a public one for a real domain. The reviewer console and review API answer only from private networks (configurable), and per-client sign-in limits use the address the proxy saw, which clients cannot fake. Checked end to end in CI. |
 | Database backups | Every night (and at start), the database is dumped, restored into a scratch database and checked (the ledger balances, nothing is missing), then encrypted to a key you keep off the server. Old local copies are pruned; new ones can be copied off-site. A restore command recovers any backup into a new database, never over the live one. CI backs up, restores and compares on every push. |
 | Email alerts | Every 5 minutes the gateway checks for held payments and new wallets and payout accounts waiting long for review (and again when the 24-hour limit passes), payments stuck between the payment network and their order, payouts of rupees that wait for a person, cannot be sent or never confirm, reconciliation differences, notifications given up on, and failed or missing backups. Someone is emailed when something new appears, reminded while problems stay open, and told once when all is clear. Emails carry no customer details and link to the console. |
-| Tests and CI | 2,028 .NET tests (109 of them against a real PostgreSQL in Docker), 319 database constraint tests, a check of the whole container stack through the HTTPS proxy, and a secret scan, run on every push. |
+| Tests and CI | 2,038 .NET tests (111 of them against a real PostgreSQL in Docker), 319 database constraint tests, a check of the whole container stack through the HTTPS proxy, and a secret scan, run on every push. |
 
 What it does **not** do yet, and what is needed to get there, is in
 [docs/decisions.md](docs/decisions.md).
@@ -882,7 +882,9 @@ storage keeps them with its own retention rules.
 | `POST /v1/review/reconciliation/runs` | Reviewers only: reconcile a finished day now (`{"day":"yyyy-MM-dd"}`). |
 
 Errors are `{"error":{"code":"...","message":"..."}}` with stable codes such as `QUOTE_EXPIRED`,
-`KYC_REQUIRED` or `BELOW_MINIMUM_AMOUNT`. Amounts are strings so JSON clients never lose precision.
+`KYC_REQUIRED` or `BELOW_MINIMUM_AMOUNT`. Amounts are strings so JSON clients never lose precision. Times are given to the
+whole microsecond, the precision the database keeps, so a time in an answer, in a webhook or in an answer replayed for a
+repeated `Idempotency-Key` is the same time when it is read again later.
 
 ## Tests
 

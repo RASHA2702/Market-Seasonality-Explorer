@@ -392,6 +392,11 @@ or `Postgres` (connection string from `ConnectionStrings:Gateway`).
 - **Migrations.** The SQL files in `db/migrations` are embedded in the persistence project. The API applies
   pending ones at startup (instances take turns), or `db/migrate.sh` applies them; both record versions in
   `ops.schema_migration`.
+- **Times to the microsecond.** The gateway's clock (`MicrosecondTimeProvider`) reads the time to the whole microsecond, the
+  precision PostgreSQL keeps; the system clock ticks in tenths of one. A time handed out when a record is written (in the
+  answer, in its webhook, or in an answer replayed for a repeated `Idempotency-Key`) is therefore the time read back later,
+  and the in-memory storage keeps the same times as PostgreSQL. Timers and timestamps for measuring are the system clock's.
+  Tests may register their own clock before the gateway's services.
 
 The schema enforces in the database what the domain enforces in code:
 

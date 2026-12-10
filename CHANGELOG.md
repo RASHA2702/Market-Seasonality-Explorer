@@ -1,5 +1,15 @@
 # Change log
 
+## 2026-12-10 — A time is the same however it is read
+
+- **The gateway takes its times to the whole microsecond,** the precision PostgreSQL keeps. Before, a time in the answer to a
+  request, in its webhook or in an answer replayed for a repeated `Idempotency-Key` could carry a seventh decimal place
+  (tenths of a microsecond) that the same time read back later did not have, so a merchant comparing them saw two values for
+  one moment. Times read back are unchanged, and the in-memory storage now keeps the same times as PostgreSQL.
+- **Tests:** the clock and the one the API registers for itself, and a card payment and its dispute recorded on PostgreSQL
+  whose times are read back and notified unchanged.
+- **Checked by breaking it on purpose:** the numbers are in the commit message.
+
 ## 2026-12-08 — M3, second part: card disputes arrive
 
 - **When a customer's bank disputes a card payment**, the card network takes the disputed amount back at once and tells the
