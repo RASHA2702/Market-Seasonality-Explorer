@@ -336,6 +336,79 @@ public sealed class SandboxPaymentRailTests
         Assert.Equal(Fixtures.Start, await rail.RefundAsync(reference, new Money(4_000m, Fixtures.Inr), "the-rest", None));
     }
 
+    [Theory]
+    [InlineData(CardDisputeOutcome.Won, CardDisputeOutcome.Lost)]
+    [InlineData(CardDisputeOutcome.Lost, CardDisputeOutcome.Won)]
+    public async Task TheNetworkRulesOnce_UnderTheDisputesOwnCase_AtItsOwnTime(CardDisputeOutcome outcome, CardDisputeOutcome other)
+    {
+        var rail = Card();
+        var reference = await CapturedCardAsync(rail);
+        var notice = await rail.OpenDisputeAsync(reference, null, CardDisputeReason.NotReceived, None);
+        _time.Advance(TimeSpan.FromDays(3));
+
+        var ruling = await rail.DecideDisputeAsync(reference, outcome, None);
+        _time.Advance(TimeSpan.FromDays(1));
+        var again = await rail.DecideDisputeAsync(reference, outcome, None);
+        var refused = await Assert.ThrowsAsync<GatewayRuleException>(() => rail.DecideDisputeAsync(reference, other, None));
+
+        Assert.Equal((notice.NetworkCaseId, outcome, Fixtures.Start.AddDays(3)), (ruling.NetworkCaseId, ruling.Outcome, ruling.DecidedAt));
+        Assert.Equal(ruling, again); // ruled once: asked again for the same outcome, the network sends the same ruling, dated as before
+        Assert.Equal("DISPUTE_ALREADY_DECIDED", refused.Code);
+        Assert.Contains(outcome.ToString(), refused.Message, StringComparison.Ordinal); // says how it ruled
+        Assert.Equal(ruling, await rail.DecideDisputeAsync(reference, outcome, None)); // the refused request changed nothing
+    }
+
+    [Fact]
+    public async Task TheNetworkRules_OnlyOnADisputeItOpened()
+    {
+        var rail = Card();
+        var reference = await CapturedCardAsync(rail);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => rail.DecideDisputeAsync(reference, CardDisputeOutcome.Won, None));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => rail.DecideDisputeAsync("card_unknown", CardDisputeOutcome.Lost, None));
+
+        var notice = await rail.OpenDisputeAsync(reference, null, CardDisputeReason.Fraud, None);
+        Assert.Equal(notice.NetworkCaseId, (await rail.DecideDisputeAsync(reference, CardDisputeOutcome.Lost, None)).NetworkCaseId); // the refused requests left no ruling behind
+    }
+
+    [Fact]
+    public async Task AWonDispute_IsMoneyBackWithTheProcessor_SoRefundsFitInAllThePaymentAgain_AndNoMore()
+    {
+        var rail = Card();
+        var reference = await CapturedCardAsync(rail);
+        await rail.OpenDisputeAsync(reference, new Money(6_000m, Fixtures.Inr), CardDisputeReason.NotReceived, None);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => rail.RefundAsync(reference, new Money(5_000m, Fixtures.Inr), "before", None)); // 4,000 is left
+
+        await rail.DecideDisputeAsync(reference, CardDisputeOutcome.Won, None);
+
+        Assert.Equal(Fixtures.Start, await rail.RefundAsync(reference, new Money(10_000m, Fixtures.Inr), "after", None)); // the dispute took nothing in the end
+        await Assert.ThrowsAsync<InvalidOperationException>(() => rail.RefundAsync(reference, new Money(0.01m, Fixtures.Inr), "more", None)); // never more than was taken
+    }
+
+    [Fact]
+    public async Task ALostDispute_StaysMoneyTheCustomerHas_SoRefundsFitOnlyInWhatIsLeft()
+    {
+        var rail = Card();
+        var reference = await CapturedCardAsync(rail);
+        await rail.OpenDisputeAsync(reference, new Money(6_000m, Fixtures.Inr), CardDisputeReason.NotReceived, None);
+
+        await rail.DecideDisputeAsync(reference, CardDisputeOutcome.Lost, None);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => rail.RefundAsync(reference, new Money(4_000.01m, Fixtures.Inr), "too-much", None));
+        Assert.Equal(Fixtures.Start, await rail.RefundAsync(reference, new Money(4_000m, Fixtures.Inr), "the-rest", None));
+    }
+
+    [Fact]
+    public async Task ADisputeTheNetworkRuledOn_IsStillTheSameDispute_WhenItIsAskedToOpenItAgain()
+    {
+        var rail = Card();
+        var reference = await CapturedCardAsync(rail);
+        var notice = await rail.OpenDisputeAsync(reference, null, CardDisputeReason.Fraud, None);
+        await rail.DecideDisputeAsync(reference, CardDisputeOutcome.Won, None);
+
+        Assert.Equal(notice, await rail.OpenDisputeAsync(reference, new Money(1m, Fixtures.Inr), CardDisputeReason.Other, None));
+    }
+
     [Fact]
     public async Task OnlyAPaymentTheNetworkTookMoneyFor_IsDisputed()
     {

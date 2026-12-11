@@ -183,6 +183,14 @@ public sealed class SandboxCardRail(TimeProvider time) : IPaymentRail
     public Task<CardDisputeNotice> OpenDisputeAsync(string railReference, Money? amount, CardDisputeReason reason, CancellationToken cancellationToken) =>
         Task.FromResult(Transaction(railReference).Money.Dispute(railReference, amount, reason, time.GetUtcNow()));
 
+    /// <summary>
+    /// Sandbox only: the card network rules on the payment's dispute. Ruling for the merchant, it gives the disputed amount back
+    /// to the processor; ruling against it, the customer keeps the money. A network rules once: asked again for the same
+    /// outcome, it sends the same ruling, and asked for the other one, it refuses. It can rule only on a dispute it opened.
+    /// </summary>
+    public Task<CardDisputeRuling> DecideDisputeAsync(string railReference, CardDisputeOutcome outcome, CancellationToken cancellationToken) =>
+        Task.FromResult(Transaction(railReference).Money.Decide(outcome, time.GetUtcNow()));
+
     /// <summary>Sandbox only: whether the simulated network still knows the payment. It forgets its payments when the API restarts.</summary>
     public bool Knows(string railReference) => _transactions.ContainsKey(railReference);
 
@@ -294,8 +302,9 @@ public sealed partial class SandboxUpiRail(TimeProvider time) : IPaymentRail
 
 /// <summary>
 /// What a sandbox network took for one payment and what it has given back. It takes the money once, returns each refund once
-/// (a refund asked for again under the same identifier is the same refund), takes a disputed amount back once, and, like a
-/// real network, never returns more in all than it took. A payment it took nothing for cannot be refunded or disputed.
+/// (a refund asked for again under the same identifier is the same refund), takes a disputed amount back once and rules on
+/// the dispute once, and, like a real network, never returns more in all than it took. A payment it took nothing for cannot
+/// be refunded or disputed. A dispute the network rules for the merchant on is no longer money given back to the customer.
 /// </summary>
 internal sealed class SandboxMoneyMoved
 {
@@ -303,6 +312,7 @@ internal sealed class SandboxMoneyMoved
     private readonly Dictionary<string, (DateTimeOffset At, decimal Amount)> _refunds = new(StringComparer.Ordinal);
     private (DateTimeOffset At, Money Amount)? _captured;
     private CardDisputeNotice? _dispute;
+    private CardDisputeRuling? _ruling;
 
     public DateTimeOffset Capture(Money amount, DateTimeOffset now)
     {
@@ -368,8 +378,35 @@ internal sealed class SandboxMoneyMoved
         }
     }
 
-    /// <summary>What the network has returned to the customer so far: refunds, and a disputed amount. Called under the lock.</summary>
-    private decimal GivenBack() => _refunds.Values.Sum(refund => refund.Amount) + (_dispute?.Amount.Amount ?? 0m);
+    public CardDisputeRuling Decide(CardDisputeOutcome outcome, DateTimeOffset now)
+    {
+        lock (_gate)
+        {
+            if (_dispute is null)
+            {
+                throw new InvalidOperationException("The sandbox network opened no dispute for that payment, so it has nothing to rule on.");
+            }
+
+            if (_ruling is not null)
+            {
+                return _ruling.Outcome == outcome
+                    ? _ruling
+                    : throw new GatewayRuleException(
+                        "DISPUTE_ALREADY_DECIDED", $"The card network already ruled on this dispute ({_ruling.Outcome}); it rules once.");
+            }
+
+            _ruling = new CardDisputeRuling(_dispute.NetworkCaseId, outcome, now);
+            return _ruling;
+        }
+    }
+
+    /// <summary>
+    /// What the network has returned to the customer so far: refunds, and a disputed amount unless the network ruled for the
+    /// merchant and gave it back to the processor. Called under the lock.
+    /// </summary>
+    private decimal GivenBack() =>
+        _refunds.Values.Sum(refund => refund.Amount)
+        + (_dispute is { } dispute && _ruling is not { Outcome: CardDisputeOutcome.Won } ? dispute.Amount.Amount : 0m);
 }
 
 /// <summary>The processor's records in memory: lost on restart, one instance only. Attempts are stored as copies.</summary>
