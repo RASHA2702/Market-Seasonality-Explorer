@@ -2,6 +2,7 @@ using FiatCryptoGateway.Application;
 using FiatCryptoGateway.Application.OnRamp;
 using FiatCryptoGateway.Application.Payments;
 using FiatCryptoGateway.Application.Ports;
+using FiatCryptoGateway.Application.Reconciliation;
 using FiatCryptoGateway.Application.Webhooks;
 using FiatCryptoGateway.Domain;
 using FiatCryptoGateway.Domain.Assets;
@@ -22,6 +23,7 @@ public sealed class CardDisputeOutcomeServiceTests : IDisposable
 {
     private const string Client = ProcessorHarness.Client;
     private const string Evidence = "Delivered on 12 December by courier; signed for by the customer. Tracking AB123.";
+    private static readonly DateOnly Day = new(2026, 11, 24); // the day every test starts on, in India
     private static readonly CancellationToken None = CancellationToken.None;
 
     private readonly ProcessorHarness _h = new(Settings());
@@ -574,6 +576,88 @@ public sealed class CardDisputeOutcomeServiceTests : IDisposable
         Assert.Equal((CardDisputeStatus.Open, 1), ((await Reload(notDue)).Status, (await Reload(notDue)).Version));
     }
 
+    // ---- the daily report ----
+
+    [Fact]
+    public async Task TheDailyReport_ListsTheMoneyAWonDisputeGivesBack_AtTheNetworksTimeOfRuling_AndTheBooksMatchIt()
+    {
+        var order = await _h.CompletedOrderAsync();
+        var answered = await Answer(await Dispute(order));
+        _h.Time.Advance(TimeSpan.FromHours(2));
+        var heardAt = _h.Time.GetUtcNow();
+        var ruledAt = heardAt.AddMinutes(-3); // the network ruled a little before it told the gateway
+
+        await _h.Disputes.ReceiveRulingAsync(new CardDisputeRuling(answered.NetworkCaseId, CardDisputeOutcome.Won, ruledAt), None);
+
+        var lines = (await ReportAsync(Day)).Lines;
+        var reversal = Assert.Single(lines, line => line.Kind == EntryKinds.ChargebackReversed);
+        Assert.Equal(
+            (answered.NetworkCaseId, (Guid?)order.OrderId, 10_000m, ruledAt),
+            (reversal.Reference, reversal.OrderId, reversal.Amount.Amount, reversal.OccurredAt));
+        Assert.Single(lines, line => line.Kind == EntryKinds.Chargeback && line.Reference == answered.NetworkCaseId); // the chargeback it undoes stays reported
+
+        _h.Time.Advance(TimeSpan.FromHours(20)); // the next afternoon in India
+        var run = Assert.Single(
+            await _h.Services.GetRequiredService<ReconciliationService>().RunAsync(Day, None),
+            entry => entry.Provider == GatewayProcessorProvider.ProviderName);
+        Assert.Equal((3, 3, 3), (run.ReportLines, run.LedgerEntries, run.Matched)); // the payment, the chargeback and its reversal
+        Assert.Empty(run.Discrepancies);
+    }
+
+    [Fact]
+    public async Task ADisputeTheMerchantLost_GivesNothingBack_SoItAddsNothingToTheReport_HoweverItWasLost()
+    {
+        var ruledAgainst = await Answer(await Dispute(await _h.CompletedOrderAsync()));
+        var accepted = await Dispute(await _h.CompletedOrderAsync());
+        var lapsed = await Dispute(await _h.CompletedOrderAsync());
+        _h.Time.Advance(TimeSpan.FromHours(1));
+        await Decide(ruledAgainst, CardDisputeOutcome.Lost);
+        await _h.Disputes.AcceptAsync(Client, accepted.DisputeId, None);
+
+        var lines = (await ReportAsync(Day)).Lines;
+        Assert.DoesNotContain(lines, line => line.Kind == EntryKinds.ChargebackReversed);
+        Assert.Equal(3, lines.Count(line => line.Kind == EntryKinds.Chargeback)); // only what the network took, on the day it took it
+
+        _h.Time.Advance(TimeSpan.FromDays(7)); // the third was never answered: its deadline passes
+        Assert.Equal(1, await _h.Disputes.CloseExpiredAsync(10, None));
+        Assert.Equal(CardDisputeStatus.Lost, (await Reload(lapsed)).Status);
+        Assert.Empty((await ReportAsync(new DateOnly(2026, 12, 1))).Lines); // the day it lapsed: nothing moved
+
+        var run = Assert.Single(
+            await _h.Services.GetRequiredService<ReconciliationService>().RunAsync(Day, None),
+            entry => entry.Provider == GatewayProcessorProvider.ProviderName);
+        Assert.Equal((6, 6, 6), (run.ReportLines, run.LedgerEntries, run.Matched)); // three payments and three chargebacks
+        Assert.Empty(run.Discrepancies);
+    }
+
+    [Fact]
+    public async Task AWonDisputesMoneyBack_IsOnTheReportOfTheDayTheNetworkRuled_EvenWhenTheGatewayHearsOfItAfterMidnight()
+    {
+        var justBefore = await Answer(await Dispute(await _h.CompletedOrderAsync()));
+        var atMidnight = await Answer(await Dispute(await _h.CompletedOrderAsync()));
+        var heardAt = new DateTimeOffset(2026, 11, 24, 18, 31, 0, TimeSpan.Zero); // a minute after midnight in India
+        _h.Time.Advance(heardAt - _h.Time.GetUtcNow());
+        var ruledBefore = new DateTimeOffset(2026, 11, 24, 18, 29, 30, TimeSpan.Zero); // 23:59:30 on the 24th in India
+        var ruledAtMidnight = new DateTimeOffset(2026, 11, 24, 18, 30, 0, TimeSpan.Zero); // the 25th's first moment
+
+        await _h.Disputes.ReceiveRulingAsync(new CardDisputeRuling(justBefore.NetworkCaseId, CardDisputeOutcome.Won, ruledBefore), None);
+        await _h.Disputes.ReceiveRulingAsync(new CardDisputeRuling(atMidnight.NetworkCaseId, CardDisputeOutcome.Won, ruledAtMidnight), None);
+
+        var first = Assert.Single((await ReportAsync(Day)).Lines, line => line.Kind == EntryKinds.ChargebackReversed);
+        Assert.Equal((justBefore.NetworkCaseId, ruledBefore), (first.Reference, first.OccurredAt));
+        var second = Assert.Single((await ReportAsync(Day.AddDays(1))).Lines, line => line.Kind == EntryKinds.ChargebackReversed);
+        Assert.Equal((atMidnight.NetworkCaseId, ruledAtMidnight), (second.Reference, second.OccurredAt));
+
+        var reconciliation = _h.Services.GetRequiredService<ReconciliationService>();
+        var firstRun = Assert.Single(await reconciliation.RunAsync(Day, None), entry => entry.Provider == GatewayProcessorProvider.ProviderName);
+        Assert.Equal((5, 5, 5), (firstRun.ReportLines, firstRun.LedgerEntries, firstRun.Matched)); // two payments, two chargebacks, one reversal
+        Assert.Empty(firstRun.Discrepancies);
+        _h.Time.Advance(TimeSpan.FromDays(1));
+        var secondRun = Assert.Single(await reconciliation.RunAsync(Day.AddDays(1), None), entry => entry.Provider == GatewayProcessorProvider.ProviderName);
+        Assert.Equal((1, 1, 1), (secondRun.ReportLines, secondRun.LedgerEntries, secondRun.Matched)); // the other reversal, whose chargeback is a day older
+        Assert.Empty(secondRun.Discrepancies);
+    }
+
     // ---- locks and arguments ----
 
     [Fact]
@@ -622,6 +706,13 @@ public sealed class CardDisputeOutcomeServiceTests : IDisposable
         _h.DisputeSimulator.DecideAsync(Client, dispute.DisputeId, outcome, None);
 
     private Task<CardDispute> Reload(CardDispute dispute) => _h.Disputes.GetAsync(Client, dispute.DisputeId, None);
+
+    /// <summary>The processor's report for a business day in India, which starts at 18:30 UTC the evening before.</summary>
+    private Task<SettlementReport> ReportAsync(DateOnly day)
+    {
+        var start = new DateTimeOffset(day.Year, day.Month, day.Day, 0, 0, 0, TimeSpan.Zero).AddHours(-5.5);
+        return _h.Provider.GetReportAsync(day, start, start.AddDays(1), None);
+    }
 
     private Task<MerchantRefund> Refund(PaymentOrder order, decimal amount) =>
         _h.Refunds.RefundAsync(Client, order.OrderId, new RefundCommand(amount, "INR", "Item returned by the customer."), None);

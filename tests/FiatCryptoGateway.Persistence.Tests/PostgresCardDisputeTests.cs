@@ -378,6 +378,30 @@ public sealed class PostgresCardDisputeTests(PostgresFixture fixture)
     }
 
     [Fact]
+    public async Task AWonDisputesMoneyBack_IsOnTheReportOfTheDayTheNetworkRuled_AndBothDaysReconcileCleanly_AgainstTheRealLedger()
+    {
+        // Days far from every other test's, so only this test's payments are in their reports and its books.
+        var time = new ManualTimeProvider(new DateTimeOffset(2036, 6, 10, 12, 0, 0, TimeSpan.Zero));
+        await using var services = fixture.BuildServices(time, Processor);
+        var order = await CompletedCardOrderAsync(services);
+        time.Advance(TimeSpan.FromHours(1));
+        var dispute = await DisputeAsync(services, order, 4_000m);
+        await services.GetRequiredService<CardDisputeService>().AnswerAsync(order.ClientId, dispute.DisputeId, "Delivered.", None);
+        time.Advance(TimeSpan.FromDays(2)); // the network rules on the 12th
+        await services.GetRequiredService<SandboxDisputeSimulator>().DecideAsync(order.ClientId, dispute.DisputeId, CardDisputeOutcome.Won, None);
+        time.Advance(TimeSpan.FromHours(12)); // 06:30 in India on the 13th
+
+        var reconciliation = services.GetRequiredService<ReconciliationService>();
+        var openedDay = Assert.Single(await reconciliation.RunAsync(new DateOnly(2036, 6, 10), None), run => run.Provider == GatewayProcessorProvider.ProviderName);
+        var ruledDay = Assert.Single(await reconciliation.RunAsync(new DateOnly(2036, 6, 12), None), run => run.Provider == GatewayProcessorProvider.ProviderName);
+
+        Assert.Equal((2, 2, 2), (openedDay.ReportLines, openedDay.LedgerEntries, openedDay.Matched)); // the payment and the chargeback: the win came later
+        Assert.Empty(openedDay.Discrepancies);
+        Assert.Equal((1, 1, 1), (ruledDay.ReportLines, ruledDay.LedgerEntries, ruledDay.Matched)); // only the reversal; its chargeback is two days older
+        Assert.Empty(ruledDay.Discrepancies);
+    }
+
+    [Fact]
     public async Task TheMerchantsAnswer_IsStoredWithItsEvidence_Notified_AndReadBackByAnotherInstance()
     {
         var time = new ManualTimeProvider(new DateTimeOffset(2036, 2, 12, 9, 0, 0, TimeSpan.Zero));

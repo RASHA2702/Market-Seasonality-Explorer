@@ -10,8 +10,9 @@ namespace FiatCryptoGateway.Application.Payments;
 /// <summary>
 /// The gateway's own processor, seen by the order flow as its payment provider. It makes no checkout session of its own
 /// (customers pay on the gateway's hosted page), refunds the payment the processor captured, and publishes a settlement
-/// report from the processor's own records (payments taken, refunds, whether the gateway or the merchant made them, and card
-/// disputes the network took back), which reconciliation compares with the gateway's books.
+/// report from the processor's own records (payments taken, refunds, whether the gateway or the merchant made them, card
+/// disputes the network took back, and the amount it gave back for a dispute it ruled for the merchant), which reconciliation
+/// compares with the gateway's books.
 /// </summary>
 /// <remarks>
 /// It takes no payment lock. Refunds are asked for while the order's own lock is held, and the processor takes the
@@ -101,6 +102,17 @@ public sealed class GatewayProcessorProvider(
         foreach (var dispute in await disputes.ListOpenedBetweenAsync(windowStart, windowEnd, cancellationToken))
         {
             lines.Add(new SettlementLine(EntryKinds.Chargeback, dispute.NetworkCaseId, dispute.OrderId, dispute.Amount, dispute.OpenedAt));
+        }
+
+        // Only a ruling for the merchant moves money again: the network gives the disputed amount back to the processor, on the
+        // day it ruled by its own clock, which need not be the day it was opened. A dispute the merchant lost (by the network's
+        // ruling, by giving up or by the deadline) leaves what the network took where it is, which the chargeback line reported.
+        foreach (var dispute in await disputes.ListDecidedBetweenAsync(windowStart, windowEnd, cancellationToken))
+        {
+            if (dispute.Status == CardDisputeStatus.Won && dispute.DecidedAt is { } decidedAt)
+            {
+                lines.Add(new SettlementLine(EntryKinds.ChargebackReversed, dispute.NetworkCaseId, dispute.OrderId, dispute.Amount, decidedAt));
+            }
         }
 
         return new SettlementReport(
