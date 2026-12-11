@@ -183,10 +183,30 @@ public sealed record RefundResponse(
 /// </summary>
 public sealed record SimulateDisputeRequest(decimal? Amount, string? Reason);
 
+/// <summary>The merchant's answer to a dispute: its evidence, in its own words, as plain text (at most 5,000 characters, and no card number).</summary>
+public sealed record AnswerDisputeRequest(string? Text);
+
+/// <summary>
+/// Sandbox only: the simulated card network rules on a dispute. <c>Outcome</c> is <c>Won</c> (for the merchant, only once the
+/// merchant has answered) or <c>Lost</c> (against it, whenever the dispute is still going).
+/// </summary>
+public sealed record DecideDisputeRequest(string? Outcome);
+
+/// <summary>The evidence the merchant gave in answer to a dispute, and when.</summary>
+public sealed record DisputeEvidenceResponse(string Text, DateTimeOffset SubmittedAt)
+{
+    public static DisputeEvidenceResponse? From(CardDisputeEvidence? evidence) => evidence is null ? null : new(evidence.Text, evidence.SubmittedAt);
+}
+
 /// <summary>
 /// A card network's dispute of one of the merchant's payments. The network took <c>Amount</c> back from the gateway when it
-/// opened the dispute (<c>OpenedAt</c>), and the merchant owes it while the dispute is <c>Open</c>. <c>RespondBy</c> is the
-/// network's deadline for the merchant's evidence; <c>NetworkCaseId</c> is the network's own reference for the dispute.
+/// opened the dispute (<c>OpenedAt</c>), and the merchant owes it until the dispute is <c>Won</c>. <c>RespondBy</c> is the
+/// network's deadline for the merchant's answer; <c>NetworkCaseId</c> is the network's own reference for the dispute.
+/// <c>Status</c> is <c>Open</c> until the merchant answers (then <c>UnderReview</c>) or accepts (then <c>Lost</c>), and
+/// <c>Won</c> or <c>Lost</c> once the network has ruled; an <c>Open</c> dispute not answered by <c>RespondBy</c> is <c>Lost</c>.
+/// <c>Cause</c> is why it last changed (<c>DISPUTE_OPENED</c>, <c>EVIDENCE_SUBMITTED</c>, <c>DISPUTE_ACCEPTED</c>,
+/// <c>DEADLINE_PASSED</c>, <c>NETWORK_RULED_FOR_MERCHANT</c> or <c>NETWORK_RULED_AGAINST_MERCHANT</c>), the same as in the
+/// notification sent for that change. <c>DecidedAt</c> is when the network ruled, if it has.
 /// </summary>
 public sealed record DisputeResponse(
     Guid DisputeId,
@@ -198,7 +218,11 @@ public sealed record DisputeResponse(
     string NetworkCaseId,
     DateTimeOffset OpenedAt,
     DateTimeOffset RespondBy,
-    DateTimeOffset CreatedAt)
+    DateTimeOffset CreatedAt,
+    DateTimeOffset UpdatedAt,
+    string Cause,
+    DisputeEvidenceResponse? Evidence,
+    DateTimeOffset? DecidedAt)
 {
     public static DisputeResponse From(CardDispute dispute)
     {
@@ -213,7 +237,11 @@ public sealed record DisputeResponse(
             dispute.NetworkCaseId,
             dispute.OpenedAt,
             dispute.RespondBy,
-            dispute.CreatedAt);
+            dispute.CreatedAt,
+            dispute.UpdatedAt,
+            dispute.Events[^1].Reason,
+            DisputeEvidenceResponse.From(dispute.Evidence),
+            dispute.DecidedAt);
     }
 }
 
