@@ -259,7 +259,7 @@ BEGIN
         INSERT INTO gateway.card_dispute (
             dispute_id, order_id, attempt_id, client_id, network_case_id, amount_asset_key, amount, reason, status, opened_at, respond_by,
             created_at, updated_at, row_version)
-        VALUES (pg_temp.dispute_id(9), pg_temp.order_id(9), pg_temp.attempt_id(9), 'client-025', 'sbx_cbk_025_9', 'INR', 1, 'FRAUD', 'WON',
+        VALUES (pg_temp.dispute_id(9), pg_temp.order_id(9), pg_temp.attempt_id(9), 'client-025', 'sbx_cbk_025_9', 'INR', 1, 'FRAUD', 'REOPENED',
                 now(), now() + interval '7 days', now(), now(), 1);
         RAISE EXCEPTION 'FAILED: a dispute was stored in a status that does not exist';
     EXCEPTION WHEN foreign_key_violation THEN
@@ -432,8 +432,8 @@ BEGIN
     END;
 
     -- Every dispute kept so far has the history it ends with (and nothing is left to check before a truncate is tried).
-    SET CONSTRAINTS gateway.card_dispute_matches_history IMMEDIATE;
-    SET CONSTRAINTS gateway.card_dispute_matches_history DEFERRED;
+    SET CONSTRAINTS gateway.card_dispute_matches_history, gateway.card_dispute_event_matches_status IMMEDIATE;
+    SET CONSTRAINTS gateway.card_dispute_matches_history, gateway.card_dispute_event_matches_status DEFERRED;
     RAISE NOTICE 'ok: every dispute kept has the history it ends with';
 
     BEGIN
