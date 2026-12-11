@@ -175,6 +175,9 @@ public sealed partial class MerchantRefundService(
         return await refunds.ListForOrderAsync(orderId, cancellationToken);
     }
 
+    /// <summary>For a reviewer: up to <paramref name="limit"/> refunds, of every merchant, the network has not yet confirmed, oldest first.</summary>
+    public Task<IReadOnlyList<MerchantRefund>> ListPendingForReviewAsync(int limit, CancellationToken cancellationToken) => refunds.ListPendingAsync(limit, cancellationToken);
+
     /// <summary>Sends refunds the network could not take when they were made, oldest first.</summary>
     public async Task<RefundSweepResult> SendPendingAsync(CancellationToken cancellationToken)
     {

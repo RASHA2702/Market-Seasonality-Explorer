@@ -56,6 +56,12 @@ public interface ICardDisputeStore
     /// <summary>Disputes the network ruled on within [<paramref name="windowStart"/>, <paramref name="windowEnd"/>), by its clock, for the daily report.</summary>
     Task<IReadOnlyList<CardDispute>> ListDecidedBetweenAsync(DateTimeOffset windowStart, DateTimeOffset windowEnd, CancellationToken cancellationToken);
 
+    /// <summary>For a reviewer: up to <paramref name="limit"/> disputes still going (open or under review), whichever merchant's, the nearest deadline first.</summary>
+    Task<IReadOnlyList<CardDispute>> ListOngoingAsync(int limit, CancellationToken cancellationToken);
+
+    /// <summary>For a reviewer: the latest <paramref name="limit"/> disputes that ended (won or lost), whichever merchant's, the one that ended last first.</summary>
+    Task<IReadOnlyList<CardDispute>> ListEndedAsync(int limit, CancellationToken cancellationToken);
+
     /// <summary>The dispute of a payment, if its customer's bank has disputed it.</summary>
     Task<CardDispute?> FindForAttemptAsync(Guid attemptId, CancellationToken cancellationToken);
 
@@ -277,6 +283,16 @@ public sealed partial class CardDisputeService(
         ArgumentException.ThrowIfNullOrWhiteSpace(clientId);
         return disputes.ListForMerchantAsync(clientId, limit, cancellationToken);
     }
+
+    /// <summary>For a reviewer, who only watches: any merchant's dispute.</summary>
+    public async Task<CardDispute> GetForReviewAsync(Guid disputeId, CancellationToken cancellationToken) =>
+        await disputes.FindAsync(disputeId, cancellationToken) ?? throw new ResourceNotFoundException("DISPUTE_NOT_FOUND", "The dispute does not exist.");
+
+    /// <summary>For a reviewer: the disputes still going, of every merchant, the nearest deadline first.</summary>
+    public Task<IReadOnlyList<CardDispute>> ListOngoingAsync(int limit, CancellationToken cancellationToken) => disputes.ListOngoingAsync(limit, cancellationToken);
+
+    /// <summary>For a reviewer: the latest disputes that ended, of every merchant, the one that ended last first.</summary>
+    public Task<IReadOnlyList<CardDispute>> ListEndedAsync(int limit, CancellationToken cancellationToken) => disputes.ListEndedAsync(limit, cancellationToken);
 
     [LoggerMessage(
         Level = LogLevel.Warning,

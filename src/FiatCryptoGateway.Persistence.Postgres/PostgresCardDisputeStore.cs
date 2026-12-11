@@ -161,6 +161,13 @@ public sealed class PostgresCardDisputeStore(NpgsqlDataSource dataSource, AssetC
         QueryAsync(
             "WHERE status = 'OPEN' AND respond_by <= @now", "respond_by, dispute_id", limit, command => command.With("now", now.Utc()), cancellationToken);
 
+    // Disputes are few (a small share of payments), so these two read the table in order and stop at the limit.
+    public Task<IReadOnlyList<CardDispute>> ListOngoingAsync(int limit, CancellationToken cancellationToken) =>
+        QueryAsync("WHERE status IN ('OPEN', 'UNDER_REVIEW')", "respond_by, dispute_id", limit, _ => { }, cancellationToken);
+
+    public Task<IReadOnlyList<CardDispute>> ListEndedAsync(int limit, CancellationToken cancellationToken) =>
+        QueryAsync("WHERE status IN ('WON', 'LOST')", "updated_at DESC, dispute_id DESC", limit, _ => { }, cancellationToken);
+
     public Task<IReadOnlyList<CardDispute>> ListDecidedBetweenAsync(DateTimeOffset windowStart, DateTimeOffset windowEnd, CancellationToken cancellationToken) =>
         QueryAsync(
             "WHERE decided_at >= @start AND decided_at < @end",

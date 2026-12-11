@@ -694,6 +694,38 @@ public sealed class CardDisputeOutcomeServiceTests : IDisposable
         await Assert.ThrowsAnyAsync<ArgumentException>(() => _h.Disputes.AcceptAsync(null!, dispute.DisputeId, None));
     }
 
+    // ---- what a reviewer sees ----
+
+    [Fact]
+    public async Task AReviewer_ReadsAnyMerchantsDispute_WhileTheMerchantReadsOnlyItsOwn_AndOneThatDoesNotExistIsNotFound()
+    {
+        var dispute = await Dispute(await _h.CompletedOrderAsync());
+
+        var seen = await _h.Disputes.GetForReviewAsync(dispute.DisputeId, None);
+
+        Assert.Equal((dispute.DisputeId, Client, dispute.NetworkCaseId), (seen.DisputeId, seen.ClientId, seen.NetworkCaseId));
+        Assert.Equal("DISPUTE_NOT_FOUND", await NotFoundAsync(() => _h.Disputes.GetAsync("client-b", dispute.DisputeId, None)));
+        Assert.Equal("DISPUTE_NOT_FOUND", await NotFoundAsync(() => _h.Disputes.GetForReviewAsync(Guid.NewGuid(), None)));
+    }
+
+    [Fact]
+    public async Task AReviewersLists_AreTheDisputesStillGoing_AndTheOnesThatEnded_AtTheLimitAsked()
+    {
+        var accepted = await Dispute(await _h.CompletedOrderAsync());
+        var going = await Dispute(await _h.CompletedOrderAsync());
+        var answered = await Dispute(await _h.CompletedOrderAsync());
+        await _h.Disputes.AcceptAsync(Client, accepted.DisputeId, None);
+        await Answer(answered);
+
+        var ongoing = await _h.Disputes.ListOngoingAsync(10, None);
+        var ended = await _h.Disputes.ListEndedAsync(10, None);
+
+        Assert.Equal(new[] { going.DisputeId, answered.DisputeId }.Order(), ongoing.Select(dispute => dispute.DisputeId).Order()); // one deadline: both opened at one moment
+        Assert.Equal([accepted.DisputeId], ended.Select(dispute => dispute.DisputeId));
+        Assert.Single(await _h.Disputes.ListOngoingAsync(1, None));
+        Assert.Single(await _h.Disputes.ListEndedAsync(1, None));
+    }
+
     // ---- helpers ----
 
     private Task<CardDispute> Dispute(PaymentOrder order) =>
@@ -793,6 +825,10 @@ public sealed class CardDisputeOutcomeServiceTests : IDisposable
 
         public Task<IReadOnlyList<CardDispute>> ListDecidedBetweenAsync(DateTimeOffset windowStart, DateTimeOffset windowEnd, CancellationToken cancellationToken) =>
             inner.ListDecidedBetweenAsync(windowStart, windowEnd, cancellationToken);
+
+        public Task<IReadOnlyList<CardDispute>> ListOngoingAsync(int limit, CancellationToken cancellationToken) => inner.ListOngoingAsync(limit, cancellationToken);
+
+        public Task<IReadOnlyList<CardDispute>> ListEndedAsync(int limit, CancellationToken cancellationToken) => inner.ListEndedAsync(limit, cancellationToken);
 
         public Task<CardDispute?> FindForAttemptAsync(Guid attemptId, CancellationToken cancellationToken) => inner.FindForAttemptAsync(attemptId, cancellationToken);
 

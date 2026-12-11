@@ -2,9 +2,11 @@ using System.Security.Claims;
 using FiatCryptoGateway.Api.Auth;
 using FiatCryptoGateway.Api.Contracts;
 using FiatCryptoGateway.Application.Payments;
+using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Domain;
 using FiatCryptoGateway.Domain.Payments;
 using FiatCryptoGateway.Sandbox;
+using Microsoft.Extensions.Options;
 
 namespace FiatCryptoGateway.Api.Endpoints;
 
@@ -18,6 +20,10 @@ public static class DisputeEndpoints
     public const int DefaultLimit = 50;
     public const int MaxLimit = 200;
 
+    /// <summary>What a reviewer is shown: the disputes still going (up to this many), and the latest ones that ended (<see cref="ReviewEndedLimit"/>).</summary>
+    public const int ReviewOngoingLimit = 500;
+    public const int ReviewEndedLimit = 50;
+
     public static IEndpointRouteBuilder MapDisputeEndpoints(this IEndpointRouteBuilder app)
     {
         ArgumentNullException.ThrowIfNull(app);
@@ -28,6 +34,13 @@ public static class DisputeEndpoints
         api.MapGet("/orders/{orderId:guid}/disputes", ListForOrder);
         api.MapPost("/disputes/{disputeId:guid}/evidence", Answer);
         api.MapPost("/disputes/{disputeId:guid}/accept", Accept);
+
+        // The compliance officer's view of every merchant's disputes. Reviewers only watch: the merchant answers, the network rules.
+        var review = app.MapGroup("/v1/review/disputes").RequireAuthorization(ApiPolicies.Reviewer).AddEndpointFilter<GatewayErrorFilter>();
+        review.MapGet(string.Empty, ListOngoingForReview);
+        review.MapGet("/ended", ListEndedForReview);
+        review.MapGet("/{disputeId:guid}", GetForReview);
+        review.MapGet("/{disputeId:guid}/webhooks", GetWebhookDeliveries);
 
         // The card network's side, simulated while no real network is connected.
         var sandbox = app.MapGroup("/v1/sandbox").RequireAuthorization(ApiPolicies.Merchant).AddEndpointFilter<GatewayErrorFilter>();
@@ -46,6 +59,39 @@ public static class DisputeEndpoints
     private static async Task<IEnumerable<DisputeResponse>> ListForOrder(
         Guid orderId, ClaimsPrincipal user, CardDisputeService disputes, CancellationToken cancellationToken) =>
         (await disputes.ListForOrderAsync(user.GetClientId(), orderId, cancellationToken)).Select(DisputeResponse.From);
+
+    /// <summary>The disputes still going, of every merchant: those the merchant may still answer and those the network is deciding, the nearest deadline first.</summary>
+    private static async Task<IEnumerable<ReviewDisputeResponse>> ListOngoingForReview(
+        CardDisputeService disputes, IOptions<ApiKeyOptions> merchants, TimeProvider time, CancellationToken cancellationToken)
+    {
+        var now = time.GetUtcNow();
+        return (await disputes.ListOngoingAsync(ReviewOngoingLimit, cancellationToken))
+            .Select(dispute => ReviewDisputeResponse.From(dispute, MerchantNames.Of(merchants.Value, dispute.ClientId), now));
+    }
+
+    /// <summary>The latest disputes that ended (won or lost), of every merchant, the one that ended last first.</summary>
+    private static async Task<IEnumerable<ReviewDisputeResponse>> ListEndedForReview(
+        CardDisputeService disputes, IOptions<ApiKeyOptions> merchants, TimeProvider time, CancellationToken cancellationToken)
+    {
+        var now = time.GetUtcNow();
+        return (await disputes.ListEndedAsync(ReviewEndedLimit, cancellationToken))
+            .Select(dispute => ReviewDisputeResponse.From(dispute, MerchantNames.Of(merchants.Value, dispute.ClientId), now));
+    }
+
+    private static async Task<ReviewDisputeResponse> GetForReview(
+        Guid disputeId, CardDisputeService disputes, IOptions<ApiKeyOptions> merchants, TimeProvider time, CancellationToken cancellationToken)
+    {
+        var dispute = await disputes.GetForReviewAsync(disputeId, cancellationToken);
+        return ReviewDisputeResponse.From(dispute, MerchantNames.Of(merchants.Value, dispute.ClientId), time.GetUtcNow());
+    }
+
+    /// <summary>How each notification to the merchant about the dispute went.</summary>
+    private static async Task<IEnumerable<WebhookDeliveryResponse>> GetWebhookDeliveries(
+        Guid disputeId, CardDisputeService disputes, IOutbox outbox, CancellationToken cancellationToken)
+    {
+        await disputes.GetForReviewAsync(disputeId, cancellationToken); // 404 for an unknown dispute
+        return (await outbox.ListForAggregateAsync(disputeId, cancellationToken)).Select(WebhookDeliveryResponse.From);
+    }
 
     /// <summary>
     /// The merchant answers the dispute with its evidence, in its own words, before the network's deadline. The same answer sent

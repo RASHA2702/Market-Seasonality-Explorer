@@ -180,6 +180,25 @@ public sealed class MerchantRefundServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task AReviewer_SeesTheRefundsTheNetworkHasNotConfirmed_OldestFirst_UpToTheLimit_UntilTheSweepSendsThem()
+    {
+        var first = await _h.CompletedOrderAsync();
+        var second = await _h.CompletedOrderAsync();
+        var third = await _h.CompletedOrderAsync();
+        await Refund(third, 1_000m); // the network took this one at once
+        _h.CardRail.FailRefunds = 2;
+        var older = await Refund(first, 2_500m);
+        _h.Time.Advance(TimeSpan.FromMinutes(3));
+        var newer = await Refund(second, 3_500m);
+
+        Assert.Equal([older.RefundId, newer.RefundId], (await _h.Refunds.ListPendingForReviewAsync(10, None)).Select(refund => refund.RefundId));
+        Assert.Equal([older.RefundId], (await _h.Refunds.ListPendingForReviewAsync(1, None)).Select(refund => refund.RefundId));
+
+        Assert.Equal(new RefundSweepResult(2, 0), await _h.Refunds.SendPendingAsync(None));
+        Assert.Empty(await _h.Refunds.ListPendingForReviewAsync(10, None));
+    }
+
+    [Fact]
     public async Task WhenTheBooksCannotBeWritten_AfterTheNetworkReturnedTheMoney_TheSweepBooksItOnce_AndTheCustomerIsPaidOnce()
     {
         var order = await _h.CompletedOrderAsync();

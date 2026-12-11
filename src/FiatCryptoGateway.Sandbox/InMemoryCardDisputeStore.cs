@@ -106,6 +106,38 @@ public sealed class InMemoryCardDisputeStore(InMemoryLedgerStore ledger, InMemor
         }
     }
 
+    public Task<IReadOnlyList<CardDispute>> ListOngoingAsync(int limit, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            IReadOnlyList<CardDispute> ongoing =
+            [
+                .. _disputes.Values
+                    .Where(dispute => dispute.Status is CardDisputeStatus.Open or CardDisputeStatus.UnderReview)
+                    .OrderBy(dispute => dispute.RespondBy).ThenBy(dispute => dispute.DisputeId)
+                    .Take(limit)
+                    .Select(dispute => dispute.Copy()),
+            ];
+            return Task.FromResult(ongoing);
+        }
+    }
+
+    public Task<IReadOnlyList<CardDispute>> ListEndedAsync(int limit, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            IReadOnlyList<CardDispute> ended =
+            [
+                .. _disputes.Values
+                    .Where(dispute => dispute.Status is CardDisputeStatus.Won or CardDisputeStatus.Lost)
+                    .OrderByDescending(dispute => dispute.UpdatedAt).ThenByDescending(dispute => dispute.DisputeId)
+                    .Take(limit)
+                    .Select(dispute => dispute.Copy()),
+            ];
+            return Task.FromResult(ended);
+        }
+    }
+
     public Task<IReadOnlyList<CardDispute>> ListDecidedBetweenAsync(DateTimeOffset windowStart, DateTimeOffset windowEnd, CancellationToken cancellationToken)
     {
         lock (_gate)

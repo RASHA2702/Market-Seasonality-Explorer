@@ -600,6 +600,98 @@ public sealed class PostgresCardDisputeTests(PostgresFixture fixture)
         Assert.Null(await services.GetRequiredService<ICardDisputeStore>().FindAsync(neverAdded.DisputeId, None));
     }
 
+    [Fact]
+    public async Task ADisputeStillGoing_IsListedForAReviewer_NearestDeadlineFirst_WhicheverMerchant_AndOneThatEnded_IsNot()
+    {
+        // The shared database holds every other test's disputes too, so this reads the whole list and looks only at its own.
+        var time = new ManualTimeProvider(new DateTimeOffset(2044, 3, 1, 12, 0, 0, TimeSpan.Zero));
+        await using var services = fixture.BuildServices(time, Processor);
+        var disputes = services.GetRequiredService<CardDisputeService>();
+        var store = services.GetRequiredService<ICardDisputeStore>();
+        var orders = new List<PaymentOrder>();
+        for (var count = 0; count < 6; count++)
+        {
+            orders.Add(await CompletedCardOrderAsync(services)); // each of a merchant of its own
+        }
+
+        var now = time.GetUtcNow();
+        var twins = new[] { Guid.NewGuid(), Guid.NewGuid() }.Order().ToArray();
+        var late = await OpenAtAsync(services, orders[0], Guid.NewGuid(), now.AddDays(9)); // stored first, due last
+        var twinHigh = await OpenAtAsync(services, orders[1], twins[1], now.AddDays(5)); // the same deadline: told apart by identifier
+        var twinLow = await OpenAtAsync(services, orders[2], twins[0], now.AddDays(5));
+        var answered = await OpenAtAsync(services, orders[3], Guid.NewGuid(), now.AddDays(7));
+        var accepted = await OpenAtAsync(services, orders[4], Guid.NewGuid(), now.AddDays(6));
+        var won = await OpenAtAsync(services, orders[5], Guid.NewGuid(), now.AddDays(8));
+        await disputes.AnswerAsync(orders[3].ClientId, answered.DisputeId, "Delivered.", None);
+        await disputes.AcceptAsync(orders[4].ClientId, accepted.DisputeId, None);
+        await disputes.AnswerAsync(orders[5].ClientId, won.DisputeId, "Delivered.", None);
+        await disputes.ReceiveRulingAsync(new CardDisputeRuling(won.NetworkCaseId, CardDisputeOutcome.Won, now), None);
+
+        var everyone = await store.ListOngoingAsync(10_000, None);
+
+        var mine = new[] { late, twinHigh, twinLow, answered, accepted, won }.Select(dispute => dispute.DisputeId).ToHashSet();
+        Assert.Equal(
+            [twinLow.DisputeId, twinHigh.DisputeId, answered.DisputeId, late.DisputeId], // answered ones still wait for the network; ended ones do not
+            Ids(everyone).Where(mine.Contains));
+        Assert.Equal(Ids(everyone).Take(3), Ids(await store.ListOngoingAsync(3, None)));
+        Assert.Equal(Ids(everyone).Take(1), Ids(await store.ListOngoingAsync(1, None)));
+        var read = everyone.Single(dispute => dispute.DisputeId == answered.DisputeId);
+        Assert.Equal(
+            (CardDisputeStatus.UnderReview, "Delivered.", 2, orders[3].ClientId, now.AddDays(7)),
+            (read.Status, read.Evidence!.Text, read.Events.Count, read.ClientId, read.RespondBy)); // the whole dispute, as the merchant sees it
+    }
+
+    [Fact]
+    public async Task ADisputeThatEnded_IsListedForAReviewer_TheOneThatEndedLastFirst_WhicheverMerchant_AndOneStillGoing_IsNot()
+    {
+        var time = new ManualTimeProvider(new DateTimeOffset(2045, 5, 1, 12, 0, 0, TimeSpan.Zero));
+        await using var services = fixture.BuildServices(time, Processor);
+        var disputes = services.GetRequiredService<CardDisputeService>();
+        var store = services.GetRequiredService<ICardDisputeStore>();
+        var orders = new List<PaymentOrder>();
+        for (var count = 0; count < 7; count++)
+        {
+            orders.Add(await CompletedCardOrderAsync(services));
+        }
+
+        var deadline = time.GetUtcNow().AddDays(7);
+        var twins = new[] { Guid.NewGuid(), Guid.NewGuid() }.Order().ToArray();
+        var acceptedFirst = await OpenAtAsync(services, orders[0], Guid.NewGuid(), deadline);
+        var lostByRuling = await OpenAtAsync(services, orders[1], Guid.NewGuid(), deadline);
+        var twinLow = await OpenAtAsync(services, orders[2], twins[0], deadline); // ended at one moment: told apart by identifier
+        var twinHigh = await OpenAtAsync(services, orders[3], twins[1], deadline);
+        var wonLast = await OpenAtAsync(services, orders[4], Guid.NewGuid(), deadline);
+        var going = await OpenAtAsync(services, orders[5], Guid.NewGuid(), deadline);
+        var answered = await OpenAtAsync(services, orders[6], Guid.NewGuid(), deadline);
+
+        await disputes.AcceptAsync(orders[0].ClientId, acceptedFirst.DisputeId, None); // 12:00
+        time.Advance(TimeSpan.FromMinutes(5));
+        await disputes.AnswerAsync(orders[4].ClientId, wonLast.DisputeId, "Delivered.", None);
+        time.Advance(TimeSpan.FromMinutes(5));
+        await disputes.ReceiveRulingAsync(new CardDisputeRuling(lostByRuling.NetworkCaseId, CardDisputeOutcome.Lost, time.GetUtcNow()), None); // 12:10
+        time.Advance(TimeSpan.FromMinutes(10));
+        await disputes.AcceptAsync(orders[2].ClientId, twinLow.DisputeId, None); // 12:20, both
+        await disputes.AcceptAsync(orders[3].ClientId, twinHigh.DisputeId, None);
+        time.Advance(TimeSpan.FromMinutes(10));
+        var ruledAt = time.GetUtcNow(); // 12:30
+        await disputes.ReceiveRulingAsync(new CardDisputeRuling(wonLast.NetworkCaseId, CardDisputeOutcome.Won, ruledAt), None);
+        time.Advance(TimeSpan.FromMinutes(10));
+        await disputes.AnswerAsync(orders[6].ClientId, answered.DisputeId, "Delivered.", None); // changed last, but not ended
+
+        var everyone = await store.ListEndedAsync(10_000, None);
+
+        var mine = new[] { acceptedFirst, lostByRuling, twinLow, twinHigh, wonLast, going, answered }.Select(dispute => dispute.DisputeId).ToHashSet();
+        Assert.Equal(
+            [wonLast.DisputeId, twinHigh.DisputeId, twinLow.DisputeId, lostByRuling.DisputeId, acceptedFirst.DisputeId],
+            Ids(everyone).Where(mine.Contains));
+        Assert.Equal(Ids(everyone).Take(2), Ids(await store.ListEndedAsync(2, None)));
+        Assert.Equal(Ids(everyone).Take(1), Ids(await store.ListEndedAsync(1, None)));
+        var read = everyone.Single(dispute => dispute.DisputeId == wonLast.DisputeId);
+        Assert.Equal(
+            (CardDisputeStatus.Won, "Delivered.", 3, (DateTimeOffset?)ruledAt, orders[4].ClientId),
+            (read.Status, read.Evidence!.Text, read.Events.Count, read.DecidedAt, read.ClientId));
+    }
+
     private static async Task<long> EvidenceRowsAsync(ServiceProvider services, Guid disputeId)
     {
         await using var connection = await services.GetRequiredService<NpgsqlDataSource>().OpenConnectionAsync();
@@ -634,6 +726,18 @@ public sealed class PostgresCardDisputeTests(PostgresFixture fixture)
 
     private static CardDisputeNotice Notice(string caseId, PaymentAttempt payment, TimeProvider time) =>
         new(caseId, payment.RailReference!, new Money(1_000m, payment.Amount.Asset), CardDisputeReason.Fraud, time.GetUtcNow(), time.GetUtcNow().AddDays(7));
+
+    /// <summary>A dispute of the order's card payment, put straight into the store with the identifier and deadline given.</summary>
+    private static async Task<CardDispute> OpenAtAsync(ServiceProvider services, PaymentOrder order, Guid disputeId, DateTimeOffset respondBy)
+    {
+        var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
+        var payment = (await services.GetRequiredService<IPaymentAttemptStore>().FindCapturedForOrderAsync(order.OrderId, None))!;
+        var notice = new CardDisputeNotice(
+            $"sbx_cbk_{Guid.NewGuid():N}", payment.RailReference!, new Money(1_000m, payment.Amount.Asset), CardDisputeReason.Fraud, now, respondBy);
+        var dispute = CardDispute.Open(disputeId, payment, notice, now);
+        await AddAsync(services.GetRequiredService<ICardDisputeStore>(), dispute);
+        return dispute;
+    }
 
     private static Task AddAsync(ICardDisputeStore store, CardDispute dispute) =>
         store.AddAsync(dispute, [CardDisputePostings.Opened(dispute, GatewayProcessorProvider.ProviderName, dispute.CreatedAt)], None);

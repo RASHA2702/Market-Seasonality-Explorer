@@ -16,6 +16,8 @@ namespace FiatCryptoGateway.Tests;
 public sealed class InMemoryCardDisputeStoreTests
 {
     private static readonly CancellationToken None = CancellationToken.None;
+    private static readonly Guid LowestId = new("00000000-0000-0000-0000-000000000001");
+    private static readonly Guid HighestId = new("ffffffff-ffff-ffff-ffff-ffffffffffff");
     private readonly InMemoryLedgerStore _ledger = new();
     private readonly InMemoryOutbox _outbox = new();
     private readonly Dictionary<Guid, PaymentAttempt> _payments = [];
@@ -264,6 +266,80 @@ public sealed class InMemoryCardDisputeStoreTests
             (await _store.ListDecidedBetweenAsync(end, end.AddDays(1), None)).Single());
     }
 
+    [Fact]
+    public async Task OnlyDisputesStillGoing_AreListedForAReviewer_NearestDeadlineFirst_WhicheverMerchant_UpToTheLimit()
+    {
+        var soonest = NewDispute(clientId: "client-b", openedAt: Fixtures.Start.AddDays(1), disputeId: LowestId);
+        var sameMoment = NewDispute(openedAt: Fixtures.Start.AddDays(1), disputeId: HighestId); // the same deadline, stored first: the lower identifier is listed first
+        var underReview = NewDispute(openedAt: Fixtures.Start.AddDays(2));
+        var last = NewDispute(clientId: "client-b", openedAt: Fixtures.Start, respondBy: Fixtures.Start.AddDays(10)); // opened first, due last
+        var accepted = NewDispute(openedAt: Fixtures.Start);
+        var won = NewDispute(openedAt: Fixtures.Start);
+        var lost = NewDispute(openedAt: Fixtures.Start);
+        var expired = NewDispute(openedAt: Fixtures.Start);
+        foreach (var dispute in new[] { last, underReview, accepted, sameMoment, won, soonest, lost, expired })
+        {
+            await AddAsync(dispute);
+        }
+
+        await ChangeAsync(underReview, dispute => dispute.Answer("Delivered.", Fixtures.Start.AddDays(3)));
+        await ChangeAsync(accepted, dispute => dispute.Accept(Fixtures.Start.AddDays(1)));
+        await ChangeAsync(won, dispute =>
+        {
+            dispute.Answer("Delivered.", Fixtures.Start.AddDays(1));
+            dispute.Rule(new CardDisputeRuling(dispute.NetworkCaseId, CardDisputeOutcome.Won, Fixtures.Start.AddDays(2)), Fixtures.Start.AddDays(2));
+        });
+        await ChangeAsync(lost, dispute => dispute.Rule(new CardDisputeRuling(dispute.NetworkCaseId, CardDisputeOutcome.Lost, Fixtures.Start.AddDays(1)), Fixtures.Start.AddDays(1)));
+        await ChangeAsync(expired, dispute => dispute.Expire(dispute.RespondBy));
+
+        var firstTwo = new[] { soonest.DisputeId, sameMoment.DisputeId };
+        var ongoing = await _store.ListOngoingAsync(10, None);
+
+        Assert.Equal([.. firstTwo, underReview.DisputeId, last.DisputeId], Ids(ongoing)); // answered ones still wait for the network
+        Assert.Equal(firstTwo, Ids(await _store.ListOngoingAsync(2, None)));
+        Assert.Equal([firstTwo[0]], Ids(await _store.ListOngoingAsync(1, None)));
+        Assert.Equal(
+            ("Delivered.", Fixtures.Start.AddDays(3)),
+            (ongoing.Single(dispute => dispute.DisputeId == underReview.DisputeId).Evidence!.Text, ongoing.Single(dispute => dispute.DisputeId == underReview.DisputeId).Evidence!.SubmittedAt));
+        Assert.NotSame(ongoing[0], (await _store.ListOngoingAsync(1, None))[0]); // a copy: changing it changes nothing stored
+    }
+
+    [Fact]
+    public async Task OnlyDisputesThatEnded_AreListedForAReviewer_TheOneThatEndedLastFirst_WhicheverMerchant_UpToTheLimit()
+    {
+        var acceptedEarly = NewDispute();
+        var lostByRuling = NewDispute(clientId: "client-b");
+        var tieA = NewDispute(disputeId: HighestId);
+        var tieB = NewDispute(clientId: "client-b", disputeId: LowestId); // ended at the same moment, stored first: the higher identifier is listed first
+        var wonLast = NewDispute();
+        var open = NewDispute();
+        var underReview = NewDispute();
+        foreach (var dispute in new[] { wonLast, open, tieB, acceptedEarly, underReview, tieA, lostByRuling })
+        {
+            await AddAsync(dispute);
+        }
+
+        await ChangeAsync(acceptedEarly, dispute => dispute.Accept(Fixtures.Start.AddHours(1)));
+        await ChangeAsync(lostByRuling, dispute => dispute.Rule(new CardDisputeRuling(dispute.NetworkCaseId, CardDisputeOutcome.Lost, Fixtures.Start.AddHours(2)), Fixtures.Start.AddHours(2)));
+        await ChangeAsync(tieA, dispute => dispute.Accept(Fixtures.Start.AddHours(3)));
+        await ChangeAsync(tieB, dispute => dispute.Accept(Fixtures.Start.AddHours(3)));
+        await ChangeAsync(wonLast, dispute =>
+        {
+            dispute.Answer("Delivered.", Fixtures.Start.AddHours(1));
+            dispute.Rule(new CardDisputeRuling(dispute.NetworkCaseId, CardDisputeOutcome.Won, Fixtures.Start.AddHours(5)), Fixtures.Start.AddHours(5));
+        });
+        await ChangeAsync(underReview, dispute => dispute.Answer("Delivered.", Fixtures.Start.AddHours(6))); // changed last, but not ended
+
+        var ended = await _store.ListEndedAsync(10, None);
+
+        Assert.Equal([wonLast.DisputeId, tieA.DisputeId, tieB.DisputeId, lostByRuling.DisputeId, acceptedEarly.DisputeId], Ids(ended));
+        Assert.Equal([wonLast.DisputeId, tieA.DisputeId], Ids(await _store.ListEndedAsync(2, None)));
+        Assert.Equal([wonLast.DisputeId], Ids(await _store.ListEndedAsync(1, None)));
+        Assert.Equal((CardDisputeStatus.Won, CardDisputeStatus.Lost), (ended[0].Status, ended[^1].Status));
+        Assert.NotSame(ended[0], (await _store.ListEndedAsync(1, None))[0]);
+        Assert.DoesNotContain(open.DisputeId, Ids(ended));
+    }
+
     private async Task ChangeAsync(CardDispute dispute, Action<CardDispute> change)
     {
         var loaded = (await _store.FindAsync(dispute.DisputeId, None))!;
@@ -292,7 +368,12 @@ public sealed class InMemoryCardDisputeStoreTests
     private static Guid[] Ids(IEnumerable<CardDispute> disputes) => [.. disputes.Select(dispute => dispute.DisputeId)];
 
     private CardDispute NewDispute(
-        string clientId = "client-a", string? caseId = null, DateTimeOffset? openedAt = null, DateTimeOffset? createdAt = null, Guid? disputeId = null)
+        string clientId = "client-a",
+        string? caseId = null,
+        DateTimeOffset? openedAt = null,
+        DateTimeOffset? createdAt = null,
+        Guid? disputeId = null,
+        DateTimeOffset? respondBy = null)
     {
         var payment = PaymentAttempt.Start(
             Guid.NewGuid(), Guid.NewGuid(), clientId, new Money(10_000m, Fixtures.Inr),
@@ -302,9 +383,9 @@ public sealed class InMemoryCardDisputeStoreTests
         _payments[payment.AttemptId] = payment;
         var opened = openedAt ?? Fixtures.Start;
         return CardDispute.Open(
-            disputeId ?? Guid.NewGuid(), payment, Notice(caseId ?? $"sbx_cbk_{Guid.NewGuid():N}", payment.RailReference!, opened), createdAt ?? opened);
+            disputeId ?? Guid.NewGuid(), payment, Notice(caseId ?? $"sbx_cbk_{Guid.NewGuid():N}", payment.RailReference!, opened, respondBy), createdAt ?? opened);
     }
 
-    private static CardDisputeNotice Notice(string caseId, string reference, DateTimeOffset openedAt) =>
-        new(caseId, reference, new Money(4_000m, Fixtures.Inr), CardDisputeReason.Fraud, openedAt, openedAt.AddDays(7));
+    private static CardDisputeNotice Notice(string caseId, string reference, DateTimeOffset openedAt, DateTimeOffset? respondBy = null) =>
+        new(caseId, reference, new Money(4_000m, Fixtures.Inr), CardDisputeReason.Fraud, openedAt, respondBy ?? openedAt.AddDays(7));
 }

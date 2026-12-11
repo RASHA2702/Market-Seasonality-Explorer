@@ -43,7 +43,7 @@ public static class PayoutDestinationEndpoints
     {
         var now = time.GetUtcNow();
         return (await payouts.ListForReviewAsync(cancellationToken))
-            .Select(destination => ReviewPayoutDestinationResponse.From(destination, MerchantName(merchants.Value, destination.ClientId), now));
+            .Select(destination => ReviewPayoutDestinationResponse.From(destination, MerchantNames.Of(merchants.Value, destination.ClientId), now));
     }
 
     private static async Task<ReviewPayoutDestinationResponse> GetForReview(
@@ -54,7 +54,7 @@ public static class PayoutDestinationEndpoints
         CancellationToken cancellationToken)
     {
         var destination = await payouts.GetForReviewAsync(destinationId, cancellationToken);
-        return ReviewPayoutDestinationResponse.From(destination, MerchantName(merchants.Value, destination.ClientId), time.GetUtcNow());
+        return ReviewPayoutDestinationResponse.From(destination, MerchantNames.Of(merchants.Value, destination.ClientId), time.GetUtcNow());
     }
 
     private static async Task<IEnumerable<WebhookDeliveryResponse>> GetWebhookDeliveries(
@@ -70,12 +70,8 @@ public static class PayoutDestinationEndpoints
     private static async Task<ReviewPayoutDestinationResponse> Decide(Task<PayoutDestination> decision, ApiKeyOptions merchants, TimeProvider time)
     {
         var destination = await decision;
-        return ReviewPayoutDestinationResponse.From(destination, MerchantName(merchants, destination.ClientId), time.GetUtcNow());
+        return ReviewPayoutDestinationResponse.From(destination, MerchantNames.Of(merchants, destination.ClientId), time.GetUtcNow());
     }
-
-    /// <summary>The name customers see for a merchant, which a blank one is refused at startup; without one, its client ID.</summary>
-    private static string MerchantName(ApiKeyOptions merchants, string clientId) =>
-        merchants.Clients.FirstOrDefault(client => client.ClientId == clientId)?.DisplayName ?? clientId;
 
     private static async Task<IEnumerable<PayoutDestinationResponse>> List(
         ClaimsPrincipal user,
@@ -97,7 +93,7 @@ public static class PayoutDestinationEndpoints
         CancellationToken cancellationToken)
     {
         var clientId = user.GetClientId();
-        var merchantName = MerchantName(merchants.Value, clientId);
+        var merchantName = MerchantNames.Of(merchants.Value, clientId);
         var kind = ParseKind(request);
         var (destination, created) = kind == PayoutDestinationKind.BankAccount
             ? await payouts.RegisterBankAccountAsync(clientId, merchantName, request!.AccountNumber, request.Ifsc, request.Label, cancellationToken)

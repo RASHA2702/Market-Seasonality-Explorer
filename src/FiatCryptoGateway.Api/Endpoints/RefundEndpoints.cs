@@ -14,6 +14,9 @@ namespace FiatCryptoGateway.Api.Endpoints;
 /// <summary>A merchant refunds all or part of a payment it has been paid for, and sees an order's refunds.</summary>
 public static class RefundEndpoints
 {
+    /// <summary>How many pending refunds a reviewer is shown, the oldest first.</summary>
+    public const int PendingLimit = 200;
+
     public static IEndpointRouteBuilder MapRefundEndpoints(this IEndpointRouteBuilder app)
     {
         ArgumentNullException.ThrowIfNull(app);
@@ -21,7 +24,20 @@ public static class RefundEndpoints
         var api = app.MapGroup("/v1").RequireAuthorization(ApiPolicies.Merchant).AddEndpointFilter<GatewayErrorFilter>();
         api.MapPost("/orders/{orderId:guid}/refunds", Create);
         api.MapGet("/orders/{orderId:guid}/refunds", List);
+
+        // The compliance officer's view of refunds the payment network has not yet confirmed, across all merchants.
+        var review = app.MapGroup("/v1/review/refunds").RequireAuthorization(ApiPolicies.Reviewer).AddEndpointFilter<GatewayErrorFilter>();
+        review.MapGet("/pending", ListPendingForReview);
         return app;
+    }
+
+    /// <summary>The refunds the network has not yet confirmed, oldest first. The gateway sends them again by itself.</summary>
+    private static async Task<IEnumerable<ReviewPendingRefundResponse>> ListPendingForReview(
+        MerchantRefundService refunds, IOptions<ApiKeyOptions> merchants, TimeProvider time, CancellationToken cancellationToken)
+    {
+        var now = time.GetUtcNow();
+        return (await refunds.ListPendingForReviewAsync(PendingLimit, cancellationToken))
+            .Select(refund => ReviewPendingRefundResponse.From(refund, MerchantNames.Of(merchants.Value, refund.ClientId), now));
     }
 
     /// <summary>
