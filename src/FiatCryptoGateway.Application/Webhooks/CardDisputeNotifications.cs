@@ -5,8 +5,8 @@ using FiatCryptoGateway.Domain.Payments;
 namespace FiatCryptoGateway.Application.Webhooks;
 
 /// <summary>
-/// Tells the merchant about card disputes: one notification for each step in a dispute's history (opened, for now), signed
-/// and delivered like order notifications, one at a time per dispute, in sequence.
+/// Tells the merchant about card disputes: one notification for each step in a dispute's history (opened, answered, won or
+/// lost), signed and delivered like order notifications, one at a time per dispute, in sequence.
 /// </summary>
 public static class CardDisputeNotifications
 {
@@ -37,6 +37,7 @@ public static class CardDisputeNotifications
                         dispute.Amount.ToFixedString(),
                         dispute.Amount.Asset.Id.ToString(),
                         dispute.Reason.ToString(),
+                        disputeEvent.Reason,
                         dispute.RespondBy,
                         disputeEvent.OccurredAt)),
                 Json);
@@ -58,6 +59,7 @@ public static class CardDisputeNotifications
         string Amount,
         string Currency,
         string Reason,
+        string Cause,
         DateTimeOffset RespondBy,
         DateTimeOffset OccurredAt);
 }

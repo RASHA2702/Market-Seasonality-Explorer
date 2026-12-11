@@ -102,6 +102,9 @@ public static class EntryKinds
 
     /// <summary>A card network took a disputed payment back from the processor for the customer (a chargeback).</summary>
     public const string Chargeback = "CHARGEBACK";
+
+    /// <summary>A card network gave a disputed payment back to the processor, because the merchant won the dispute.</summary>
+    public const string ChargebackReversed = "CHARGEBACK_REVERSED";
 }
 
 /// <summary>
@@ -356,9 +359,11 @@ public static class MerchantRefundPostings
 }
 
 /// <summary>
-/// The journal entry of a card dispute. When the dispute opens, the card network takes the disputed amount back from the
+/// The journal entries of a card dispute. When the dispute opens, the card network takes the disputed amount back from the
 /// processor for the customer, and the merchant, who was already paid for the order, owes it to the gateway while the dispute
-/// runs. As with a refund, the gateway's fee and the GST on it stay as they were.
+/// runs. If the merchant wins, the network gives the amount back to the processor and the merchant owes nothing more. If the
+/// merchant loses or gives up, nothing moves: the network keeps what it took, and the merchant keeps owing it. As with a
+/// refund, the gateway's fee and the GST on it stay as they were.
 /// </summary>
 public static class CardDisputePostings
 {
@@ -375,6 +380,30 @@ public static class CardDisputePostings
                 dispute.OrderId,
                 at,
                 new ExternalReference(provider, dispute.NetworkCaseId, dispute.Amount, dispute.OpenedAt));
+    }
+
+    /// <summary>
+    /// The network gave a won dispute's amount back to the processor, so the merchant no longer owes it. The daily report lists
+    /// it under the same case as the chargeback it undoes, at the time the network ruled.
+    /// </summary>
+    public static JournalEntry Won(CardDispute dispute, string provider, DateTimeOffset at)
+    {
+        ArgumentNullException.ThrowIfNull(dispute);
+        ArgumentException.ThrowIfNullOrWhiteSpace(provider);
+        if (dispute.Status != CardDisputeStatus.Won || dispute.DecidedAt is not { } decidedAt)
+        {
+            throw new InvalidOperationException("The money comes back to the processor only for a dispute the network ruled on for the merchant.");
+        }
+
+        var fiat = dispute.Amount.Asset.Id;
+        return new JournalEntryBuilder()
+            .Debit(LedgerAccount.PspClearing(provider, fiat), dispute.Amount)
+            .Credit(LedgerAccount.ReceivableFromMerchants(fiat), dispute.Amount)
+            .Build(
+                EntryKinds.ChargebackReversed,
+                dispute.OrderId,
+                at,
+                new ExternalReference(provider, dispute.NetworkCaseId, dispute.Amount, decidedAt));
     }
 }
 

@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text.RegularExpressions;
 using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Domain.Orders;
 
@@ -108,7 +107,7 @@ public static class MerchantRefundRules
 /// may be refunded in several parts, as long as together they are no more than what was taken. Every step is kept in an
 /// append-only history.
 /// </summary>
-public sealed partial class MerchantRefund
+public sealed class MerchantRefund
 {
     public const int MaxReasonLength = 500;
 
@@ -261,14 +260,11 @@ public sealed partial class MerchantRefund
             throw new GatewayRuleException("REASON_REQUIRED", $"Every refund needs a reason (at most {MaxReasonLength} characters).");
         }
 
-        if (trimmed.Any(character => char.IsControl(character) && character is not ('\n' or '\r' or '\t')) || CardNumberPattern().IsMatch(trimmed))
+        if (!MerchantText.IsPlainWithoutCardNumber(trimmed))
         {
             throw new GatewayRuleException("INVALID_REASON", "A refund reason is plain text and must not contain a card number.");
         }
 
         return trimmed;
     }
-
-    [GeneratedRegex("[0-9]([ -]?[0-9]){12}", RegexOptions.CultureInvariant)]
-    private static partial Regex CardNumberPattern();
 }

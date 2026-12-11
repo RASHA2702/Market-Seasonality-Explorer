@@ -192,6 +192,8 @@ public sealed class PostgresCardDisputeStore(NpgsqlDataSource dataSource, AssetC
             row.RespondBy,
             row.CreatedAt,
             row.UpdatedAt,
+            null,
+            null,
             row.Version,
             events.GetValueOrDefault(row.DisputeId) ?? []))];
     }
