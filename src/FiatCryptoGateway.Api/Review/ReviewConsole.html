@@ -74,6 +74,7 @@ ul.plain li:last-child { border-bottom: 0; }
 .notice { margin: 0 0 14px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--muted); font-size: 14px; }
 .notice.warn { border-color: var(--warn); color: var(--text); }
 .notice.warn strong { color: var(--warn); }
+.answer { margin: 8px 0 0; padding: 10px 12px; border-radius: 10px; background: var(--chip); white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>
 </head>
 <body data-time-zone="__TIME_ZONE__" data-sandbox="__SANDBOX__">
@@ -109,6 +110,8 @@ ul.plain li:last-child { border-bottom: 0; }
       <a class="tile" href="#destinations"><span class="count" id="count-destinations">0</span><span class="label">Payout accounts to review</span><span class="hint"></span></a>
       <a class="tile" href="#payouts"><span class="count" id="count-payouts">0</span><span class="label">Payouts waiting</span><span class="hint" id="hint-payouts"></span></a>
       <a class="tile" href="#frozen"><span class="count" id="count-frozen">0</span><span class="label">Frozen payments</span><span class="hint"></span></a>
+      <a class="tile" href="#disputes"><span class="count" id="count-disputes">0</span><span class="label">Card disputes going</span><span class="hint" id="hint-disputes"></span></a>
+      <a class="tile" href="#refunds"><span class="count" id="count-refunds">0</span><span class="label">Refunds not confirmed</span><span class="hint" id="hint-refunds"></span></a>
       <a class="tile" href="#reconciliation"><span class="count" id="count-differences">0</span><span class="label">Reconciliation differences</span><span class="hint"></span></a>
       <a class="tile" href="#failed"><span class="count" id="count-failed">0</span><span class="label">Failed notifications</span><span class="hint"></span></a>
       <div class="tile"><span class="count" id="ledger-state">–</span><span class="label">Ledger</span><span class="hint"></span></div>
@@ -146,6 +149,23 @@ ul.plain li:last-child { border-bottom: 0; }
       <h2>Frozen payments</h2>
       <p class="lead">Money from rejected payments (card, UPI or crypto), frozen and reported. Release it for refund only when that is allowed.</p>
       <div id="frozen-list"></div>
+    </section>
+
+    <section class="card" id="disputes">
+      <h2>Card disputes</h2>
+      <p class="lead">Card payments a cardholder's bank has disputed. The card network took the money back when it opened the dispute, and the merchant owes it until the dispute is won. The merchant answers once, or accepts it, before the deadline, and the card network then rules. You only watch: nothing here can be decided. The nearest deadline comes first, and a dispute is marked when the merchant has two days or less.</p>
+      <div id="dispute-list"></div>
+      <details>
+        <summary id="ended-summary">Recently ended</summary>
+        <p class="lead">The disputes that ended most recently, newest first.</p>
+        <div id="ended-dispute-list"></div>
+      </details>
+    </section>
+
+    <section class="card" id="refunds">
+      <h2>Refunds waiting for the card network</h2>
+      <p class="lead">Refunds merchants asked for that the card network has not yet confirmed, longest first. The gateway sends them again by itself, so nothing here needs a decision.</p>
+      <div id="refund-list"></div>
     </section>
 
     <section class="card" id="reconciliation">
@@ -495,6 +515,122 @@ ul.plain li:last-child { border-bottom: 0; }
     }, 'No payouts are waiting for you.');
   }
 
+  // Card disputes. Reviewers only watch: the merchant answers or accepts, and the card network rules.
+  const disputeReasons = {
+    Fraud: 'The cardholder says they did not pay', NotReceived: 'The customer says it never came', NotAsDescribed: 'The customer says it was not as described',
+    Duplicate: 'The customer says they were charged twice', CreditNotProcessed: 'The customer says a refund never came', Other: 'Another reason',
+  };
+  const disputeStatuses = { Open: 'Waiting for the merchant', UnderReview: 'With the card network', Won: 'Won', Lost: 'Lost' };
+  const disputeCauses = {
+    DISPUTE_OPENED: 'The card network opened it', EVIDENCE_SUBMITTED: 'The merchant answered', DISPUTE_ACCEPTED: 'The merchant accepted it',
+    DEADLINE_PASSED: 'The merchant did not answer in time', NETWORK_RULED_FOR_MERCHANT: 'The network ruled for the merchant',
+    NETWORK_RULED_AGAINST_MERCHANT: 'The network ruled against the merchant',
+  };
+  const disputeSoonHours = 48; // a dispute still waiting for the merchant, with this long or less to go, is marked
+
+  // What the server counted: negative once the network's deadline has passed and the gateway has not yet closed the dispute.
+  function timeLeft(hours) {
+    if (hours < 0) { return 'Deadline passed'; }
+    if (hours < 1) { return 'Under an hour left'; }
+    const whole = Math.floor(hours);
+    if (whole < 48) { return whole + (whole === 1 ? ' hour left' : ' hours left'); }
+    const rest = whole % 24;
+    return Math.floor(whole / 24) + ' days' + (rest ? ' ' + rest + ' h' : '') + ' left';
+  }
+
+  const whoseDispute = (item) => item.merchant + (item.merchantName === item.merchant ? '' : ' (' + item.merchantName + ')');
+
+  // The merchant's own words go in as text, never as HTML.
+  const merchantsAnswer = (evidence) => h('details', null,
+    h('summary', { text: 'The merchant’s answer, sent ' + when(evidence.submittedAt) }),
+    h('p', { class: 'answer', text: evidence.text }));
+
+  const disputeHistory = (dispute) => h('details', null, h('summary', { text: 'History' }),
+    table(['#', 'From', 'To', 'Why', 'At'], dispute.events.map((entry) => [
+      entry.sequence, entry.from ?? '', entry.to, disputeCauses[entry.cause] ?? entry.cause, when(entry.occurredAt)])));
+
+  // What was sent to the merchant about one dispute, loaded when opened: a merchant who was never told cannot answer in time.
+  function disputeNotifications(dispute) {
+    const body = h('div', null, h('p', { class: 'muted', text: 'Loading…' }));
+    const details = h('details', null, h('summary', { text: 'Notifications to the merchant' }), body);
+    details.addEventListener('toggle', async () => {
+      if (!details.open || details.dataset.loaded) { return; }
+      details.dataset.loaded = 'yes';
+      try {
+        const deliveries = await api('/v1/review/disputes/' + dispute.disputeId + '/webhooks');
+        const states = { Delivered: ['ok', 'Delivered'], GaveUp: ['warn', 'Gave up'], Pending: ['', 'Waiting'] };
+        // A merchant with no notification address is not failed: nothing can be sent, and it finds out by asking the API.
+        const noAddress = (delivery) => delivery.lastError === 'NO_WEBHOOK_CONFIGURED';
+        body.replaceChildren(deliveries.length
+          ? table(['#', 'State', 'Tries', 'Delivered', 'Gave up', 'Last error'], deliveries.map((delivery) => {
+            const [tone, label] = noAddress(delivery) ? ['', 'Not sent'] : (states[delivery.status] ?? ['', delivery.status]);
+            return [
+              delivery.orderEventSequence, h('span', { class: 'badge ' + tone, text: label }), delivery.attempts,
+              delivery.deliveredAt ? when(delivery.deliveredAt) : '–', delivery.gaveUpAt && !noAddress(delivery) ? when(delivery.gaveUpAt) : '–',
+              noAddress(delivery) ? 'The merchant has no notification address' : (delivery.lastError ?? ''),
+            ];
+          }))
+          : h('p', { class: 'muted', text: 'No notifications are recorded for this dispute.' }));
+      } catch (failure) {
+        delete details.dataset.loaded;
+        body.replaceChildren(h('p', { class: 'error', text: failure.message }));
+      }
+    });
+    return details;
+  }
+
+  function renderDisputes(ongoing, ended) {
+    const waiting = (dispute) => dispute.status === 'Open';
+    const soon = (dispute) => waiting(dispute) && dispute.hoursToRespond <= disputeSoonHours;
+    const due = ongoing.filter(soon).length;
+    setTile('count-disputes', 'hint-disputes', String(ongoing.length), '', due ? due + ' due soon' : '', due > 0);
+    fill('dispute-list', ongoing, (dispute) => h('article', { class: 'item' + (soon(dispute) ? ' overdue' : '') },
+      h('div', { class: 'row' },
+        h('span', { class: 'amount', text: money(dispute.amount, dispute.currency) }),
+        h('span', { class: 'muted', text: disputeReasons[dispute.reason] ?? dispute.reason }),
+        h('span', { class: 'badge', text: disputeStatuses[dispute.status] ?? dispute.status }),
+        waiting(dispute) ? h('span', { class: 'badge' + (soon(dispute) ? ' warn' : ''), text: timeLeft(dispute.hoursToRespond) }) : null),
+      pairs([
+        ['Merchant', whoseDispute(dispute)],
+        ['Network case', h('code', { text: dispute.networkCaseId })],
+        ['Opened', when(dispute.openedAt)],
+        ['The merchant must answer by', when(dispute.respondBy)],
+        ['Order', h('code', { text: dispute.orderId })],
+        ['Dispute', h('code', { text: dispute.disputeId })],
+      ]),
+      dispute.evidence ? merchantsAnswer(dispute.evidence) : h('p', { class: 'muted', text: 'The merchant has not answered.' }),
+      disputeHistory(dispute),
+      disputeNotifications(dispute)),
+      'No card disputes are going.');
+
+    byId('ended-summary').textContent = ended.length ? 'Recently ended (' + ended.length + ')' : 'Recently ended';
+    byId('ended-dispute-list').replaceChildren(ended.length
+      ? table(['Merchant', 'Amount', 'Reason', 'Outcome', 'Ended', 'Network case'], ended.map((dispute) => {
+        const last = dispute.events.reduce((latest, entry) => (entry.sequence > latest.sequence ? entry : latest));
+        return [
+          whoseDispute(dispute), money(dispute.amount, dispute.currency), disputeReasons[dispute.reason] ?? dispute.reason,
+          [h('span', { class: 'badge ' + (dispute.status === 'Won' ? 'ok' : 'warn'), text: disputeStatuses[dispute.status] ?? dispute.status }), ' ' + (disputeCauses[last.cause] ?? last.cause)],
+          when(dispute.updatedAt), h('code', { text: dispute.networkCaseId }),
+        ];
+      }))
+      : h('p', { class: 'empty', text: 'No disputes have ended yet.' }));
+  }
+
+  // Refunds merchants asked for that the card network has not confirmed. The gateway sends them again by itself.
+  const refundSlowMinutes = 60; // a refund waiting this long is marked
+  const waited = (minutes) => (minutes < 2 ? 'Under 2 minutes' : minutes < 120 ? minutes + ' minutes' : Math.floor(minutes / 60) + ' hours');
+
+  function renderPendingRefunds(refunds) {
+    const slow = refunds.filter((refund) => refund.waitingMinutes >= refundSlowMinutes).length;
+    setTile('count-refunds', 'hint-refunds', String(refunds.length), '', slow ? slow + ' waiting over an hour' : '', slow > 0);
+    byId('refund-list').replaceChildren(refunds.length
+      ? table(['Merchant', 'Amount', 'Asked', 'Waiting', 'Order', 'Refund'], refunds.map((refund) => [
+        whoseDispute(refund), money(refund.amount, refund.currency), when(refund.requestedAt),
+        h('span', { class: 'badge' + (refund.waitingMinutes >= refundSlowMinutes ? ' warn' : ''), text: waited(refund.waitingMinutes) }),
+        h('code', { text: short(refund.orderId) }), h('code', { text: short(refund.refundId) })]))
+      : h('p', { class: 'empty', text: 'No refunds are waiting for the card network.' }));
+  }
+
   const aboutNames = { payment_order: 'Order', crypto_payment: 'Payment', settlement_wallet: 'Wallet', payout_destination: 'Payout account' };
 
   const differenceNames = {
@@ -624,13 +760,14 @@ ul.plain li:last-child { border-bottom: 0; }
   }
 
   async function refresh() {
-    const [held, frozen, cryptoHeld, cryptoFrozen, wallets, destinations, payouts, runs, failed, ledger, system] = await Promise.all([
+    const [held, frozen, cryptoHeld, cryptoFrozen, wallets, destinations, payouts, runs, failed, ledger, system, disputes, endedDisputes, pendingRefunds] = await Promise.all([
       api('/v1/review/queue'), api('/v1/review/frozen'),
       api('/v1/review/crypto-payments/queue'), api('/v1/review/crypto-payments/frozen'),
       api('/v1/review/settlement-wallets'),
       api('/v1/review/payout-destinations'), api('/v1/review/crypto-payments/payouts'),
       api('/v1/review/reconciliation/runs?limit=60'), api('/v1/review/webhooks/failed?days=7'), api('/v1/review/ledger/balances'),
       api('/v1/review/system'),
+      api('/v1/review/disputes'), api('/v1/review/disputes/ended'), api('/v1/review/refunds/pending'),
     ]);
     renderHeld(held, cryptoHeld);
     renderFrozen(frozen, cryptoFrozen);
@@ -641,6 +778,8 @@ ul.plain li:last-child { border-bottom: 0; }
     renderFailed(failed);
     renderLedger(ledger);
     renderSystem(system);
+    renderDisputes(disputes, endedDisputes);
+    renderPendingRefunds(pendingRefunds);
     byId('console-error').hidden = true;
     byId('updated').textContent = 'Updated ' + when(new Date().toISOString()) + '.';
     for (const tile of document.querySelectorAll('.tile')) {
@@ -662,7 +801,7 @@ ul.plain li:last-child { border-bottom: 0; }
     token = null;
     byId('who').textContent = '';
     byId('sign-in-notice').hidden = true;
-    for (const id of ['held-list', 'wallet-list', 'destination-list', 'payout-list', 'frozen-list', 'reconciliation-list', 'failed-list', 'open-list', 'backup-summary', 'backup-list', 'alert-summary', 'email-list']) { byId(id).replaceChildren(); }
+    for (const id of ['held-list', 'wallet-list', 'destination-list', 'payout-list', 'frozen-list', 'dispute-list', 'ended-dispute-list', 'refund-list', 'reconciliation-list', 'failed-list', 'open-list', 'backup-summary', 'backup-list', 'alert-summary', 'email-list']) { byId(id).replaceChildren(); }
     byId('console').hidden = true;
     byId('session').hidden = true;
     byId('sign-in').hidden = false;

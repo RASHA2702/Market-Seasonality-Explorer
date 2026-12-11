@@ -1,10 +1,12 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Reflection;
 using System.Text.RegularExpressions;
 using FiatCryptoGateway.Api.Contracts;
 using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Application.Webhooks;
+using FiatCryptoGateway.Domain.Payments;
 using FiatCryptoGateway.Sandbox;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -154,6 +156,214 @@ public sealed partial class ReviewConsoleTests(GatewayApiFactory factory) : ICla
     }
 
     [Fact]
+    public async Task ConsolePage_ListsCardDisputes_NearestDeadlineFirst_AndMarksTheOnesWaitingForTheMerchantWithTwoDaysOrLess()
+    {
+        using var browser = factory.CreateClient();
+
+        var page = await browser.GetStringAsync(new Uri("/review", UriKind.Relative));
+        var flat = page.Replace("\r\n", "\n", StringComparison.Ordinal);
+
+        foreach (var id in new[] { "disputes", "count-disputes", "hint-disputes", "dispute-list", "ended-summary", "ended-dispute-list" })
+        {
+            Assert.Contains($"id=\"{id}\"", page, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("class=\"tile\" href=\"#disputes\"", page, StringComparison.Ordinal);
+        Assert.Contains("Card disputes going</span>", page, StringComparison.Ordinal);
+        // Asked for with the rest and shown after them, in the order the answers come back.
+        Assert.Contains("api('/v1/review/system'),\n      api('/v1/review/disputes'), api('/v1/review/disputes/ended'), api('/v1/review/refunds/pending'),\n    ]);", flat, StringComparison.Ordinal);
+        Assert.Contains("ledger, system, disputes, endedDisputes, pendingRefunds] = await Promise.all([", flat, StringComparison.Ordinal);
+        Assert.Contains("renderSystem(system);\n    renderDisputes(disputes, endedDisputes);\n    renderPendingRefunds(pendingRefunds);", flat, StringComparison.Ordinal);
+        // The list keeps the order the server gave (nearest deadline first); the page never sorts it.
+        Assert.Contains("fill('dispute-list', ongoing, (dispute) => h('article',", page, StringComparison.Ordinal);
+        Assert.DoesNotContain(".sort(", page[page.IndexOf("function renderDisputes", StringComparison.Ordinal)..page.IndexOf("function renderPendingRefunds", StringComparison.Ordinal)], StringComparison.Ordinal);
+        // Marked while waiting for the merchant, with the two days the lead promises or less to go; never once with the network.
+        Assert.Contains("const disputeSoonHours = 48;", page, StringComparison.Ordinal);
+        Assert.Contains("const waiting = (dispute) => dispute.status === 'Open';", page, StringComparison.Ordinal);
+        Assert.Contains("const soon = (dispute) => waiting(dispute) && dispute.hoursToRespond <= disputeSoonHours;", page, StringComparison.Ordinal);
+        Assert.Contains("class: 'item' + (soon(dispute) ? ' overdue' : '')", page, StringComparison.Ordinal);
+        Assert.Contains("waiting(dispute) ? h('span', { class: 'badge' + (soon(dispute) ? ' warn' : ''), text: timeLeft(dispute.hoursToRespond) }) : null", page, StringComparison.Ordinal);
+        Assert.Contains("setTile('count-disputes', 'hint-disputes', String(ongoing.length), '', due ? due + ' due soon' : '', due > 0);", page, StringComparison.Ordinal);
+        Assert.Contains("marked when the merchant has two days or less", page, StringComparison.Ordinal);
+        // What is left, as the server counted it: negative once the deadline has passed.
+        Assert.Contains("if (hours < 0) { return 'Deadline passed'; }", page, StringComparison.Ordinal);
+        Assert.Contains("if (hours < 1) { return 'Under an hour left'; }", page, StringComparison.Ordinal);
+        Assert.Contains("if (whole < 48) { return whole + (whole === 1 ? ' hour left' : ' hours left'); }", page, StringComparison.Ordinal);
+        Assert.Contains("return Math.floor(whole / 24) + ' days' + (rest ? ' ' + rest + ' h' : '') + ' left';", page, StringComparison.Ordinal);
+        // Whose it is, with the name the merchant goes by when it has one.
+        Assert.Contains("item.merchant + (item.merchantName === item.merchant ? '' : ' (' + item.merchantName + ')')", page, StringComparison.Ordinal);
+        Assert.Contains("'No card disputes are going.'", page, StringComparison.Ordinal);
+        // The ones that ended: the outcome is the last step by number, whatever order the steps arrive in.
+        Assert.Contains("dispute.events.reduce((latest, entry) => (entry.sequence > latest.sequence ? entry : latest))", page, StringComparison.Ordinal);
+        Assert.Contains("'Recently ended (' + ended.length + ')'", page, StringComparison.Ordinal);
+        Assert.Contains("'No disputes have ended yet.'", page, StringComparison.Ordinal);
+        // What was sent to the merchant is read when opened; a merchant with no address is not shown as failed.
+        Assert.Contains("api('/v1/review/disputes/' + dispute.disputeId + '/webhooks')", page, StringComparison.Ordinal);
+        Assert.Contains("const noAddress = (delivery) => delivery.lastError === 'NO_WEBHOOK_CONFIGURED';", page, StringComparison.Ordinal);
+        Assert.Contains("noAddress(delivery) ? ['', 'Not sent']", page, StringComparison.Ordinal);
+        // Forgotten at sign-out like the rest.
+        Assert.Contains("'frozen-list', 'dispute-list', 'ended-dispute-list', 'refund-list', 'reconciliation-list',", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ConsolePage_ShowsEachDisputeWithItsCaseAndDeadline_TheMerchantsAnswer_ItsHistory_AndWhatTheMerchantWasToldAboutIt()
+    {
+        using var browser = factory.CreateClient();
+
+        var page = await browser.GetStringAsync(new Uri("/review", UriKind.Relative));
+        var code = DisputeCode(page);
+
+        // The headline of each: how much, why, where it stands and (while it waits for the merchant) how long is left.
+        Assert.Equal(2, Occurrences(code, "money(dispute.amount, dispute.currency)")); // in the list and in the ended ones
+        Assert.Contains("h('span', { class: 'amount', text: money(dispute.amount, dispute.currency) }),", code, StringComparison.Ordinal);
+        Assert.Contains("h('span', { class: 'muted', text: disputeReasons[dispute.reason] ?? dispute.reason }),", code, StringComparison.Ordinal);
+        Assert.Contains("h('span', { class: 'badge', text: disputeStatuses[dispute.status] ?? dispute.status }),", code, StringComparison.Ordinal);
+        // Each fact under the field it comes from.
+        foreach (var row in new[]
+        {
+            "['Merchant', whoseDispute(dispute)],",
+            "['Network case', h('code', { text: dispute.networkCaseId })],",
+            "['Opened', when(dispute.openedAt)],",
+            "['The merchant must answer by', when(dispute.respondBy)],",
+            "['Order', h('code', { text: dispute.orderId })],",
+            "['Dispute', h('code', { text: dispute.disputeId })],",
+        })
+        {
+            Assert.Contains(row, code, StringComparison.Ordinal);
+        }
+
+        // The merchant's answer when there is one, and a plain "not answered" when there is not.
+        Assert.Contains("dispute.evidence ? merchantsAnswer(dispute.evidence) : h('p', { class: 'muted', text: 'The merchant has not answered.' }),", code, StringComparison.Ordinal);
+        Assert.Contains("h('summary', { text: 'The merchant’s answer, sent ' + when(evidence.submittedAt) })", code, StringComparison.Ordinal);
+        // The history, each step with its cause in words.
+        Assert.Contains("entry.sequence, entry.from ?? '', entry.to, disputeCauses[entry.cause] ?? entry.cause, when(entry.occurredAt)", code, StringComparison.Ordinal);
+        Assert.Contains("disputeHistory(dispute),\n      disputeNotifications(dispute)),", code.Replace("\r\n", "\n", StringComparison.Ordinal), StringComparison.Ordinal);
+        // The notifications, read once when opened (and again if reading them failed), each told apart: waiting, delivered, given up,
+        // or not sent because the merchant has no address.
+        Assert.Contains("if (!details.open || details.dataset.loaded) { return; }", code, StringComparison.Ordinal);
+        Assert.Contains("delete details.dataset.loaded;", code, StringComparison.Ordinal);
+        Assert.Contains("const states = { Delivered: ['ok', 'Delivered'], GaveUp: ['warn', 'Gave up'], Pending: ['', 'Waiting'] };", code, StringComparison.Ordinal);
+        Assert.Contains("const [tone, label] = noAddress(delivery) ? ['', 'Not sent'] : (states[delivery.status] ?? ['', delivery.status]);", code, StringComparison.Ordinal);
+        Assert.Contains("table(['#', 'State', 'Tries', 'Delivered', 'Gave up', 'Last error'], deliveries.map(", code, StringComparison.Ordinal);
+        Assert.Contains("delivery.orderEventSequence, h('span', { class: 'badge ' + tone, text: label }), delivery.attempts,", code, StringComparison.Ordinal);
+        Assert.Contains("delivery.deliveredAt ? when(delivery.deliveredAt) : '–', delivery.gaveUpAt && !noAddress(delivery) ? when(delivery.gaveUpAt) : '–',", code, StringComparison.Ordinal);
+        Assert.Contains("noAddress(delivery) ? 'The merchant has no notification address' : (delivery.lastError ?? '')", code, StringComparison.Ordinal);
+        Assert.Contains("'No notifications are recorded for this dispute.'", code, StringComparison.Ordinal);
+        // The ones that ended: who, how much, why, how they ended and when, with a win told apart from a loss.
+        Assert.Contains("table(['Merchant', 'Amount', 'Reason', 'Outcome', 'Ended', 'Network case'], ended.map((dispute) => {", code, StringComparison.Ordinal);
+        Assert.Contains("whoseDispute(dispute), money(dispute.amount, dispute.currency), disputeReasons[dispute.reason] ?? dispute.reason,", code, StringComparison.Ordinal);
+        Assert.Contains("h('span', { class: 'badge ' + (dispute.status === 'Won' ? 'ok' : 'warn'), text: disputeStatuses[dispute.status] ?? dispute.status }), ' ' + (disputeCauses[last.cause] ?? last.cause)", code, StringComparison.Ordinal);
+        Assert.Contains("when(dispute.updatedAt), h('code', { text: dispute.networkCaseId }),", code, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ConsolePage_ShowsAMerchantsAnswerAsText_AndOnlyLetsAReviewerWatchADispute()
+    {
+        using var browser = factory.CreateClient();
+
+        var page = await browser.GetStringAsync(new Uri("/review", UriKind.Relative));
+        var disputeCode = DisputeCode(page);
+        var sections = page[page.IndexOf("<section class=\"card\" id=\"disputes\">", StringComparison.Ordinal)..page.IndexOf("<section class=\"card\" id=\"reconciliation\">", StringComparison.Ordinal)];
+
+        // The merchant's own words go in as text: no markup in an answer, or in a name, becomes part of the page.
+        Assert.Contains("h('p', { class: 'answer', text: evidence.text })", page, StringComparison.Ordinal);
+        Assert.Contains(".answer { margin: 8px 0 0; padding: 10px 12px; border-radius: 10px; background: var(--chip); white-space: pre-wrap; overflow-wrap: anywhere; }", page, StringComparison.Ordinal);
+        foreach (var unsafeCall in new[] { "innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(" })
+        {
+            Assert.DoesNotContain(unsafeCall, page, StringComparison.Ordinal);
+        }
+
+        // Nothing there can be decided: the merchant answers (or accepts) and the card network rules.
+        foreach (var control in new[] { "decision(", "'POST'", "'PUT'", "'DELETE'", "<button", "button" })
+        {
+            Assert.DoesNotContain(control, disputeCode, StringComparison.Ordinal);
+        }
+
+        foreach (var control in new[] { "<button", "<form", "<input", "<textarea", "<select" })
+        {
+            Assert.DoesNotContain(control, sections, StringComparison.Ordinal);
+        }
+
+        foreach (var route in new[] { "/evidence", "/accept", "/decide" })
+        {
+            Assert.DoesNotContain(route, page, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("You only watch: nothing here can be decided.", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ConsolePage_NamesEveryReasonStatusAndCauseOfADispute_TheGatewayCanReport_AndNoOtherOnes()
+    {
+        using var browser = factory.CreateClient();
+
+        var page = await browser.GetStringAsync(new Uri("/review", UriKind.Relative));
+
+        var causes = typeof(CardDisputeCauses).GetFields(BindingFlags.Public | BindingFlags.Static)
+            .Where(field => field.IsLiteral).Select(field => (string)field.GetRawConstantValue()!).Order().ToList();
+        Assert.NotEmpty(causes);
+        Assert.Equal(causes, Keys(Table(page, "disputeCauses")));
+        Assert.Equal(Enum.GetNames<CardDisputeStatus>().Order(), Keys(Table(page, "disputeStatuses")));
+        Assert.Equal(Enum.GetNames<CardDisputeReason>().Order(), Keys(Table(page, "disputeReasons")));
+
+        // And each in the words a reviewer reads: a win must never read as a loss, nor a ruling for the merchant as one against.
+        AssertWorded(
+            Table(page, "disputeStatuses"),
+            (nameof(CardDisputeStatus.Open), "Waiting for the merchant"),
+            (nameof(CardDisputeStatus.UnderReview), "With the card network"),
+            (nameof(CardDisputeStatus.Won), "Won"),
+            (nameof(CardDisputeStatus.Lost), "Lost"));
+        AssertWorded(
+            Table(page, "disputeReasons"),
+            (nameof(CardDisputeReason.Fraud), "The cardholder says they did not pay"),
+            (nameof(CardDisputeReason.NotReceived), "The customer says it never came"),
+            (nameof(CardDisputeReason.NotAsDescribed), "The customer says it was not as described"),
+            (nameof(CardDisputeReason.Duplicate), "The customer says they were charged twice"),
+            (nameof(CardDisputeReason.CreditNotProcessed), "The customer says a refund never came"),
+            (nameof(CardDisputeReason.Other), "Another reason"));
+        AssertWorded(
+            Table(page, "disputeCauses"),
+            (CardDisputeCauses.Opened, "The card network opened it"),
+            (CardDisputeCauses.EvidenceSubmitted, "The merchant answered"),
+            (CardDisputeCauses.Accepted, "The merchant accepted it"),
+            (CardDisputeCauses.DeadlinePassed, "The merchant did not answer in time"),
+            (CardDisputeCauses.RuledForMerchant, "The network ruled for the merchant"),
+            (CardDisputeCauses.RuledAgainstMerchant, "The network ruled against the merchant"));
+    }
+
+    [Fact]
+    public async Task ConsolePage_ListsTheRefundsTheCardNetworkHasNotConfirmed_MarkingTheOnesThatHaveWaitedAnHourOrMore()
+    {
+        using var browser = factory.CreateClient();
+
+        var page = await browser.GetStringAsync(new Uri("/review", UriKind.Relative));
+
+        foreach (var id in new[] { "refunds", "count-refunds", "hint-refunds", "refund-list" })
+        {
+            Assert.Contains($"id=\"{id}\"", page, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("class=\"tile\" href=\"#refunds\"", page, StringComparison.Ordinal);
+        Assert.Contains("Refunds not confirmed</span>", page, StringComparison.Ordinal);
+        Assert.Contains("const refundSlowMinutes = 60;", page, StringComparison.Ordinal);
+        Assert.Contains("const slow = refunds.filter((refund) => refund.waitingMinutes >= refundSlowMinutes).length;", page, StringComparison.Ordinal);
+        Assert.Contains("setTile('count-refunds', 'hint-refunds', String(refunds.length), '', slow ? slow + ' waiting over an hour' : '', slow > 0);", page, StringComparison.Ordinal);
+        Assert.Contains("class: 'badge' + (refund.waitingMinutes >= refundSlowMinutes ? ' warn' : '')", page, StringComparison.Ordinal);
+        Assert.Contains("(minutes < 2 ? 'Under 2 minutes' : minutes < 120 ? minutes + ' minutes' : Math.floor(minutes / 60) + ' hours')", page, StringComparison.Ordinal);
+        Assert.Contains("table(['Merchant', 'Amount', 'Asked', 'Waiting', 'Order', 'Refund']", page, StringComparison.Ordinal);
+        // The six cells of a row, in the order of the six headings.
+        Assert.Contains(
+            "whoseDispute(refund), money(refund.amount, refund.currency), when(refund.requestedAt),\n"
+            + "        h('span', { class: 'badge' + (refund.waitingMinutes >= refundSlowMinutes ? ' warn' : ''), text: waited(refund.waitingMinutes) }),\n"
+            + "        h('code', { text: short(refund.orderId) }), h('code', { text: short(refund.refundId) })]))",
+            page.Replace("\r\n", "\n", StringComparison.Ordinal),
+            StringComparison.Ordinal);
+        Assert.Contains("byId('refund-list').replaceChildren(refunds.length\n      ? table(", page.Replace("\r\n", "\n", StringComparison.Ordinal), StringComparison.Ordinal);
+        Assert.Contains("'No refunds are waiting for the card network.'", page, StringComparison.Ordinal);
+        Assert.Contains("The gateway sends them again by itself, so nothing here needs a decision.", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task FailedNotifications_SayWhatEachOneIsAbout_WhateverItIsAbout()
     {
         using var browser = factory.CreateClient();
@@ -277,6 +487,39 @@ public sealed partial class ReviewConsoleTests(GatewayApiFactory factory) : ICla
 
     [GeneratedRegex("'nonce-([^']+)'")]
     private static partial Regex NonceInPolicy();
+
+    [GeneratedRegex("([A-Za-z_]+): '")]
+    private static partial Regex TableKey();
+
+    /// <summary>The part of the page's script that shows card disputes, from their first comment to the one that starts the refunds.</summary>
+    private static string DisputeCode(string page)
+    {
+        var script = page[page.IndexOf("<script nonce", StringComparison.Ordinal)..];
+        return script[script.IndexOf("// Card disputes.", StringComparison.Ordinal)..script.IndexOf("// Refunds merchants asked for", StringComparison.Ordinal)];
+    }
+
+    private static int Occurrences(string text, string part) => text.Split(part).Length - 1;
+
+    /// <summary>The object the page's script keeps in the constant <paramref name="name"/>, from "const name = {" to its closing "};".</summary>
+    private static string Table(string page, string name)
+    {
+        var start = page.IndexOf($"const {name} = {{", StringComparison.Ordinal);
+        Assert.True(start >= 0, $"The page has no table called {name}.");
+        return page[start..page.IndexOf("};", start, StringComparison.Ordinal)];
+    }
+
+    /// <summary>The names a table of the page's script words, in order.</summary>
+    private static List<string> Keys(string table) => [.. TableKey().Matches(table).Select(match => match.Groups[1].Value).Order()];
+
+    /// <summary>A table of the page's script names exactly <paramref name="expected"/>, each in the words given.</summary>
+    private static void AssertWorded(string table, params (string Name, string Words)[] expected)
+    {
+        Assert.Equal(expected.Select(item => item.Name).Order(), Keys(table));
+        foreach (var (name, words) in expected)
+        {
+            Assert.Contains($"{name}: '{words}'", table, StringComparison.Ordinal);
+        }
+    }
 
     private sealed class SwitchableSender : IWebhookSender
     {
