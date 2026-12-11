@@ -10,9 +10,10 @@ namespace FiatCryptoGateway.Persistence.Postgres;
 
 /// <summary>
 /// Card disputes in PostgreSQL. A dispute is written with its history, the merchant's notification and the journal entry of
-/// the money the network took in one transaction. The database itself refuses a dispute of a payment that is not a card
-/// payment the processor kept, of an order the merchant was not paid for, in another currency or for more than was taken,
-/// and a second dispute of one payment.
+/// the money the network took in one transaction, and each change to it (the merchant's answer, the network's ruling) is
+/// saved the same way, with the merchant's answer kept in its own append-only table. The database itself refuses a dispute
+/// of a payment that is not a card payment the processor kept, of an order the merchant was not paid for, in another currency
+/// or for more than was taken, a second dispute of one payment, and a change that disagrees with the dispute's history.
 /// </summary>
 public sealed class PostgresCardDisputeStore(NpgsqlDataSource dataSource, AssetCatalog catalog) : ICardDisputeStore
 {
@@ -21,6 +22,8 @@ public sealed class PostgresCardDisputeStore(NpgsqlDataSource dataSource, AssetC
     private const string Columns =
         "dispute_id, order_id, attempt_id, client_id, network_case_id, amount_asset_key, amount, reason, status, opened_at, respond_by, " +
         "created_at, updated_at, row_version";
+
+    private const string SelectColumns = Columns + ", decided_at";
 
     private readonly RecordMapper _mapper = new(catalog);
 
@@ -60,21 +63,7 @@ public sealed class PostgresCardDisputeStore(NpgsqlDataSource dataSource, AssetC
 
             foreach (var entry in dispute.Events)
             {
-                await using var insert = new NpgsqlCommand(
-                    """
-                    INSERT INTO gateway.card_dispute_event (dispute_id, sequence, from_status, to_status, occurred_at, reason)
-                    VALUES (@dispute, @sequence, @from, @to, @at, @reason)
-                    """,
-                    connection,
-                    transaction);
-                await insert
-                    .With("dispute", dispute.DisputeId)
-                    .With("sequence", entry.Sequence)
-                    .With("from", entry.From is { } from ? DbNames.Of(from) : null)
-                    .With("to", DbNames.Of(entry.To))
-                    .With("at", entry.OccurredAt.Utc())
-                    .With("reason", entry.Reason)
-                    .ExecuteNonQueryAsync(cancellationToken);
+                await InsertEventAsync(connection, transaction, dispute.DisputeId, entry, cancellationToken);
             }
 
             await LedgerRows.InsertAsync(connection, transaction, journalEntries, cancellationToken);
@@ -90,11 +79,95 @@ public sealed class PostgresCardDisputeStore(NpgsqlDataSource dataSource, AssetC
         dispute.Version = 1;
     }
 
+    public async Task SaveAsync(CardDispute dispute, IReadOnlyList<JournalEntry> journalEntries, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(dispute);
+        ArgumentNullException.ThrowIfNull(journalEntries);
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+
+        int newVersion;
+        await using (var update = new NpgsqlCommand(
+            """
+            UPDATE gateway.card_dispute
+               SET status = @status, updated_at = @updated, decided_at = @decided, row_version = row_version + 1
+             WHERE dispute_id = @dispute AND row_version = @version
+             RETURNING row_version
+            """,
+            connection,
+            transaction))
+        {
+            update
+                .With("dispute", dispute.DisputeId)
+                .With("status", DbNames.Of(dispute.Status))
+                .With("updated", dispute.UpdatedAt.Utc())
+                .With("decided", dispute.DecidedAt?.Utc())
+                .With("version", dispute.Version);
+            if (await update.ExecuteScalarAsync(cancellationToken) is not int version)
+            {
+                throw new CardDisputeConcurrencyException();
+            }
+
+            newVersion = version;
+        }
+
+        int storedEvents;
+        await using (var count = new NpgsqlCommand(
+            "SELECT coalesce(max(sequence), 0) FROM gateway.card_dispute_event WHERE dispute_id = @dispute", connection, transaction))
+        {
+            count.With("dispute", dispute.DisputeId);
+            storedEvents = (int)(await count.ExecuteScalarAsync(cancellationToken))!;
+        }
+
+        var newEvents = dispute.Events.Where(entry => entry.Sequence > storedEvents).ToList();
+        foreach (var entry in newEvents)
+        {
+            await InsertEventAsync(connection, transaction, dispute.DisputeId, entry, cancellationToken);
+        }
+
+        // The answer is kept once, when the step that records it is new; the table refuses a second.
+        if (dispute.Evidence is { } evidence && newEvents.Exists(entry => entry.Reason == CardDisputeCauses.EvidenceSubmitted))
+        {
+            await using var insert = new NpgsqlCommand(
+                "INSERT INTO gateway.card_dispute_evidence (dispute_id, body, submitted_at) VALUES (@dispute, @body, @submitted)",
+                connection,
+                transaction);
+            await insert
+                .With("dispute", dispute.DisputeId)
+                .With("body", evidence.Text)
+                .With("submitted", evidence.SubmittedAt.Utc())
+                .ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await LedgerRows.InsertAsync(connection, transaction, journalEntries, cancellationToken);
+        await OutboxRows.InsertAsync(connection, transaction, CardDisputeNotifications.ForNewEvents(dispute, storedEvents), cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        dispute.Version = newVersion;
+    }
+
     public async Task<CardDispute?> FindAsync(Guid disputeId, CancellationToken cancellationToken)
     {
         var found = await QueryAsync("WHERE dispute_id = @id", "dispute_id", int.MaxValue, command => command.With("id", disputeId), cancellationToken);
         return found.Count == 0 ? null : found[0];
     }
+
+    public async Task<CardDispute?> FindByNetworkCaseAsync(string networkCaseId, CancellationToken cancellationToken)
+    {
+        var found = await QueryAsync("WHERE network_case_id = @case", "dispute_id", int.MaxValue, command => command.With("case", networkCaseId), cancellationToken);
+        return found.Count == 0 ? null : found[0];
+    }
+
+    public Task<IReadOnlyList<CardDispute>> ListOpenPastDeadlineAsync(DateTimeOffset now, int limit, CancellationToken cancellationToken) =>
+        QueryAsync(
+            "WHERE status = 'OPEN' AND respond_by <= @now", "respond_by, dispute_id", limit, command => command.With("now", now.Utc()), cancellationToken);
+
+    public Task<IReadOnlyList<CardDispute>> ListDecidedBetweenAsync(DateTimeOffset windowStart, DateTimeOffset windowEnd, CancellationToken cancellationToken) =>
+        QueryAsync(
+            "WHERE decided_at >= @start AND decided_at < @end",
+            "decided_at, dispute_id",
+            int.MaxValue,
+            command => command.With("start", windowStart.Utc()).With("end", windowEnd.Utc()),
+            cancellationToken);
 
     public async Task<CardDispute?> FindForAttemptAsync(Guid attemptId, CancellationToken cancellationToken)
     {
@@ -125,7 +198,7 @@ public sealed class PostgresCardDisputeStore(NpgsqlDataSource dataSource, AssetC
         // statement by statement could see the row from before it and the history from after it.
         await using var snapshot = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken);
         var rows = new List<Row>();
-        await using (var command = new NpgsqlCommand($"SELECT {Columns} FROM gateway.card_dispute {where} ORDER BY {orderBy} LIMIT @limit", connection))
+        await using (var command = new NpgsqlCommand($"SELECT {SelectColumns} FROM gateway.card_dispute {where} ORDER BY {orderBy} LIMIT @limit", connection))
         {
             parameters(command);
             command.With("limit", limit);
@@ -146,7 +219,8 @@ public sealed class PostgresCardDisputeStore(NpgsqlDataSource dataSource, AssetC
                     reader.GetFieldValue<DateTimeOffset>(10),
                     reader.GetFieldValue<DateTimeOffset>(11),
                     reader.GetFieldValue<DateTimeOffset>(12),
-                    reader.GetInt32(13)));
+                    reader.GetInt32(13),
+                    await reader.IsDBNullAsync(14, cancellationToken) ? null : reader.GetFieldValue<DateTimeOffset>(14)));
             }
         }
 
@@ -155,12 +229,13 @@ public sealed class PostgresCardDisputeStore(NpgsqlDataSource dataSource, AssetC
             return [];
         }
 
+        var ids = rows.Select(row => row.DisputeId).ToArray();
         var events = new Dictionary<Guid, List<CardDisputeEvent>>();
         await using (var command = new NpgsqlCommand(
             "SELECT dispute_id, sequence, from_status, to_status, occurred_at, reason FROM gateway.card_dispute_event WHERE dispute_id = ANY(@ids) ORDER BY dispute_id, sequence",
             connection))
         {
-            command.With("ids", rows.Select(row => row.DisputeId).ToArray());
+            command.With("ids", ids);
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
             {
@@ -179,6 +254,18 @@ public sealed class PostgresCardDisputeStore(NpgsqlDataSource dataSource, AssetC
             }
         }
 
+        var answers = new Dictionary<Guid, CardDisputeEvidence>();
+        await using (var command = new NpgsqlCommand(
+            "SELECT dispute_id, body, submitted_at FROM gateway.card_dispute_evidence WHERE dispute_id = ANY(@ids)", connection))
+        {
+            command.With("ids", ids);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                answers[reader.GetGuid(0)] = new CardDisputeEvidence(reader.GetString(1), reader.GetFieldValue<DateTimeOffset>(2));
+            }
+        }
+
         return [.. rows.Select(row => CardDispute.Restore(
             row.DisputeId,
             row.OrderId,
@@ -192,10 +279,30 @@ public sealed class PostgresCardDisputeStore(NpgsqlDataSource dataSource, AssetC
             row.RespondBy,
             row.CreatedAt,
             row.UpdatedAt,
-            null,
-            null,
+            answers.GetValueOrDefault(row.DisputeId),
+            row.DecidedAt,
             row.Version,
             events.GetValueOrDefault(row.DisputeId) ?? []))];
+    }
+
+    private static async Task InsertEventAsync(
+        NpgsqlConnection connection, NpgsqlTransaction transaction, Guid disputeId, CardDisputeEvent entry, CancellationToken cancellationToken)
+    {
+        await using var insert = new NpgsqlCommand(
+            """
+            INSERT INTO gateway.card_dispute_event (dispute_id, sequence, from_status, to_status, occurred_at, reason)
+            VALUES (@dispute, @sequence, @from, @to, @at, @reason)
+            """,
+            connection,
+            transaction);
+        await insert
+            .With("dispute", disputeId)
+            .With("sequence", entry.Sequence)
+            .With("from", entry.From is { } from ? DbNames.Of(from) : null)
+            .With("to", DbNames.Of(entry.To))
+            .With("at", entry.OccurredAt.Utc())
+            .With("reason", entry.Reason)
+            .ExecuteNonQueryAsync(cancellationToken);
     }
 
     private sealed record Row(
@@ -212,5 +319,6 @@ public sealed class PostgresCardDisputeStore(NpgsqlDataSource dataSource, AssetC
         DateTimeOffset RespondBy,
         DateTimeOffset CreatedAt,
         DateTimeOffset UpdatedAt,
-        int Version);
+        int Version,
+        DateTimeOffset? DecidedAt);
 }

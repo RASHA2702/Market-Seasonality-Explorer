@@ -276,7 +276,17 @@ public sealed class DisputeApiTests(GatewayApiFactory factory) : IClassFixture<G
         public Task AddAsync(CardDispute dispute, IReadOnlyList<JournalEntry> journalEntries, CancellationToken cancellationToken) =>
             throw new NotSupportedException("This store only lists.");
 
+        public Task SaveAsync(CardDispute dispute, IReadOnlyList<JournalEntry> journalEntries, CancellationToken cancellationToken) =>
+            throw new NotSupportedException("This store only lists.");
+
         public Task<CardDispute?> FindAsync(Guid disputeId, CancellationToken cancellationToken) => Task.FromResult<CardDispute?>(null);
+
+        public Task<CardDispute?> FindByNetworkCaseAsync(string networkCaseId, CancellationToken cancellationToken) => Task.FromResult<CardDispute?>(null);
+
+        public Task<IReadOnlyList<CardDispute>> ListOpenPastDeadlineAsync(DateTimeOffset now, int limit, CancellationToken cancellationToken) => NoDisputes;
+
+        public Task<IReadOnlyList<CardDispute>> ListDecidedBetweenAsync(
+            DateTimeOffset windowStart, DateTimeOffset windowEnd, CancellationToken cancellationToken) => NoDisputes;
 
         public Task<CardDispute?> FindForAttemptAsync(Guid attemptId, CancellationToken cancellationToken) => Task.FromResult<CardDispute?>(null);
 

@@ -52,4 +52,32 @@ public sealed class SandboxDisputeSimulator(IOrderStore orders, IPaymentAttemptS
         var notice = await network.OpenDisputeAsync(payment.RailReference!, requested, reason, cancellationToken);
         return await disputes.ReceiveAsync(notice, cancellationToken);
     }
+
+    /// <summary>
+    /// The simulated card network rules on the merchant's dispute, for or against it, and its ruling reaches the gateway the
+    /// way a real network's would. Asked again for the way the dispute already ended, it returns the dispute. What the
+    /// gateway would refuse (a win for a dispute the merchant has not answered, say) is refused before the network is asked,
+    /// so a refused simulation leaves the network as it was.
+    /// </summary>
+    public async Task<CardDispute> DecideAsync(string clientId, Guid disputeId, CardDisputeOutcome outcome, CancellationToken cancellationToken)
+    {
+        var dispute = await disputes.GetAsync(clientId, disputeId, cancellationToken);
+        if (!dispute.HasEndedAs(outcome))
+        {
+            // Tried on a copy, so what the gateway would refuse is refused here and the network never rules on it.
+            dispute.Copy().Rule(new CardDisputeRuling(dispute.NetworkCaseId, outcome, dispute.OpenedAt), dispute.OpenedAt);
+        }
+
+        var payment = await attempts.FindAsync(dispute.AttemptId, cancellationToken)
+            ?? throw new InvalidOperationException($"Dispute {dispute.DisputeId} is of payment {dispute.AttemptId}, which was never stored.");
+        if (!network.Knows(payment.RailReference!))
+        {
+            throw new GatewayRuleException(
+                "DISPUTE_NOT_SUPPORTED",
+                "The sandbox card network no longer knows this payment: it forgets its payments when the API restarts, so it cannot rule on this dispute.");
+        }
+
+        var ruling = await network.DecideDisputeAsync(payment.RailReference!, outcome, cancellationToken);
+        return await disputes.ReceiveRulingAsync(ruling, cancellationToken);
+    }
 }

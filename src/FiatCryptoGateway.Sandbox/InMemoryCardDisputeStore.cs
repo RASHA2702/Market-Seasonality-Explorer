@@ -36,11 +36,40 @@ public sealed class InMemoryCardDisputeStore(InMemoryLedgerStore ledger, InMemor
         return Task.CompletedTask;
     }
 
+    public Task SaveAsync(CardDispute dispute, IReadOnlyList<JournalEntry> journalEntries, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(dispute);
+        ArgumentNullException.ThrowIfNull(journalEntries);
+        lock (_gate)
+        {
+            if (!_disputes.TryGetValue(dispute.DisputeId, out var stored) || stored.Version != dispute.Version)
+            {
+                throw new CardDisputeConcurrencyException();
+            }
+
+            ledger.AppendAll(journalEntries);
+            outbox.Enqueue(CardDisputeNotifications.ForNewEvents(dispute, stored.Events.Count));
+            dispute.Version++;
+            _disputes[dispute.DisputeId] = dispute.Copy();
+        }
+
+        return Task.CompletedTask;
+    }
+
     public Task<CardDispute?> FindAsync(Guid disputeId, CancellationToken cancellationToken)
     {
         lock (_gate)
         {
             return Task.FromResult(_disputes.TryGetValue(disputeId, out var dispute) ? dispute.Copy() : null);
+        }
+    }
+
+    public Task<CardDispute?> FindByNetworkCaseAsync(string networkCaseId, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            return Task.FromResult(
+                _disputes.Values.FirstOrDefault(dispute => string.Equals(dispute.NetworkCaseId, networkCaseId, StringComparison.Ordinal))?.Copy());
         }
     }
 
@@ -60,6 +89,37 @@ public sealed class InMemoryCardDisputeStore(InMemoryLedgerStore ledger, InMemor
 
     public Task<IReadOnlyList<CardDispute>> ListOpenedBetweenAsync(DateTimeOffset windowStart, DateTimeOffset windowEnd, CancellationToken cancellationToken) =>
         Task.FromResult(List(dispute => dispute.OpenedAt >= windowStart && dispute.OpenedAt < windowEnd, newestFirst: false, int.MaxValue));
+
+    public Task<IReadOnlyList<CardDispute>> ListOpenPastDeadlineAsync(DateTimeOffset now, int limit, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            IReadOnlyList<CardDispute> due =
+            [
+                .. _disputes.Values
+                    .Where(dispute => dispute.Status == CardDisputeStatus.Open && dispute.RespondBy <= now)
+                    .OrderBy(dispute => dispute.RespondBy).ThenBy(dispute => dispute.DisputeId)
+                    .Take(limit)
+                    .Select(dispute => dispute.Copy()),
+            ];
+            return Task.FromResult(due);
+        }
+    }
+
+    public Task<IReadOnlyList<CardDispute>> ListDecidedBetweenAsync(DateTimeOffset windowStart, DateTimeOffset windowEnd, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            IReadOnlyList<CardDispute> decided =
+            [
+                .. _disputes.Values
+                    .Where(dispute => dispute.DecidedAt is { } at && at >= windowStart && at < windowEnd)
+                    .OrderBy(dispute => dispute.DecidedAt).ThenBy(dispute => dispute.DisputeId)
+                    .Select(dispute => dispute.Copy()),
+            ];
+            return Task.FromResult(decided);
+        }
+    }
 
     private IReadOnlyList<CardDispute> List(Func<CardDispute, bool> filter, bool newestFirst, int limit)
     {

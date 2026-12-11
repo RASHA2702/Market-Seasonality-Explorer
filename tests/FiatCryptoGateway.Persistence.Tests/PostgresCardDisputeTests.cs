@@ -13,7 +13,10 @@ using Npgsql;
 
 namespace FiatCryptoGateway.Persistence.Tests;
 
-/// <summary>Card disputes on the real database: stored with their history, books and notifications, and held to the money's rules.</summary>
+/// <summary>
+/// Card disputes on the real database: stored with their history, books and notifications, held to the money's rules, and
+/// changed only over the version they were read at.
+/// </summary>
 [Collection(SharedPostgres.Name)]
 public sealed class PostgresCardDisputeTests(PostgresFixture fixture)
 {
@@ -312,6 +315,51 @@ public sealed class PostgresCardDisputeTests(PostgresFixture fixture)
     }
 
     [Fact]
+    public async Task ARulingGivenJustBeforeMidnight_IsOnThatDaysReport_EvenWhenTheGatewayHearsOfItAfter()
+    {
+        // Whole seconds, on days no other test uses: the network rules at 23:59:30 IST on 20 May 2036 and the gateway hears at 00:01 IST.
+        var time = new ManualTimeProvider(new DateTimeOffset(2036, 5, 18, 9, 0, 0, TimeSpan.Zero));
+        await using var services = fixture.BuildServices(time, Processor);
+        var order = await CompletedCardOrderAsync(services);
+        var dispute = await DisputeAsync(services, order, 4_000m);
+        var disputes = services.GetRequiredService<CardDisputeService>();
+        await disputes.AnswerAsync(order.ClientId, dispute.DisputeId, "Delivered.", None);
+        var ruledAt = new DateTimeOffset(2036, 5, 20, 18, 29, 30, TimeSpan.Zero);
+        var heardAt = ruledAt.AddSeconds(90);
+        time.Advance(heardAt - time.GetUtcNow());
+
+        var won = await disputes.ReceiveRulingAsync(new CardDisputeRuling(dispute.NetworkCaseId, CardDisputeOutcome.Won, ruledAt), None);
+
+        Assert.Equal((CardDisputeStatus.Won, (DateTimeOffset?)ruledAt, heardAt), (won.Status, won.DecidedAt, won.UpdatedAt));
+        var store = services.GetRequiredService<ICardDisputeStore>();
+        var midnight = new DateTimeOffset(2036, 5, 20, 18, 30, 0, TimeSpan.Zero);
+        Assert.Contains(dispute.DisputeId, Ids(await store.ListDecidedBetweenAsync(midnight.AddDays(-1), midnight, None)));
+        Assert.DoesNotContain(dispute.DisputeId, Ids(await store.ListDecidedBetweenAsync(midnight, midnight.AddDays(1), None)));
+    }
+
+    [Fact]
+    public async Task ANetworkCase_IsFoundOnlyByItsWholeReference_NotByTheStartOfAnother()
+    {
+        var time = new ManualTimeProvider(new DateTimeOffset(2036, 5, 27, 9, 0, 0, TimeSpan.Zero));
+        await using var services = fixture.BuildServices(time, Processor);
+        var first = await CompletedCardOrderAsync(services);
+        var second = await CompletedCardOrderForAsync(services, first.ClientId);
+        var attempts = services.GetRequiredService<IPaymentAttemptStore>();
+        var firstPayment = (await attempts.FindCapturedForOrderAsync(first.OrderId, None))!;
+        var secondPayment = (await attempts.FindCapturedForOrderAsync(second.OrderId, None))!;
+        var store = services.GetRequiredService<ICardDisputeStore>();
+        var stem = $"case_{Guid.NewGuid():N}";
+        var shorter = CardDispute.Open(Guid.NewGuid(), firstPayment, Notice(stem, firstPayment, time), time.GetUtcNow());
+        var longer = CardDispute.Open(Guid.NewGuid(), secondPayment, Notice(stem + "_2", secondPayment, time), time.GetUtcNow());
+        await AddAsync(store, shorter);
+        await AddAsync(store, longer);
+
+        Assert.Equal(shorter.DisputeId, (await store.FindByNetworkCaseAsync(stem, None))!.DisputeId);
+        Assert.Equal(longer.DisputeId, (await store.FindByNetworkCaseAsync(stem + "_2", None))!.DisputeId);
+        Assert.Null(await store.FindByNetworkCaseAsync(stem[..^1], None)); // the start of a reference is not the reference
+    }
+
+    [Fact]
     public async Task ADayWithADispute_ReconcilesCleanly_AgainstTheRealLedger()
     {
         // A day far from every other test's, so only this test's payments are in its report and its books.
@@ -327,6 +375,213 @@ public sealed class PostgresCardDisputeTests(PostgresFixture fixture)
         var run = Assert.Single(runs, entry => entry.Provider == GatewayProcessorProvider.ProviderName);
         Assert.Equal((2, 2, 2), (run.ReportLines, run.LedgerEntries, run.Matched)); // the payment and the chargeback
         Assert.Empty(run.Discrepancies);
+    }
+
+    [Fact]
+    public async Task TheMerchantsAnswer_IsStoredWithItsEvidence_Notified_AndReadBackByAnotherInstance()
+    {
+        var time = new ManualTimeProvider(new DateTimeOffset(2036, 2, 12, 9, 0, 0, TimeSpan.Zero));
+        await using var services = fixture.BuildServices(time, Processor);
+        var order = await CompletedCardOrderAsync(services);
+        var dispute = await DisputeAsync(services, order, 4_000m);
+        time.Advance(TimeSpan.FromHours(30));
+        const string Text = "Delivered on 12 Feb 2036 \u2014 courier \"Blue Dart\", signed for by A. Verma.\nSecond line,\twith a tab. \u20B94,000 \u2713";
+
+        var answered = await services.GetRequiredService<CardDisputeService>().AnswerAsync(order.ClientId, dispute.DisputeId, $"  {Text}\n", None);
+
+        Assert.Equal(2, answered.Version);
+        await using var other = fixture.BuildServices(time, Processor);
+        var stored = (await other.GetRequiredService<ICardDisputeStore>().FindAsync(dispute.DisputeId, None))!;
+        Assert.Equal(
+            (CardDisputeStatus.UnderReview, 2, new CardDisputeEvidence(Text, time.GetUtcNow()), time.GetUtcNow(), null),
+            (stored.Status, stored.Version, stored.Evidence, stored.UpdatedAt, stored.DecidedAt));
+        Assert.Equal(
+            [(1, (CardDisputeStatus?)null, CardDisputeStatus.Open, "DISPUTE_OPENED"), (2, CardDisputeStatus.Open, CardDisputeStatus.UnderReview, "EVIDENCE_SUBMITTED")],
+            stored.Events.Select(entry => (entry.Sequence, entry.From, entry.To, entry.Reason)));
+        Assert.Equal(time.GetUtcNow(), stored.Events[1].OccurredAt);
+        Assert.Equal([1, 2], await NotificationSequencesAsync(other, dispute.DisputeId));
+        Assert.Equal(1, await EvidenceRowsAsync(other, dispute.DisputeId));
+        var entries = await other.GetRequiredService<ILedgerStore>().ListAsync(order.OrderId, None);
+        Assert.DoesNotContain(entries, entry => entry.Kind == EntryKinds.ChargebackReversed);
+        Assert.Single(entries, entry => entry.Kind == EntryKinds.Chargeback);
+
+        var again = await other.GetRequiredService<CardDisputeService>().AnswerAsync(order.ClientId, dispute.DisputeId, Text, None); // the same answer, from another instance
+        Assert.Equal((2, 1), (again.Version, await EvidenceRowsAsync(other, dispute.DisputeId)));
+    }
+
+    [Fact]
+    public async Task ARulingForTheMerchant_IsStoredWithTheNetworksTime_Booked_Notified_AndListedByTheDayItRuled()
+    {
+        var time = new ManualTimeProvider(new DateTimeOffset(2036, 3, 3, 9, 0, 0, TimeSpan.Zero));
+        await using var services = fixture.BuildServices(time, Processor);
+        var order = await CompletedCardOrderAsync(services);
+        var dispute = await DisputeAsync(services, order, 4_000m);
+        await services.GetRequiredService<CardDisputeService>().AnswerAsync(order.ClientId, dispute.DisputeId, "Delivered.", None);
+        time.Advance(TimeSpan.FromDays(2));
+        var ruledAt = time.GetUtcNow();
+
+        var won = await services.GetRequiredService<SandboxDisputeSimulator>().DecideAsync(order.ClientId, dispute.DisputeId, CardDisputeOutcome.Won, None);
+
+        Assert.Equal((CardDisputeStatus.Won, 3), (won.Status, won.Version));
+        await using var other = fixture.BuildServices(time, Processor);
+        var store = other.GetRequiredService<ICardDisputeStore>();
+        var stored = (await store.FindAsync(dispute.DisputeId, None))!;
+        Assert.Equal((CardDisputeStatus.Won, (DateTimeOffset?)ruledAt, ruledAt, 3), (stored.Status, stored.DecidedAt, stored.UpdatedAt, stored.Version));
+        Assert.Equal(
+            (3, (CardDisputeStatus?)CardDisputeStatus.UnderReview, CardDisputeStatus.Won, ruledAt, "NETWORK_RULED_FOR_MERCHANT"),
+            (stored.Events[2].Sequence, stored.Events[2].From, stored.Events[2].To, stored.Events[2].OccurredAt, stored.Events[2].Reason));
+        Assert.Equal("Delivered.", stored.Evidence!.Text);
+        Assert.Equal([1, 2, 3], await NotificationSequencesAsync(other, dispute.DisputeId));
+        var reversal = Assert.Single(await other.GetRequiredService<ILedgerStore>().ListAsync(order.OrderId, None), entry => entry.Kind == EntryKinds.ChargebackReversed);
+        Assert.Equal(
+            (GatewayProcessorProvider.ProviderName, dispute.NetworkCaseId, 4_000m, ruledAt),
+            (reversal.External!.Provider, reversal.External.Id, reversal.External.Amount.Amount, reversal.External.OccurredAt));
+
+        Assert.Equal(dispute.DisputeId, (await store.FindByNetworkCaseAsync(dispute.NetworkCaseId, None))!.DisputeId);
+        Assert.Null(await store.FindByNetworkCaseAsync(dispute.NetworkCaseId.ToUpperInvariant(), None)); // letter for letter
+        Assert.Null(await store.FindByNetworkCaseAsync("sbx_cbk_nobody_opened_this", None));
+        Assert.Contains(dispute.DisputeId, Ids(await store.ListDecidedBetweenAsync(ruledAt, ruledAt.AddSeconds(1), None)));
+        Assert.DoesNotContain(dispute.DisputeId, Ids(await store.ListDecidedBetweenAsync(ruledAt.AddSeconds(1), ruledAt.AddDays(1), None)));
+        Assert.DoesNotContain( // a window ends just before its end: a ruling at that moment is the next window's
+            dispute.DisputeId, Ids(await store.ListDecidedBetweenAsync(ruledAt.AddDays(-1), ruledAt, None)));
+        Assert.DoesNotContain(dispute.DisputeId, Ids(await store.ListOpenPastDeadlineAsync(ruledAt.AddYears(10), 10_000, None)));
+    }
+
+    [Fact]
+    public async Task OnlyOpenDisputesPastTheirDeadline_AreListedForClosing_AndTheSweepClosesThemAtTheirDeadline()
+    {
+        var time = new ManualTimeProvider(new DateTimeOffset(2019, 1, 1, 0, 0, 0, TimeSpan.Zero)); // before every other test's disputes
+        await using var services = fixture.BuildServices(time, Processor);
+        var service = services.GetRequiredService<CardDisputeService>();
+        var simulator = services.GetRequiredService<SandboxDisputeSimulator>();
+        var store = services.GetRequiredService<ICardDisputeStore>();
+        var orders = new List<PaymentOrder>();
+        for (var count = 0; count < 6; count++)
+        {
+            orders.Add(await CompletedCardOrderAsync(services));
+        }
+
+        var soonest = await DisputeAsync(services, orders[0], 1_000m); // due on 8 January
+        var answered = await DisputeAsync(services, orders[1], 1_000m);
+        var accepted = await DisputeAsync(services, orders[2], 1_000m);
+        var ruled = await DisputeAsync(services, orders[3], 1_000m);
+        time.Advance(TimeSpan.FromHours(1));
+        await service.AnswerAsync(orders[1].ClientId, answered.DisputeId, "Delivered.", None);
+        await service.AcceptAsync(orders[2].ClientId, accepted.DisputeId, None);
+        await simulator.DecideAsync(orders[3].ClientId, ruled.DisputeId, CardDisputeOutcome.Lost, None);
+        time.Advance(TimeSpan.FromDays(2) - TimeSpan.FromHours(1));
+        var later = await DisputeAsync(services, orders[4], 1_000m); // due on 10 January
+        time.Advance(TimeSpan.FromDays(6));
+        var notDue = await DisputeAsync(services, orders[5], 1_000m); // due on 15 January
+        time.Advance(TimeSpan.FromDays(1)); // 10 January: `later` is due at this very moment
+
+        var now = time.GetUtcNow();
+        Assert.Equal(later.RespondBy, now);
+        Assert.Equal([soonest.DisputeId, later.DisputeId], Ids(await store.ListOpenPastDeadlineAsync(now, 10, None)));
+        Assert.Equal([soonest.DisputeId], Ids(await store.ListOpenPastDeadlineAsync(now, 1, None)));
+        Assert.Equal([soonest.DisputeId], Ids(await store.ListOpenPastDeadlineAsync(now.AddTicks(-10), 10, None))); // not before the moment
+        Assert.Empty(await store.ListOpenPastDeadlineAsync(soonest.RespondBy.AddTicks(-10), 10, None));
+        Assert.Equal([ruled.DisputeId], Ids(await store.ListDecidedBetweenAsync(new DateTimeOffset(2019, 1, 1, 0, 0, 0, TimeSpan.Zero), now.AddDays(30), None))); // lost any other way, no ruling
+
+        Assert.Equal(2, await service.CloseExpiredAsync(10, None));
+        Assert.Equal(0, await service.CloseExpiredAsync(10, None));
+
+        await using var other = fixture.BuildServices(time, Processor);
+        var read = other.GetRequiredService<ICardDisputeStore>();
+        foreach (var closed in new[] { soonest, later })
+        {
+            var stored = (await read.FindAsync(closed.DisputeId, None))!;
+            Assert.Equal((CardDisputeStatus.Lost, 2, now, null), (stored.Status, stored.Version, stored.UpdatedAt, stored.DecidedAt));
+            Assert.Equal((2, (CardDisputeStatus?)CardDisputeStatus.Open, CardDisputeStatus.Lost, now, "DEADLINE_PASSED"),
+                (stored.Events[1].Sequence, stored.Events[1].From, stored.Events[1].To, stored.Events[1].OccurredAt, stored.Events[1].Reason));
+            Assert.Equal([1, 2], await NotificationSequencesAsync(other, closed.DisputeId));
+        }
+
+        Assert.Equal((CardDisputeStatus.Open, 1), ((await read.FindAsync(notDue.DisputeId, None))!.Status, (await read.FindAsync(notDue.DisputeId, None))!.Version));
+        Assert.Equal((CardDisputeStatus.UnderReview, 2), ((await read.FindAsync(answered.DisputeId, None))!.Status, (await read.FindAsync(answered.DisputeId, None))!.Version));
+        Assert.Equal(CardDisputeStatus.Lost, (await read.FindAsync(accepted.DisputeId, None))!.Status);
+        Assert.Null((await read.FindAsync(accepted.DisputeId, None))!.DecidedAt);
+        Assert.DoesNotContain( // lost for its deadline, the merchant keeps owing: nothing booked
+            await other.GetRequiredService<ILedgerStore>().ListAsync(orders[0].OrderId, None), entry => entry.Kind == EntryKinds.ChargebackReversed);
+    }
+
+    [Fact]
+    public async Task ASaveOverANewerVersion_IsRefused_AndChangesNothing_WhetherItComesLaterOrAtTheSameTime()
+    {
+        var time = new ManualTimeProvider(new DateTimeOffset(2036, 3, 20, 9, 0, 0, TimeSpan.Zero));
+        await using var services = fixture.BuildServices(time, Processor);
+        var order = await CompletedCardOrderAsync(services);
+        var dispute = await DisputeAsync(services, order, 4_000m);
+        var store = services.GetRequiredService<ICardDisputeStore>();
+        var answering = (await store.FindAsync(dispute.DisputeId, None))!;
+        var accepting = (await store.FindAsync(dispute.DisputeId, None))!;
+        time.Advance(TimeSpan.FromHours(1));
+        answering.Answer("Delivered.", time.GetUtcNow());
+        accepting.Accept(time.GetUtcNow());
+
+        await store.SaveAsync(answering, [], None);
+
+        Assert.Equal(2, answering.Version);
+        await Assert.ThrowsAsync<CardDisputeConcurrencyException>(() => store.SaveAsync(accepting, [], None));
+        Assert.Equal(1, accepting.Version); // a refused save leaves the copy as it was
+        await using var other = fixture.BuildServices(time, Processor);
+        var stored = (await other.GetRequiredService<ICardDisputeStore>().FindAsync(dispute.DisputeId, None))!;
+        Assert.Equal((CardDisputeStatus.UnderReview, 2, 2), (stored.Status, stored.Version, stored.Events.Count));
+        Assert.Equal([1, 2], await NotificationSequencesAsync(other, dispute.DisputeId));
+
+        // Two instances saving different changes of one version at the same moment: one wins, the other is refused.
+        var secondTime = new ManualTimeProvider(new DateTimeOffset(2036, 3, 21, 9, 0, 0, TimeSpan.Zero));
+        await using var racing = fixture.BuildServices(secondTime, Processor);
+        var secondOrder = await CompletedCardOrderAsync(racing);
+        var secondDispute = await DisputeAsync(racing, secondOrder, 4_000m);
+        var racingStore = racing.GetRequiredService<ICardDisputeStore>();
+        var first = (await racingStore.FindAsync(secondDispute.DisputeId, None))!;
+        var second = (await racingStore.FindAsync(secondDispute.DisputeId, None))!;
+        first.Answer("Delivered.", secondTime.GetUtcNow().AddMinutes(1));
+        second.Accept(secondTime.GetUtcNow().AddMinutes(1));
+
+        var outcomes = await Task.WhenAll(TrySaveAsync(racingStore, first), TrySaveAsync(racingStore, second));
+
+        Assert.Equal(1, outcomes.Count(saved => saved));
+        var raced = (await racingStore.FindAsync(secondDispute.DisputeId, None))!;
+        Assert.Equal((2, 2), (raced.Version, raced.Events.Count));
+        Assert.True(raced is { Status: CardDisputeStatus.UnderReview, Evidence: not null } or { Status: CardDisputeStatus.Lost, Evidence: null });
+        Assert.Equal([1, 2], await NotificationSequencesAsync(racing, secondDispute.DisputeId));
+        Assert.Equal(raced.Evidence is null ? 0 : 1, await EvidenceRowsAsync(racing, secondDispute.DisputeId));
+
+        static async Task<bool> TrySaveAsync(ICardDisputeStore store, CardDispute dispute)
+        {
+            try
+            {
+                await store.SaveAsync(dispute, [], None);
+                return true;
+            }
+            catch (CardDisputeConcurrencyException)
+            {
+                return false;
+            }
+        }
+    }
+
+    [Fact]
+    public async Task ADisputeNeverAdded_CannotBeSaved()
+    {
+        await using var services = fixture.BuildServices(TimeProvider.System, Processor);
+        var order = await CompletedCardOrderAsync(services);
+        var payment = (await services.GetRequiredService<IPaymentAttemptStore>().FindCapturedForOrderAsync(order.OrderId, None))!;
+        var neverAdded = CardDispute.Open(Guid.NewGuid(), payment, Notice($"sbx_cbk_{Guid.NewGuid():N}", payment, TimeProvider.System), DateTimeOffset.UtcNow);
+
+        await Assert.ThrowsAsync<CardDisputeConcurrencyException>(() => services.GetRequiredService<ICardDisputeStore>().SaveAsync(neverAdded, [], None));
+
+        Assert.Null(await services.GetRequiredService<ICardDisputeStore>().FindAsync(neverAdded.DisputeId, None));
+    }
+
+    private static async Task<long> EvidenceRowsAsync(ServiceProvider services, Guid disputeId)
+    {
+        await using var connection = await services.GetRequiredService<NpgsqlDataSource>().OpenConnectionAsync();
+        await using var command = new NpgsqlCommand("SELECT count(*) FROM gateway.card_dispute_evidence WHERE dispute_id = @id", connection);
+        command.Parameters.AddWithValue("id", disputeId);
+        return (long)(await command.ExecuteScalarAsync())!;
     }
 
     private static CardInput Card(TimeProvider time) => new("4111 1111 1111 1111", 12, time.GetUtcNow().Year + 2, "737", "Asha Verma");
