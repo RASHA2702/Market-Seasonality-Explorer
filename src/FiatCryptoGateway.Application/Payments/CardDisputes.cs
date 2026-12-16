@@ -50,7 +50,10 @@ public interface ICardDisputeStore
     /// <summary>The dispute the network gave this case identifier.</summary>
     Task<CardDispute?> FindByNetworkCaseAsync(string networkCaseId, CancellationToken cancellationToken);
 
-    /// <summary>Up to <paramref name="limit"/> disputes still open whose deadline for an answer has come (at <paramref name="now"/> or before), the oldest deadline first.</summary>
+    /// <summary>
+    /// Up to <paramref name="limit"/> disputes still open whose deadline for an answer has come (at <paramref name="now"/> or before),
+    /// the oldest deadline first. A time ahead of the clock lists the disputes that will be due by then, and those already past.
+    /// </summary>
     Task<IReadOnlyList<CardDispute>> ListOpenPastDeadlineAsync(DateTimeOffset now, int limit, CancellationToken cancellationToken);
 
     /// <summary>Disputes the network ruled on within [<paramref name="windowStart"/>, <paramref name="windowEnd"/>), by its clock, for the daily report.</summary>
@@ -255,6 +258,13 @@ public sealed partial class CardDisputeService(
 
         return closed;
     }
+
+    /// <summary>
+    /// For the alert check: up to <paramref name="limit"/> disputes still waiting for the merchant whose deadline is
+    /// <paramref name="by"/> or earlier, so also those already past it that the sweep has not closed, the nearest deadline first.
+    /// </summary>
+    public Task<IReadOnlyList<CardDispute>> ListOpenDueByAsync(DateTimeOffset by, int limit, CancellationToken cancellationToken) =>
+        disputes.ListOpenPastDeadlineAsync(by, limit, cancellationToken);
 
     public async Task<CardDispute> GetAsync(string clientId, Guid disputeId, CancellationToken cancellationToken)
     {

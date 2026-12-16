@@ -29,9 +29,24 @@ public sealed class AlertOptions
     /// <summary>
     /// A payment the network approved but the gateway could not capture, or one it captured but its order has not recorded,
     /// is reported once it has been stuck this long. The gateway's own sweep keeps trying meanwhile, so this is for a sweep
-    /// that cannot finish (the network is down, or the database is).
+    /// that cannot finish (the network is down, or the database is). A card dispute left open this long after its deadline is
+    /// reported the same way: the gateway's sweep closes it within seconds, so it is not running.
     /// </summary>
     public int StuckPaymentAfterMinutes { get; set; } = 30;
+
+    /// <summary>
+    /// A card dispute still waiting for the merchant's answer is reported once the merchant has this long or less to answer
+    /// (the card network counts a dispute left unanswered as lost). The merchant was told when it opened; a person may ask it.
+    /// The reviewer console marks the same disputes.
+    /// </summary>
+    public int DisputeDeadlineWarnHours { get; set; } = 48;
+
+    /// <summary>
+    /// A refund the card network has still not confirmed this long after the merchant asked for it is reported. The gateway
+    /// keeps sending it, so this is for a network that stays unreachable or keeps refusing it. The reviewer console marks the
+    /// same refunds.
+    /// </summary>
+    public int RefundPendingAfterMinutes { get; set; } = 60;
 
     /// <summary>
     /// An approval the gateway gave up on after <c>Gateway:Processor:AuthorizationLapseHours</c> may have left the customer
@@ -93,6 +108,11 @@ public sealed class AlertOptionsValidator : IValidateOptions<AlertOptions>
         if (options.StuckPaymentAfterMinutes is < 5 or > 1_440 || options.LapsedApprovalReportDays is < 1 or > 90)
         {
             failures.Add("Alerts StuckPaymentAfterMinutes must be 5 to 1440 and LapsedApprovalReportDays 1 to 90.");
+        }
+
+        if (options.DisputeDeadlineWarnHours is < 1 or > 168 || options.RefundPendingAfterMinutes is < 10 or > 1_440)
+        {
+            failures.Add("Alerts DisputeDeadlineWarnHours must be 1 to 168 and RefundPendingAfterMinutes 10 to 1440.");
         }
 
         if (options.DepositUnconfirmedAfterMinutes is < 10 or > 1_440)

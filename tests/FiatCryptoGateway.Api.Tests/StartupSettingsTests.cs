@@ -88,6 +88,10 @@ public sealed class StartupSettingsTests
     [InlineData("Gateway:Alerts:DepositUnconfirmedAfterMinutes", "1441")]
     [InlineData("Gateway:Alerts:RupeePayoutUnconfirmedAfterMinutes", "9")]
     [InlineData("Gateway:Alerts:RupeePayoutUnconfirmedAfterMinutes", "1441")]
+    [InlineData("Gateway:Alerts:DisputeDeadlineWarnHours", "0")]
+    [InlineData("Gateway:Alerts:DisputeDeadlineWarnHours", "169")]
+    [InlineData("Gateway:Alerts:RefundPendingAfterMinutes", "9")]
+    [InlineData("Gateway:Alerts:RefundPendingAfterMinutes", "1441")]
     [InlineData("Gateway:RupeeSettlement:SpreadBasisPoints", "2001")]
     [InlineData("Gateway:RupeeSettlement:Rails", "Upi:1-100000")]                                // no charge given
     [InlineData("Gateway:RupeeSettlement:Rails", "Cheque:1-100000:0")]                           // not a payout network
@@ -102,6 +106,17 @@ public sealed class StartupSettingsTests
     public void InvalidLimitsOrDeliverySettings_StopStartup(string key, string value)
     {
         Assert.Throws<OptionsValidationException>(() => Validate((key, value)));
+    }
+
+    [Theory]
+    [InlineData("Gateway:Alerts:DisputeDeadlineWarnHours", "0")]
+    [InlineData("Gateway:Alerts:RefundPendingAfterMinutes", "9")]
+    public void ACardAlertSettingOutOfRange_StopsStartup_AndTheRefusalNamesTheSettingsAndTheirRanges(string key, string value)
+    {
+        var exception = Assert.Throws<OptionsValidationException>(() => Validate((key, value)));
+
+        Assert.Contains("DisputeDeadlineWarnHours must be 1 to 168", exception.Message, StringComparison.Ordinal);
+        Assert.Contains("RefundPendingAfterMinutes 10 to 1440", exception.Message, StringComparison.Ordinal);
     }
 
     [Fact]

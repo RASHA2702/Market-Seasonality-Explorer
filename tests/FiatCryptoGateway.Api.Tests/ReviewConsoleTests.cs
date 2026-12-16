@@ -156,7 +156,7 @@ public sealed partial class ReviewConsoleTests(GatewayApiFactory factory) : ICla
     }
 
     [Fact]
-    public async Task ConsolePage_ListsCardDisputes_NearestDeadlineFirst_AndMarksTheOnesWaitingForTheMerchantWithTwoDaysOrLess()
+    public async Task ConsolePage_ListsCardDisputes_NearestDeadlineFirst_AndMarksTheOnesWaitingForTheMerchantWithTheHoursTheAlertSettingsGive()
     {
         using var browser = factory.CreateClient();
 
@@ -173,18 +173,21 @@ public sealed partial class ReviewConsoleTests(GatewayApiFactory factory) : ICla
         // Asked for with the rest and shown after them, in the order the answers come back.
         Assert.Contains("api('/v1/review/system'),\n      api('/v1/review/disputes'), api('/v1/review/disputes/ended'), api('/v1/review/refunds/pending'),\n    ]);", flat, StringComparison.Ordinal);
         Assert.Contains("ledger, system, disputes, endedDisputes, pendingRefunds] = await Promise.all([", flat, StringComparison.Ordinal);
-        Assert.Contains("renderSystem(system);\n    renderDisputes(disputes, endedDisputes);\n    renderPendingRefunds(pendingRefunds);", flat, StringComparison.Ordinal);
+        Assert.Contains("renderSystem(system);\n    renderDisputes(disputes, endedDisputes, system.alerts);\n    renderPendingRefunds(pendingRefunds, system.alerts);", flat, StringComparison.Ordinal);
         // The list keeps the order the server gave (nearest deadline first); the page never sorts it.
         Assert.Contains("fill('dispute-list', ongoing, (dispute) => h('article',", page, StringComparison.Ordinal);
         Assert.DoesNotContain(".sort(", page[page.IndexOf("function renderDisputes", StringComparison.Ordinal)..page.IndexOf("function renderPendingRefunds", StringComparison.Ordinal)], StringComparison.Ordinal);
-        // Marked while waiting for the merchant, with the two days the lead promises or less to go; never once with the network.
-        Assert.Contains("const disputeSoonHours = 48;", page, StringComparison.Ordinal);
+        // Marked while waiting for the merchant, with the hours the alert settings give or less to go; never once with the network.
+        // The number is the server's, not the page's, and the lead says what it is.
+        Assert.Contains("function renderDisputes(ongoing, ended, alerts) {\n    const soonHours = alerts.disputeDeadlineWarnHours;", page.Replace("\r\n", "\n", StringComparison.Ordinal), StringComparison.Ordinal);
+        Assert.Contains("byId('dispute-mark-note').textContent = ', and a dispute is marked when the merchant has ' + soonHours + (soonHours === 1 ? ' hour' : ' hours') + ' or less';", page, StringComparison.Ordinal);
+        Assert.Contains("The nearest deadline comes first<span id=\"dispute-mark-note\"></span>.</p>", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("disputeSoonHours", page, StringComparison.Ordinal);
         Assert.Contains("const waiting = (dispute) => dispute.status === 'Open';", page, StringComparison.Ordinal);
-        Assert.Contains("const soon = (dispute) => waiting(dispute) && dispute.hoursToRespond <= disputeSoonHours;", page, StringComparison.Ordinal);
+        Assert.Contains("const soon = (dispute) => waiting(dispute) && dispute.hoursToRespond <= soonHours;", page, StringComparison.Ordinal);
         Assert.Contains("class: 'item' + (soon(dispute) ? ' overdue' : '')", page, StringComparison.Ordinal);
         Assert.Contains("waiting(dispute) ? h('span', { class: 'badge' + (soon(dispute) ? ' warn' : ''), text: timeLeft(dispute.hoursToRespond) }) : null", page, StringComparison.Ordinal);
         Assert.Contains("setTile('count-disputes', 'hint-disputes', String(ongoing.length), '', due ? due + ' due soon' : '', due > 0);", page, StringComparison.Ordinal);
-        Assert.Contains("marked when the merchant has two days or less", page, StringComparison.Ordinal);
         // What is left, as the server counted it: negative once the deadline has passed.
         Assert.Contains("if (hours < 0) { return 'Deadline passed'; }", page, StringComparison.Ordinal);
         Assert.Contains("if (hours < 1) { return 'Under an hour left'; }", page, StringComparison.Ordinal);
@@ -332,7 +335,7 @@ public sealed partial class ReviewConsoleTests(GatewayApiFactory factory) : ICla
     }
 
     [Fact]
-    public async Task ConsolePage_ListsTheRefundsTheCardNetworkHasNotConfirmed_MarkingTheOnesThatHaveWaitedAnHourOrMore()
+    public async Task ConsolePage_ListsTheRefundsTheCardNetworkHasNotConfirmed_MarkingTheOnesThatHaveWaitedTheMinutesTheAlertSettingsGive()
     {
         using var browser = factory.CreateClient();
 
@@ -345,22 +348,25 @@ public sealed partial class ReviewConsoleTests(GatewayApiFactory factory) : ICla
 
         Assert.Contains("class=\"tile\" href=\"#refunds\"", page, StringComparison.Ordinal);
         Assert.Contains("Refunds not confirmed</span>", page, StringComparison.Ordinal);
-        Assert.Contains("const refundSlowMinutes = 60;", page, StringComparison.Ordinal);
-        Assert.Contains("const slow = refunds.filter((refund) => refund.waitingMinutes >= refundSlowMinutes).length;", page, StringComparison.Ordinal);
-        Assert.Contains("setTile('count-refunds', 'hint-refunds', String(refunds.length), '', slow ? slow + ' waiting over an hour' : '', slow > 0);", page, StringComparison.Ordinal);
-        Assert.Contains("class: 'badge' + (refund.waitingMinutes >= refundSlowMinutes ? ' warn' : '')", page, StringComparison.Ordinal);
+        // Marked once it has waited the minutes the alert settings give; the number is the server's, and the lead says what it is.
+        Assert.Contains("function renderPendingRefunds(refunds, alerts) {\n    const slowMinutes = alerts.refundPendingAfterMinutes;", page.Replace("\r\n", "\n", StringComparison.Ordinal), StringComparison.Ordinal);
+        Assert.Contains("byId('refund-mark-note').textContent = '. A refund that has waited ' + waited(slowMinutes) + ' or more is marked';", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("refundSlowMinutes", page, StringComparison.Ordinal);
+        Assert.Contains("const isSlow = (refund) => refund.waitingMinutes >= slowMinutes;", page, StringComparison.Ordinal);
+        Assert.Contains("const slow = refunds.filter(isSlow).length;", page, StringComparison.Ordinal);
+        Assert.Contains("setTile('count-refunds', 'hint-refunds', String(refunds.length), '', slow ? slow + ' waiting too long' : '', slow > 0);", page, StringComparison.Ordinal);
         Assert.Contains("(minutes < 2 ? 'Under 2 minutes' : minutes < 120 ? minutes + ' minutes' : Math.floor(minutes / 60) + ' hours')", page, StringComparison.Ordinal);
         Assert.Contains("table(['Merchant', 'Amount', 'Asked', 'Waiting', 'Order', 'Refund']", page, StringComparison.Ordinal);
         // The six cells of a row, in the order of the six headings.
         Assert.Contains(
             "whoseDispute(refund), money(refund.amount, refund.currency), when(refund.requestedAt),\n"
-            + "        h('span', { class: 'badge' + (refund.waitingMinutes >= refundSlowMinutes ? ' warn' : ''), text: waited(refund.waitingMinutes) }),\n"
+            + "        h('span', { class: 'badge' + (isSlow(refund) ? ' warn' : ''), text: waited(refund.waitingMinutes) }),\n"
             + "        h('code', { text: short(refund.orderId) }), h('code', { text: short(refund.refundId) })]))",
             page.Replace("\r\n", "\n", StringComparison.Ordinal),
             StringComparison.Ordinal);
         Assert.Contains("byId('refund-list').replaceChildren(refunds.length\n      ? table(", page.Replace("\r\n", "\n", StringComparison.Ordinal), StringComparison.Ordinal);
         Assert.Contains("'No refunds are waiting for the card network.'", page, StringComparison.Ordinal);
-        Assert.Contains("The gateway sends them again by itself, so nothing here needs a decision.", page, StringComparison.Ordinal);
+        Assert.Contains("The gateway sends them again by itself, so nothing here needs a decision<span id=\"refund-mark-note\"></span>.</p>", page, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -1,0 +1,278 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using FiatCryptoGateway.Api.Contracts;
+using FiatCryptoGateway.Application.Payments;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using static FiatCryptoGateway.Api.Tests.DisputeFlows;
+
+namespace FiatCryptoGateway.Api.Tests;
+
+/// <summary>
+/// What the gateway's payment worker does on every pass: sweeps the payments, sends the refunds the card network could not
+/// take at first, and closes the card disputes whose deadline passed without an answer. A dispute the merchant never answered
+/// is lost on the network's clock, so the gateway has to close it on time even when another sweep is failing.
+/// </summary>
+public sealed class PaymentSweepTests(GatewayApiFactory factory) : IClassFixture<GatewayApiFactory>
+{
+    private static readonly DateTimeOffset Start = new(2026, 11, 24, 12, 0, 0, TimeSpan.Zero);
+
+    [Fact]
+    public async Task APass_ClosesTheDisputesWhoseDeadlinePassedUnanswered_AndNoOthers_AndAnotherPassChangesNothing()
+    {
+        var clock = new ManualTimeProvider(Start);
+        using var logs = new CapturedLogs();
+        using var host = Host(clock, logs);
+        using var merchant = Merchant(host);
+        var unanswered = await OpenedDisputeAsync(host, merchant); // due 1 December at 12:00
+        var answered = await OpenedDisputeAsync(host, merchant); // due then too, but the merchant answers it
+        using (var answer = await AnswerAsync(merchant, answered.DisputeId, """{ "text": "Delivered on 12 February." }"""))
+        {
+            Assert.Equal(HttpStatusCode.OK, answer.StatusCode);
+        }
+
+        clock.Advance(TimeSpan.FromDays(3));
+        var withTimeLeft = await OpenedDisputeAsync(host, merchant); // due 4 December
+        clock.Advance(TimeSpan.FromDays(4) + TimeSpan.FromHours(1)); // 1 December, 13:00: an hour past the first two deadlines
+
+        await Worker(host).RunCycleAsync(CancellationToken.None);
+
+        Assert.Equal(("Lost", "DEADLINE_PASSED"), await StateAsync(merchant, unanswered.DisputeId));
+        Assert.Equal(("UnderReview", "EVIDENCE_SUBMITTED"), await StateAsync(merchant, answered.DisputeId));
+        Assert.Equal(("Open", "DISPUTE_OPENED"), await StateAsync(merchant, withTimeLeft.DisputeId));
+        var lost = await ReadDisputeAsync(merchant, unanswered.DisputeId);
+
+        await Worker(host).RunCycleAsync(CancellationToken.None);
+
+        Assert.Equal(lost, await ReadDisputeAsync(merchant, unanswered.DisputeId));
+        Assert.Equal(("UnderReview", "EVIDENCE_SUBMITTED"), await StateAsync(merchant, answered.DisputeId));
+        Assert.Equal(("Open", "DISPUTE_OPENED"), await StateAsync(merchant, withTimeLeft.DisputeId));
+        Assert.DoesNotContain(logs.Entries, entry => entry.Level >= LogLevel.Error);
+    }
+
+    [Fact]
+    public async Task APass_ClosesNoMoreDisputesThanTheSweepBatch_TheOneWithTheOldestDeadlineFirst_AndTheNextPassTheRest()
+    {
+        var clock = new ManualTimeProvider(Start);
+        using var logs = new CapturedLogs();
+        using var host = Host(clock, logs, batchSize: "2");
+        using var merchant = Merchant(host);
+        var first = await OpenedDisputeAsync(host, merchant);
+        clock.Advance(TimeSpan.FromHours(1));
+        var second = await OpenedDisputeAsync(host, merchant);
+        clock.Advance(TimeSpan.FromHours(1));
+        var third = await OpenedDisputeAsync(host, merchant);
+        clock.Advance(TimeSpan.FromDays(8)); // all three are past their deadlines
+
+        await Worker(host).RunCycleAsync(CancellationToken.None);
+
+        Assert.Equal(
+            new[] { "Lost", "Lost", "Open" },
+            new[] { (await StateAsync(merchant, first.DisputeId)).Status, (await StateAsync(merchant, second.DisputeId)).Status, (await StateAsync(merchant, third.DisputeId)).Status });
+
+        await Worker(host).RunCycleAsync(CancellationToken.None);
+
+        Assert.Equal(("Lost", "DEADLINE_PASSED"), await StateAsync(merchant, third.DisputeId));
+    }
+
+    [Theory]
+    [InlineData("payment sweep")]
+    [InlineData("refund sweep")]
+    [InlineData("dispute deadline sweep")]
+    public async Task ASweepThatFails_IsLoggedAsAnError_AndTheOtherSweepsStillRun_AndItIsTriedAgainOnTheNextPass(string failing)
+    {
+        var clock = new ManualTimeProvider(Start);
+        using var logs = new CapturedLogs();
+        using var host = Host(clock, logs);
+        using var merchant = Merchant(host);
+        var dispute = await OpenedDisputeAsync(host, merchant);
+        clock.Advance(TimeSpan.FromDays(8)); // past its deadline
+        var attempts = FaultyStores.ControlOf(host.Services.GetRequiredService<IPaymentAttemptStore>());
+        var refunds = FaultyStores.ControlOf(host.Services.GetRequiredService<IMerchantRefundStore>());
+        var disputes = FaultyStores.ControlOf(host.Services.GetRequiredService<ICardDisputeStore>());
+        const string PaymentSweepCall = nameof(IPaymentAttemptStore.ListPendingExpiredAsync);
+        const string RefundSweepCall = nameof(IMerchantRefundStore.ListPendingAsync);
+        const string DisputeSweepCall = nameof(ICardDisputeStore.ListOpenPastDeadlineAsync);
+        (int Payments, int Refunds, int Disputes) Asked() =>
+            (attempts.CountOf(PaymentSweepCall), refunds.CountOf(RefundSweepCall), disputes.CountOf(DisputeSweepCall));
+        Action arm = failing switch
+        {
+            "payment sweep" => () => attempts.Fail(PaymentSweepCall),
+            "refund sweep" => () => refunds.Fail(RefundSweepCall),
+            _ => () => disputes.Fail(DisputeSweepCall),
+        };
+        Action mend = failing switch
+        {
+            "payment sweep" => () => attempts.Mend(PaymentSweepCall),
+            "refund sweep" => () => refunds.Mend(RefundSweepCall),
+            _ => () => disputes.Mend(DisputeSweepCall),
+        };
+        var before = Asked();
+        arm();
+
+        await Worker(host).RunCycleAsync(CancellationToken.None); // does not throw
+
+        var after = Asked();
+        Assert.Equal((1, 1, 1), (after.Payments - before.Payments, after.Refunds - before.Refunds, after.Disputes - before.Disputes)); // every sweep was tried
+        var failures = logs.Entries.Where(entry => entry.Level == LogLevel.Error && entry.Category.EndsWith(nameof(PaymentProcessingWorker), StringComparison.Ordinal)).ToList();
+        Assert.Equal([$"The {failing} failed; retrying on the next tick."], failures.Select(entry => entry.Message));
+        Assert.All(failures, entry => Assert.IsType<InvalidOperationException>(entry.Exception));
+        Assert.Equal(failing == "dispute deadline sweep" ? "Open" : "Lost", (await StateAsync(merchant, dispute.DisputeId)).Status);
+
+        mend();
+        await Worker(host).RunCycleAsync(CancellationToken.None);
+
+        Assert.Equal(("Lost", "DEADLINE_PASSED"), await StateAsync(merchant, dispute.DisputeId));
+        Assert.Single(logs.Entries, entry => entry.Level == LogLevel.Error); // nothing more went wrong
+    }
+
+    [Fact]
+    public async Task APassThatIsCancelled_StopsThere_WithoutCallingItAFailure_AndTheSweepsAfterItAreNotTried()
+    {
+        using var logs = new CapturedLogs();
+        using var host = Host(new ManualTimeProvider(Start), logs);
+        var attempts = FaultyStores.ControlOf(host.Services.GetRequiredService<IPaymentAttemptStore>());
+        var refunds = FaultyStores.ControlOf(host.Services.GetRequiredService<IMerchantRefundStore>());
+        var disputes = FaultyStores.ControlOf(host.Services.GetRequiredService<ICardDisputeStore>());
+        attempts.Fail(nameof(IPaymentAttemptStore.ListPendingExpiredAsync), () => new OperationCanceledException());
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Worker(host).RunCycleAsync(CancellationToken.None));
+
+        Assert.Equal(
+            (0, 0),
+            (refunds.CountOf(nameof(IMerchantRefundStore.ListPendingAsync)), disputes.CountOf(nameof(ICardDisputeStore.ListOpenPastDeadlineAsync))));
+        Assert.DoesNotContain(logs.Entries, entry => entry.Level >= LogLevel.Warning);
+    }
+
+    [Fact]
+    public async Task AWorkerThatIsOn_RunsThePassesOnItsOwnTimer_SoADisputeLeftUnansweredIsClosedWithoutAnyoneAsking()
+    {
+        var clock = new ManualTimeProvider(Start);
+        using var logs = new CapturedLogs();
+        using var host = Host(clock, logs);
+        using var merchant = Merchant(host);
+        var dispute = await OpenedDisputeAsync(host, merchant);
+        clock.Advance(TimeSpan.FromDays(7) + TimeSpan.FromMinutes(1));
+        var worker = Worker(host, new ProcessingOptions { Enabled = true, IntervalSeconds = 1 });
+
+        await worker.StartAsync(CancellationToken.None);
+        try
+        {
+            var watch = Stopwatch.StartNew();
+            var state = await StateAsync(merchant, dispute.DisputeId);
+            while (state.Status != "Lost" && watch.Elapsed < TimeSpan.FromSeconds(30))
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(100));
+                state = await StateAsync(merchant, dispute.DisputeId);
+            }
+
+            Assert.Equal(("Lost", "DEADLINE_PASSED"), state);
+        }
+        finally
+        {
+            await worker.StopAsync(CancellationToken.None);
+        }
+
+        Assert.DoesNotContain(logs.Entries, entry => entry.Level >= LogLevel.Error);
+    }
+
+    [Fact]
+    public async Task AWorkerThatIsOff_ReturnsAtOnce_AndOneThatIsOn_KeepsRunningUntilItIsStopped()
+    {
+        using var logs = new CapturedLogs();
+        using var host = Host(new ManualTimeProvider(Start), logs);
+        var off = Worker(host, new ProcessingOptions { Enabled = false });
+        var on = Worker(host, new ProcessingOptions { Enabled = true, IntervalSeconds = 1 });
+
+        await off.StartAsync(CancellationToken.None);
+        await on.StartAsync(CancellationToken.None);
+
+        await off.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10)); // it may start on another thread, but it ends without looping
+        Assert.True(off.ExecuteTask.IsCompletedSuccessfully);
+        Assert.False(on.ExecuteTask!.IsCompleted);
+        await on.StopAsync(CancellationToken.None);
+        Assert.True(on.ExecuteTask.IsCompleted);
+    }
+
+    private static async Task<(string Status, string Cause)> StateAsync(HttpClient merchant, Guid disputeId)
+    {
+        var dispute = await ReadDisputeAsync(merchant, disputeId);
+        return (dispute.Status, dispute.Cause);
+    }
+
+    private static async Task<DisputeResponse> ReadDisputeAsync(HttpClient merchant, Guid disputeId) =>
+        (await merchant.GetFromJsonAsync<DisputeResponse>(new Uri($"/v1/disputes/{disputeId}", UriKind.Relative)))!;
+
+    /// <summary>The worker the host registered, or, given settings, one made from the host's services with those settings.</summary>
+    private static PaymentProcessingWorker Worker(WebApplicationFactory<Program> host, ProcessingOptions? processing = null) =>
+        processing is null
+            ? host.Services.GetServices<IHostedService>().OfType<PaymentProcessingWorker>().Single()
+            : new PaymentProcessingWorker(
+                host.Services.GetRequiredService<PaymentProcessor>(),
+                host.Services.GetRequiredService<MerchantRefundService>(),
+                host.Services.GetRequiredService<CardDisputeService>(),
+                Options.Create(processing),
+                host.Services.GetRequiredService<IOptions<ProcessorOptions>>(),
+                host.Services.GetRequiredService<TimeProvider>(),
+                NullLogger<PaymentProcessingWorker>.Instance);
+
+    private WebApplicationFactory<Program> Host(ManualTimeProvider clock, CapturedLogs logs, string? batchSize = null) =>
+        factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("Gateway:Fiat:Provider", "Processor");
+            if (batchSize is not null)
+            {
+                builder.UseSetting("Gateway:Processor:SweepBatchSize", batchSize);
+            }
+
+            builder.ConfigureLogging(logging => logging.AddProvider(logs));
+            builder.ConfigureTestServices(services =>
+            {
+                services.AddSingleton<TimeProvider>(clock);
+                services.Intercept<IPaymentAttemptStore>();
+                services.Intercept<IMerchantRefundStore>();
+                services.Intercept<ICardDisputeStore>();
+            });
+        });
+
+    private static HttpClient Merchant(WebApplicationFactory<Program> host)
+    {
+        var client = host.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", GatewayApiFactory.ClientAKey);
+        return client;
+    }
+
+    /// <summary>Everything the host logged, with its level and where it came from.</summary>
+    private sealed class CapturedLogs : ILoggerProvider
+    {
+        private readonly ConcurrentQueue<(LogLevel Level, string Category, string Message, Exception? Exception)> _entries = new();
+
+        public IReadOnlyList<(LogLevel Level, string Category, string Message, Exception? Exception)> Entries => [.. _entries];
+
+        public ILogger CreateLogger(string categoryName) => new Capture(categoryName, _entries);
+
+        public void Dispose()
+        {
+        }
+
+        private sealed class Capture(string category, ConcurrentQueue<(LogLevel Level, string Category, string Message, Exception? Exception)> entries) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state)
+                where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+                entries.Enqueue((logLevel, category, formatter(state, exception), exception));
+        }
+    }
+}

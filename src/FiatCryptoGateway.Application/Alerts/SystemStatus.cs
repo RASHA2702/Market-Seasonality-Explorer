@@ -16,6 +16,8 @@ public static class AlertKeys
         ("payment", "stuck payment", "stuck payments"),
         ("reconciliation","reconciliation day with differences", "reconciliation days with differences"),
         ("webhook", "failed notification", "failed notifications"),
+        ("dispute", "card dispute needing attention", "card disputes needing attention"),
+        ("refund", "refund waiting for the card network", "refunds waiting for the card network"),
         ("backup", "backup problem", "backup problems"),
     ];
 
@@ -81,6 +83,8 @@ public sealed record AlertStatus(
     int Recipients,
     int CheckIntervalMinutes,
     int ReviewWarnAfterHours,
+    int DisputeDeadlineWarnHours,
+    int RefundPendingAfterMinutes,
     IReadOnlyList<AlertProblem> Open,
     IReadOnlyList<AlertEmail> RecentEmails);
 
@@ -126,6 +130,8 @@ public sealed class SystemStatusService(
                 settings.Recipients.Count,
                 settings.CheckIntervalMinutes,
                 settings.ReviewWarnAfterHours,
+                settings.DisputeDeadlineWarnHours,
+                settings.RefundPendingAfterMinutes,
                 open,
                 [.. emails.Select(entry => new AlertEmail(entry.SentAt, entry.Kind, entry.ProblemKeys.Count, AlertKeys.Describe(entry.ProblemKeys)))]));
     }

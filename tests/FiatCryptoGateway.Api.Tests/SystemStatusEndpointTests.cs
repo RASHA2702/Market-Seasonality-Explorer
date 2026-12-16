@@ -1,16 +1,20 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text.Json;
 using FiatCryptoGateway.Api.Alerts;
 using FiatCryptoGateway.Api.Contracts;
 using FiatCryptoGateway.Application.Alerts;
 using FiatCryptoGateway.Application.Payments;
 using FiatCryptoGateway.Application.Ports;
+using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Domain.Payments;
 using FiatCryptoGateway.Sandbox;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using static FiatCryptoGateway.Api.Tests.DisputeFlows;
 
 namespace FiatCryptoGateway.Api.Tests;
 
@@ -155,7 +159,89 @@ public sealed class SystemStatusEndpointTests(GatewayApiFactory factory) : IClas
         Assert.Equal(("NotSetUp", false), (status.Backups.State, status.Backups.Watched));
         Assert.False(status.Alerts.EmailOn);
         Assert.Equal(0, status.Alerts.Recipients);
+        Assert.Equal((48, 60), (status.Alerts.DisputeDeadlineWarnHours, status.Alerts.RefundPendingAfterMinutes)); // what the console marks by default
     }
+
+    [Fact]
+    public async Task TheStatus_SaysHowNearADisputeDeadlineAndHowLongAnUnconfirmedRefundAreMarked_AsTheSettingsGiveThem()
+    {
+        using var host = factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("Gateway:Alerts:DisputeDeadlineWarnHours", "36");
+            builder.UseSetting("Gateway:Alerts:RefundPendingAfterMinutes", "45");
+        });
+        using var reviewer = await host.SignInReviewerAsync();
+
+        using var response = await reviewer.GetAsync(SystemPath);
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+
+        var alerts = json.RootElement.GetProperty("alerts"); // the names the console's code reads
+        Assert.Equal((36, 45), (alerts.GetProperty("disputeDeadlineWarnHours").GetInt32(), alerts.GetProperty("refundPendingAfterMinutes").GetInt32()));
+    }
+
+    [Fact]
+    public async Task ADisputeThatIsNearItsDeadlineOrPastIt_IsAnOpenProblem_AndOneThatWasAnsweredIsNot()
+    {
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 11, 24, 12, 0, 0, TimeSpan.Zero));
+        using var host = factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("Gateway:Fiat:Provider", "Processor");
+            builder.ConfigureTestServices(services => services.AddSingleton<TimeProvider>(clock));
+        });
+        using var merchant = host.CreateClient();
+        merchant.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", GatewayApiFactory.ClientAKey);
+        var unanswered = await OpenedDisputeAsync(host, merchant);
+        var answered = await OpenedDisputeAsync(host, merchant);
+        using (var answer = await AnswerAsync(merchant, answered.DisputeId, """{ "text": "Delivered on 12 February." }"""))
+        {
+            Assert.Equal(HttpStatusCode.OK, answer.StatusCode);
+        }
+
+        clock.Advance(TimeSpan.FromDays(5) + TimeSpan.FromHours(1)); // 47 hours to go
+        using (var reviewer = await host.SignInReviewerAsync())
+        {
+            var warned = Assert.Single((await GetAsync(reviewer)).Alerts.Open);
+            Assert.Equal(
+                ("Warning", $"Card dispute {Short(unanswered.DisputeId)} of client-a has 47 hours left for the merchant to answer, and it has not."),
+                (warned.Severity, warned.Text));
+        }
+
+        clock.Advance(TimeSpan.FromDays(2) - TimeSpan.FromHours(1) + TimeSpan.FromMinutes(31)); // 31 minutes past the deadline, and nothing has closed it (the worker is off here)
+        using (var reviewer = await host.SignInReviewerAsync())
+        {
+            var late = Assert.Single((await GetAsync(reviewer)).Alerts.Open);
+            Assert.Equal(
+                ("Urgent", $"Card dispute {Short(unanswered.DisputeId)} of client-a is 31 minutes past the merchant's deadline and still open. The gateway closes it by itself, so check that the gateway is running."),
+                (late.Severity, late.Text));
+        }
+    }
+
+    [Fact]
+    public async Task ARefundTheCardNetworkHasNotConfirmed_IsAnOpenProblem_OnceItHasWaitedTheHourTheSettingsGive()
+    {
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 11, 24, 12, 0, 0, TimeSpan.Zero));
+        using var host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services => services.AddSingleton<TimeProvider>(clock)));
+        var refund = MerchantRefund.Request(
+            Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "client-a", new Money(2_500m, host.Services.GetRequiredService<AssetCatalog>().Get(AssetId.Fiat("INR"))), "Item returned.", "gp_rfd_status_test", clock.GetUtcNow());
+        await host.Services.GetRequiredService<IMerchantRefundStore>().AddAsync(refund, None);
+
+        clock.Advance(TimeSpan.FromMinutes(59));
+        using (var reviewer = await host.SignInReviewerAsync())
+        {
+            Assert.Empty((await GetAsync(reviewer)).Alerts.Open);
+        }
+
+        clock.Advance(TimeSpan.FromMinutes(1));
+        using (var reviewer = await host.SignInReviewerAsync())
+        {
+            var problem = Assert.Single((await GetAsync(reviewer)).Alerts.Open);
+            Assert.Equal(
+                ("Warning", $"A refund for order {Short(refund.OrderId)} (client-a) has waited 60 minutes for the card network. The gateway keeps sending it again."),
+                (problem.Severity, problem.Text));
+        }
+    }
+
+    private static string Short(Guid id) => id.ToString("N")[..8].ToUpperInvariant();
 
     [Fact]
     public async Task OnlyReviewersMaySee_TheSystemStatus()

@@ -6,21 +6,21 @@ namespace FiatCryptoGateway.Api;
 
 /// <summary>
 /// Periodically finishes what a crash or an outage left half done in the payment processor: ends attempts that ran out
-/// of time, captures payments the network approved, records captured payments on their orders, and sends merchants'
-/// refunds the network could not take at first. Every step it calls is safe to repeat, so overlapping with a customer's or
-/// a merchant's own request, or with another instance, is harmless.
+/// of time, captures payments the network approved, records captured payments on their orders, sends merchants'
+/// refunds the network could not take at first, and closes the card disputes whose deadline passed without an answer (the
+/// card network counts those as lost). Every step it calls is safe to repeat, so overlapping with a customer's or a
+/// merchant's own request, or with another instance, is harmless. Each step stands alone: one that fails is logged and
+/// the others still run, so a stuck refund can never keep a dispute from being closed on time.
 /// </summary>
 public sealed partial class PaymentProcessingWorker(
     PaymentProcessor processor,
     MerchantRefundService refunds,
+    CardDisputeService disputes,
     IOptions<ProcessingOptions> options,
+    IOptions<ProcessorOptions> processorOptions,
     TimeProvider time,
     ILogger<PaymentProcessingWorker> logger) : BackgroundService
 {
-    [SuppressMessage(
-        "Design",
-        "CA1031:Do not catch general exception types",
-        Justification = "A failed cycle is logged and retried on the next tick; the worker must keep running.")]
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         if (!options.Value.Enabled)
@@ -31,24 +31,51 @@ public sealed partial class PaymentProcessingWorker(
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(Math.Max(1, options.Value.IntervalSeconds)), time);
         while (await timer.WaitForNextTickAsync(stoppingToken))
         {
-            try
-            {
-                var result = await processor.SweepAsync(stoppingToken);
-                if (result.Total > 0)
-                {
-                    LogSwept(logger, result.Expired, result.Captured, result.Recorded, result.Lapsed, result.Failed);
-                }
+            await RunCycleAsync(stoppingToken);
+        }
+    }
 
-                var refunded = await refunds.SendPendingAsync(stoppingToken);
-                if (refunded.Refunded + refunded.StillPending > 0)
-                {
-                    LogRefundsSwept(logger, refunded.Refunded, refunded.StillPending);
-                }
-            }
-            catch (Exception exception) when (exception is not OperationCanceledException)
+    /// <summary>
+    /// One pass of every sweep: the payments, then the merchants' refunds, then the disputes past their deadline. It does not
+    /// throw when a sweep fails (the failure is logged and the next pass tries again), only when it is cancelled.
+    /// </summary>
+    public async Task RunCycleAsync(CancellationToken cancellationToken)
+    {
+        await RunStepAsync("payment sweep", async () =>
+        {
+            var result = await processor.SweepAsync(cancellationToken);
+            if (result.Total > 0)
             {
-                LogCycleFailed(logger, exception);
+                LogSwept(logger, result.Expired, result.Captured, result.Recorded, result.Lapsed, result.Failed);
             }
+        });
+
+        await RunStepAsync("refund sweep", async () =>
+        {
+            var refunded = await refunds.SendPendingAsync(cancellationToken);
+            if (refunded.Refunded + refunded.StillPending > 0)
+            {
+                LogRefundsSwept(logger, refunded.Refunded, refunded.StillPending);
+            }
+        });
+
+        // Each dispute it closes is logged by the dispute service itself.
+        await RunStepAsync("dispute deadline sweep", () => disputes.CloseExpiredAsync(processorOptions.Value.SweepBatchSize, cancellationToken));
+    }
+
+    [SuppressMessage(
+        "Design",
+        "CA1031:Do not catch general exception types",
+        Justification = "A failed sweep is logged and retried on the next tick; the worker must keep running, and the other sweeps still run.")]
+    private async Task RunStepAsync(string step, Func<Task> sweep)
+    {
+        try
+        {
+            await sweep();
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            LogStepFailed(logger, step, exception);
         }
     }
 
@@ -58,6 +85,6 @@ public sealed partial class PaymentProcessingWorker(
     [LoggerMessage(Level = LogLevel.Information, Message = "Refund sweep: {Refunded} refunds returned to customers, {StillPending} still waiting for the payment network.")]
     private static partial void LogRefundsSwept(ILogger logger, int refunded, int stillPending);
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "A payment sweep failed; retrying on the next tick.")]
-    private static partial void LogCycleFailed(ILogger logger, Exception exception);
+    [LoggerMessage(Level = LogLevel.Error, Message = "The {Step} failed; retrying on the next tick.")]
+    private static partial void LogStepFailed(ILogger logger, string step, Exception exception);
 }

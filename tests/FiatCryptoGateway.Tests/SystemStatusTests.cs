@@ -143,6 +143,10 @@ public sealed class SystemStatusTests
         Assert.Equal("No problems", AlertKeys.Describe([]));
         Assert.Equal("1 held payment", AlertKeys.Describe(["held:a:due"]));
         Assert.Equal("1 failed notification, 1 backup problem", AlertKeys.Describe(["backup:failed:20261126T090000", "webhook:x"]));
+        Assert.Equal("1 card dispute needing attention", AlertKeys.Describe(["dispute:a:due"]));
+        Assert.Equal(
+            "1 failed notification, 2 card disputes needing attention, 1 refund waiting for the card network, 1 backup problem",
+            AlertKeys.Describe(["backup:stale", "refund:pending:c", "dispute:a:due", "dispute:b:late", "webhook:x"]));
     }
 
     private static (DateTimeOffset, AlertKind, int, string) Tuple(AlertEmail email) => (email.SentAt, email.Kind, email.Problems, email.Summary);

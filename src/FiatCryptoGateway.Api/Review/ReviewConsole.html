@@ -153,7 +153,7 @@ ul.plain li:last-child { border-bottom: 0; }
 
     <section class="card" id="disputes">
       <h2>Card disputes</h2>
-      <p class="lead">Card payments a cardholder's bank has disputed. The card network took the money back when it opened the dispute, and the merchant owes it until the dispute is won. The merchant answers once, or accepts it, before the deadline, and the card network then rules. You only watch: nothing here can be decided. The nearest deadline comes first, and a dispute is marked when the merchant has two days or less.</p>
+      <p class="lead">Card payments a cardholder's bank has disputed. The card network took the money back when it opened the dispute, and the merchant owes it until the dispute is won. The merchant answers once, or accepts it, before the deadline, and the card network then rules. You only watch: nothing here can be decided. The nearest deadline comes first<span id="dispute-mark-note"></span>.</p>
       <div id="dispute-list"></div>
       <details>
         <summary id="ended-summary">Recently ended</summary>
@@ -164,7 +164,7 @@ ul.plain li:last-child { border-bottom: 0; }
 
     <section class="card" id="refunds">
       <h2>Refunds waiting for the card network</h2>
-      <p class="lead">Refunds merchants asked for that the card network has not yet confirmed, longest first. The gateway sends them again by itself, so nothing here needs a decision.</p>
+      <p class="lead">Refunds merchants asked for that the card network has not yet confirmed, longest first. The gateway sends them again by itself, so nothing here needs a decision<span id="refund-mark-note"></span>.</p>
       <div id="refund-list"></div>
     </section>
 
@@ -526,8 +526,6 @@ ul.plain li:last-child { border-bottom: 0; }
     DEADLINE_PASSED: 'The merchant did not answer in time', NETWORK_RULED_FOR_MERCHANT: 'The network ruled for the merchant',
     NETWORK_RULED_AGAINST_MERCHANT: 'The network ruled against the merchant',
   };
-  const disputeSoonHours = 48; // a dispute still waiting for the merchant, with this long or less to go, is marked
-
   // What the server counted: negative once the network's deadline has passed and the gateway has not yet closed the dispute.
   function timeLeft(hours) {
     if (hours < 0) { return 'Deadline passed'; }
@@ -579,9 +577,12 @@ ul.plain li:last-child { border-bottom: 0; }
     return details;
   }
 
-  function renderDisputes(ongoing, ended) {
+  // A dispute still waiting for the merchant is marked when it has the hours the alert settings give, or less, to go.
+  function renderDisputes(ongoing, ended, alerts) {
+    const soonHours = alerts.disputeDeadlineWarnHours;
+    byId('dispute-mark-note').textContent = ', and a dispute is marked when the merchant has ' + soonHours + (soonHours === 1 ? ' hour' : ' hours') + ' or less';
     const waiting = (dispute) => dispute.status === 'Open';
-    const soon = (dispute) => waiting(dispute) && dispute.hoursToRespond <= disputeSoonHours;
+    const soon = (dispute) => waiting(dispute) && dispute.hoursToRespond <= soonHours;
     const due = ongoing.filter(soon).length;
     setTile('count-disputes', 'hint-disputes', String(ongoing.length), '', due ? due + ' due soon' : '', due > 0);
     fill('dispute-list', ongoing, (dispute) => h('article', { class: 'item' + (soon(dispute) ? ' overdue' : '') },
@@ -617,16 +618,19 @@ ul.plain li:last-child { border-bottom: 0; }
   }
 
   // Refunds merchants asked for that the card network has not confirmed. The gateway sends them again by itself.
-  const refundSlowMinutes = 60; // a refund waiting this long is marked
   const waited = (minutes) => (minutes < 2 ? 'Under 2 minutes' : minutes < 120 ? minutes + ' minutes' : Math.floor(minutes / 60) + ' hours');
 
-  function renderPendingRefunds(refunds) {
-    const slow = refunds.filter((refund) => refund.waitingMinutes >= refundSlowMinutes).length;
-    setTile('count-refunds', 'hint-refunds', String(refunds.length), '', slow ? slow + ' waiting over an hour' : '', slow > 0);
+  // A refund is marked when it has waited the minutes the alert settings give, or more.
+  function renderPendingRefunds(refunds, alerts) {
+    const slowMinutes = alerts.refundPendingAfterMinutes;
+    byId('refund-mark-note').textContent = '. A refund that has waited ' + waited(slowMinutes) + ' or more is marked';
+    const isSlow = (refund) => refund.waitingMinutes >= slowMinutes;
+    const slow = refunds.filter(isSlow).length;
+    setTile('count-refunds', 'hint-refunds', String(refunds.length), '', slow ? slow + ' waiting too long' : '', slow > 0);
     byId('refund-list').replaceChildren(refunds.length
       ? table(['Merchant', 'Amount', 'Asked', 'Waiting', 'Order', 'Refund'], refunds.map((refund) => [
         whoseDispute(refund), money(refund.amount, refund.currency), when(refund.requestedAt),
-        h('span', { class: 'badge' + (refund.waitingMinutes >= refundSlowMinutes ? ' warn' : ''), text: waited(refund.waitingMinutes) }),
+        h('span', { class: 'badge' + (isSlow(refund) ? ' warn' : ''), text: waited(refund.waitingMinutes) }),
         h('code', { text: short(refund.orderId) }), h('code', { text: short(refund.refundId) })]))
       : h('p', { class: 'empty', text: 'No refunds are waiting for the card network.' }));
   }
@@ -778,8 +782,8 @@ ul.plain li:last-child { border-bottom: 0; }
     renderFailed(failed);
     renderLedger(ledger);
     renderSystem(system);
-    renderDisputes(disputes, endedDisputes);
-    renderPendingRefunds(pendingRefunds);
+    renderDisputes(disputes, endedDisputes, system.alerts);
+    renderPendingRefunds(pendingRefunds, system.alerts);
     byId('console-error').hidden = true;
     byId('updated').textContent = 'Updated ' + when(new Date().toISOString()) + '.';
     for (const tile of document.querySelectorAll('.tile')) {

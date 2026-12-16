@@ -534,6 +534,8 @@ public sealed record AlertStatusResponse(
     int Recipients,
     int CheckIntervalMinutes,
     int ReviewWarnAfterHours,
+    int DisputeDeadlineWarnHours,
+    int RefundPendingAfterMinutes,
     IReadOnlyList<AlertProblemResponse> Open,
     IReadOnlyList<AlertEmailResponse> RecentEmails);
 
@@ -557,6 +559,8 @@ public sealed record SystemStatusResponse(DateTimeOffset CheckedAt, BackupStatus
                 status.Alerts.Recipients,
                 status.Alerts.CheckIntervalMinutes,
                 status.Alerts.ReviewWarnAfterHours,
+                status.Alerts.DisputeDeadlineWarnHours,
+                status.Alerts.RefundPendingAfterMinutes,
                 [.. status.Alerts.Open.Select(problem => new AlertProblemResponse(problem.Severity.ToString(), problem.Text))],
                 [.. status.Alerts.RecentEmails.Select(email => new AlertEmailResponse(email.SentAt, email.Kind.ToString(), email.Problems, email.Summary))]));
     }
