@@ -340,6 +340,45 @@ has a life after it opens. The merchant answers it once, in its own words, or ac
 **Next:** M4, merchant balances, fees and the payout schedule. It is also where what merchants owe for refunds and disputes comes
 out of their settlements and counts against one limit.
 
+### M4: merchant balances, fees and the payout schedule (started 2026-12-16)
+
+**WORKING ASSUMPTIONS** (the plan of 2026-12-16), for the lawyer and the accountant to confirm or replace. Every figure is a
+setting, and none is a statement of what the law requires. All of it stays in the sandbox: the schedule only decides when a
+simulated stablecoin transfer to the merchant's wallet is sent.
+
+**Where it starts.** One set of fee rules for every merchant (`Gateway:Pricing`: a 1.5% service fee, 18% GST on the fee, a 0.5%
+spread). Every payment settles the moment its crypto is bought, as one transfer. No merchant has a balance: the books know what a
+payment owes its merchant only for the seconds before the transfer. What merchants owe for refunds and disputes only grows.
+
+1. **Terms live with the merchant's other settings** (`Gateway:ApiKeys:Clients:N:Fees` and `...:SettlementSchedule`) until M6
+   moves them into the product. A merchant can read its own terms and cannot change them. A merchant with none gets the global
+   rules.
+2. **Fee terms.** A merchant's percentage replaces the global one. An optional fixed fee and an optional minimum fee are in
+   rupees; the minimum is a floor on the percentage fee plus the fixed fee. GST stays at the global rate and is charged on the
+   whole fee. Fixed and minimum fees apply to payments priced in rupees (the only currency cards and UPI take here); a payment
+   priced in another currency pays the percentage only.
+3. **Schedule.** `Immediate` (as built, and the default) or `Daily`: a payment whose crypto was bought up to the day's cut-off
+   (a time of day, UTC) settles at that day's cut-off plus N days (0 to 30); one bought after the cut-off settles a day later.
+   Calendar days, no bank-holiday calendar. Holding a merchant's money for days is for the lawyer (A4).
+4. **The schedule covers settlements in stablecoins** (card and UPI orders, and payments made in crypto). Payments paid out in
+   rupees (M9) go out as soon as the exchange and the payout network confirm, as today.
+5. **A payment waiting for its settlement is not complete**, so it cannot be refunded or disputed until it settles, as today.
+6. **Balances come from the ledger, which does not change.** Each entry is tied to a merchant through its order or payment.
+   What a merchant owes (`receivable_from_merchants`), what is waiting to settle (`payable_to_merchants`), the fees and the GST
+   are read from the entries, and a check shows that the merchants' figures add up to the ledger's own totals.
+7. **What merchants owe is taken out of settlements** (4d), as crypto worth the rupees owed at the order's market rate, never
+   more than the payment settles. The gateway keeps that crypto, and the books set the debt against what it owes the merchant
+   through a clearing account in both currencies. Disputed amounts count toward the ₹50,000 limit. A merchant that owes and has
+   no settlement to take it from is flagged to the reviewer; a reviewer cannot record repayments or write debts off yet (D8).
+
+**Plan, in five slices** (each with tests, a breakage check, a real run where it shows something, a signed commit and CI):
+
+- **4a Fee terms per merchant:** the terms, checked at start-up, used by every quote, shown to the merchant.
+- **4b Balance and statement:** a merchant reads its balance and a statement; a check that the merchants add up to the ledger.
+- **4c Payout schedule:** payments wait until due; the merchant sees when; a waiting payment is not "stuck".
+- **4d What merchants owe:** disputes count toward the limit; the owed amount is taken out of settlements.
+- **4e Console, alerts, docs and a real run.**
+
 ### M8: customers pay in stablecoins (started 2026-12-01)
 
 **WORKING ASSUMPTIONS**, for the lawyer and the accountant to confirm or replace. Everything below is simulated: there is no
