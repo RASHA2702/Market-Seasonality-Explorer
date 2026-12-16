@@ -103,7 +103,10 @@ purchase, when no fee has been taken, so there is no fee or GST to reverse. A re
 the gateway) is debited and the processor's clearing account credited. The fee and its GST are kept, with no credit note,
 as a working assumption the accountant has to confirm (compliance backlog D3). A card dispute is booked when the network
 opens it, as it has taken the money back by then: `receivable_from_merchants` is debited and the processor's clearing account
-credited (`CHARGEBACK`, under the network's case reference; D8).
+credited (`CHARGEBACK`, under the network's case reference; D8). If the network rules for the merchant, it gives the amount
+back to the processor: the clearing account is debited and `receivable_from_merchants` credited (`CHARGEBACK_REVERSED`, under
+the same case, dated by the network's own clock). A dispute the merchant loses books nothing more, so what the merchant owes
+stays as it was.
 
 **Customer money is kept apart from the company's own** (a working assumption pending the accountant). Two liability
 accounts hold it: `funds_held_for_customers`, what a customer paid in rupees until it is converted or refunded, and
@@ -210,6 +213,26 @@ for its tests. Only the chosen one is the order flow's provider and the source r
   new refund does, and a refund's insert checks for a dispute after taking that lock, so a refund recorded at the same moment
   on another instance either waits and is refused or came first. A notice sent again finds the dispute already recorded and
   returns it.
+  A dispute then moves at most twice more, and never back: the merchant answers an `Open` one once, before the deadline
+  (`UnderReview`, plain text, never a card number); the merchant accepts it or the deadline passes (`Lost`); or the network
+  rules, for the merchant only on an answered dispute (`Won`) and against it whenever the dispute is going (`Lost`). Each move
+  is decided under the same per-merchant lock, and saved with its history entry and its notification in one transaction; a
+  ruling for the merchant also saves its journal entry (`CHARGEBACK_REVERSED`, which gives the amount back to the processor's
+  clearing account and takes it off what the merchant owes), and a loss books nothing. A move another process made first is
+  not overwritten: the save checks the dispute's version, and the sweep leaves a dispute that changed meanwhile for its next
+  pass. The database holds the same rules (migration 026): a move is allowed only for its cause, an answer or an acceptance only before
+  the deadline and a loss for the deadline only at or after it, the answer is kept once, and a dispute that has ended never
+  changes.
+  The payment worker closes the disputes nobody answered by their deadline as the third of its sweeps, after the payments and
+  the merchants' refunds. Each sweep runs inside its own guard: one that fails is logged as an error and tried again on the
+  next pass, and the others still run, so a refund the network keeps refusing cannot keep a dispute from being closed on time.
+  A pass that is cancelled stops there and is not a failure.
+  The alert check for disputes and refunds (`CardPaymentAlertChecks`) reads through the services, not the stores: a dispute
+  still waiting for the merchant with `DisputeDeadlineWarnHours` or less to go is a warning, one still open
+  `StuckPaymentAfterMinutes` past its deadline is urgent (the worker should have closed it within seconds), and a refund the
+  network has not confirmed after `RefundPendingAfterMinutes` is a warning. The reviewer console marks disputes and refunds
+  with the same two settings, which the system status gives it, so what the console marks and what the alerts report never
+  disagree.
 - **Not yet.** The rails themselves do not check currency (the risk rules do), and a payment the processor captured twice at
   a real network would need a refund of the second.
 

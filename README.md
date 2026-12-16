@@ -27,7 +27,7 @@ provider setting that looks live (a non-test environment or URL, or a live-looki
 | Payment processor | The gateway collects rupees with its own processor, which takes cards and UPI. In the sandbox it talks to two simulated networks that accept **test numbers only**: any other card number, even a valid one, is refused, and nothing typed is ever stored or logged (an attempt keeps only the brand and last four digits, or the UPI address). Each try to pay is kept as a payment attempt with its full history, an order is charged once, and a background sweep finishes whatever a crash left half done. |
 | Risk rules | Before the payment network is asked, a payment is checked against settings: rupees only, a cap on one payment, a daily limit per merchant, and limits on tries with one card or UPI address and by one merchant. A merchant you list as verified gets higher caps. A payment over a limit is declined and recorded with its own reason, and nothing is charged. The numbers are placeholders for your lawyer and accountant. |
 | Merchant refunds | A merchant refunds all or part of a card or UPI payment it has been paid for, through the API (`POST /v1/orders/{id}/refunds`), in several parts if it likes, within 180 days, and never more than was taken. The gateway's processor returns the money to the customer at once, and the merchant owes it to the gateway from then on, up to a limit (₹50,000 to start); taking it out of later settlements comes with M4. Each refund is booked, listed on the processor's daily report and reconciled, and the merchant is notified by webhook. If the payment network cannot be reached, the refund waits and is sent later, never twice. The figures are placeholders for your lawyer and accountant. |
-| Card disputes | When a customer's bank disputes a card payment, the card network takes the disputed amount back at once and tells the gateway, which records the dispute, books what the merchant now owes and tells the merchant by webhook. The merchant sees its disputes through the API (`/v1/disputes`) and has 7 days to answer; evidence and the network's decision come next. A disputed payment is never also refunded. In the sandbox, the simulated card network opens a dispute when asked (`POST /v1/sandbox/orders/{id}/dispute`). |
+| Card disputes | When a customer's bank disputes a card payment, the card network takes the disputed amount back at once and tells the gateway, which records the dispute, books what the merchant now owes and tells the merchant by webhook. The merchant has 7 days to answer once, in its own words, or to accept it (`/v1/disputes/{id}/evidence`, `/accept`); the card network then rules. A dispute left unanswered is lost when its deadline passes, and the gateway closes it by itself; one the network rules for the merchant gives the money back, and the books show it. A disputed payment is never also refunded. The reviewer console lists every merchant's disputes and the refunds still waiting for the card network, and an alert email warns when a deadline is near. In the sandbox, the simulated card network opens a dispute and rules on it when asked (`POST /v1/sandbox/orders/{id}/dispute`, `POST /v1/sandbox/disputes/{id}/decide`). The deadline and the rules are placeholders for your lawyer and accountant. |
 | Hosted checkout | Every order comes with a signed link to a mobile-first page the gateway hosts. The customer sees the merchant, the amount in rupees and the deadline, and pays by UPI or card. The details go to the gateway's own processor; the page handles the bank's check (a one-time password, or approving a UPI request) and says in plain words why a payment did not go through, with the forms back to try again. Nothing typed is ever put back into a page or an address. Customers see only "waiting for payment", "payment received", "refund started", "refunded" or "expired": compliance holds look like any received payment. The page loads nothing from other sites and cannot be framed. |
 | Settlement wallets | Each merchant registers one wallet per network to be paid into. Every new wallet is screened: a clean one can receive payments only after a 24-hour cooling-off period, so a merchant can disable a wallet it did not add; a risky one, or one whose screening could not finish, waits for a reviewer; a sanctioned one can never be approved. Merchants see only neutral statuses. |
 | Payout destinations (in progress) | A merchant paid in rupees registers a bank account (account number and IFSC) or a UPI address. The payout partner confirms the account exists and says whose it is; the gateway keeps only the partner's reference and a masked form (`Test Bank XXXX0001`), never the account number. An account in the merchant's own name is usable after a 24-hour cooling-off period; any other name, or a risky holder, waits for a reviewer; a sanctioned holder can never be approved. One destination of each kind is in use at a time, and the merchant is told of every change by webhook. In the sandbox only the published test accounts are accepted (listed in [docs/own-gateway.md](docs/own-gateway.md)). Stored in PostgreSQL (migration 019) and registered through the merchant API (`/v1/payout-destinations`). A reviewer sees the ones waiting in the console, with the name the bank holds beside the merchant's own, and approves or rejects them; one left waiting too long raises an alert. |
@@ -39,7 +39,7 @@ provider setting that looks live (a non-test environment or URL, or a live-looki
 | Containers and HTTPS | The API as a small container image (no shell, non-root, read-only), started with PostgreSQL behind an HTTPS proxy (Caddy) by one command. Caddy gets and renews certificates by itself: a local one for this machine, a public one for a real domain. The reviewer console and review API answer only from private networks (configurable), and per-client sign-in limits use the address the proxy saw, which clients cannot fake. Checked end to end in CI. |
 | Database backups | Every night (and at start), the database is dumped, restored into a scratch database and checked (the ledger balances, nothing is missing), then encrypted to a key you keep off the server. Old local copies are pruned; new ones can be copied off-site. A restore command recovers any backup into a new database, never over the live one. CI backs up, restores and compares on every push. |
 | Email alerts | Every 5 minutes the gateway checks for held payments and new wallets and payout accounts waiting long for review (and again when the 24-hour limit passes), payments stuck between the payment network and their order, payouts of rupees that wait for a person, cannot be sent or never confirm, reconciliation differences, notifications given up on, and failed or missing backups. Someone is emailed when something new appears, reminded while problems stay open, and told once when all is clear. Emails carry no customer details and link to the console. |
-| Tests and CI | 2,038 .NET tests (111 of them against a real PostgreSQL in Docker), 319 database constraint tests, a check of the whole container stack through the HTTPS proxy, and a secret scan, run on every push. |
+| Tests and CI | 2,225 .NET tests (121 of them against a real PostgreSQL in Docker), 349 database constraint tests, a check of the whole container stack through the HTTPS proxy, and a secret scan, run on every push. |
 
 What it does **not** do yet, and what is needed to get there, is in
 [docs/decisions.md](docs/decisions.md).
@@ -222,6 +222,8 @@ One page shows everything waiting for a person, and how the gateway itself is do
 | Wallets to review | New settlement wallets whose screening found risk or could not finish, with the screening detail. Approve or reject; a sanctioned wallet can only be rejected. |
 | Payout accounts to review | Bank accounts and UPI addresses merchants want to be paid in rupees into, whose holder's name is not the merchant's own or whose holder looks risky: the name the bank holds beside the merchant's, how they compare, the partner's screening, and the masked account. Approve or reject, each with a reason; a sanctioned holder can only be rejected. |
 | Payouts waiting | Rupees owed to merchants that the gateway will not send by itself, longest-waiting first: a sold payment whose account the merchant withdrew, or a payout the bank sent back, that hit a limit or ran out of attempts. Each shows why, how often it was sent, the payment's account and the account the merchant has in use now (both masked). "Send again" (after a failure, to an account still the merchant's) or "Send to the account in use", each with a reason; only the decisions that can be taken are offered, and nothing is recorded unless the payout network takes the payout. |
+| Card disputes | The disputes still going, of every merchant, nearest deadline first: the amount, the reason and where each stands in words, the time the merchant has left (outlined, with a red badge, once it has `DisputeDeadlineWarnHours` or less), the card network's case number, and on request the merchant's answer, the dispute's history step by step and the notifications sent to the merchant. "Recently ended" lists the last 50 that were won or lost, and how each ended. You only watch: the merchant answers and the card network rules, so nothing here can be changed. |
+| Refunds waiting for the card network | Refunds merchants asked for that the card network has not confirmed, longest first, red once one has waited `RefundPendingAfterMinutes`. The gateway sends them again by itself, so nothing here needs a decision. |
 | Reconciliation | The latest run for each provider and day, with every difference; reconcile a finished day. |
 | Failed notifications | Merchant notifications given up on in the last 7 days, with the last error. "Send again" gives one another attempt, for example after the merchant has fixed its endpoint. |
 | Ledger | Whether the whole ledger balances. |
@@ -291,6 +293,9 @@ it checks for:
 | A payout of rupees waiting for a person | A warning at once (nobody else will decide it), URGENT once it has waited past the 24-hour review limit: the merchant withdrew the account it was for (the alert says whether the merchant has another), or it failed in a way the gateway will not retry (the bank sent it back, a limit, or no attempts left). |
 | A payout of rupees the gateway cannot send | URGENT, once a sold payment has not been paid out for 30 minutes (`StuckPaymentAfterMinutes`), or a failed payout has not been sent again 30 minutes after its retry was due: the payout network may be unreachable. Such a send uses up no attempt, so it would never reach a person by itself. The gateway keeps trying. |
 | A payout of rupees never confirmed | A warning, once the payout network has not confirmed a payout 2 hours after it was sent (`RupeePayoutUnconfirmedAfterMinutes`): check it with the payout partner by its reference. |
+| A card dispute the merchant has not answered | A warning, once the merchant has 48 hours or less left to answer (`DisputeDeadlineWarnHours`): a dispute left unanswered is lost, so a person may ask the merchant. |
+| A card dispute left open past its deadline | URGENT, once it is still open 30 minutes after its deadline (`StuckPaymentAfterMinutes`): the gateway closes such a dispute within seconds, so check that the gateway is running. |
+| A refund the card network has not confirmed | A warning, once it has waited 60 minutes since the merchant asked for it (`RefundPendingAfterMinutes`): the gateway keeps sending it, but the network may be down or keep refusing it, and the customer is waiting for the money. |
 | An approval the gateway gave up on | URGENT, for 7 days (`LapsedApprovalReportDays`) after the gateway gave up (24 hours after the approval): the customer may have been debited, so check the payment network's own report. |
 | A reconciliation difference | As soon as a run finds one; URGENT when the provider reports money the books do not have. |
 | A merchant notification the gateway gave up on | Within the last day. |
@@ -314,7 +319,7 @@ Gateway__Alerts__Smtp__Username=<from your email provider>
 Gateway__Alerts__Smtp__Password=<from your email provider>
 ```
 
-Several addresses are separated by commas. How long things may wait is also a setting: `Gateway__Alerts__ReviewWarnAfterHours` (18), `Gateway__Alerts__StuckPaymentAfterMinutes` (30, from 5 to 1440), `Gateway__Alerts__LapsedApprovalReportDays` (7, from 1 to 90), `Gateway__Alerts__DepositUnconfirmedAfterMinutes` (120, from 10 to 1440), `Gateway__Alerts__RupeePayoutUnconfirmedAfterMinutes` (120, from 10 to 1440) and `Gateway__Alerts__RemindAfterHours` (12). The settings are checked at startup; unencrypted SMTP is accepted only for
+Several addresses are separated by commas. How long things may wait is also a setting: `Gateway__Alerts__ReviewWarnAfterHours` (18), `Gateway__Alerts__StuckPaymentAfterMinutes` (30, from 5 to 1440), `Gateway__Alerts__LapsedApprovalReportDays` (7, from 1 to 90), `Gateway__Alerts__DepositUnconfirmedAfterMinutes` (120, from 10 to 1440), `Gateway__Alerts__RupeePayoutUnconfirmedAfterMinutes` (120, from 10 to 1440), `Gateway__Alerts__DisputeDeadlineWarnHours` (48, from 1 to 168), `Gateway__Alerts__RefundPendingAfterMinutes` (60, from 10 to 1440) and `Gateway__Alerts__RemindAfterHours` (12). The settings are checked at startup; unencrypted SMTP is accepted only for
 a mail server on the same machine. If an email cannot be sent, the next check tries again.
 
 ### Merchant webhooks
@@ -404,9 +409,12 @@ Merchants' refunds are notified as `refund.status_changed`, one notification for
 recorded, then `Succeeded` when the payment network has returned the money. Each carries `refundId`, `orderId`, `sequence`,
 `status`, `previousStatus`, `amount`, `currency` and `occurredAt`; the merchant's reason is never in a notification.
 
-Card disputes are notified as `dispute.status_changed`: `Open` when the card network opens the dispute and takes the money
-back. Each carries `disputeId`, `orderId`, `sequence`, `status`, `previousStatus`, `amount`, `currency`, `reason`,
-`respondBy` (the network's deadline for the merchant's answer) and `occurredAt`.
+Card disputes are notified as `dispute.status_changed`, one notification for each step: `Open` when the card network opens the
+dispute and takes the money back, `UnderReview` once the merchant has answered, then `Won` or `Lost`. Each carries `disputeId`,
+`orderId`, `sequence`, `status`, `previousStatus`, `amount`, `currency`, `reason`, `cause` (why it moved: `DISPUTE_OPENED`,
+`EVIDENCE_SUBMITTED`, `DISPUTE_ACCEPTED`, `DEADLINE_PASSED`, `NETWORK_RULED_FOR_MERCHANT` or `NETWORK_RULED_AGAINST_MERCHANT`),
+`respondBy` (the network's deadline for the merchant's answer) and `occurredAt`. The merchant's own answer is never in a
+notification.
 
 Any 2xx answer counts as delivered; redirects are not followed. Delivery is
 at least once, so the merchant should ignore an `id` it has already processed. The merchant verifies the
@@ -496,10 +504,39 @@ API restarts: a refund of a payment taken before a restart stays `Pending` and i
 
 When a customer's bank disputes a card payment (a chargeback), the card network takes the disputed amount back from the
 gateway's processor at once and tells the gateway, with its own case reference, the amount, a reason and its deadline for
-the merchant's answer. The gateway finds the payment by the reference the network gave when it approved it, records the
-dispute as `Open`, books the amount as money the merchant owes (`CHARGEBACK`, paid out of the processor's clearing account)
-and notifies the merchant. The processor's daily report lists the chargeback on the day the network opened the dispute, so
-the daily reconciliation matches it. The merchant's evidence and the network's decision come with the next part of M3.
+the merchant's answer (7 days in the sandbox). The gateway finds the payment by the reference the network gave when it
+approved it, records the dispute as `Open`, books the amount as money the merchant owes (`CHARGEBACK`, paid out of the
+processor's clearing account) and notifies the merchant. The processor's daily report lists the chargeback on the day the
+network opened the dispute, so the daily reconciliation matches it.
+
+What happens next depends on the merchant and on the network:
+
+| What happens | The dispute becomes | The books |
+|---|---|---|
+| The merchant answers, once, before the deadline | `UnderReview`; the network rules | Nothing yet. |
+| The network rules for the merchant (only on a dispute the merchant answered) | `Won` | The disputed amount goes back to the processor, so the merchant no longer owes it (`CHARGEBACK_REVERSED`); the daily report lists it on the day the network ruled. |
+| The network rules against the merchant (at any time while it is going) | `Lost` | Nothing more: the merchant keeps owing the amount. |
+| The merchant accepts it | `Lost`, at once | Nothing more. |
+| The merchant does nothing | `Lost` once the deadline passes: the gateway's worker closes it by itself, within seconds | Nothing more. |
+
+Every step is notified to the merchant by webhook (`dispute.status_changed`, above). The merchant answers in its own words
+(plain text, at most 5,000 characters, never a card number) or accepts it:
+
+```bash
+curl -s -X POST http://127.0.0.1:5080/v1/disputes/<disputeId>/evidence \
+  -H "Authorization: Bearer $key" -H "Content-Type: application/json" \
+  -d '{"text":"Delivered on 12 February; the courier signed for it."}'
+```
+
+```bash
+curl -s -X POST http://127.0.0.1:5080/v1/disputes/<disputeId>/accept -H "Authorization: Bearer $key"
+```
+
+An answer is final: the same answer sent again returns the dispute as it is, a different one is refused
+(`DISPUTE_ALREADY_ANSWERED`), and accepting again changes nothing. Other refusals are `422` with their code:
+`EVIDENCE_REQUIRED` (nothing, or over 5,000 characters), `INVALID_EVIDENCE` (a card number), `DISPUTE_NOT_OPEN` (it is already
+won or lost) and `DISPUTE_DEADLINE_PASSED`. `GET /v1/disputes/{id}` shows the dispute's status, why it last changed (`cause`),
+the merchant's answer and when the network ruled (`decidedAt`).
 
 In the sandbox the simulated card network opens a dispute when asked. The order must be paid by card on its `checkoutUrl`
 (test card `4111 1111 1111 1111`; the sandbox's `/pay` pays by UPI) and confirmed:
@@ -518,10 +555,42 @@ below), `DISPUTE_EXCEEDS_PAYMENT` (nothing, or more than the customer has not ha
 reason). `GET /v1/disputes` lists the merchant's disputes, newest first (`?limit=`, 50 unless asked, 1 to 200);
 `GET /v1/disputes/{id}` shows one, and `GET /v1/orders/{id}/disputes` an order's.
 
+The simulated card network also rules, for the merchant (`Won`) or against it (`Lost`), as a real one would tell the gateway:
+
+```bash
+curl -s -X POST http://127.0.0.1:5080/v1/sandbox/disputes/<disputeId>/decide \
+  -H "Authorization: Bearer $key" -H "Content-Type: application/json" \
+  -d '{"outcome":"Won"}'
+```
+
+The network rules for the merchant only on a dispute the merchant has answered (`DISPUTE_NOT_ANSWERED`), and does not rule
+again on one that is already won or lost (`DISPUTE_ALREADY_DECIDED`); asking again for the way a dispute already ended just
+returns it.
+
 A disputed payment is not also refunded: the network has already taken the money back, so a refund is refused with
 `PAYMENT_DISPUTED`. In the sandbox the simulated card network forgets payments when the API restarts, so a payment taken
-before a restart cannot be disputed: asking is refused with `DISPUTE_NOT_SUPPORTED` and a message that says so. Disputes
-already recorded are kept when the gateway stores to PostgreSQL.
+before a restart cannot be disputed or ruled on: asking is refused with `DISPUTE_NOT_SUPPORTED` and a message that says so.
+Disputes already recorded are kept when the gateway stores to PostgreSQL.
+
+Reviewers see every merchant's disputes in the console (README, Reviewer console) and over the reviewer API:
+`GET /v1/review/disputes` (those still going, nearest deadline first), `GET /v1/review/disputes/ended` (the last 50 won or
+lost), `GET /v1/review/disputes/{id}` (one in full, with the merchant's answer and its history) and
+`GET /v1/review/disputes/{id}/webhooks` (how each notification to the merchant went); and `GET /v1/review/refunds/pending`
+lists the refunds the card network has not yet confirmed, longest first. A reviewer only watches: the merchant answers and
+the card network rules.
+
+The gateway's payment worker (`Gateway:Processing`, every few seconds) closes the disputes left unanswered past their
+deadline, up to `Gateway:Processor:SweepBatchSize` at a time, the oldest first. Its other sweeps (the payments, and the
+merchants' refunds the network could not take at first) are separate: one that fails is logged and tried again on the next
+pass, and never keeps a dispute from being closed on time. Email alerts warn when a dispute still waiting for the merchant has
+`DisputeDeadlineWarnHours` (48) or less left, when one is still open after its deadline (the worker is not running), and when a
+refund has waited `RefundPendingAfterMinutes` (60) for the network (README, Email alerts).
+
+Working assumptions for your lawyer and accountant, not advice: the merchant has 7 days; it answers once, with text only;
+the merchant owes the disputed amount from the moment the network takes it until the network rules for the merchant; a lost
+dispute leaves it with the merchant; the sandbox charges no dispute fee; and a dispute of an order not yet completed is
+refused. What is owed for disputes is not yet counted against the refund limit (`Gateway:Refunds:MaxOwedByMerchant`), and
+taking it out of a merchant's settlements comes with M4.
 
 ### Hosted checkout page
 
@@ -668,7 +737,7 @@ and payout network, the test accounts that make a payout fail on purpose, and th
 
 Each morning after 06:00 India time, the API compares every provider's settlement report for the previous
 day (midnight to midnight, India time) with the books, matching movements by the provider's own ID, and
-records the result. There are four providers: whoever collects rupees (the gateway's own processor, or the earlier
+records the result. There are four providers: whoever collects rupees (the gateway's own processor, which lists the payments it took, the refunds it returned, the chargebacks the card network took back, on the day it opened each dispute, and the money a won dispute gave back, on the day the network ruled; or the earlier
 simulated partner); the custody partner, whose report covers both ways of paying: the crypto it sent to merchants for
 orders paid by card or UPI, and for payments made in crypto every transfer that reached a deposit address it handed out, the
 payouts to merchants and the refunds; the exchange that sells a customer's stablecoin for a merchant paid in rupees (each sale,
@@ -841,6 +910,7 @@ storage keeps them with its own retention rules.
 | `GET /v1/orders/{id}/refunds` | The order's refunds, oldest first. |
 | `GET /v1/disputes`, `GET /v1/disputes/{id}` | The merchant's card disputes, newest first (`?limit=`, 50 unless asked, 1 to 200); one dispute, with its amount, reason, the network's case (`networkCaseId`) and its deadline for the merchant's answer (`respondBy`). |
 | `GET /v1/orders/{id}/disputes` | The order's card disputes. |
+| `POST /v1/disputes/{id}/evidence`, `POST /v1/disputes/{id}/accept` | The merchant answers a dispute still waiting for it, once, in its own words (`text`, at most 5,000 characters), or accepts it (it is lost at once). Both before the network's deadline; an answer is final. |
 | `GET /v1/crypto-payments/assets` | The stablecoins a customer may pay in. |
 | `POST /v1/crypto-payments` | Create a payment in crypto (`priceCurrency`, `priceAmount`, `payAsset`, `customerId`, and `settleIn: "INR"` to pay the merchant in rupees). The answer has the deposit address, the exact amount to send, the deadline and how the amount splits (fee, GST, network fee or, in rupees, spread and payout charge, and what the merchant receives). Requires an `Idempotency-Key` header. |
 | `GET /v1/crypto-payments/{id}`, `GET /v1/crypto-payments/{id}/ledger` | The payment's status, deposit, settlement (or, paid in rupees, `payoutDestinationId` and the `payout` with its bank reference), refund and history, and its `checkoutUrl`; its journal entries. |
@@ -848,6 +918,7 @@ storage keeps them with its own retention rules.
 | `POST /v1/webhooks/sandbox-fiat` | Payment-provider webhook (signature-verified, no API key). |
 | `POST /v1/sandbox/orders/{id}/pay`, `/confirm` | Simulate the customer's payment and on-chain confirmations. |
 | `POST /v1/sandbox/orders/{id}/dispute` | Have the simulated card network dispute the order's card payment (optional `amount`, `reason`). |
+| `POST /v1/sandbox/disputes/{id}/decide` | Have the simulated card network rule on a dispute (`outcome`: `Won` for the merchant, only once it has answered, or `Lost`). |
 | `GET /v1/review/queue`, `GET /v1/review/orders/{id}` | Reviewers only: held payments, longest-waiting first, with an overdue flag; full screening reasons and the review log. |
 | `POST /v1/review/orders/{id}/approve`, `/reject`, `/freeze`, `/release` | Reviewer decisions. Each needs a `reason`; `/freeze` also needs the `reportReference` of the report filed. |
 | `POST /v1/review/orders/{id}/refund` | Reviewers only, with a `reason`: refund at once a card or UPI payment held by the risk rules alone (every reason `RISK_`), without a report. Refused (`REFUND_NOT_ALLOWED`) for one the compliance screening held, which is rejected, then frozen and reported; the database refuses it too. |
@@ -862,6 +933,9 @@ storage keeps them with its own retention rules.
 | `GET /v1/review/payout-destinations`, `GET /v1/review/payout-destinations/{id}` | Reviewers only: payout destinations waiting for review (oldest first), or one in any state, with the merchant's name beside the name the bank holds, how they compare, the partner's screening and the history. Never an account number. |
 | `GET /v1/review/payout-destinations/{id}/webhooks` | Reviewers only: the merchant notifications about a payout destination, with their delivery state. |
 | `POST /v1/review/payout-destinations/{id}/approve`, `/reject`, `/disable` | Reviewer decisions on a payout destination, each with a `reason`. A destination whose holder is sanctioned cannot be approved. |
+| `GET /v1/review/disputes`, `GET /v1/review/disputes/ended`, `GET /v1/review/disputes/{id}` | Reviewers only: every merchant's card disputes still going (nearest deadline first, with the merchant, the hours left and the merchant's answer), the last 50 that ended (the one that ended last first), and one in full with its history. They only watch: nothing changes a dispute. |
+| `GET /v1/review/disputes/{id}/webhooks` | Reviewers only: the merchant notifications about a dispute, with their delivery state. |
+| `GET /v1/review/refunds/pending` | Reviewers only: the refunds merchants asked for that the card network has not confirmed, longest first, with how long each has waited. |
 | `GET /v1/review/ledger/balances` | Reviewers only: whole-ledger balances across all merchants. |
 | `GET /v1/review/system` | Reviewers only: the state of the database backups (`Ok`, `Failed`, `Stale`, `WaitingForFirst` or `NotSetUp`, with the latest successful attempt and the last seven), the problems the alert check sees now, and the alert emails sent lately. |
 | `GET /v1/review/frozen` | Reviewers only: frozen payments, oldest first, with the reference of the report filed. |

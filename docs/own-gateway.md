@@ -207,7 +207,7 @@ without a report is always allowed is for the lawyer (A13 in the compliance back
 caps, the merchant's day, velocity), holds for risky payments that went through (large, or after declines), and the reviewer's
 decisions on them. Every threshold is a setting and a placeholder for the lawyer and the accountant to set.
 
-### M3: refunds and disputes (started 2026-12-07)
+### M3: refunds and disputes (started 2026-12-07, built 2026-12-16)
 
 **WORKING ASSUMPTIONS** (the plan of 2026-12-07), for the lawyer and the accountant to confirm or replace. Every figure is a
 setting, and none is a statement of what the law or the card networks require.
@@ -224,6 +224,13 @@ setting, and none is a statement of what the law or the card networks require.
 5. **Evidence is text only** in the sandbox, and the card network's deadline is 7 days.
 6. **No partial captures.** The price lock lasts 15 minutes and the payment is converted as soon as it is taken; a partial
    refund gives the customer the same result.
+7. **A dispute the merchant leaves alone is lost** (3c). The merchant answers once, with text, or accepts, before the card
+   network's deadline; at the deadline an unanswered dispute is lost, as the network counts it, and the gateway closes it by
+   itself. The network rules after an answer, and may rule against the merchant at any time. A win gives the amount back and the
+   merchant stops owing it; a loss leaves the merchant owing it.
+8. **Staff only watch** (3c). A reviewer sees every merchant's disputes and the refunds waiting for the card network, and is
+   alerted 48 hours before a deadline and when a refund has waited an hour. Whether staff may answer for a merchant is for the
+   lawyer (A16).
 
 **Built (first part, 3a, 2026-12-07): refunds after the merchant is paid.** A merchant refunds all or part of a card or UPI
 payment of an order it has been paid for (`POST /v1/orders/{id}/refunds`, with an `Idempotency-Key`), in several parts if it
@@ -277,15 +284,61 @@ open, books it and tells the merchant. In the sandbox the simulated card network
 - **Known limits in the sandbox:**
   - What merchants owe for disputes is not counted against the ₹50,000 refund limit; M4 takes both out of settlements.
   - A refund still waiting for the network when the payment is disputed stays pending: the network refuses to give back more
-    than it has left, and the sweep tries again on every run. The alert for refunds that stay pending (3c) will show it.
+    than it has left, and the sweep tries again on every run. The alert for refunds that stay pending (3c) shows it.
   - A dispute of an order that is paid but not completed (its crypto not yet confirmed) is refused. A real network does not
-    wait for that; what the gateway must do then is for 3c and the lawyer (A16).
+    wait for that; what the gateway must do then is for the lawyer (A16), and 3c still refuses it.
   - The simulated card network forgets payments when the API restarts, so a payment taken before a restart cannot be
     disputed in the sandbox: the simulation is refused with `DISPUTE_NOT_SUPPORTED` and a message saying why.
   - The network opens a dispute without asking the gateway, as a real one does; the gateway records what it was told.
 
-**Next:** 3c, the merchant's evidence and the network's decision (the money comes back if the merchant wins), shown in the
-console, with alerts before a deadline and for refunds that stay pending.
+**Built (third part, 3c, 2026-12-16): the merchant's answer, the network's decision, the console and the alerts.** A dispute now
+has a life after it opens. The merchant answers it once, in its own words, or accepts it (`POST /v1/disputes/{id}/evidence`,
+`POST /v1/disputes/{id}/accept`); the card network then rules; and a dispute nobody answers is lost when its deadline passes.
+
+- **The moves:** `Open`, then `UnderReview` once the merchant answers, then `Won` (the network rules for the merchant, which it
+  does only on an answered dispute) or `Lost` (it rules against the merchant, which it may do on any dispute still going). An
+  `Open` dispute is `Lost` when the merchant accepts it or the deadline passes. Won and lost are the end: a dispute the network
+  has ruled on is not ruled on again (`DISPUTE_ALREADY_DECIDED`), though a ruling sent again for the way it already ended changes
+  nothing. The merchant's answer is plain text (at most 5,000 characters, never a card number), given once while the dispute is
+  open and before its deadline (an answer at the deadline itself is too late: `DISPUTE_DEADLINE_PASSED`); the same answer sent
+  again is the same answer, and a different one is refused.
+- **The money:** a win gives the disputed amount back to the processor and the merchant no longer owes it
+  (`CHARGEBACK_REVERSED`); a loss books nothing more, so the merchant keeps owing what the network took. The processor's daily
+  report lists a win on the day the network ruled, by its own clock (which need not be the day the dispute opened), under the case
+  of the chargeback it undoes, so the daily reconciliation matches it.
+- **The merchant is told** of every step by webhook (`dispute.status_changed`, with its cause) and sees its answer and the
+  network's ruling in `GET /v1/disputes/{id}`. The answer is never in a notification.
+- **The sandbox network rules when asked** (`POST /v1/sandbox/disputes/{id}/decide`, `Won` or `Lost`). What the gateway would
+  refuse (a win for a dispute the merchant has not answered, say) is refused before the network is asked, so a refused
+  simulation leaves the network as it was.
+- **The gateway closes unanswered disputes by itself.** The payment worker's third sweep, after the payments and the merchants'
+  refunds, closes up to `Gateway:Processor:SweepBatchSize` of them on each pass, the oldest deadline first. The three sweeps are
+  guarded separately: one that fails is logged and tried again on the next pass, and a refund the network keeps refusing can
+  no longer keep a dispute from being closed on time.
+- **The reviewer console** (`GET /v1/review/disputes`, `/ended`, `/{id}`, `/{id}/webhooks`, `GET /v1/review/refunds/pending`)
+  shows every merchant's disputes, the ones going with the nearest deadline first and the last 50 that ended, each with the
+  merchant's answer and its history, and the refunds the network has not confirmed, longest first. A reviewer only watches.
+- **Alerts** (`CardPaymentAlertChecks`): a dispute the merchant has not answered, with `DisputeDeadlineWarnHours` (48) or less
+  left, is a warning; one still open `StuckPaymentAfterMinutes` (30) after its deadline is urgent, since the worker should have
+  closed it within seconds; a refund the network has not confirmed `RefundPendingAfterMinutes` (60) after the merchant asked is a
+  warning. The texts name the merchant, short ids and the time only, never an amount or the customer. The console marks the same
+  disputes and refunds with the same two settings, so the two never disagree.
+- **The database holds the same rules** (migration 026): a step is allowed only for its cause (an answer or an acceptance only
+  before the deadline, the deadline's loss only at or after it); the answer is kept once, never changed, and is there exactly when
+  the history says the merchant answered; the network's ruling is dated exactly when the history says it ruled; and a dispute
+  that has ended never changes.
+- **Known limits in the sandbox:**
+  - The simulated card network forgets its payments, and so its cases, when the API restarts: asking it to rule after a restart is
+    refused (`DISPUTE_NOT_SUPPORTED`) with a message that says why. The gateway's own record of the dispute is kept in PostgreSQL.
+  - Evidence is text only, in one answer.
+  - A refund still waiting for the network when its payment was disputed stays pending and may still go through after a win; the
+    merchant cannot refund a disputed payment, even after a win. Both are for the lawyer (A16).
+  - What a merchant owes for disputes still does not count against the ₹50,000 refund limit, and nothing takes it out of a
+    merchant's settlements until M4.
+  - Staff cannot answer for a merchant or give a dispute up early (A16).
+
+**Next:** M4, merchant balances, fees and the payout schedule. It is also where what merchants owe for refunds and disputes comes
+out of their settlements and counts against one limit.
 
 ### M8: customers pay in stablecoins (started 2026-12-01)
 

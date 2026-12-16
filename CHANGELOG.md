@@ -1,5 +1,38 @@
 # Change log
 
+## 2026-12-16 — M3, third part: a merchant answers a dispute, the card network rules, and a person is alerted
+
+- **A merchant answers a dispute or accepts it,** before the card network's deadline: `POST /v1/disputes/{id}/evidence` with
+  its answer as `text` (plain text, at most 5,000 characters, never a card number), or `POST /v1/disputes/{id}/accept`. An
+  answer is final, and the same one sent again changes nothing. The dispute moves to `UnderReview` after an answer, and is
+  `Lost` at once after an acceptance.
+- **The card network rules** for the merchant (`Won`, only on a dispute the merchant answered) or against it (`Lost`). In the
+  sandbox, `POST /v1/sandbox/disputes/{id}/decide` has the simulated network rule. A dispute nobody answers is lost when its
+  deadline passes, and the gateway closes it by itself within seconds. The worker's three sweeps (payments, merchants' refunds,
+  disputes) now each stand alone, so a refund the network keeps refusing can no longer keep a dispute from being closed on time.
+- **In the books and the report:** a win gives the amount back to the processor and the merchant no longer owes it
+  (`CHARGEBACK_REVERSED`), and is a line on the processor's daily report on the day the network ruled; a loss books nothing
+  more. Every step is sent to the merchant as `dispute.status_changed`, now with its `cause`; the answer is never in one.
+- **In the reviewer console:** a "Card disputes" section (the ones going, nearest deadline first; the last 50 that ended; the
+  merchant's answer, history and notifications on request) and a "Refunds waiting for the card network" section, each with a
+  tile at the top. Reviewers only watch. Reviewer API: `GET /v1/review/disputes`, `/ended`, `/{id}`, `/{id}/webhooks`, and
+  `GET /v1/review/refunds/pending`.
+- **Alerts:** a warning when a dispute the merchant has not answered has 48 hours or less left
+  (`Gateway:Alerts:DisputeDeadlineWarnHours`, 1 to 168); URGENT when one is still open 30 minutes after its deadline (the gateway
+  closes it within seconds, so its worker is not running); and a warning when a refund has waited 60 minutes for the card
+  network (`Gateway:Alerts:RefundPendingAfterMinutes`, 10 to 1440). The console marks the same disputes and refunds with the same
+  two settings, which the system status now shows.
+- **Migration 026** makes the database hold the same rules: a dispute's step is allowed only for its cause, an answer or an
+  acceptance only before the deadline, the answer is kept once and never changed, and a dispute that has ended never changes.
+- **Known limits:** the simulated card network forgets its cases when the API restarts (it cannot rule on a dispute after one,
+  and says so); evidence is one text answer; what merchants owe for disputes is not yet counted against the ₹50,000 refund limit
+  or taken out of settlements (M4); and staff cannot answer for a merchant.
+- **For your lawyer:** the deadline and the rules for answering (7 days is a placeholder), whether staff may answer for a
+  merchant, what happens to a refund that was waiting when its payment was disputed, and a dispute of an order not yet
+  completed (compliance backlog A16). **For your accountant:** how a won dispute's reversal and a lost dispute are shown, the
+  fee and its GST on a lost dispute, and writing off what a merchant never pays (D8).
+- **Checked by breaking it on purpose:** the numbers are in the commit messages.
+
 ## 2026-12-10 — A time is the same however it is read
 
 - **The gateway takes its times to the whole microsecond,** the precision PostgreSQL keeps. Before, a time in the answer to a
