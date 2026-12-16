@@ -81,6 +81,13 @@ none), on top of the fee so the merchant pays the fee plus the GST, rounded up t
 spread. The quote shows the fee and the GST as separate figures, and the figures always add up:
 paid = fee + GST + converted. Quotes made before this change carry no GST.
 
+A merchant can be given its own fee terms (`Gateway:ApiKeys:Clients:N:Fees`): a percentage in place of the gateway's, a fixed fee
+and a minimum fee in rupees, each replacing only its own part of the gateway's rules. The fee is then the percentage, rounded
+up, plus the fixed fee, and never less than the minimum; GST is charged on that whole fee. The terms reach the quote through one
+port (`IMerchantTerms`), are applied once, when the quote is made, and are marked on the quote's pricing version
+(`sandbox-2/acme`), so every payment can be traced to the rules that priced it. The fixed and the minimum fee are in rupees: a
+payment priced in another currency pays the percentage only, and a payment in crypto converts them at the quote's market rate.
+
 ## Ledger postings for that order
 
 | Entry | Debit | Credit |

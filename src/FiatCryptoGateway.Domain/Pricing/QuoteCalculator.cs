@@ -16,7 +16,8 @@ public sealed record QuoteInputs(
 /// Turns a fiat amount into a quote for a crypto asset. Steps, in order:
 /// 1. every price in the route must be available and fresh at quote time (no look-ahead, no stale prices);
 /// 2. limits are checked in the pivot currency;
-/// 3. the service fee is rounded up in the fiat currency, and the GST on the fee is added on top of it (also rounded up),
+/// 3. the service fee (the percentage rounded up, plus any fixed fee, never below any minimum) is taken in the fiat currency,
+///    and the GST on the fee is added on top of it (also rounded up),
 ///    so both come out of the amount converted;
 /// 4. the spread is applied to the market rate and the crypto amount is rounded down;
 /// 5. the network fee is deducted; the customer must receive a positive amount.
@@ -75,7 +76,7 @@ public static class QuoteCalculator
                 "ABOVE_MAXIMUM_AMOUNT", $"Orders must be worth at most {policy.MaximumPivotAmount} {policy.PivotCurrency.Id}.");
         }
 
-        var serviceFee = Money.RoundUp(source.Amount * policy.ServiceFeeBasisPoints / BasisPointsPerUnit, source.Asset);
+        var serviceFee = ServiceFees.Compute(source, policy, ServiceFees.RupeeRate(source.Asset));
         var gst = Money.RoundUp(serviceFee.Amount * policy.GstBasisPoints / BasisPointsPerUnit, source.Asset);
         var netSource = source.Subtract(serviceFee).Subtract(gst);
         if (!netSource.IsPositive)

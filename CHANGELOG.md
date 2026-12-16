@@ -1,5 +1,30 @@
 # Change log
 
+## 2026-12-16 — M4, first part: a merchant can have its own fee terms
+
+- **A merchant can be given its own fee terms.** Until now every merchant was quoted with the gateway's rules (a 1.5% service
+  fee and 18% GST on it). A merchant's settings can now carry `Fees` (`Gateway:ApiKeys:Clients:N:Fees:ServiceFeeBasisPoints`,
+  `FixedFee` and `MinimumFee`). Each one replaces only its own part of the gateway's rules, a merchant with none is quoted
+  exactly as before, and `0` is a real choice. They sit with the merchant's other settings until M6 lets a merchant be set up in
+  the product; a merchant reads its terms and cannot change them.
+- **How the fee is worked out:** the percentage of the payment, rounded up to the smallest unit, plus the fixed fee, and never
+  less than the minimum fee. GST is charged at the gateway's rate on the whole fee, on top of it, and the figures still add up
+  (paid = fee + GST + converted). The fixed and the minimum fee are in rupees: they apply to every payment priced in rupees (card
+  and UPI orders, and payments in crypto priced in rupees, where they are converted into the stablecoin at the quote's market rate
+  and rounded up); a payment priced in another currency pays the percentage only. At 1.00% plus ₹2.00, ₹10,000 pays a fee of
+  ₹102.00 and ₹18.36 of GST.
+- **The gateway's own rules** can carry a fixed and a minimum fee too (`Gateway:Pricing:FixedServiceFee` and
+  `MinimumServiceFee`, both 0, so nothing changes until they are set).
+- **`GET /v1/pricing`** shows a merchant the terms its next quote will use, and whether they are its own.
+- **Checked when the API starts:** a figure out of range stops it, and the message names the merchant and the setting.
+- **Traceable:** a quote made on a merchant's own terms has the merchant's name on its pricing version (`sandbox-2/acme`), so a
+  payment can always be traced to the rules that priced it. The database needed no change.
+- **Known limits:** terms are set in the settings, not by the merchant (M6); they apply when a quote is made, and a quote already
+  made keeps the figures it had; one fixed fee and one minimum fee in rupees, not one per currency.
+- **For your lawyer:** the fees a merchant pays belong in its agreement. **For your accountant:** GST on the whole fee, a fixed
+  fee included (compliance backlog D2).
+- **Checked by breaking it on purpose:** the numbers are in the commit message.
+
 ## 2026-12-16 — M3, third part: a merchant answers a dispute, the card network rules, and a person is alerted
 
 - **A merchant answers a dispute or accepts it,** before the card network's deadline: `POST /v1/disputes/{id}/evidence` with

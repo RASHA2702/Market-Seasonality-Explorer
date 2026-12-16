@@ -177,6 +177,93 @@ public sealed class CryptoPaymentQuoteTests
         Assert.Equal(["INR>USD", "USD>USDC@ethereum"], quote.PricePath.Select(step => $"{step.BaseAsset}>{step.QuoteAsset}"));
     }
 
+    [Fact]
+    public void AFixedFee_ForAStablecoinPayment_IsConvertedAtTheMarketRate_AndAddedToThePercentage()
+    {
+        var inputs = CryptoFixtures.Inputs() with { Policy = CryptoFixtures.Policy with { FixedServiceFee = 2m } };
+
+        var terms = (StablecoinTerms)CryptoPaymentQuoteCalculator.Calculate(inputs).Settlement;
+
+        // 1.77 (1.5% of 118) plus 2 rupees at 0.0118 = 0.0236; GST on the whole 1.7936 is 0.322848.
+        Assert.Equal(("1.793600", "0.322848", "114.383552"), (terms.ServiceFee.ToFixedString(), terms.Gst.ToFixedString(), terms.Amount.ToFixedString()));
+    }
+
+    [Fact]
+    public void AMinimumFee_ForAStablecoinPayment_RaisesTheFee_AndTheFiguresStillAddUp()
+    {
+        var inputs = CryptoFixtures.Inputs() with { Policy = CryptoFixtures.Policy with { MinimumServiceFee = 300m } };
+
+        var quote = CryptoPaymentQuoteCalculator.Calculate(inputs);
+
+        var terms = (StablecoinTerms)quote.Settlement;
+        Assert.Equal(("3.540000", "0.637200", "112.322800"), (terms.ServiceFee.ToFixedString(), terms.Gst.ToFixedString(), terms.Amount.ToFixedString())); // 300 rupees = 3.54 USDC
+        Assert.Equal(quote.PayAmount, terms.ServiceFee.Add(terms.Gst).Add(terms.NetworkFee).Add(terms.Amount));
+    }
+
+    [Fact]
+    public void AFixedAndAMinimumFee_ConvertedToTheStablecoin_AreRoundedUpToTheSmallestUnit()
+    {
+        // 0.011833 dollars a rupee: 1.01 rupees are 0.01195133 USDC and 300.01 rupees are 3.55001833 USDC, each a fraction too long to send.
+        IReadOnlyList<PriceObservation> path =
+        [
+            new(Fixtures.Inr.Id, Fixtures.Usd.Id, 0.011833m, Fixtures.Start, Fixtures.Start, "test"),
+            new(Fixtures.Usd.Id, Fixtures.Usdc.Id, 1m, Fixtures.Start, Fixtures.Start, "test"),
+        ];
+        var withFixedFee = CryptoFixtures.Inputs() with { PricePath = path, Policy = CryptoFixtures.Policy with { FixedServiceFee = 1.01m } };
+        var withMinimumFee = CryptoFixtures.Inputs() with { PricePath = path, Policy = CryptoFixtures.Policy with { MinimumServiceFee = 300.01m } };
+
+        var fixedFee = (StablecoinTerms)CryptoPaymentQuoteCalculator.Calculate(withFixedFee).Settlement;
+        var minimumFee = (StablecoinTerms)CryptoPaymentQuoteCalculator.Calculate(withMinimumFee).Settlement;
+
+        // 1.77495 (1.5% of 118.33) plus 0.011952; and the minimum, which is higher than the percentage, at 3.550019.
+        Assert.Equal(("1.786902", "0.321643", "114.721455"), (fixedFee.ServiceFee.ToFixedString(), fixedFee.Gst.ToFixedString(), fixedFee.Amount.ToFixedString()));
+        Assert.Equal(("3.550019", "0.639004", "112.640977"), (minimumFee.ServiceFee.ToFixedString(), minimumFee.Gst.ToFixedString(), minimumFee.Amount.ToFixedString()));
+    }
+
+    [Fact]
+    public void AFixedOrMinimumFee_DoesNotApplyToAStablecoinPaymentPricedInDollars_OnlyThePercentageDoes()
+    {
+        var inputs = CryptoFixtures.Inputs() with
+        {
+            Price = new Money(100m, Fixtures.Usd),
+            PricePath = [new(Fixtures.Usd.Id, Fixtures.Usdc.Id, 1m, Fixtures.Start, Fixtures.Start, "test")],
+            Policy = CryptoFixtures.Policy with { FixedServiceFee = 2m, MinimumServiceFee = 300m },
+        };
+
+        var terms = (StablecoinTerms)CryptoPaymentQuoteCalculator.Calculate(inputs).Settlement;
+
+        Assert.Equal("1.500000", terms.ServiceFee.ToFixedString());   // 1.5% of 100 USDC
+    }
+
+    [Fact]
+    public void AFixedFee_ForAPaymentPaidOutInRupees_IsAddedToThePercentage()
+    {
+        var inputs = CryptoFixtures.Inputs() with
+        {
+            RupeeSettlement = CryptoFixtures.RupeePolicy,
+            Policy = CryptoFixtures.Policy with { FixedServiceFee = 2m },
+        };
+
+        var terms = (RupeeTerms)CryptoPaymentQuoteCalculator.Calculate(inputs).Settlement;
+
+        // 10,000 less the 50 spread, the 152 fee (150 and the 2), the 27.36 GST on it, and nothing for UPI.
+        Assert.Equal(("152.00", "27.36", "9770.64"), (terms.ServiceFee.ToFixedString(), terms.Gst.ToFixedString(), terms.Amount.ToFixedString()));
+    }
+
+    [Fact]
+    public void AMinimumFee_ForAPaymentPaidOutInRupees_RaisesTheFee()
+    {
+        var inputs = CryptoFixtures.Inputs() with
+        {
+            RupeeSettlement = CryptoFixtures.RupeePolicy,
+            Policy = CryptoFixtures.Policy with { MinimumServiceFee = 300m },
+        };
+
+        var terms = (RupeeTerms)CryptoPaymentQuoteCalculator.Calculate(inputs).Settlement;
+
+        Assert.Equal(("300.00", "54.00", "9596.00"), (terms.ServiceFee.ToFixedString(), terms.Gst.ToFixedString(), terms.Amount.ToFixedString()));
+    }
+
     private static string Refusal(CryptoPaymentQuoteInputs inputs) =>
         Assert.Throws<GatewayRuleException>(() => CryptoPaymentQuoteCalculator.Calculate(inputs)).Code;
 }

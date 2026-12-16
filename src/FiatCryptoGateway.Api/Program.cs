@@ -20,6 +20,7 @@ app.UseAuthorization();
 app.UseRateLimiter();
 app.MapHealthChecks("/health");
 app.MapGatewayEndpoints();
+app.MapPricingEndpoints();
 app.MapCryptoPaymentEndpoints();
 app.MapPayoutDestinationEndpoints();
 app.MapRefundEndpoints();

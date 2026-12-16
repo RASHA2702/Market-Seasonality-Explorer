@@ -379,6 +379,16 @@ payment owes its merchant only for the seconds before the transfer. What merchan
 - **4d What merchants owe:** disputes count toward the limit; the owed amount is taken out of settlements.
 - **4e Console, alerts, docs and a real run.**
 
+**Built (first part, 4a, 2026-12-16): fee terms per merchant.** A merchant's settings can carry `Fees` (`ServiceFeeBasisPoints`,
+`FixedFee`, `MinimumFee`); each replaces only its own part of the gateway's rules, and a merchant with none is quoted as before.
+The fee is the percentage (rounded up) plus the fixed fee, never less than the minimum, with the GST charged on the whole fee.
+The fixed and the minimum fee are in rupees, so they apply to payments priced in rupees (card and UPI orders, and payments in
+crypto priced in rupees, converted at the quote's market rate and rounded up); a payment in another currency pays the percentage
+only. The gateway's own rules take the same two figures (`Gateway:Pricing:FixedServiceFee` and `MinimumServiceFee`, 0 to start).
+They are checked when the API starts, are read through the `IMerchantTerms` port (the API fills it from the merchant's settings;
+M6 will fill it from the product), are applied when a quote is made, and are marked on the quote's pricing version
+(`sandbox-2/acme`). A merchant reads its terms with `GET /v1/pricing`. Nothing in the database changed.
+
 ### M8: customers pay in stablecoins (started 2026-12-01)
 
 **WORKING ASSUMPTIONS**, for the lawyer and the accountant to confirm or replace. Everything below is simulated: there is no

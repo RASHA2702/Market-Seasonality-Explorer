@@ -2,8 +2,10 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
+using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Application.Reviewers;
+using FiatCryptoGateway.Domain.Pricing;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Options;
 
@@ -40,6 +42,28 @@ public sealed class ApiKeyClient
     /// Supply it through an environment variable or a secret store, never in a committed file.
     /// </summary>
     public string? WebhookSecret { get; set; }
+
+    /// <summary>
+    /// This merchant's own fee terms (merchants only). What is left out stays the gateway's rule (<c>Gateway:Pricing</c>). They are
+    /// commercial settings the gateway's operator agrees with the merchant; the merchant can read them (<c>GET /v1/pricing</c>) but
+    /// not change them. M6 moves them into the product.
+    /// </summary>
+    public MerchantFeeSettings? Fees { get; set; }
+}
+
+/// <summary>A merchant's own fee terms as they are written in settings (see <see cref="MerchantFeeTerms"/>).</summary>
+public sealed class MerchantFeeSettings
+{
+    /// <summary>The service fee in basis points (100 = 1%), replacing the gateway's percentage.</summary>
+    public int? ServiceFeeBasisPoints { get; set; }
+
+    /// <summary>A fixed fee in rupees added to the percentage on every payment priced in rupees.</summary>
+    public decimal? FixedFee { get; set; }
+
+    /// <summary>The least the fee can be in rupees on a payment priced in rupees.</summary>
+    public decimal? MinimumFee { get; set; }
+
+    public MerchantFeeTerms ToTerms() => new(ServiceFeeBasisPoints, FixedFee, MinimumFee);
 }
 
 public static class ApiPolicies
@@ -92,6 +116,7 @@ public sealed class ApiKeyOptionsValidator(IOptions<ReviewerAccessOptions> revie
 
             ValidateWebhook(client, failures);
             ValidateCheckout(client, failures);
+            ValidateFees(client, failures);
         }
 
         if (options.Clients.Select(client => client.ClientId).Distinct(StringComparer.Ordinal).Count() != options.Clients.Count)
@@ -136,6 +161,16 @@ public sealed class ApiKeyOptionsValidator(IOptions<ReviewerAccessOptions> revie
         {
             failures.Add($"API client '{client.ClientId}' needs CheckoutReturnUrl: an absolute HTTPS URL without credentials (HTTP only to localhost).");
         }
+    }
+
+    private static void ValidateFees(ApiKeyClient client, List<string> failures)
+    {
+        if (client.Fees is null)
+        {
+            return;
+        }
+
+        failures.AddRange(client.Fees.ToTerms().Problems().Select(problem => $"API client '{client.ClientId}' Fees: {problem}"));
     }
 
     private static bool IsSafeCallbackUrl(Uri? url) =>
@@ -211,6 +246,7 @@ public static class ApiKeyAuthenticationExtensions
         ArgumentNullException.ThrowIfNull(configuration);
         services.AddOptions<ApiKeyOptions>().Bind(configuration.GetSection(ApiKeyOptions.SectionName)).ValidateOnStart();
         services.AddSingleton<IValidateOptions<ApiKeyOptions>, ApiKeyOptionsValidator>();
+        services.AddSingleton<IMerchantTerms, ConfiguredMerchantTerms>();
         services.AddAuthentication(GatewayAuthentication.Scheme)
             .AddPolicyScheme(GatewayAuthentication.Scheme, displayName: null, options =>
                 options.ForwardDefaultSelector = context =>

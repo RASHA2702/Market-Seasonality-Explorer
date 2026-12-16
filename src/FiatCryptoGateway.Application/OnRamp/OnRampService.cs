@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using FiatCryptoGateway.Application.Compliance;
 using FiatCryptoGateway.Application.Configuration;
+using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Application.Payments;
 using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Application.Settlement;
@@ -45,6 +46,7 @@ public sealed partial class OnRampService(
     SettlementService settlement,
     IOrderLocks locks,
     IOptions<PricingOptions> pricing,
+    IMerchantTerms merchants,
     TimeProvider time,
     ILogger<OnRampService> logger)
 {
@@ -64,7 +66,7 @@ public sealed partial class OnRampService(
         }
 
         var amount = new Money(command.SourceAmount, source);
-        var policy = pricing.Value.ToPolicy(catalog);
+        var policy = merchants.Find(clientId).Fees.ApplyTo(pricing.Value.ToPolicy(catalog), clientId);
         var route = await providers.Prices.GetRouteAsync(source.Id, destination.Id, cancellationToken);
         var pivotRoute = source.Id == policy.PivotCurrency.Id
             ? [PriceObservation.Identity(source.Id, time.GetUtcNow())]

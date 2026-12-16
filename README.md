@@ -17,7 +17,7 @@ provider setting that looks live (a non-test environment or URL, or a live-looki
 |---|---|
 | Currencies | All 156 circulating ISO 4217 currencies with official minor units (JPY 0 decimals, USD 2, KWD 3). Sandbox prices exist for 14 of them; the rest need a real FX source. |
 | Crypto assets | Identified by symbol **and** network (USDC on Ethereum ≠ USDC on Solana). Sandbox: the stablecoins chosen for launch (USDT on Tron; USDT and USDC on Polygon, Ethereum and Solana), each network's native coin (TRX, POL, ETH, SOL), and BTC. |
-| Quotes | Price route with freshness and no-look-ahead checks, service fee (rounded up) with GST on it (18%, `Gateway__Pricing__GstBasisPoints`) as a separate figure, spread, network fee, crypto rounded down, min/max limits, 60-second expiry. |
+| Quotes | Price route with freshness and no-look-ahead checks, service fee (rounded up) with GST on it (18%, `Gateway__Pricing__GstBasisPoints`) as a separate figure, spread, network fee, crypto rounded down, min/max limits, 60-second expiry. A merchant can have its own fee terms (see Merchant fees). |
 | Orders | Paid out only to the merchant's active settlement wallet for the quote's network, which is screened again on every order. Explicit state machine: fiat captured → compliance → buy → send → confirmations. Late or wrong-amount payments are refunded, never converted. |
 | Payments in crypto | A merchant asks for a price in rupees and says which stablecoin the customer pays in (USDC or USDT on Ethereum, Polygon, Solana or Tron). The customer is given an address for that payment alone and the exact amount to send within 30 minutes; the gateway watches it, counts confirmations, screens the paying wallet, and pays the merchant in the same stablecoin to its active settlement wallet, less the fee, the GST on it and the network fee. A wrong amount or a late deposit is refunded to the paying wallet. In the sandbox the network is simulated; nothing here moves real crypto. Merchants see the same neutral statuses and signed notifications as for orders. The customer pays on a page the gateway hosts, which shows what to send and where (with buttons to copy them), counts down the time, shows the confirmations as they come and explains a refund. |
 | Rupee settlement (in progress) | Paying a merchant in rupees instead of the stablecoin (crypto to fiat, milestone M9) is partly built: a quote fixes the merchant's share from the price (spread, fee, GST on the fee and the payout network's charge taken from it, each rounded up, adding up to the price exactly) and picks the payout network (UPI, IMPS, NEFT or RTGS) whose limits hold what is left; a payment can be sold, paid out, retried after a failed payout and completed; the books show the sale and the payout. The merchant's bank account (below), a simulated exchange and payout network (UPI at once, IMPS, RTGS and NEFT with their own times and charges, and test accounts whose payouts fail on purpose), and the steps that use them are built: once the customer's payment is confirmed and approved, the stablecoin is sold, the rupees go to the account the payment was created for, and a payout that fails because the network is down is sent again; one the bank sends back, or whose account was withdrawn, waits for a person, who can send it again or to the account the merchant has in use now (migration 021). Such payments are stored in PostgreSQL, with every payout attempt (migration 020), and merchants ask for them through the API (`"settleIn":"INR"`), with the payout and its bank reference in the answer. Reviewers see payouts waiting for them in the console, are alerted to ones that wait, cannot be sent or never confirm, and the exchange's and the payout network's reports are reconciled with the books daily. The payout limits and charges are placeholders, not the banks' rules. |
@@ -39,7 +39,7 @@ provider setting that looks live (a non-test environment or URL, or a live-looki
 | Containers and HTTPS | The API as a small container image (no shell, non-root, read-only), started with PostgreSQL behind an HTTPS proxy (Caddy) by one command. Caddy gets and renews certificates by itself: a local one for this machine, a public one for a real domain. The reviewer console and review API answer only from private networks (configurable), and per-client sign-in limits use the address the proxy saw, which clients cannot fake. Checked end to end in CI. |
 | Database backups | Every night (and at start), the database is dumped, restored into a scratch database and checked (the ledger balances, nothing is missing), then encrypted to a key you keep off the server. Old local copies are pruned; new ones can be copied off-site. A restore command recovers any backup into a new database, never over the live one. CI backs up, restores and compares on every push. |
 | Email alerts | Every 5 minutes the gateway checks for held payments and new wallets and payout accounts waiting long for review (and again when the 24-hour limit passes), payments stuck between the payment network and their order, payouts of rupees that wait for a person, cannot be sent or never confirm, reconciliation differences, notifications given up on, and failed or missing backups. Someone is emailed when something new appears, reminded while problems stay open, and told once when all is clear. Emails carry no customer details and link to the console. |
-| Tests and CI | 2,225 .NET tests (121 of them against a real PostgreSQL in Docker), 349 database constraint tests, a check of the whole container stack through the HTTPS proxy, and a secret scan, run on every push. |
+| Tests and CI | 2,285 .NET tests (121 of them against a real PostgreSQL in Docker), 349 database constraint tests, a check of the whole container stack through the HTTPS proxy, and a secret scan, run on every push. |
 
 What it does **not** do yet, and what is needed to get there, is in
 [docs/decisions.md](docs/decisions.md).
@@ -466,6 +466,45 @@ The sweep runs with the other background work (`Gateway:Processing`). It ends at
 approved payments and records captured payments on their orders. In the sandbox, `POST /v1/sandbox/orders/{id}/pay`
 pays an order through the processor with the test UPI address that is always approved. Wrong-amount and late payments
 can only be simulated with `SandboxPartner`.
+
+### Merchant fees
+
+Every merchant is quoted with the gateway's fee rules (`Gateway__Pricing__...`: a 1.5% service fee, 18% GST on the fee, a 0.5%
+spread). A merchant can be given its own terms instead, set beside its other settings until the product lets merchants be
+onboarded (M6). A merchant can read its terms and cannot change them:
+
+```bash
+curl -s http://127.0.0.1:5080/v1/pricing -H "Authorization: Bearer $key"
+```
+
+```bash
+export Gateway__ApiKeys__Clients__0__Fees__ServiceFeeBasisPoints=100   # 1.00% in place of the gateway's 1.50%
+export Gateway__ApiKeys__Clients__0__Fees__FixedFee=2.00                # rupees added to a payment priced in rupees
+export Gateway__ApiKeys__Clients__0__Fees__MinimumFee=5.00              # the least the whole fee may be, in rupees
+```
+
+| Setting (`Gateway__ApiKeys__Clients__N__Fees__...`) | Meaning |
+|---|---|
+| `ServiceFeeBasisPoints` | The merchant's percentage in place of the gateway's (100 is 1%; 0 to 9,999) |
+| `FixedFee` | Rupees added to the percentage fee on a payment priced in rupees (0 to 10,000, two decimals at most) |
+| `MinimumFee` | The least the whole fee may be, in rupees, on a payment priced in rupees (0 to 10,000, two decimals at most) |
+
+Each one is optional and replaces only its own part of the gateway's rules, so one left out stays as the gateway has it, and `0`
+is a real choice (no percentage at all). The gateway's own rules can carry a fixed and a minimum fee too
+(`Gateway__Pricing__FixedServiceFee` and `Gateway__Pricing__MinimumServiceFee`, both 0 to start); a merchant's replace them.
+
+The fee is the percentage of the payment, rounded up to the smallest unit, plus the fixed fee, and never less than the minimum.
+GST is charged at the gateway's rate on the whole fee, on top of it, so the figures still add up: paid = fee + GST + converted.
+The fixed and the minimum fee are in rupees: a payment in crypto priced in rupees converts them into the stablecoin at the
+quote's market rate (rounded up), and a payment priced in another currency pays the percentage only. A payment that cannot
+cover its own fee is refused with `AMOUNT_TOO_SMALL`. For example, at 1.00% plus ₹2.00, a payment of ₹10,000 pays a fee of
+₹102.00 and ₹18.36 of GST.
+
+The terms are checked when the API starts: a figure out of range stops it, naming the merchant and the setting. A quote keeps
+the terms it was made with, and its pricing version is the gateway's with the merchant's name added (`sandbox-2/acme`), so a
+payment can always be traced to the rules that priced it. Fees apply when a quote is made; payments already quoted keep theirs.
+Every figure here is a placeholder: the fees a merchant pays belong in its agreement (your lawyer), and the GST on the whole
+fee, a fixed fee included, is for your accountant (compliance backlog D2).
 
 ### Merchant refunds
 
@@ -904,6 +943,7 @@ storage keeps them with its own retention rules.
 | `GET /health`, `GET /v1/environment` | Liveness; confirms `Sandbox` and `realFundsMovement: false`. No key needed. |
 | `GET /v1/assets` | Supported currencies and crypto assets. |
 | `POST /v1/quotes` | Price a fiat amount into a crypto asset. The answer shows the service fee and the GST on it as separate figures, then the amount converted (`serviceFee`, `gst`, `netSourceAmount`). |
+| `GET /v1/pricing` | The fee terms the merchant's next quote will use: the service fee (`serviceFeeBasisPoints` and `serviceFeePercent`), a fixed fee and a minimum fee in rupees, the GST on the fee, the spread, the pricing `version`, and whether the terms are the merchant's own (`customTerms`). |
 | `POST /v1/orders` | Accept a quote (`quoteId`, `customerId`). Pays out to the merchant's active settlement wallet for the quote's network. Requires an `Idempotency-Key` header. |
 | `GET /v1/orders/{id}`, `GET /v1/orders/{id}/ledger` | Order status and history; its journal entries. |
 | `POST /v1/orders/{id}/refunds` | Refund all or part of a card or UPI payment the merchant has been paid for (`amount`, `currency`, `reason`). Requires an `Idempotency-Key` header. `201` with the refund: `Succeeded` once the network has returned the money, `Pending` while it waits. |

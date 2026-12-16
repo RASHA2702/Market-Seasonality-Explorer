@@ -42,6 +42,10 @@ public static class GatewayServiceCollectionExtensions
         // Stores and IOrderLocks are registered by the chosen storage (in memory or PostgreSQL). The clock reads the time to
         // the whole microsecond, as the database keeps it; a test may register its own clock first.
         services.TryAddSingleton<TimeProvider>(new MicrosecondTimeProvider(TimeProvider.System));
+
+        // Each merchant's own terms. Everyone is on the standard rules unless the host registers something that knows better
+        // (the API reads them from each merchant's client settings).
+        services.TryAddSingleton<Merchants.IMerchantTerms, Merchants.StandardMerchantTerms>();
         services.AddSingleton<Ports.ICustomerVolumeSource>(provider => provider.GetRequiredService<Ports.IOrderStore>());
         services.AddSingleton<ComplianceScreeningService>();
         services.AddSingleton(provider => new OnRampProviders(

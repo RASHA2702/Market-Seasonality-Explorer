@@ -82,6 +82,20 @@ public sealed class StartupSettingsTests
     [InlineData("Gateway:Risk:HoldAfterDeclines", "0")]
     [InlineData("Gateway:Pricing:GstBasisPoints", "-1")]
     [InlineData("Gateway:Pricing:GstBasisPoints", "5001")]
+    [InlineData("Gateway:Pricing:FixedServiceFee", "-0.01")]
+    [InlineData("Gateway:Pricing:FixedServiceFee", "10000.01")]
+    [InlineData("Gateway:Pricing:FixedServiceFee", "2.005")]                                     // smaller than a paisa
+    [InlineData("Gateway:Pricing:MinimumServiceFee", "-0.01")]
+    [InlineData("Gateway:Pricing:MinimumServiceFee", "10000.01")]
+    [InlineData("Gateway:Pricing:MinimumServiceFee", "2.005")]
+    [InlineData("Gateway:ApiKeys:Clients:0:Fees:ServiceFeeBasisPoints", "-1")]
+    [InlineData("Gateway:ApiKeys:Clients:0:Fees:ServiceFeeBasisPoints", "10000")]
+    [InlineData("Gateway:ApiKeys:Clients:0:Fees:FixedFee", "-0.01")]
+    [InlineData("Gateway:ApiKeys:Clients:0:Fees:FixedFee", "10000.01")]
+    [InlineData("Gateway:ApiKeys:Clients:0:Fees:FixedFee", "1.005")]
+    [InlineData("Gateway:ApiKeys:Clients:0:Fees:MinimumFee", "-0.01")]
+    [InlineData("Gateway:ApiKeys:Clients:0:Fees:MinimumFee", "10000.01")]
+    [InlineData("Gateway:ApiKeys:Clients:0:Fees:MinimumFee", "1.005")]
     [InlineData("Gateway:Alerts:StuckPaymentAfterMinutes", "4")]
     [InlineData("Gateway:Alerts:LapsedApprovalReportDays", "0")]
     [InlineData("Gateway:Alerts:DepositUnconfirmedAfterMinutes", "9")]
@@ -124,6 +138,29 @@ public sealed class StartupSettingsTests
     {
         Validate(("Gateway:Refunds:WindowDays", "1"), ("Gateway:Refunds:MaxOwedByMerchant", "0.01"));
         Validate(("Gateway:Refunds:WindowDays", "540"), ("Gateway:Refunds:MaxOwedByMerchant", "10000000"));
+    }
+
+    [Fact]
+    public void FeeSettings_AreAcceptedAtTheirLimits()
+    {
+        Validate(
+            ("Gateway:Pricing:FixedServiceFee", "10000"), ("Gateway:Pricing:MinimumServiceFee", "0.01"),
+            ("Gateway:ApiKeys:Clients:0:Fees:ServiceFeeBasisPoints", "0"),
+            ("Gateway:ApiKeys:Clients:0:Fees:FixedFee", "10000"),
+            ("Gateway:ApiKeys:Clients:0:Fees:MinimumFee", "0"));
+        Validate(("Gateway:ApiKeys:Clients:0:Fees:ServiceFeeBasisPoints", "9999"), ("Gateway:ApiKeys:Clients:0:Fees:FixedFee", "0.01"));
+    }
+
+    [Fact]
+    public void AMerchantsFeeTermsOutOfRange_StopStartup_AndTheRefusalNamesTheMerchantAndTheSetting()
+    {
+        var exception = Assert.Throws<OptionsValidationException>(() => Validate(
+            ("Gateway:ApiKeys:Clients:1:Fees:ServiceFeeBasisPoints", "10000"),
+            ("Gateway:ApiKeys:Clients:1:Fees:MinimumFee", "-5")));
+
+        Assert.Contains("'client-b'", exception.Message, StringComparison.Ordinal);
+        Assert.Contains("ServiceFeeBasisPoints", exception.Message, StringComparison.Ordinal);
+        Assert.Contains("MinimumFee", exception.Message, StringComparison.Ordinal);
     }
 
     [Fact]

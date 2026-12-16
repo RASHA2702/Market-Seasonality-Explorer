@@ -4,6 +4,7 @@ using FiatCryptoGateway.Application.Configuration;
 using FiatCryptoGateway.Application.OnRamp;
 using FiatCryptoGateway.Application.Payouts;
 using FiatCryptoGateway.Application.Ports;
+using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Application.Settlement;
 using FiatCryptoGateway.Domain;
 using FiatCryptoGateway.Domain.Assets;
@@ -48,6 +49,7 @@ public sealed partial class CryptoPaymentService(
     PayoutDestinationService destinations,
     IOrderLocks locks,
     IOptions<PricingOptions> pricing,
+    IMerchantTerms merchants,
     IOptions<CryptoPaymentOptions> options,
     IOptions<RupeeSettlementOptions> rupeeSettlement,
     TimeProvider time,
@@ -83,7 +85,7 @@ public sealed partial class CryptoPaymentService(
         var wallet = inRupees ? null : await SettlementWalletAsync(clientId, payAsset, cancellationToken);
         var payouts = inRupees ? await UsablePayoutDestinationsAsync(clientId, cancellationToken) : null;
 
-        var policy = pricing.Value.ToPolicy(catalog);
+        var policy = merchants.Find(clientId).Fees.ApplyTo(pricing.Value.ToPolicy(catalog), clientId);
         var route = await providers.Prices.GetRouteAsync(priceCurrency.Id, payAsset.Id, cancellationToken);
         var pivotRoute = await providers.Prices.GetRouteAsync(payAsset.Id, policy.PivotCurrency.Id, cancellationToken);
 

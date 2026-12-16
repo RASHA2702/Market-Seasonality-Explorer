@@ -139,6 +139,15 @@ public sealed class QuoteCalculatorTests
     }
 
     [Fact]
+    public void ServiceFee_RoundsUpEvenWhenWhatIsLeftIsUnderHalfAUnit()
+    {
+        // 1,000.01 x 1.5% = 15.00015. Rounding to the nearest paisa would give 15.00 and leave the gateway short.
+        var quote = Fixtures.Quote(1_000.01m);
+
+        Assert.Equal("15.01", quote.ServiceFee.ToFixedString());
+    }
+
+    [Fact]
     public void ZeroDecimalCurrency_FeeRoundsUpToAWholeUnit()
     {
         var inputs = Fixtures.Inputs() with
@@ -221,6 +230,115 @@ public sealed class QuoteCalculatorTests
 
         Assert.False(quote.IsExpiredAt(Fixtures.Start.AddSeconds(59)));
         Assert.True(quote.IsExpiredAt(Fixtures.Start.AddSeconds(60)));
+    }
+
+    [Fact]
+    public void TheFixedAndMinimumFeeSettings_ReachThePolicy_AndAreOffByDefault()
+    {
+        var defaults = new PricingOptions().ToPolicy(Fixtures.Catalog);
+        var set = new PricingOptions { FixedServiceFee = 2m, MinimumServiceFee = 25m }.ToPolicy(Fixtures.Catalog);
+
+        Assert.Equal((0m, 0m), (defaults.FixedServiceFee, defaults.MinimumServiceFee));
+        Assert.Equal((2m, 25m), (set.FixedServiceFee, set.MinimumServiceFee));
+    }
+
+    [Fact]
+    public void AFixedFee_IsAddedToThePercentage_AndTheGstIsChargedOnTheWholeFee()
+    {
+        var quote = QuoteCalculator.Calculate(Fixtures.Inputs() with { Policy = Fixtures.Policy with { FixedServiceFee = 2m, GstBasisPoints = 1_800 } });
+
+        Assert.Equal("152.00", quote.ServiceFee.ToFixedString());       // 1.5% of 10,000 is 150, plus the 2
+        Assert.Equal("27.36", quote.Gst.ToFixedString());               // 18% of the whole 152
+        Assert.Equal("9820.64", quote.NetSourceAmount.ToFixedString());  // 10,000 - 152 - 27.36
+    }
+
+    [Fact]
+    public void AMinimumFee_RaisesAFeeThatWouldBeLess_AndTheGstFollowsIt()
+    {
+        var policy = Fixtures.Policy with { MinimumServiceFee = 25m, GstBasisPoints = 1_800 };
+
+        var small = QuoteCalculator.Calculate(Fixtures.Inputs(1_000m) with { Policy = policy });
+        var large = QuoteCalculator.Calculate(Fixtures.Inputs() with { Policy = policy });
+
+        Assert.Equal(("25.00", "4.50"), (small.ServiceFee.ToFixedString(), small.Gst.ToFixedString()));   // 1.5% of 1,000 is 15: raised to 25
+        Assert.Equal(("150.00", "27.00"), (large.ServiceFee.ToFixedString(), large.Gst.ToFixedString())); // 150 is above the minimum: unchanged
+    }
+
+    [Fact]
+    public void TheMinimumFee_IsAFloorOnThePercentagePlusTheFixedFee_NotOnThePercentageAlone()
+    {
+        // 15 (1.5% of 1,000) plus 2 is 17: still below 25, so 25. At a minimum of 16 the fee is the 17 it adds up to.
+        var below = QuoteCalculator.Calculate(Fixtures.Inputs(1_000m) with { Policy = Fixtures.Policy with { FixedServiceFee = 2m, MinimumServiceFee = 25m } });
+        var above = QuoteCalculator.Calculate(Fixtures.Inputs(1_000m) with { Policy = Fixtures.Policy with { FixedServiceFee = 2m, MinimumServiceFee = 16m } });
+
+        Assert.Equal(("25.00", "17.00"), (below.ServiceFee.ToFixedString(), above.ServiceFee.ToFixedString()));
+    }
+
+    [Fact]
+    public void AFixedOrMinimumFee_DoesNotApplyToAPaymentPricedInAnotherCurrency_OnlyThePercentageDoes()
+    {
+        var inputs = Fixtures.Inputs() with
+        {
+            SourceAmount = new Money(100m, Fixtures.Usd),
+            PricePath = [new(Fixtures.Usd.Id, Fixtures.Usdc.Id, 1m, Fixtures.Start, Fixtures.Start, "test")],
+            PivotRoute = [PriceObservation.Identity(Fixtures.Usd.Id, Fixtures.Start)],
+            Policy = Fixtures.Policy with { FixedServiceFee = 2m, MinimumServiceFee = 25m },
+        };
+
+        var quote = QuoteCalculator.Calculate(inputs);
+
+        Assert.Equal("1.50", quote.ServiceFee.ToFixedString());   // 1.5% of 100 dollars, not the 25 a rupee minimum would make it
+    }
+
+    [Fact]
+    public void AFeeTermsThatDoNotLeaveAnythingToConvert_IsRefused()
+    {
+        // 850 rupees is worth 10.03 dollars, enough to pass the limit; a 1,000 rupee fixed fee leaves nothing.
+        AssertRefused("AMOUNT_TOO_SMALL", Fixtures.Inputs(850m) with { Policy = Fixtures.Policy with { FixedServiceFee = 1_000m } });
+    }
+
+    [Fact]
+    public void FeeTermsWithFixedAndMinimumFees_StillAddUpToWhatTheCustomerPays()
+    {
+        foreach (var policy in new[]
+        {
+            Fixtures.Policy with { FixedServiceFee = 2m, GstBasisPoints = 1_800 },
+            Fixtures.Policy with { MinimumServiceFee = 125.50m, GstBasisPoints = 1_800 },
+            Fixtures.Policy with { FixedServiceFee = 0.01m, MinimumServiceFee = 300m, ServiceFeeBasisPoints = 0 },
+        })
+        {
+            foreach (var amount in new[] { 1_000m, 1_234.57m, 5_000m, 99_999.99m })
+            {
+                var quote = QuoteCalculator.Calculate(Fixtures.Inputs(amount) with { Policy = policy });
+
+                Assert.Equal(quote.SourceAmount, quote.ServiceFee.Add(quote.Gst).Add(quote.NetSourceAmount));
+                Assert.True(quote.ServiceFee.Amount >= policy.MinimumServiceFee);
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData("-0.01")]
+    [InlineData("10000.01")]
+    [InlineData("2.005")]   // smaller than a paisa
+    public void AFixedOrMinimumFeeOutOfRange_IsRefused(string amount)
+    {
+        var value = decimal.Parse(amount, System.Globalization.CultureInfo.InvariantCulture);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => QuoteCalculator.Calculate(Fixtures.Inputs() with { Policy = Fixtures.Policy with { FixedServiceFee = value } }));
+        Assert.Throws<ArgumentOutOfRangeException>(() => QuoteCalculator.Calculate(Fixtures.Inputs() with { Policy = Fixtures.Policy with { MinimumServiceFee = value } }));
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("10000")]
+    [InlineData("0.01")]
+    public void AFixedOrMinimumFeeAtTheEdgeOfItsRange_IsAccepted(string amount)
+    {
+        var value = decimal.Parse(amount, System.Globalization.CultureInfo.InvariantCulture);
+
+        Fixtures.Policy.Validate();
+        (Fixtures.Policy with { FixedServiceFee = value, MinimumServiceFee = value }).Validate();
     }
 
     private static QuoteInputs WithGst(decimal inr = 10_000m, int gstBasisPoints = 1_800) =>

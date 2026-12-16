@@ -56,6 +56,18 @@ public sealed class PricingOptions
     public int ServiceFeeBasisPoints { get; set; } = 150;
 
     /// <summary>
+    /// A fixed fee added to the percentage on every payment priced in rupees, in rupees with at most two decimal places. 0 charges
+    /// none. A merchant may have its own (<c>Fees:FixedFee</c> on its API client).
+    /// </summary>
+    public decimal FixedServiceFee { get; set; }
+
+    /// <summary>
+    /// The least the service fee can be on a payment priced in rupees (the percentage plus the fixed fee, if that comes to less, is
+    /// raised to this), in rupees with at most two decimal places. 0 sets no minimum. A merchant may have its own.
+    /// </summary>
+    public decimal MinimumServiceFee { get; set; }
+
+    /// <summary>
     /// GST charged on the service fee, in basis points (1,800 = 18%). A working assumption pending the accountant: it is
     /// charged on top of the fee, so the merchant pays the fee plus the GST. 0 charges none.
     /// </summary>
@@ -88,7 +100,9 @@ public sealed class PricingOptions
             catalog.Get(AssetId.Fiat(PivotCurrency)),
             MinimumOrderAmount,
             MaximumOrderAmount,
-            GstBasisPoints);
+            GstBasisPoints,
+            FixedServiceFee,
+            MinimumServiceFee);
         policy.Validate();
         return policy;
     }

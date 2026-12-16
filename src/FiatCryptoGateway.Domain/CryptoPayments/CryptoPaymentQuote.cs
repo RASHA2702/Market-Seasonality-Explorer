@@ -165,7 +165,8 @@ public sealed record CryptoPaymentQuoteInputs(
 /// 1. every price in the routes must be available and fresh (no look-ahead, no stale prices);
 /// 2. the amount to send is the price at the market rate, rounded up, so the merchant is never short by a fraction;
 /// 3. limits are checked in the pivot currency;
-/// 4. the service fee is rounded up in the stablecoin, and the GST on it is added on top of it (also rounded up);
+/// 4. the service fee (the percentage rounded up, plus any fixed fee, never below any minimum) is taken in the stablecoin, and the
+///    GST on it is added on top of it (also rounded up);
 /// 5. the network fee is taken too; the merchant must be left with a positive amount.
 /// </summary>
 public static class CryptoPaymentQuoteCalculator
@@ -240,7 +241,7 @@ public static class CryptoPaymentQuoteCalculator
                 inputs.Now + inputs.PaymentWindow);
         }
 
-        var serviceFee = Money.RoundUp(pay.Amount * policy.ServiceFeeBasisPoints / BasisPointsPerUnit, payAsset);
+        var serviceFee = ServiceFees.Compute(pay, policy, ServiceFees.RupeeRate(price.Asset, marketRate));
         var gst = Money.RoundUp(serviceFee.Amount * policy.GstBasisPoints / BasisPointsPerUnit, payAsset);
         var net = pay.Subtract(serviceFee).Subtract(gst).Subtract(inputs.NetworkFee);
         if (!net.IsPositive)
@@ -275,7 +276,7 @@ public static class CryptoPaymentQuoteCalculator
         }
 
         var spread = Money.RoundUp(price.Amount * rupees.SpreadBasisPoints / BasisPointsPerUnit, price.Asset);
-        var serviceFee = Money.RoundUp(price.Amount * policy.ServiceFeeBasisPoints / BasisPointsPerUnit, price.Asset);
+        var serviceFee = ServiceFees.Compute(price, policy, ServiceFees.RupeeRate(price.Asset));
         var gst = Money.RoundUp(serviceFee.Amount * policy.GstBasisPoints / BasisPointsPerUnit, price.Asset);
         var beforePayoutFee = price.Subtract(spread).Subtract(serviceFee).Subtract(gst);
         if (!beforePayoutFee.IsPositive)
