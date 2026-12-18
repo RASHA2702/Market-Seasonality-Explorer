@@ -409,6 +409,6 @@ public sealed class DisputeReviewApiTests(GatewayApiFactory factory) : IClassFix
         public Task<IReadOnlyList<MerchantRefund>> ListRefundedBetweenAsync(
             DateTimeOffset windowStart, DateTimeOffset windowEnd, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<MerchantRefund>>([]);
 
-        public Task<decimal> GetOwedByMerchantAsync(string clientId, AssetId asset, CancellationToken cancellationToken) => Task.FromResult(0m);
+        public Task<decimal> GetPendingAmountAsync(string clientId, AssetId asset, CancellationToken cancellationToken) => Task.FromResult(0m);
     }
 }

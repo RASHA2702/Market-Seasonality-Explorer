@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Application.OnRamp;
 using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Domain;
@@ -21,8 +22,9 @@ public sealed class RefundOptions
     public int WindowDays { get; set; } = 180;
 
     /// <summary>
-    /// The most one merchant may owe the gateway for refunds it paid before the merchant paid them back, in the currency of the
-    /// payments (rupees). A refund that would take the merchant past it is refused.
+    /// The most one merchant may owe the gateway at a time, in the currency of the payments (rupees): refunds it paid and card
+    /// disputes the network took back, less what has been won back or taken from the merchant's settlements, and refunds still
+    /// waiting for the network. A refund that would take the merchant past it is refused.
     /// </summary>
     public decimal MaxOwedByMerchant { get; set; } = 50_000m;
 
@@ -90,8 +92,11 @@ public interface IMerchantRefundStore
     /// <summary>Refunds the network completed within [<paramref name="windowStart"/>, <paramref name="windowEnd"/>), for the daily report.</summary>
     Task<IReadOnlyList<MerchantRefund>> ListRefundedBetweenAsync(DateTimeOffset windowStart, DateTimeOffset windowEnd, CancellationToken cancellationToken);
 
-    /// <summary>What the merchant owes the gateway for refunds in <paramref name="asset"/>: every one of its refunds, pending or done.</summary>
-    Task<decimal> GetOwedByMerchantAsync(string clientId, AssetId asset, CancellationToken cancellationToken);
+    /// <summary>
+    /// What the merchant's refunds in <paramref name="asset"/> that the network has not yet confirmed come to. They are not yet in the books,
+    /// so the refund limit counts them on top of what the books say the merchant owes.
+    /// </summary>
+    Task<decimal> GetPendingAmountAsync(string clientId, AssetId asset, CancellationToken cancellationToken);
 }
 
 /// <summary>A merchant's request to refund all or part of a payment: the amount in the currency the customer paid, and why.</summary>
@@ -111,6 +116,7 @@ public sealed partial class MerchantRefundService(
     IPaymentAttemptStore attempts,
     IMerchantRefundStore refunds,
     ICardDisputeStore disputes,
+    IMerchantLedger ledger,
     PaymentRailSet rails,
     IOrderLocks locks,
     AssetCatalog catalog,
@@ -145,7 +151,12 @@ public sealed partial class MerchantRefundService(
 
             MerchantRefundRules.EnsureNotDisputed(await disputes.FindForAttemptAsync(taken.AttemptId, cancellationToken) is not null);
             var earlier = await refunds.ListForOrderAsync(orderId, cancellationToken);
-            var owed = await refunds.GetOwedByMerchantAsync(clientId, taken.Amount.Asset.Id, cancellationToken);
+
+            // What the merchant owes is what the books say (refunds paid, disputes the network took back, less anything won back or taken
+            // from a settlement) and the refunds still waiting. The waiting ones are read first: if one is booked between the two reads it
+            // is counted twice for a moment, which only makes the limit stricter, never looser.
+            var waiting = await refunds.GetPendingAmountAsync(clientId, taken.Amount.Asset.Id, cancellationToken);
+            var owed = waiting + await ledger.OwedAsync(clientId, taken.Amount.Asset.Id, cancellationToken);
             var now = time.GetUtcNow();
             MerchantRefundRules.EnsureAllowed(
                 options.Value.ToPolicy(),

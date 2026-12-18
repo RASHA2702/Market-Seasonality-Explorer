@@ -17,6 +17,7 @@ namespace FiatCryptoGateway.Tests;
 public sealed class MerchantRefundServiceTests : IDisposable
 {
     private const string Client = ProcessorHarness.Client;
+    private const string Evidence = "Delivered on 12 December by courier; signed for by the customer. Tracking AB123.";
     private static readonly CancellationToken None = CancellationToken.None;
     private static readonly DateOnly Day = new(2026, 11, 24); // the harness clock starts at 17:30 IST on this day
 
@@ -153,6 +154,71 @@ public sealed class MerchantRefundServiceTests : IDisposable
         Assert.Equal(
             "MERCHANT_REFUND_LIMIT",
             await RefusedAsync(() => h.Refunds.RefundAsync(Client, second.OrderId, new RefundCommand(0.01m, "INR", "Returned."), None)));
+    }
+
+    [Fact]
+    public async Task ADisputeOpen_CountsAgainstWhatAMerchantMayOwe_UntilTheMerchantWinsIt()
+    {
+        using var h = new ProcessorHarness(Settings(new() { ["Gateway:Refunds:MaxOwedByMerchant"] = "15000" }));
+        var disputed = await h.CompletedOrderAsync();
+        var other = await h.CompletedOrderAsync();
+        var third = await h.CompletedOrderAsync();
+        var dispute = await h.DisputeSimulator.OpenAsync(Client, disputed.OrderId, null, CardDisputeReason.NotReceived, None);
+        await h.Disputes.AnswerAsync(Client, dispute.DisputeId, Evidence, None);
+
+        // The network took 10,000 back from the gateway, so the merchant owes it: only 5,000 more may be refunded.
+        Assert.Equal(
+            "MERCHANT_REFUND_LIMIT",
+            await RefusedAsync(() => h.Refunds.RefundAsync(Client, other.OrderId, new RefundCommand(5_000.01m, "INR", "Returned."), None)));
+        Assert.Equal(MerchantRefundStatus.Succeeded, (await h.Refunds.RefundAsync(Client, other.OrderId, new RefundCommand(5_000m, "INR", "Returned."), None)).Status);
+
+        await h.DisputeSimulator.DecideAsync(Client, dispute.DisputeId, CardDisputeOutcome.Won, None);
+
+        // The dispute was won, so its 10,000 is no longer owed: 5,000 of refunds are owed, and a whole payment of 10,000 fits under the limit.
+        Assert.Equal(MerchantRefundStatus.Succeeded, (await h.Refunds.RefundAsync(Client, third.OrderId, new RefundCommand(10_000m, "INR", "Returned."), None)).Status);
+        Assert.Equal(
+            "MERCHANT_REFUND_LIMIT",
+            await RefusedAsync(() => h.Refunds.RefundAsync(Client, other.OrderId, new RefundCommand(0.01m, "INR", "Returned."), None)));
+    }
+
+    [Fact]
+    public async Task ADisputeLost_KeepsCountingAgainstWhatAMerchantMayOwe()
+    {
+        using var h = new ProcessorHarness(Settings(new() { ["Gateway:Refunds:MaxOwedByMerchant"] = "15000" }));
+        var disputed = await h.CompletedOrderAsync();
+        var other = await h.CompletedOrderAsync();
+        var dispute = await h.DisputeSimulator.OpenAsync(Client, disputed.OrderId, null, CardDisputeReason.NotReceived, None);
+        await h.Disputes.AnswerAsync(Client, dispute.DisputeId, Evidence, None);
+        await h.DisputeSimulator.DecideAsync(Client, dispute.DisputeId, CardDisputeOutcome.Lost, None);
+
+        Assert.Equal(
+            "MERCHANT_REFUND_LIMIT",
+            await RefusedAsync(() => h.Refunds.RefundAsync(Client, other.OrderId, new RefundCommand(5_000.01m, "INR", "Returned."), None)));
+        Assert.Equal(MerchantRefundStatus.Succeeded, (await h.Refunds.RefundAsync(Client, other.OrderId, new RefundCommand(5_000m, "INR", "Returned."), None)).Status);
+    }
+
+    [Fact]
+    public async Task ARefundThatIsStillWaiting_AndADispute_AreBothCounted_ButNeitherTwice()
+    {
+        using var h = new ProcessorHarness(Settings(new() { ["Gateway:Refunds:MaxOwedByMerchant"] = "20000" }));
+        var disputed = await h.CompletedOrderAsync();
+        var first = await h.CompletedOrderAsync();
+        var second = await h.CompletedOrderAsync();
+        await h.DisputeSimulator.OpenAsync(Client, disputed.OrderId, null, CardDisputeReason.NotReceived, None);   // 10,000 owed
+        h.CardRail.FailRefunds = 1;
+        var waiting = await h.Refunds.RefundAsync(Client, first.OrderId, new RefundCommand(6_000m, "INR", "Returned."), None);
+        Assert.Equal(MerchantRefundStatus.Pending, waiting.Status);                                              // 6,000 more, not yet sent
+
+        Assert.Equal(
+            "MERCHANT_REFUND_LIMIT",
+            await RefusedAsync(() => h.Refunds.RefundAsync(Client, second.OrderId, new RefundCommand(4_000.01m, "INR", "Returned."), None)));
+        Assert.Equal(new RefundSweepResult(1, 0), await h.Refunds.SendPendingAsync(None));                       // the network takes it: booked, no longer pending
+
+        // Counted once: 10,000 + 6,000 is what is owed now, so 4,000 more fit and not a paisa beyond.
+        Assert.Equal(
+            "MERCHANT_REFUND_LIMIT",
+            await RefusedAsync(() => h.Refunds.RefundAsync(Client, second.OrderId, new RefundCommand(4_000.01m, "INR", "Returned."), None)));
+        Assert.Equal(MerchantRefundStatus.Succeeded, (await h.Refunds.RefundAsync(Client, second.OrderId, new RefundCommand(4_000m, "INR", "Returned."), None)).Status);
     }
 
     [Fact]

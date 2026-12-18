@@ -508,6 +508,30 @@ public sealed class PostgresLedgerStore(NpgsqlDataSource dataSource, AssetCatalo
         return await ReadEntriesAsync(command, cancellationToken);
     }
 
+    /// <summary>
+    /// What a merchant owes the gateway in an asset: the debit balance of the receivable account over the merchant's entries, the same
+    /// figure <see cref="MerchantBooks.Owed"/> gives, added up in the database so the whole history is not read.
+    /// </summary>
+    public async Task<decimal> OwedAsync(string clientId, AssetId asset, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(clientId);
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(
+            """
+            SELECT trim_scale(coalesce(sum(CASE l.side WHEN 'DEBIT' THEN l.amount ELSE -l.amount END), 0))
+              FROM ledger.journal_line l
+              JOIN ledger.journal_entry e USING (entry_id)
+             WHERE l.account_code = @account
+               AND l.asset_key = @asset
+               AND e.order_id IN (SELECT order_id FROM gateway.payment_order WHERE client_id = @client_id
+                                  UNION ALL
+                                  SELECT payment_id FROM gateway.crypto_payment WHERE client_id = @client_id)
+            """,
+            connection);
+        command.With("account", AccountCodes.ReceivableFromMerchants).With("asset", asset.ToString()).With("client_id", clientId);
+        return (decimal)(await command.ExecuteScalarAsync(cancellationToken))!;
+    }
+
     /// <summary>Entries with a line on a merchant's account that belong to no order and no payment in crypto.</summary>
     public async Task<IReadOnlyList<JournalEntry>> ListUnattributedAsync(CancellationToken cancellationToken)
     {

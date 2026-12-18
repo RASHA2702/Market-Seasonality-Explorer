@@ -47,8 +47,8 @@ public sealed class PostgresMerchantRefundTests(PostgresFixture fixture)
         Assert.Empty(await store.ListRefundedBetweenAsync(time.GetUtcNow().AddSeconds(1), time.GetUtcNow().AddDays(1), None));
         Assert.DoesNotContain( // a window ends just before its end: a refund at that moment is the next window's
             await store.ListRefundedBetweenAsync(time.GetUtcNow().AddDays(-1), time.GetUtcNow(), None), done => done.RefundId == refund.RefundId);
-        Assert.Equal(2_500m, await store.GetOwedByMerchantAsync(order.ClientId, AssetId.Fiat("INR"), None));
-        Assert.Equal(0m, await store.GetOwedByMerchantAsync(order.ClientId, AssetId.Fiat("USD"), None));
+        Assert.Equal(0m, await store.GetPendingAmountAsync(order.ClientId, AssetId.Fiat("INR"), None)); // a refund the network confirmed is in the books, not pending
+        Assert.Equal(0m, await store.GetPendingAmountAsync(order.ClientId, AssetId.Fiat("USD"), None));
 
         var booked = Assert.Single(await other.GetRequiredService<ILedgerStore>().ListAsync(order.OrderId, None), entry => entry.Kind == EntryKinds.FiatRefunded);
         Assert.Equal((GatewayProcessorProvider.ProviderName, refund.ProviderRefundId, 2_500m), (booked.External!.Provider, booked.External.Id, booked.External.Amount.Amount));
@@ -142,9 +142,10 @@ public sealed class PostgresMerchantRefundTests(PostgresFixture fixture)
         var newer = await AddPendingAsync(services, order, 2_000m);
 
         Assert.Equal([older.RefundId, newer.RefundId], Mine(await store.ListPendingAsync(10_000, None)));
-        Assert.Equal(3_000m, await store.GetOwedByMerchantAsync(order.ClientId, AssetId.Fiat("INR"), None)); // pending refunds are owed too
+        Assert.Equal(3_000m, await store.GetPendingAmountAsync(order.ClientId, AssetId.Fiat("INR"), None)); // both are still waiting for the network
 
         await CompleteAsync(store, (await store.FindAsync(older.RefundId, None))!);
+        Assert.Equal(2_000m, await store.GetPendingAmountAsync(order.ClientId, AssetId.Fiat("INR"), None)); // the confirmed one has left
 
         Assert.Equal([newer.RefundId], Mine(await store.ListPendingAsync(10_000, None)));
         Assert.Equal([older.RefundId, newer.RefundId], (await store.ListForOrderAsync(order.OrderId, None)).Select(refund => refund.RefundId));

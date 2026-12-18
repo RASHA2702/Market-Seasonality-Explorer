@@ -282,7 +282,8 @@ open, books it and tells the merchant. In the sandbox the simulated card network
   are recorded at once on two instances, whichever comes first (each locks the payment's row first); a dispute's history is
   append-only and what it is never changes.
 - **Known limits in the sandbox:**
-  - What merchants owe for disputes is not counted against the ₹50,000 refund limit; M4 takes both out of settlements.
+  - What merchants owe for disputes counts against the ₹50,000 refund limit (4d, step 1): the limit is judged on what the books say
+    the merchant owes, plus refunds still waiting for the network. M4 takes what is owed out of settlements.
   - A refund still waiting for the network when the payment is disputed stays pending: the network refuses to give back more
     than it has left, and the sweep tries again on every run. The alert for refunds that stay pending (3c) shows it.
   - A dispute of an order that is paid but not completed (its crypto not yet confirmed) is refused. A real network does not
@@ -333,8 +334,8 @@ has a life after it opens. The merchant answers it once, in its own words, or ac
   - Evidence is text only, in one answer.
   - A refund still waiting for the network when its payment was disputed stays pending and may still go through after a win; the
     merchant cannot refund a disputed payment, even after a win. Both are for the lawyer (A16).
-  - What a merchant owes for disputes still does not count against the ₹50,000 refund limit, and nothing takes it out of a
-    merchant's settlements until M4.
+  - What a merchant owes for disputes counts against the ₹50,000 refund limit from M4 (4d), and 4d also takes it out of a
+    merchant's settlements.
   - Staff cannot answer for a merchant or give a dispute up early (A16).
 
 **Next:** M4, merchant balances, fees and the payout schedule. It is also where what merchants owe for refunds and disputes comes

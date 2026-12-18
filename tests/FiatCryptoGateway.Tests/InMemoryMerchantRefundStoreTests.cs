@@ -41,19 +41,32 @@ public sealed class InMemoryMerchantRefundStoreTests
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => _store.AddAsync(refund.Copy(), None));
         await Assert.ThrowsAsync<InvalidOperationException>(() => _store.AddAsync(sameNetworkIdentifier, None));
-        Assert.Equal(1_000m, await _store.GetOwedByMerchantAsync(refund.ClientId, Fixtures.Inr.Id, None));
+        Assert.Equal(1_000m, await _store.GetPendingAmountAsync(refund.ClientId, Fixtures.Inr.Id, None));
     }
 
     [Fact]
-    public async Task WhatAMerchantOwes_CountsOnlyItsOwnRefunds_InThatCurrency()
+    public async Task WhatIsPending_CountsOnlyTheMerchantsOwnRefunds_InThatCurrency()
     {
         await _store.AddAsync(NewRefund("client-a", 1_000m), None);
         await _store.AddAsync(NewRefund("client-a", 2_500m), None);
         await _store.AddAsync(NewRefund("client-b", 4_000m), None);
 
-        Assert.Equal(3_500m, await _store.GetOwedByMerchantAsync("client-a", Fixtures.Inr.Id, None));
-        Assert.Equal(4_000m, await _store.GetOwedByMerchantAsync("client-b", Fixtures.Inr.Id, None));
-        Assert.Equal(0m, await _store.GetOwedByMerchantAsync("client-a", Fixtures.Usd.Id, None));
+        Assert.Equal(3_500m, await _store.GetPendingAmountAsync("client-a", Fixtures.Inr.Id, None));
+        Assert.Equal(4_000m, await _store.GetPendingAmountAsync("client-b", Fixtures.Inr.Id, None));
+        Assert.Equal(0m, await _store.GetPendingAmountAsync("client-a", Fixtures.Usd.Id, None));
+    }
+
+    [Fact]
+    public async Task ARefundTheNetworkHasConfirmed_IsNoLongerPending()
+    {
+        var done = NewRefund("client-a", 1_000m);
+        await _store.AddAsync(done, None);
+        await _store.AddAsync(NewRefund("client-a", 2_500m), None);
+        var stored = (await _store.FindAsync(done.RefundId, None))!;
+        stored.Complete(Fixtures.Start.AddSeconds(1), Fixtures.Start.AddSeconds(2));
+        await _store.SaveAsync(stored, [], None);
+
+        Assert.Equal(2_500m, await _store.GetPendingAmountAsync("client-a", Fixtures.Inr.Id, None)); // the confirmed one is in the books, not here
     }
 
     [Fact]

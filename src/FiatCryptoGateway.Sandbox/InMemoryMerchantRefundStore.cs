@@ -71,12 +71,14 @@ public sealed class InMemoryMerchantRefundStore(InMemoryLedgerStore ledger, InMe
     public Task<IReadOnlyList<MerchantRefund>> ListRefundedBetweenAsync(DateTimeOffset windowStart, DateTimeOffset windowEnd, CancellationToken cancellationToken) =>
         Task.FromResult(List(refund => refund.RefundedAt >= windowStart && refund.RefundedAt < windowEnd, int.MaxValue));
 
-    public Task<decimal> GetOwedByMerchantAsync(string clientId, AssetId asset, CancellationToken cancellationToken)
+    public Task<decimal> GetPendingAmountAsync(string clientId, AssetId asset, CancellationToken cancellationToken)
     {
         lock (_gate)
         {
             return Task.FromResult(_refunds.Values
-                .Where(refund => string.Equals(refund.ClientId, clientId, StringComparison.Ordinal) && refund.Amount.Asset.Id == asset)
+                .Where(refund => refund.Status == MerchantRefundStatus.Pending
+                    && string.Equals(refund.ClientId, clientId, StringComparison.Ordinal)
+                    && refund.Amount.Asset.Id == asset)
                 .Sum(refund => refund.Amount.Amount));
         }
     }

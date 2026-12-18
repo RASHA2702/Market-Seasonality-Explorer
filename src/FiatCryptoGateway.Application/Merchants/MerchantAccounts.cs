@@ -1,5 +1,6 @@
 using FiatCryptoGateway.Application.Reconciliation;
 using FiatCryptoGateway.Domain;
+using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Domain.Ledger;
 using Microsoft.Extensions.Options;
 
@@ -21,6 +22,12 @@ public interface IMerchantLedger
     /// merchant's payment, in the order they were posted. There should be none.
     /// </summary>
     Task<IReadOnlyList<JournalEntry>> ListUnattributedAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// What the merchant owes the gateway in <paramref name="asset"/> as the books stand (<see cref="MerchantBooks.Owed"/>): the figure
+    /// the refund limit and the set-off against a settlement are judged on.
+    /// </summary>
+    Task<decimal> OwedAsync(string clientId, AssetId asset, CancellationToken cancellationToken);
 
     /// <summary>
     /// The earliest time at which one of the merchant's payments falls due to be paid, among those still waiting for it: a card or UPI

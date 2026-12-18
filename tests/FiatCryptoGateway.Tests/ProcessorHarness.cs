@@ -314,8 +314,8 @@ public sealed class FlakyRefundStore(IMerchantRefundStore inner) : IMerchantRefu
     public Task<IReadOnlyList<MerchantRefund>> ListRefundedBetweenAsync(DateTimeOffset windowStart, DateTimeOffset windowEnd, CancellationToken cancellationToken) =>
         inner.ListRefundedBetweenAsync(windowStart, windowEnd, cancellationToken);
 
-    public Task<decimal> GetOwedByMerchantAsync(string clientId, AssetId asset, CancellationToken cancellationToken) =>
-        inner.GetOwedByMerchantAsync(clientId, asset, cancellationToken);
+    public Task<decimal> GetPendingAmountAsync(string clientId, AssetId asset, CancellationToken cancellationToken) =>
+        inner.GetPendingAmountAsync(clientId, asset, cancellationToken);
 }
 
 /// <summary>

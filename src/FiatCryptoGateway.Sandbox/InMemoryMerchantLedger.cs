@@ -1,5 +1,6 @@
 using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Application.Ports;
+using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Domain.Ledger;
 
 namespace FiatCryptoGateway.Sandbox;
@@ -16,6 +17,9 @@ public sealed class InMemoryMerchantLedger(ILedgerStore ledger, InMemoryOrderSto
         var entries = await ledger.ListAsync(orderId: null, cancellationToken);
         return [.. entries.Where(entry => entry.OrderId is { } id && string.Equals(MerchantOf(id), clientId, StringComparison.Ordinal))];
     }
+
+    public async Task<decimal> OwedAsync(string clientId, AssetId asset, CancellationToken cancellationToken) =>
+        MerchantBooks.Owed(await ListEntriesAsync(clientId, cancellationToken), asset);
 
     public async Task<IReadOnlyList<JournalEntry>> ListUnattributedAsync(CancellationToken cancellationToken)
     {

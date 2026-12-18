@@ -663,7 +663,7 @@ sent again with the same `Idempotency-Key` gets the first answer and refunds not
 | Setting (`Gateway__Refunds__...`) | Default | Meaning |
 |---|---|---|
 | `WindowDays` | 180 | How many days after a payment was taken it may still be refunded (1 to 540) |
-| `MaxOwedByMerchant` | 50000 | The most one merchant may owe the gateway for refunds at a time, in rupees (more than 0, at most 10,000,000, two decimals at most) |
+| `MaxOwedByMerchant` | 50000 | The most one merchant may owe the gateway at a time, in rupees, for refunds it paid, card disputes the network took back (until the merchant wins) and refunds still waiting for the network (more than 0, at most 10,000,000, two decimals at most) |
 
 Both are checked at startup and are placeholders for your lawyer and accountant (compliance backlog A14 and A15). A refund
 that breaks a rule is refused with `422` and its own code: `REFUND_NOT_ALLOWED` (the merchant has not been paid for the order
@@ -764,8 +764,9 @@ refund has waited `RefundPendingAfterMinutes` (60) for the network (README, Emai
 Working assumptions for your lawyer and accountant, not advice: the merchant has 7 days; it answers once, with text only;
 the merchant owes the disputed amount from the moment the network takes it until the network rules for the merchant; a lost
 dispute leaves it with the merchant; the sandbox charges no dispute fee; and a dispute of an order not yet completed is
-refused. What is owed for disputes is not yet counted against the refund limit (`Gateway:Refunds:MaxOwedByMerchant`), and
-taking it out of a merchant's settlements comes with M4.
+refused. What is owed for disputes counts against the refund limit (`Gateway:Refunds:MaxOwedByMerchant`) from the moment the
+network takes the money until the merchant wins; the limit is judged on what the books say the merchant owes, plus refunds
+still waiting for the network.
 
 ### Hosted checkout page
 

@@ -16,14 +16,15 @@ public enum MerchantRefundStatus
 public sealed record MerchantRefundEvent(int Sequence, MerchantRefundStatus? From, MerchantRefundStatus To, DateTimeOffset OccurredAt, string Reason);
 
 /// <summary>
-/// How long after a payment a merchant may refund it, and how much the gateway lets one merchant owe it for refunds paid
-/// before the merchant has paid them back (in the currency of the payments).
+/// How long after a payment a merchant may refund it, and how much the gateway lets one merchant owe it at a time, for refunds it
+/// paid and card disputes the network took back, before the merchant has paid them back (in the currency of the payments).
 /// </summary>
 public sealed record MerchantRefundPolicy(TimeSpan Window, decimal MaxOwedByMerchant);
 
 /// <summary>
 /// What a merchant's refund is judged on: the payment taken and when, how much of it earlier refunds already give back
-/// (pending or done), what the merchant owes the gateway now, and the refund asked for.
+/// (pending or done), what the merchant owes the gateway now (refunds paid and disputes open or lost, and refunds still waiting),
+/// and the refund asked for.
 /// </summary>
 public sealed record MerchantRefundFacts(
     Money Taken,
@@ -96,7 +97,7 @@ public static class MerchantRefundRules
         {
             throw new GatewayRuleException(
                 "MERCHANT_REFUND_LIMIT",
-                $"Refunds the gateway has paid for you would come to more than the {policy.MaxOwedByMerchant.ToString(CultureInfo.InvariantCulture)} {facts.Taken.Asset.Id} you may owe it at a time.");
+                $"What you owe the gateway for refunds it has paid and card disputes would come to more than the {policy.MaxOwedByMerchant.ToString(CultureInfo.InvariantCulture)} {facts.Taken.Asset.Id} you may owe it at a time.");
         }
     }
 }

@@ -139,6 +139,14 @@ public static class MerchantBooks
     /// <summary>What the gateway holds for the merchant and what the merchant owes, counting every movement.</summary>
     public static MerchantBalance Balance(IEnumerable<MerchantMovement> movements) => BalanceBefore(movements, DateTimeOffset.MaxValue);
 
+    /// <summary>
+    /// What the merchant owes the gateway in <paramref name="asset"/> as the entries stand: refunds the gateway paid after the merchant
+    /// was paid, and card disputes the network took back, less what the merchant has won back or repaid. It is the same figure as
+    /// <see cref="MerchantBalance.OwedToGateway"/>, for one asset.
+    /// </summary>
+    public static decimal Owed(IEnumerable<JournalEntry> entries, AssetId asset) =>
+        Balance(Movements(entries)).OwedToGateway.Where(money => money.Asset.Id == asset).Sum(money => money.Amount);
+
     /// <summary>The balances counting only the movements before <paramref name="before"/>.</summary>
     public static MerchantBalance BalanceBefore(IEnumerable<MerchantMovement> movements, DateTimeOffset before)
     {

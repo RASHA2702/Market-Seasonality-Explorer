@@ -66,6 +66,39 @@ public sealed class PostgresMerchantLedgerTests(PostgresFixture fixture)
     }
 
     [Fact]
+    public async Task WhatAMerchantOwes_IsAddedUpInTheDatabase_FromItsOwnOrdersAndPaymentsAndOneAsset_LikeInMemory()
+    {
+        await using var services = fixture.BuildServices(TimeProvider.System);
+        var ledger = services.GetRequiredService<ILedgerStore>();
+        var merchantLedger = services.GetRequiredService<IMerchantLedger>();
+        var catalog = services.GetRequiredService<AssetCatalog>();
+        var inr = catalog.Get(AssetId.Parse("INR"));
+        var usdc = catalog.Get(AssetId.Parse("USDC@ethereum"));
+        var orderA = await PostgresOrders.CreateAsync(services);
+        var orderB = await PostgresOrders.CreateAsync(services);
+        var paymentA = await services.GetRequiredService<CryptoPaymentService>().CreateAsync(
+            orderA.ClientId, new CreateCryptoPaymentCommand("INR", 10_000m, "USDC@ethereum", SandboxCustomerDirectory.Verified), None);
+        var owedInr = LedgerAccount.ReceivableFromMerchants(inr.Id);
+        _ = await AppendAsync(ledger, inr, EntryKinds.FiatRefunded, orderA.OrderId, (owedInr, EntrySide.Debit, 2_500m));
+        _ = await AppendAsync(ledger, inr, EntryKinds.Chargeback, orderA.OrderId, (owedInr, EntrySide.Debit, 7_500.25m));
+        _ = await AppendAsync(ledger, inr, EntryKinds.ChargebackReversed, paymentA.PaymentId, (owedInr, EntrySide.Credit, 1_000m)); // a payment in crypto of the same merchant
+        _ = await AppendAsync(ledger, inr, EntryKinds.FiatRefunded, orderB.OrderId, (owedInr, EntrySide.Debit, 40m));
+        _ = await AppendAsync(ledger, usdc, EntryKinds.FiatRefunded, orderA.OrderId, (LedgerAccount.ReceivableFromMerchants(usdc.Id), EntrySide.Debit, 5m));
+        _ = await AppendAsync(ledger, inr, EntryKinds.CryptoSent, orderA.OrderId, (LedgerAccount.PayableToMerchants(inr.Id), EntrySide.Debit, 99m)); // not what is owed
+
+        Assert.Equal(9_000.25m, await merchantLedger.OwedAsync(orderA.ClientId, inr.Id, None)); // 2,500 + 7,500.25 less the 1,000 given back
+        Assert.Equal(40m, await merchantLedger.OwedAsync(orderB.ClientId, inr.Id, None));
+        Assert.Equal(5m, await merchantLedger.OwedAsync(orderA.ClientId, usdc.Id, None));
+        Assert.Equal(0m, await merchantLedger.OwedAsync(orderB.ClientId, usdc.Id, None));
+        Assert.Equal(0m, await merchantLedger.OwedAsync($"merchant-{Guid.NewGuid():N}", inr.Id, None));
+        foreach (var (client, asset) in new[] { (orderA.ClientId, inr), (orderB.ClientId, inr), (orderA.ClientId, usdc) })
+        {
+            // The database adds it up the way the books do in memory.
+            Assert.Equal(MerchantBooks.Owed(await merchantLedger.ListEntriesAsync(client, None), asset.Id), await merchantLedger.OwedAsync(client, asset.Id, None));
+        }
+    }
+
+    [Fact]
     public async Task AnEntryOnAMerchantsAccountThatBelongsToNoPayment_IsListedAsUnattributed_AndNoOtherIs()
     {
         await using var services = fixture.BuildServices(TimeProvider.System);

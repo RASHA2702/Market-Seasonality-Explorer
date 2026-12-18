@@ -123,11 +123,11 @@ public sealed class PostgresMerchantRefundStore(NpgsqlDataSource dataSource, Ass
             command => command.With("start", windowStart.Utc()).With("end", windowEnd.Utc()),
             cancellationToken);
 
-    public async Task<decimal> GetOwedByMerchantAsync(string clientId, AssetId asset, CancellationToken cancellationToken)
+    public async Task<decimal> GetPendingAmountAsync(string clientId, AssetId asset, CancellationToken cancellationToken)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var command = new NpgsqlCommand(
-            "SELECT trim_scale(coalesce(sum(amount), 0)) FROM gateway.merchant_refund WHERE client_id = @client AND amount_asset_key = @asset",
+            "SELECT trim_scale(coalesce(sum(amount), 0)) FROM gateway.merchant_refund WHERE client_id = @client AND amount_asset_key = @asset AND status = 'PENDING'",
             connection);
         command.With("client", clientId).With("asset", asset.ToString());
         return (decimal)(await command.ExecuteScalarAsync(cancellationToken))!;

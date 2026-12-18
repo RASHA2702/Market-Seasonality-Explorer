@@ -190,6 +190,20 @@ public sealed class MerchantBooksTests
     }
 
     [Fact]
+    public void WhatAMerchantOwes_IsTheReceivableBalanceOfOneAsset_AndIsTheFigureTheBalanceShows()
+    {
+        var entries = Sample();
+
+        Assert.Equal(2_500m, MerchantBooks.Owed(entries, Fixtures.Inr.Id));   // the refund, plus the dispute less the dispute won
+        Assert.Equal(0m, MerchantBooks.Owed(entries, Fixtures.Usdc.Id));      // owed in no other asset
+        Assert.Equal(0m, MerchantBooks.Owed([], Fixtures.Inr.Id));
+        Assert.Equal(
+            MerchantBooks.Balance(MerchantBooks.Movements(entries)).OwedToGateway.Single().Amount,
+            MerchantBooks.Owed(entries, Fixtures.Inr.Id));
+        Assert.Equal(10_000m, MerchantBooks.Owed(entries.Take(entries.Count - 1), Fixtures.Inr.Id)); // before the dispute was won
+    }
+
+    [Fact]
     public void ABalanceThatIsNegative_IsShown_NotHidden()
     {
         var sentWithoutBeingDue = Entry(EntryKinds.CryptoSent, OrderA, Noon, (AccountCodes.PayableToMerchants, EntrySide.Debit, Usdc(4m)));

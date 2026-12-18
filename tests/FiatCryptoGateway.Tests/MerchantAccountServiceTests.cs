@@ -105,9 +105,14 @@ public sealed class MerchantAccountServiceTests : IDisposable
         var lost = await Answer(await Dispute(lostOrder));
 
         var disputed = await Accounts.GetBalanceAsync(Client, None);
+        var ledger = _h.Services.GetRequiredService<IMerchantLedger>();
+        Assert.Equal(20_000m, await ledger.OwedAsync(Client, Fixtures.Inr.Id, None));
         await Decide(won, CardDisputeOutcome.Won);
         await Decide(lost, CardDisputeOutcome.Lost);
         var ruled = await Accounts.GetBalanceAsync(Client, None);
+        Assert.Equal(10_000m, await ledger.OwedAsync(Client, Fixtures.Inr.Id, None));
+        Assert.Equal(0m, await ledger.OwedAsync("another-merchant", Fixtures.Inr.Id, None));
+        Assert.Equal(0m, await ledger.OwedAsync(Client, Fixtures.Usd.Id, None));
         var statement = (await Accounts.GetStatementAsync(Client, null, null, null, null, None)).Statement;
 
         Assert.Equal(["20000.00 INR"], Amounts(disputed.Balance.OwedToGateway));
