@@ -200,6 +200,23 @@ BEGIN
         GET STACKED DIAGNOSTICS refusal = MESSAGE_TEXT;
         PERFORM pg_temp.refused_because(refusal, 'only when the crypto is bought');
     END;
+    -- Only the one step that buys the crypto sets it: not a jump from ready to settle straight to sent, nor one from an earlier status.
+    BEGIN
+        UPDATE gateway.payment_order SET status = 'CRYPTO_SENT', settlement_due_at = '2026-11-25T18:00:00Z' WHERE order_id = pg_temp.order_id(14); -- ready to settle
+        RAISE EXCEPTION 'FAILED: an order was given a time to fall due as it skipped from ready to settle to sent';
+    EXCEPTION WHEN SQLSTATE 'OR003' THEN
+        GET STACKED DIAGNOSTICS refusal = MESSAGE_TEXT;
+        PERFORM pg_temp.refused_because(refusal, 'only when the crypto is bought');
+    END;
+    UPDATE gateway.payment_order SET status = 'FIAT_RECEIVED', row_version = row_version + 1 WHERE order_id = pg_temp.order_id(15);
+    BEGIN
+        UPDATE gateway.payment_order SET status = 'CRYPTO_PURCHASED', settlement_due_at = '2026-11-25T18:00:00Z' WHERE order_id = pg_temp.order_id(15);
+        RAISE EXCEPTION 'FAILED: an order was given a time to fall due as it skipped from payment received to bought';
+    EXCEPTION WHEN SQLSTATE 'OR003' THEN
+        GET STACKED DIAGNOSTICS refusal = MESSAGE_TEXT;
+        PERFORM pg_temp.refused_because(refusal, 'only when the crypto is bought');
+    END;
+    UPDATE gateway.payment_order SET status = 'READY_TO_SETTLE', row_version = row_version + 1 WHERE order_id = pg_temp.order_id(15); -- as it was
     RAISE NOTICE 'ok: the time an order falls due to be paid is set when the crypto is bought, and not before or after';
 
     -- The time and the history agree, when the transaction ends (OR004).

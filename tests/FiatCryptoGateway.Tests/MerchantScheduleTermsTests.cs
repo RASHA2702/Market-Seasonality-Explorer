@@ -85,6 +85,7 @@ public sealed class MerchantScheduleTermsTests
 
         Assert.Contains("DelayDays", problem, StringComparison.Ordinal);
         Assert.Contains("between 0 and 30", problem, StringComparison.Ordinal);
+        Assert.Contains($"not {days}", problem, StringComparison.Ordinal);
     }
 
     [Fact]

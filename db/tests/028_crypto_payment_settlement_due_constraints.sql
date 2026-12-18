@@ -136,6 +136,10 @@ BEGIN
     END IF;
     RAISE NOTICE 'ok: a crypto payment has a nullable time it falls due to be paid, and the payments waiting for it are indexed';
 
+    -- The row and the history that proves it may be written in either order within a transaction: the two have to agree when the
+    -- transaction ends, not at each statement. Here a payment is saved with its time, and its history follows.
+    PERFORM pg_temp.payment(31, 4, 'READY_TO_SETTLE', '2026-11-25T18:00:00Z');
+
     -- A payment is given a time, or is left with none until the gateway first looks at it.
     PERFORM pg_temp.schedule(1, '2026-11-25T18:00:00Z');
     PERFORM pg_temp.schedule(2, '2026-11-24T12:03:00Z'); -- due the moment it is looked at: paid at once
@@ -219,6 +223,13 @@ BEGIN
     BEGIN
         UPDATE gateway.crypto_payment SET status = 'READY_TO_SETTLE', settlement_due_at = '2026-11-25T18:00:00Z' WHERE payment_id = pg_temp.payment_id(40);
         RAISE EXCEPTION 'FAILED: a payment was given a time to fall due in the same step that approved it';
+    EXCEPTION WHEN SQLSTATE 'OR006' THEN
+        GET STACKED DIAGNOSTICS refusal = MESSAGE_TEXT;
+        PERFORM pg_temp.refused_because(refusal, 'only while it is ready to settle');
+    END;
+    BEGIN
+        UPDATE gateway.crypto_payment SET status = 'SETTLEMENT_SENT', settlement_due_at = '2026-11-25T18:00:00Z' WHERE payment_id = pg_temp.payment_id(7);
+        RAISE EXCEPTION 'FAILED: a payment was given a time to fall due in the same step that sent it';
     EXCEPTION WHEN SQLSTATE 'OR006' THEN
         GET STACKED DIAGNOSTICS refusal = MESSAGE_TEXT;
         PERFORM pg_temp.refused_because(refusal, 'only while it is ready to settle');

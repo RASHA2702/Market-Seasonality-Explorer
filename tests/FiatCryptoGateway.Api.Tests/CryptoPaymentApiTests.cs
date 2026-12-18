@@ -185,6 +185,7 @@ public sealed class CryptoPaymentApiTests(GatewayApiFactory factory) : IClassFix
         using var merchant = await MerchantWithWalletAsync(host);
         var created = await CreateAsync(merchant);
         Assert.Null(created.SettlementDueAt);                                                // not approved yet, so no day is fixed
+        Assert.Null((await merchant.GetFromJsonAsync<MerchantBalanceResponse>("/v1/balance"))!.NextSettlementAt);
 
         var waiting = await PostAsync<CryptoPaymentResponse>(merchant, $"/v1/sandbox/crypto-payments/{created.PaymentId}/deposit", new { });
 
@@ -196,6 +197,7 @@ public sealed class CryptoPaymentApiTests(GatewayApiFactory factory) : IClassFix
         Assert.Equal(("ReadyToSettle", due), (stillWaiting.Status, stillWaiting.SettlementDueAt));
         var balance = (await merchant.GetFromJsonAsync<MerchantBalanceResponse>("/v1/balance"))!;
         Assert.Equal(["115.911400 USDC@ethereum"], balance.WaitingToSettle.Select(money => $"{money.Amount} {money.Asset}"));
+        Assert.Equal(due, balance.NextSettlementAt);                                         // the balance says when the merchant is next paid
 
         clock.Advance(due - clock.GetUtcNow());
         await sweep.ProcessPendingAsync(CancellationToken.None);
@@ -205,7 +207,45 @@ public sealed class CryptoPaymentApiTests(GatewayApiFactory factory) : IClassFix
         Assert.Equal(due, sent.Events[^1].OccurredAt);
         var ledger = (await merchant.GetFromJsonAsync<List<LedgerEntryResponse>>($"/v1/crypto-payments/{created.PaymentId}/ledger"))!;
         Assert.Equal(["CRYPTO_RECEIVED", "CRYPTO_SETTLEMENT_DUE", "CRYPTO_SENT"], ledger.Select(entry => entry.Kind));
-        Assert.Empty((await merchant.GetFromJsonAsync<MerchantBalanceResponse>("/v1/balance"))!.WaitingToSettle);
+        var settled = (await merchant.GetFromJsonAsync<MerchantBalanceResponse>("/v1/balance"))!;
+        Assert.Empty(settled.WaitingToSettle);
+        Assert.Null(settled.NextSettlementAt);
+    }
+
+    [Fact]
+    public async Task TheBalanceSaysWhenTheMerchantIsNextPaid_WhetherTheEarliestPaymentWaitingIsACardOneOrAStablecoinOne()
+    {
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 11, 24, 12, 0, 0, TimeSpan.Zero));
+        var cardDue = new DateTimeOffset(2026, 11, 25, 18, 0, 0, TimeSpan.Zero);             // bought at 12:00, before the 18:00 cut-off, a day to wait
+        var coinDue = new DateTimeOffset(2026, 11, 26, 18, 0, 0, TimeSpan.Zero);             // approved at 19:00, after it: a day later
+        using var host = factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("Gateway:Settlement:Schedule:Mode", "Daily");
+            builder.UseSetting("Gateway:Settlement:Schedule:CutOff", "18:00");
+            builder.UseSetting("Gateway:Settlement:Schedule:DelayDays", "1");
+            builder.ConfigureTestServices(services => services.AddSingleton<TimeProvider>(clock));
+        });
+        using var merchant = await MerchantWithWalletAsync(host);
+        var order = await ApiFlows.CreateOrderAsync(merchant);
+        var bought = await PostAsync<OrderResponse>(merchant, $"/v1/sandbox/orders/{order.OrderId}/pay", new { });
+        clock.Advance(TimeSpan.FromHours(7));
+        var created = await CreateAsync(merchant);
+        var approved = await PostAsync<CryptoPaymentResponse>(merchant, $"/v1/sandbox/crypto-payments/{created.PaymentId}/deposit", new { });
+        var onRamp = host.Services.GetRequiredService<Application.OnRamp.OnRampService>();
+        var payments = host.Services.GetRequiredService<CryptoPaymentService>();
+
+        Assert.Equal(("CryptoPurchased", cardDue, "ReadyToSettle", coinDue), (bought.Status, bought.SettlementDueAt, approved.Status, approved.SettlementDueAt));
+        Assert.Equal(cardDue, (await ReadBalanceAsync(merchant)).NextSettlementAt);          // the card payment falls due first
+
+        clock.Advance(cardDue - clock.GetUtcNow());
+        await onRamp.ProcessPendingOrdersAsync(CancellationToken.None);
+        await payments.ProcessPendingAsync(CancellationToken.None);
+        Assert.Equal(coinDue, (await ReadBalanceAsync(merchant)).NextSettlementAt);          // then the stablecoin payment
+
+        clock.Advance(coinDue - clock.GetUtcNow());
+        await onRamp.ProcessPendingOrdersAsync(CancellationToken.None);
+        await payments.ProcessPendingAsync(CancellationToken.None);
+        Assert.Null((await ReadBalanceAsync(merchant)).NextSettlementAt);
     }
 
     [Theory]
@@ -419,4 +459,7 @@ public sealed class CryptoPaymentApiTests(GatewayApiFactory factory) : IClassFix
     }
 
     private static Task<T> PostAsync<T>(HttpClient client, string path, object body) => ApiFlows.PostAsync<T>(client, path, body);
+
+    private static async Task<MerchantBalanceResponse> ReadBalanceAsync(HttpClient merchant) =>
+        (await merchant.GetFromJsonAsync<MerchantBalanceResponse>("/v1/balance"))!;
 }

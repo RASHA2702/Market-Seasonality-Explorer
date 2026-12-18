@@ -201,6 +201,15 @@ public sealed class InMemoryCryptoPaymentStore(InMemoryLedgerStore ledger, InMem
     /// <summary>The merchant that owns the payment, or null if there is no such payment.</summary>
     internal string? ClientOf(Guid paymentId) => _payments.TryGetValue(paymentId, out var payment) ? payment.ClientId : null;
 
+    /// <summary>
+    /// The earliest time one of the merchant's payments in a stablecoin, approved and not yet sent, falls due to be paid: null if none
+    /// waits, and one the gateway has not yet looked at, which has no time, is not counted.
+    /// </summary>
+    internal DateTimeOffset? NextSettlementDue(string clientId) =>
+        _payments.Values
+            .Where(payment => payment.Status == CryptoPaymentStatus.ReadyToSettle && string.Equals(payment.ClientId, clientId, StringComparison.Ordinal))
+            .Min(payment => payment.SettlementDueAt);
+
     public Task AddAsync(CryptoPaymentOrder payment, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(payment);

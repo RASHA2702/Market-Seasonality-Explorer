@@ -45,7 +45,7 @@
 | ComplianceRejected | Frozen | A reviewer freezes the money and records the reference of the report filed |
 | Frozen | RefundPending | A reviewer releases the money, with a reason (for example an authority's instruction) |
 | ReadyToSettle | CryptoPurchased | The exchange fills |
-| CryptoPurchased | CryptoSent | The transfer is broadcast |
+| CryptoPurchased | CryptoSent | The transfer is broadcast, once the merchant falls due (`settlementDueAt`, fixed when the crypto was bought; at once on the standard schedule) |
 | CryptoSent | Completed | Required confirmations reached |
 | ReadyToSettle, CryptoPurchased, CryptoSent | Failed | Unrecoverable provider problem; manual handling |
 | RefundPending | Refunded | The refund is issued |
@@ -98,7 +98,20 @@ what is owed is the receivable account's debits less its credits. The `IMerchant
 PostgreSQL by joining `ledger.journal_entry` to the merchant's `gateway.payment_order` and `gateway.crypto_payment` rows, so there
 is no new column or table) and the entries that touch a merchant's accounts but belong to no merchant, which the reviewer's check
 reports. Nothing is stored beside the ledger, so a balance can only be what the entries say. A payment in crypto settled in
-stablecoins is posted as one entry with no payable leg, so it shows no settlement rows until the payout schedule splits it.
+stablecoins is posted in two steps (below), so what is held for the merchant shows as waiting to settle until it is sent.
+
+A merchant is paid on a **payout schedule** (`Gateway:Settlement:Schedule`, and a merchant's own `SettlementSchedule`, laid over the
+gateway's the way its fee terms are). `Immediate` pays as soon as the stablecoins are bought; `Daily` pays at the first cut-off (a
+time of day in UTC) at or after the purchase, plus a delay of 0 to 30 days. The rule is `SettlementSchedule.DueAt` in the domain
+(no I/O) and `SettlementSchedules` in the application gives the schedule a merchant is on. The time a payment falls due is worked
+out once and stored on it as `SettlementDueAt`, so a later change to a schedule moves only payments made after it: on a card or UPI
+order when the crypto is bought (the order waits in `CryptoPurchased`), and on a payment in a stablecoin on the gateway's first
+look at it once it is ready to settle. Both refuse to be sent before that time (`SETTLEMENT_NOT_DUE`), and the database holds the
+same rules (migrations 027 and 028, guards OR003 to OR008). The worker's sweep looks at every waiting payment on each run and
+does nothing, and saves nothing, until the time comes. `GET /v1/balance` gives `nextSettlementAt`, the earliest time among the
+merchant's waiting payments; it is read apart from the books, so the two can disagree for a moment around a payout. A payment
+in crypto settled in rupees (M9) is sold and paid at once and is not scheduled. A payment still waiting cannot be refunded or
+disputed, because both need a completed order (compliance backlog A16).
 
 ## Ledger postings for that order
 
@@ -115,7 +128,11 @@ stablecoins is posted as one entry with no payable leg, so it shows no settlemen
 | | network_fees 0.0004 ETH | hot_wallet 0.0004 ETH |
 
 Each entry balances per asset. After completion `funds_held_for_customers` is zero in INR and `payable_to_merchants` is
-zero in USDC. `gst_payable` is a liability: the GST is owed to the tax authority, so it is neither the gateway's revenue
+zero in USDC. A payment made in a stablecoin is booked in the same way in two steps: `CRYPTO_SETTLEMENT_DUE`, when the time the
+merchant falls due is fixed, debits `funds_held_for_customers` for the whole deposit and credits `service_fees`, `gst_payable` and
+`payable_to_merchants` (what the merchant is sent plus the network fee recovered from it); `CRYPTO_SENT`, when the merchant is
+paid, debits `payable_to_merchants`, credits `network_fee_recovery` and the hot wallet, and books what the network charged for the
+send as `network_fees`, with the same amount out of the hot wallet in the network's own asset. `gst_payable` is a liability: the GST is owed to the tax authority, so it is neither the gateway's revenue
 nor customer money. With no GST the line is simply not posted. A refund the gateway makes itself happens before the
 purchase, when no fee has been taken, so there is no fee or GST to reverse. A refund a merchant makes after it was paid
 (milestone M3) is booked when the network has returned the money: `receivable_from_merchants` (what the merchant now owes

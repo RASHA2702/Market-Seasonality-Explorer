@@ -4,6 +4,7 @@ using FiatCryptoGateway.Application.OnRamp;
 using FiatCryptoGateway.Application.Payments;
 using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Domain.Assets;
+using FiatCryptoGateway.Domain.CryptoPayments;
 using FiatCryptoGateway.Domain.Ledger;
 using FiatCryptoGateway.Domain.Orders;
 using FiatCryptoGateway.Domain.Payments;
@@ -20,7 +21,17 @@ namespace FiatCryptoGateway.Persistence.Tests;
 public sealed class PostgresMerchantLedgerTests(PostgresFixture fixture)
 {
     private const string Processor = "Processor";
+    private const string Payer = "0x2222222222222222222222222222222222222222";
+    private const int Required = 12;
     private static readonly CancellationToken None = CancellationToken.None;
+
+    // Every day at 18:00 UTC, and a day later: a payment taken at 09:00 on 2 June 2036 falls due at 18:00 on the 3rd.
+    private static readonly Dictionary<string, string?> DailyAtSixPlusOneDay = new()
+    {
+        ["Gateway:Settlement:Schedule:Mode"] = "Daily",
+        ["Gateway:Settlement:Schedule:CutOff"] = "18:00",
+        ["Gateway:Settlement:Schedule:DelayDays"] = "1",
+    };
 
     [Fact]
     public async Task EachMerchantGetsTheEntriesOfItsOwnOrdersAndPayments_InTheOrderTheyWerePosted_AndNoOthers()
@@ -124,6 +135,81 @@ public sealed class PostgresMerchantLedgerTests(PostgresFixture fixture)
             (await other.GetRequiredService<MerchantAccountService>().CheckAsync(None)).UnattributedEntries,
             id => view.Statement.Movements.Any(movement => movement.EntryId == id));
     }
+
+    [Fact]
+    public async Task TheMerchantsNextSettlement_IsTheEarliestTimeAmongItsWaitingOrdersAndPayments_AndNoOtherMerchantCounts()
+    {
+        // On a daily schedule with a cut-off at 18:00 and a day's delay, a payment bought up to 18:00 on a day falls due at 18:00 the
+        // next day, and one bought after it a day later: so one bought on the 2nd at 09:00 falls due on the 3rd at 18:00, at 19:00
+        // on the 2nd on the 4th at 18:00, and so on.
+        var time = new ManualTimeProvider(new DateTimeOffset(2036, 6, 2, 9, 0, 0, TimeSpan.Zero));
+        await using var services = fixture.BuildServices(time, Processor, DailyAtSixPlusOneDay);
+        var ledger = services.GetRequiredService<IMerchantLedger>();
+        var processor = services.GetRequiredService<PaymentProcessor>();
+        var onRamp = services.GetRequiredService<OnRampService>();
+        var payments = services.GetRequiredService<CryptoPaymentService>();
+        var chain = services.GetRequiredService<SandboxChain>();
+        var merchant = await PostgresOrders.NewMerchantAsync(services);
+        var other = await PostgresOrders.NewMerchantAsync(services);
+        DateTimeOffset Day(int day) => new(2036, 6, day, 18, 0, 0, TimeSpan.Zero);
+        Assert.Null(await ledger.NextSettlementDueAsync(merchant, None));                              // nothing waits yet
+
+        async Task<PaymentOrder> BuyByCardAsync(string client)
+        {
+            var order = await PostgresOrders.CreateForAsync(services, client);
+            Assert.True((await processor.StartAsync(order.OrderId, Card(time), None)).IsPaid);
+            return order;
+        }
+
+        async Task<CryptoPaymentOrder> ReceiveCryptoAsync(string client)
+        {
+            var created = await payments.CreateAsync(client, new CreateCryptoPaymentCommand("INR", 10_000m, "USDC@ethereum", SandboxCustomerDirectory.Verified), None);
+            chain.Send(Payer, created.DepositAddress!, created.Quote.PayAmount);
+            chain.Mine(Required);
+            return await payments.ProcessAsync(created.PaymentId, None);
+        }
+
+        // The other merchant's card payment and stablecoin payment, bought first: both fall due at 18:00 on the 3rd, earlier than
+        // anything of this merchant's, and they must not be taken for its own.
+        await BuyByCardAsync(other);
+        Assert.Equal(Day(3), (await ReceiveCryptoAsync(other)).SettlementDueAt);
+
+        // The merchant's first card payment, bought after the cut-off: due at 18:00 on the 4th.
+        time.Advance(TimeSpan.FromHours(10));
+        var firstOrder = await BuyByCardAsync(merchant);
+
+        // A day later, after that day's cut-off: another card payment and a stablecoin payment, both due at 18:00 on the 5th.
+        time.Advance(TimeSpan.FromDays(1));
+        var secondOrder = await BuyByCardAsync(merchant);
+        var firstPayment = await ReceiveCryptoAsync(merchant);
+        Assert.Equal(Day(5), firstPayment.SettlementDueAt);
+
+        Assert.Equal(Day(4), await ledger.NextSettlementDueAsync(merchant, None));                     // the first card payment falls due first, not the last
+        Assert.Equal(Day(3), await ledger.NextSettlementDueAsync(other, None));                        // and the other merchant's earlier ones are not this merchant's
+
+        // The first card payment is sent when it falls due and gives way to the two that fall due a day later. A second stablecoin
+        // payment, approved the evening after, falls due a day after those.
+        time.Advance(Day(4) - time.GetUtcNow());
+        await onRamp.ProcessAsync(firstOrder.OrderId, None);
+        Assert.Equal(Day(5), await ledger.NextSettlementDueAsync(merchant, None));
+        time.Advance(TimeSpan.FromHours(1));
+        var secondPayment = await ReceiveCryptoAsync(merchant);
+        Assert.Equal(Day(6), secondPayment.SettlementDueAt);
+        Assert.Equal(Day(5), await ledger.NextSettlementDueAsync(merchant, None));
+
+        // With the second card payment sent too, the first stablecoin payment is the earliest of the two that remain, and then the second.
+        time.Advance(Day(5) - time.GetUtcNow());
+        await onRamp.ProcessAsync(secondOrder.OrderId, None);
+        Assert.Equal(Day(5), await ledger.NextSettlementDueAsync(merchant, None));
+        await payments.ProcessAsync(firstPayment.PaymentId, None);
+        Assert.Equal(Day(6), await ledger.NextSettlementDueAsync(merchant, None));
+        time.Advance(Day(6) - time.GetUtcNow());
+        await payments.ProcessAsync(secondPayment.PaymentId, None);
+        Assert.Null(await ledger.NextSettlementDueAsync(merchant, None));
+        Assert.Equal(Day(3), await ledger.NextSettlementDueAsync(other, None));                        // due since the 3rd, and still waiting
+    }
+
+    private static CardInput Card(TimeProvider time) => new("4111 1111 1111 1111", 12, time.GetUtcNow().Year + 2, "737", "Asha Verma");
 
     /// <summary>An entry with the lines given, in one asset, and a line on a clearing account that makes it balance.</summary>
     private static async Task<JournalEntry> AppendAsync(

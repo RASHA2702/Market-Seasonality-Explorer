@@ -18,17 +18,22 @@ public sealed record AmountResponse(string Asset, string Amount)
 
 /// <summary>
 /// What the gateway holds for the merchant, waiting to be sent to it, and what the merchant owes the gateway (refunds and
-/// disputes it has not paid back). Each is one amount for every asset that is not zero.
+/// disputes it has not paid back). Each is one amount for every asset that is not zero. <c>NextSettlementAt</c> is the earliest
+/// time at which one of the merchant's payments falls due to be paid, among those still waiting for it, on the merchant's payout
+/// schedule (see <see cref="SettlementScheduleResponse"/>); null when none waits. A time that has already passed means a payment
+/// is due and is being sent.
 /// </summary>
 public sealed record MerchantBalanceResponse(
     DateTimeOffset AsOf,
     IReadOnlyList<AmountResponse> WaitingToSettle,
-    IReadOnlyList<AmountResponse> OwedToGateway)
+    IReadOnlyList<AmountResponse> OwedToGateway,
+    DateTimeOffset? NextSettlementAt = null)
 {
     public static MerchantBalanceResponse From(MerchantBalanceView view)
     {
         ArgumentNullException.ThrowIfNull(view);
-        return new MerchantBalanceResponse(view.AsOf, Amounts(view.Balance.WaitingToSettle), Amounts(view.Balance.OwedToGateway));
+        return new MerchantBalanceResponse(
+            view.AsOf, Amounts(view.Balance.WaitingToSettle), Amounts(view.Balance.OwedToGateway), view.NextSettlementAt);
     }
 
     internal static IReadOnlyList<AmountResponse> Amounts(IReadOnlyList<Money> amounts) => [.. amounts.Select(AmountResponse.From)];

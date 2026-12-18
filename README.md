@@ -28,7 +28,8 @@ provider setting that looks live (a non-test environment or URL, or a live-looki
 | Risk rules | Before the payment network is asked, a payment is checked against settings: rupees only, a cap on one payment, a daily limit per merchant, and limits on tries with one card or UPI address and by one merchant. A merchant you list as verified gets higher caps. A payment over a limit is declined and recorded with its own reason, and nothing is charged. The numbers are placeholders for your lawyer and accountant. |
 | Merchant refunds | A merchant refunds all or part of a card or UPI payment it has been paid for, through the API (`POST /v1/orders/{id}/refunds`), in several parts if it likes, within 180 days, and never more than was taken. The gateway's processor returns the money to the customer at once, and the merchant owes it to the gateway from then on, up to a limit (₹50,000 to start); taking it out of later settlements comes with M4. Each refund is booked, listed on the processor's daily report and reconciled, and the merchant is notified by webhook. If the payment network cannot be reached, the refund waits and is sent later, never twice. The figures are placeholders for your lawyer and accountant. |
 | Card disputes | When a customer's bank disputes a card payment, the card network takes the disputed amount back at once and tells the gateway, which records the dispute, books what the merchant now owes and tells the merchant by webhook. The merchant has 7 days to answer once, in its own words, or to accept it (`/v1/disputes/{id}/evidence`, `/accept`); the card network then rules. A dispute left unanswered is lost when its deadline passes, and the gateway closes it by itself; one the network rules for the merchant gives the money back, and the books show it. A disputed payment is never also refunded. The reviewer console lists every merchant's disputes and the refunds still waiting for the card network, and an alert email warns when a deadline is near. In the sandbox, the simulated card network opens a dispute and rules on it when asked (`POST /v1/sandbox/orders/{id}/dispute`, `POST /v1/sandbox/disputes/{id}/decide`). The deadline and the rules are placeholders for your lawyer and accountant. |
-| Merchant balance and statement | A merchant reads what the gateway is holding for it and has not yet sent, and what it owes the gateway for refunds and disputes (`GET /v1/balance`), and a statement over any period of up to a year: the balances at the start and at the end, the totals by type and every movement (the fee, the GST, what was due and sent, the network's charge, a refund, a chargeback and its reversal) with the payment each belongs to (`GET /v1/statement`). Nothing is stored beside the ledger: the figures are read from its entries, which are tied to a merchant through their payment, so they cannot disagree with the books, and the reviewer's ledger check (in the API; the console shows it later in M4) also says whether every entry that touches a merchant's accounts belongs to a merchant. Taking what a merchant owes out of its settlements, and the payout schedule, come next. |
+| Merchant balance and statement | A merchant reads what the gateway is holding for it and has not yet sent, and what it owes the gateway for refunds and disputes (`GET /v1/balance`), and a statement over any period of up to a year: the balances at the start and at the end, the totals by type and every movement (the fee, the GST, what was due and sent, the network's charge, a refund, a chargeback and its reversal) with the payment each belongs to (`GET /v1/statement`). Nothing is stored beside the ledger: the figures are read from its entries, which are tied to a merchant through their payment, so they cannot disagree with the books, and the reviewer's ledger check (in the API; the console shows it later in M4) also says whether every entry that touches a merchant's accounts belongs to a merchant. Taking what a merchant owes out of its settlements comes next. |
+| Payout schedule | A merchant is paid on a schedule instead of the moment its crypto is bought: `Immediate` (as before) or `Daily`, with a cut-off time in UTC and a delay of 0 to 30 days, so with a cut-off of 18:00 and a delay of 1 day a payment bought at 12:00 is paid at 18:00 the next day. The gateway sets one for everyone, and a merchant can be given its own in settings until M6; a merchant reads it (`GET /v1/settlement/schedule`). When a payment falls due is fixed once, when its crypto is bought (card and UPI) or when it is approved (a payment in a stablecoin), is shown on it as `settlementDueAt` and never moves; until then it waits, the books show the money as waiting to settle, the balance says when the merchant is next paid (`nextSettlementAt`), and the database refuses to send before the time. Calendar days in UTC, with no bank-holiday calendar. The figures are placeholders for your lawyer (compliance backlog A4). |
 | Hosted checkout | Every order comes with a signed link to a mobile-first page the gateway hosts. The customer sees the merchant, the amount in rupees and the deadline, and pays by UPI or card. The details go to the gateway's own processor; the page handles the bank's check (a one-time password, or approving a UPI request) and says in plain words why a payment did not go through, with the forms back to try again. Nothing typed is ever put back into a page or an address. Customers see only "waiting for payment", "payment received", "refund started", "refunded" or "expired": compliance holds look like any received payment. The page loads nothing from other sites and cannot be framed. |
 | Settlement wallets | Each merchant registers one wallet per network to be paid into. Every new wallet is screened: a clean one can receive payments only after a 24-hour cooling-off period, so a merchant can disable a wallet it did not add; a risky one, or one whose screening could not finish, waits for a reviewer; a sanctioned one can never be approved. Merchants see only neutral statuses. |
 | Payout destinations (in progress) | A merchant paid in rupees registers a bank account (account number and IFSC) or a UPI address. The payout partner confirms the account exists and says whose it is; the gateway keeps only the partner's reference and a masked form (`Test Bank XXXX0001`), never the account number. An account in the merchant's own name is usable after a 24-hour cooling-off period; any other name, or a risky holder, waits for a reviewer; a sanctioned holder can never be approved. One destination of each kind is in use at a time, and the merchant is told of every change by webhook. In the sandbox only the published test accounts are accepted (listed in [docs/own-gateway.md](docs/own-gateway.md)). Stored in PostgreSQL (migration 019) and registered through the merchant API (`/v1/payout-destinations`). A reviewer sees the ones waiting in the console, with the name the bank holds beside the merchant's own, and approves or rejects them; one left waiting too long raises an alert. |
@@ -40,7 +41,7 @@ provider setting that looks live (a non-test environment or URL, or a live-looki
 | Containers and HTTPS | The API as a small container image (no shell, non-root, read-only), started with PostgreSQL behind an HTTPS proxy (Caddy) by one command. Caddy gets and renews certificates by itself: a local one for this machine, a public one for a real domain. The reviewer console and review API answer only from private networks (configurable), and per-client sign-in limits use the address the proxy saw, which clients cannot fake. Checked end to end in CI. |
 | Database backups | Every night (and at start), the database is dumped, restored into a scratch database and checked (the ledger balances, nothing is missing), then encrypted to a key you keep off the server. Old local copies are pruned; new ones can be copied off-site. A restore command recovers any backup into a new database, never over the live one. CI backs up, restores and compares on every push. |
 | Email alerts | Every 5 minutes the gateway checks for held payments and new wallets and payout accounts waiting long for review (and again when the 24-hour limit passes), payments stuck between the payment network and their order, payouts of rupees that wait for a person, cannot be sent or never confirm, reconciliation differences, notifications given up on, and failed or missing backups. Someone is emailed when something new appears, reminded while problems stay open, and told once when all is clear. Emails carry no customer details and link to the console. |
-| Tests and CI | 2,365 .NET tests (124 of them against a real PostgreSQL in Docker), 349 database constraint tests, a check of the whole container stack through the HTTPS proxy, and a secret scan, run on every push. |
+| Tests and CI | 2,506 .NET tests (134 of them against a real PostgreSQL in Docker), 372 database constraint tests, a check of the whole container stack through the HTTPS proxy, and a secret scan, run on every push. |
 
 What it does **not** do yet, and what is needed to get there, is in
 [docs/decisions.md](docs/decisions.md).
@@ -524,11 +525,15 @@ curl -s "http://127.0.0.1:5080/v1/statement?from=2026-12-01&to=2026-12-31" -H "A
 `GET /v1/balance` answers with `asOf` and two lists, each with one amount for every currency or crypto asset that is not zero
 (an empty list means nothing):
 
-- `waitingToSettle`: what the gateway owes the merchant and has not sent yet. Today a payment is sent the moment its crypto is
-  bought, so this is only the seconds in between, or, for a merchant paid in rupees, the time until the bank confirms the payout.
-  The payout schedule (M4's next slice) is what makes it last.
+- `waitingToSettle`: what the gateway owes the merchant and has not sent yet. On the standard schedule a payment is sent the
+  moment its crypto is bought, so this is only the seconds in between, or, for a merchant paid in rupees, the time until the bank
+  confirms the payout. On a `Daily` schedule ([Payout schedule](#payout-schedule)) it lasts until the payment falls due.
 - `owedToGateway`: refunds the gateway paid customers after the merchant had been paid, and disputed payments the card network
   took back, less what the merchant won back. A merchant that owes nothing sees an empty list.
+- `nextSettlementAt`: when the merchant is next due to be paid, which is the earliest `settlementDueAt` among its card, UPI and
+  stablecoin payments still waiting for their day; `null` when none waits. A time that has already passed means a payment is due
+  and is being sent. It is read from the payments themselves, beside the ledger, so for a moment around a payout it can disagree
+  with `waitingToSettle`.
 
 `GET /v1/statement` covers the days `from` to `to` (`yyyy-MM-dd`, both included, in India time like the daily report; the last
 30 days ending today unless asked, at most 366 days). `from` after `to`, or a longer period, is refused with `INVALID_PERIOD`,
@@ -561,14 +566,81 @@ its exchange gain or loss are the gateway's own and are not shown. The reviewer'
 now also says whether every entry that touches one of those accounts belongs to a merchant (`merchantsAddUp`), and lists the
 ones that do not (`unattributedEntries`); the console shows it with the rest of M4's console work.
 
-Known limits: a payment in crypto settled in stablecoins (M8) shows its fee, GST and network fee but no `SettlementDue` or
-`SettlementSent`, because it is sent in one step with nothing owed in between (the payout schedule changes that); the fee the
+Known limits: a payment in crypto settled in stablecoins (M8) that was sent before the payout schedule existed shows its fee, GST
+and network fee but no `SettlementDue` or `SettlementSent`, because it was sent in one step with nothing owed in between; the fee the
 gateway keeps from a customer's refund of a payment in crypto is shown as `Other`, because it is not the merchant's network fee;
 nothing takes what a merchant owes out of its settlements yet, so it only grows, except when a dispute is won; and a statement
 reads all of a merchant's entries to work out its opening balance, which is right for the sandbox and wants a stored balance
 before a merchant has many thousands of payments. What "waiting to settle" and "owed" mean in the merchant agreement, and when
 the gateway may hold or set off a merchant's money, are for your lawyer (compliance backlog A4); how chargebacks and their
 reversals are shown in the books is for your accountant (D8).
+
+### Payout schedule
+
+A merchant is paid on a schedule. By default it is paid at once, as before: the stablecoins are bought and sent in the same
+moment. A schedule can instead pay once a day. It is set for the gateway, and a merchant can be given its own beside its other
+settings until the product lets merchants be onboarded (M6). A merchant can read its schedule and cannot change it:
+
+```bash
+curl -s http://127.0.0.1:5080/v1/settlement/schedule -H "Authorization: Bearer $key"
+```
+
+```json
+{ "mode": "Daily", "cutOffUtc": "18:00", "delayDays": 1, "customTerms": false }
+```
+
+`customTerms` says whether the merchant has any part of its schedule of its own. For `Immediate`, `cutOffUtc` and `delayDays` are
+`null`. To try it, set the gateway's schedule, and one merchant's if you like, before starting the API:
+
+```bash
+export Gateway__Settlement__Schedule__Mode=Daily        # for every merchant with no schedule of its own
+export Gateway__Settlement__Schedule__CutOff=18:00      # UTC: 18:00 UTC is 23:30 in India
+export Gateway__Settlement__Schedule__DelayDays=1
+export Gateway__ApiKeys__Clients__0__SettlementSchedule__DelayDays=3   # this merchant waits three days
+```
+
+| Setting (`Gateway__Settlement__Schedule__...`, or `Gateway__ApiKeys__Clients__N__SettlementSchedule__...` for a merchant) | Default | Meaning |
+|---|---|---|
+| `Mode` | `Immediate` | `Immediate` pays the moment the stablecoins are bought; `Daily` pays on a daily cycle |
+| `CutOff` | `00:00` | With `Daily`: the time of day in UTC that payments are counted up to, written `HH:mm` (`12:30`; not `9:30` or `12:30:15`) |
+| `DelayDays` | `0` | With `Daily`: whole days after the cut-off that a payment is paid, 0 to 30 |
+
+Each one is optional and replaces only its own part of what is above it, so a merchant can change the delay alone, one left out
+stays as the gateway has it, and `0` is a real choice (no delay). The settings are checked when the API starts: a mode that is
+no mode, a cut-off that is not `HH:mm`, or a delay outside 0 to 30 stops it, naming the setting and, for a merchant, the merchant.
+
+**When a payment falls due.** A payment whose stablecoins were bought up to the cut-off is paid at that cut-off plus the delay,
+and one bought after it a day later; one bought at exactly the cut-off counts for that day. With a cut-off of 18:00 and a delay of
+1 day, a payment bought at 12:00 on the 24th falls due at 18:00 on the 25th, and one bought at 19:00 on the 24th at 18:00 on the
+26th. Days are calendar days in UTC: there is no bank-holiday calendar, so a payment can fall due on a day the banks are shut.
+
+**What happens while it waits.** The time is fixed once and never changes, so a change of the merchant's schedule affects only
+payments bought after it. It is on the payment as `settlementDueAt`:
+
+- A card or UPI order gets it when its crypto is bought. Until then the order shows `CryptoPurchased`, and the sweep leaves it
+  alone; at the time it sends the crypto and the order completes as before. An order bought before schedules existed has no
+  time and is paid at once. Because the merchant has not been paid yet, such an order cannot be refunded by the merchant or
+  disputed yet (compliance backlog A16).
+- A payment in a stablecoin gets it when the gateway first finds it ready to settle, after screening and any review, so
+  `settlementDueAt` is `null` until then. Until its time it shows `ReadyToSettle`. One paid out in rupees is not scheduled: it is
+  sold and paid out as before, and its `settlementDueAt` stays `null`.
+- The books show the money as waiting to settle from the start (`SettlementDue` in the statement): for a card or UPI payment
+  from the purchase, and for a stablecoin payment in an entry of its own (`CRYPTO_SETTLEMENT_DUE`) from the moment its time is
+  fixed, followed by `CRYPTO_SENT` when it is paid. `GET /v1/balance` shows it as `waitingToSettle` and says when the merchant
+  is next paid (`nextSettlementAt`).
+- A payment in a stablecoin waiting for its day is not a stuck payment: the alert for a merchant that has not been paid counts
+  from the day the payment fell due, not from its approval. A card or UPI order that is late has no alert yet (M4's console and
+  alerts part).
+
+The database holds the rules whatever the code does: the time is set once, with the purchase or the approval, and never changes;
+it is kept only on a payment whose history shows the purchase or the approval, and is not before it; and the step that sends is
+dated no earlier than it, and for a stablecoin payment needs a time (migrations 027 and 028; refusals `OR003` to `OR008`).
+
+Known limits: the cut-off is in UTC, so 18:00 UTC is 23:30 in India, and nothing knows bank holidays; every sweep re-reads the
+payments that are waiting, which is fine for the sandbox and wants a "due by" filter before there are many; a payment waiting for
+its day belongs to the merchant's balance but is not yet paid, and what that means in the merchant agreement and when the gateway
+may hold a merchant's money is for your lawyer (compliance backlog A4); how held amounts are shown in the books is for your
+accountant (D8).
 
 ### Merchant refunds
 
@@ -1008,10 +1080,11 @@ storage keeps them with its own retention rules.
 | `GET /v1/assets` | Supported currencies and crypto assets. |
 | `POST /v1/quotes` | Price a fiat amount into a crypto asset. The answer shows the service fee and the GST on it as separate figures, then the amount converted (`serviceFee`, `gst`, `netSourceAmount`). |
 | `GET /v1/pricing` | The fee terms the merchant's next quote will use: the service fee (`serviceFeeBasisPoints` and `serviceFeePercent`), a fixed fee and a minimum fee in rupees, the GST on the fee, the spread, the pricing `version`, and whether the terms are the merchant's own (`customTerms`). |
-| `GET /v1/balance` | What the gateway is holding for the merchant and has not sent yet (`waitingToSettle`) and what the merchant owes the gateway for refunds and disputes (`owedToGateway`): one amount for every asset that is not zero, worked out from the ledger, with `asOf`. |
+| `GET /v1/settlement/schedule` | The schedule the merchant is paid on: `mode` (`Immediate` or `Daily`), `cutOffUtc` and `delayDays` (`null` for `Immediate`), and whether any of it is the merchant's own (`customTerms`). |
+| `GET /v1/balance` | What the gateway is holding for the merchant and has not sent yet (`waitingToSettle`) and what the merchant owes the gateway for refunds and disputes (`owedToGateway`): one amount for every asset that is not zero, worked out from the ledger, with `asOf`, and `nextSettlementAt`, when the merchant is next due to be paid (`null` when no payment is waiting for its day). |
 | `GET /v1/statement?from=yyyy-MM-dd&to=yyyy-MM-dd&skip=0&limit=100` | The merchant's books over a period of days in India time (the last 30 by default, 366 at most): the balances at the start and the end (`opening`, `closing`), the `totals` by type and asset, and a page of the movements (fee, GST, settlement due and sent, network fee, refund, chargeback and its reversal), oldest first, with `hasMore`. Opening plus the movements is the closing. |
 | `POST /v1/orders` | Accept a quote (`quoteId`, `customerId`). Pays out to the merchant's active settlement wallet for the quote's network. Requires an `Idempotency-Key` header. |
-| `GET /v1/orders/{id}`, `GET /v1/orders/{id}/ledger` | Order status and history; its journal entries. |
+| `GET /v1/orders/{id}`, `GET /v1/orders/{id}/ledger` | Order status and history, and `settlementDueAt`, when the merchant falls due to be paid (set once the crypto is bought); its journal entries. |
 | `POST /v1/orders/{id}/refunds` | Refund all or part of a card or UPI payment the merchant has been paid for (`amount`, `currency`, `reason`). Requires an `Idempotency-Key` header. `201` with the refund: `Succeeded` once the network has returned the money, `Pending` while it waits. |
 | `GET /v1/orders/{id}/refunds` | The order's refunds, oldest first. |
 | `GET /v1/disputes`, `GET /v1/disputes/{id}` | The merchant's card disputes, newest first (`?limit=`, 50 unless asked, 1 to 200); one dispute, with its amount, reason, the network's case (`networkCaseId`) and its deadline for the merchant's answer (`respondBy`). |
@@ -1019,7 +1092,7 @@ storage keeps them with its own retention rules.
 | `POST /v1/disputes/{id}/evidence`, `POST /v1/disputes/{id}/accept` | The merchant answers a dispute still waiting for it, once, in its own words (`text`, at most 5,000 characters), or accepts it (it is lost at once). Both before the network's deadline; an answer is final. |
 | `GET /v1/crypto-payments/assets` | The stablecoins a customer may pay in. |
 | `POST /v1/crypto-payments` | Create a payment in crypto (`priceCurrency`, `priceAmount`, `payAsset`, `customerId`, and `settleIn: "INR"` to pay the merchant in rupees). The answer has the deposit address, the exact amount to send, the deadline and how the amount splits (fee, GST, network fee or, in rupees, spread and payout charge, and what the merchant receives). Requires an `Idempotency-Key` header. |
-| `GET /v1/crypto-payments/{id}`, `GET /v1/crypto-payments/{id}/ledger` | The payment's status, deposit, settlement (or, paid in rupees, `payoutDestinationId` and the `payout` with its bank reference), refund and history, and its `checkoutUrl`; its journal entries. |
+| `GET /v1/crypto-payments/{id}`, `GET /v1/crypto-payments/{id}/ledger` | The payment's status, deposit, settlement (or, paid in rupees, `payoutDestinationId` and the `payout` with its bank reference), refund and history, and its `checkoutUrl`; `settlementDueAt`, when the merchant falls due to be paid (set once the payment is approved, and not for a payment paid out in rupees); its journal entries. |
 | `POST /v1/sandbox/crypto-payments/{id}/deposit`, `/confirm` | Simulate the customer's transfer (optional `amount`, `from`, `confirmed`) and the blocks that confirm it (optional `blocks`). |
 | `POST /v1/webhooks/sandbox-fiat` | Payment-provider webhook (signature-verified, no API key). |
 | `POST /v1/sandbox/orders/{id}/pay`, `/confirm` | Simulate the customer's payment and on-chain confirmations. |

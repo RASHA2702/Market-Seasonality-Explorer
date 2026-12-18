@@ -21,10 +21,20 @@ public interface IMerchantLedger
     /// merchant's payment, in the order they were posted. There should be none.
     /// </summary>
     Task<IReadOnlyList<JournalEntry>> ListUnattributedAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The earliest time at which one of the merchant's payments falls due to be paid, among those still waiting for it: a card or UPI
+    /// payment whose crypto is bought and not yet sent, and a payment in a stablecoin that is approved and not yet sent, each with a
+    /// time fixed. Null when none waits. A time that has already passed belongs to a payment that is due and about to be sent.
+    /// </summary>
+    Task<DateTimeOffset?> NextSettlementDueAsync(string clientId, CancellationToken cancellationToken);
 }
 
-/// <summary>What the gateway holds for a merchant and what the merchant owes it, as of <paramref name="AsOf"/>.</summary>
-public sealed record MerchantBalanceView(DateTimeOffset AsOf, MerchantBalance Balance);
+/// <summary>
+/// What the gateway holds for a merchant and what the merchant owes it, as of <paramref name="AsOf"/>, and when the merchant is next
+/// due to be paid (<paramref name="NextSettlementAt"/>: null when no payment is waiting for its day).
+/// </summary>
+public sealed record MerchantBalanceView(DateTimeOffset AsOf, MerchantBalance Balance, DateTimeOffset? NextSettlementAt);
 
 /// <summary>
 /// A merchant's statement for the days <paramref name="FirstDay"/> to <paramref name="LastDay"/> (both included) in the
@@ -60,7 +70,8 @@ public sealed class MerchantAccountService(IMerchantLedger ledger, IOptions<Reco
     public async Task<MerchantBalanceView> GetBalanceAsync(string clientId, CancellationToken cancellationToken)
     {
         var entries = await ledger.ListEntriesAsync(clientId, cancellationToken);
-        return new MerchantBalanceView(time.GetUtcNow(), MerchantBooks.Balance(MerchantBooks.Movements(entries)));
+        var next = await ledger.NextSettlementDueAsync(clientId, cancellationToken);
+        return new MerchantBalanceView(time.GetUtcNow(), MerchantBooks.Balance(MerchantBooks.Movements(entries)), next);
     }
 
     /// <summary>

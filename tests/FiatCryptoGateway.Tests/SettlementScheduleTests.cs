@@ -89,6 +89,19 @@ public sealed class SettlementScheduleTests
     }
 
     [Fact]
+    public void Daily_CountsTheCutOffOfTheDayInUtc_NotOfTheDayWhereThePurchaseWasMade()
+    {
+        // 01:00 on the 19th at UTC+14 is 11:00 UTC on the 18th: before that day's 12:30 cut-off, though already the next day on the
+        // clock where it was made.
+        var aheadOfUtc = new DateTimeOffset(2026, 12, 19, 1, 0, 0, TimeSpan.FromHours(14));
+        // 20:00 on the 18th at UTC-5 is 01:00 UTC on the 19th: before that day's cut-off, though still the 18th on its clock.
+        var behindUtc = new DateTimeOffset(2026, 12, 18, 20, 0, 0, TimeSpan.FromHours(-5));
+
+        Assert.Equal(Utc(2026, 12, 18, 12, 30), NoDelay.DueAt(aheadOfUtc));
+        Assert.Equal(Utc(2026, 12, 19, 12, 30), NoDelay.DueAt(behindUtc));
+    }
+
+    [Fact]
     public void AMidnightCutOff_PaysAtTheNextMidnight_ExceptForAPurchaseAtMidnightItself()
     {
         var midnight = new SettlementSchedule(SettlementMode.Daily, TimeOnly.MinValue, 0);

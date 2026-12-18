@@ -397,10 +397,26 @@ to a merchant through the order or payment they belong to (a join: no new column
 accounts are shown to the merchant (payable, receivable, service fees, GST and network fee) and the gateway's own margin (spread,
 exchange gain or loss) is kept out; a line none of the eight named types explains is shown as `Other`. The reviewer's ledger check
 also reports whether every entry that touches one of those accounts belongs to a merchant (`merchantsAddUp` and
-`unattributedEntries`); the console shows it in 4e. **Known limits:** a payment in crypto settled in stablecoins (M8) is posted
-as one entry with no payable leg, so it shows its fee, GST and network fee but no settlement rows until 4c splits it into due and
-sent; the fee kept from a customer's refund of a payment in crypto is shown as `Other`; a statement reads a merchant's whole
+`unattributedEntries`); the console shows it in 4e. **Known limits:** a payment in crypto settled in stablecoins (M8) was posted
+as one entry with no payable leg, so it showed its fee, GST and network fee but no settlement rows (4c, below, split it into due
+and sent); the fee kept from a customer's refund of a payment in crypto is shown as `Other`; a statement reads a merchant's whole
 history, which wants a stored balance before real volumes.
+
+**Built (third part, 4c, 2026-12-18): the payout schedule.** The gateway's default (`Gateway:Settlement:Schedule`) and a
+merchant's own (`SettlementSchedule` on its API client, each of `Mode`, `CutOff` and `DelayDays` optional and replacing only
+itself) say when a merchant is paid once the stablecoins its payment is worth have been bought: `Immediate`, or `Daily` with a
+UTC cut-off and a delay of 0 to 30 days (assumption 3). They are checked when the API starts, worked out in the domain
+(`SettlementSchedule.DueAt`), and a merchant reads its own with `GET /v1/settlement/schedule`. The time a payment falls due is
+fixed once and kept on it as `settlementDueAt`, so changing a schedule moves only later payments. A card or UPI order gets it
+when its crypto is bought and waits in `CryptoPurchased`; a payment made in a stablecoin gets it on the gateway's first look at it
+once it is ready to settle, and is booked then in two steps, `CRYPTO_SETTLEMENT_DUE` (the fee and GST are taken, the rest is held
+for the merchant) and, when it is sent, `CRYPTO_SENT`. The domain refuses an early send and the database does too (migrations 027
+and 028, guards OR003 to OR008); the sweep sends a payment on its first run at or after the time and saves nothing before. A
+waiting payment is not stuck: the payout alert counts from the later of the approval and the day the merchant falls due. A
+merchant's balance gains `nextSettlementAt`. Payments paid out in rupees are not scheduled (assumption 4). **Known limits:** the
+sweep reads every waiting payment on each run (it wants a "due by" filter at volume); the cut-off is in UTC with no holiday
+calendar; a waiting card or UPI order cannot be refunded or disputed (assumption 5; A16); a late card or UPI order has no alert
+until 4e; `nextSettlementAt` is read apart from the books.
 
 ### M8: customers pay in stablecoins (started 2026-12-01)
 

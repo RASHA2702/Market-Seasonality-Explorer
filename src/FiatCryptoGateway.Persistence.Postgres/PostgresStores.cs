@@ -529,6 +529,30 @@ public sealed class PostgresLedgerStore(NpgsqlDataSource dataSource, AssetCatalo
         return await ReadEntriesAsync(command, cancellationToken);
     }
 
+    /// <summary>
+    /// The earliest time one of a merchant's payments waiting to be paid falls due: an order whose crypto is bought and not sent, or a
+    /// payment in a stablecoin that is approved and not sent, each with a time fixed. Each side is served by its own partial index.
+    /// </summary>
+    public async Task<DateTimeOffset?> NextSettlementDueAsync(string clientId, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(clientId);
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(
+            """
+            SELECT min(due) FROM (
+                SELECT min(settlement_due_at) AS due FROM gateway.payment_order
+                 WHERE client_id = @client_id AND status = 'CRYPTO_PURCHASED' AND settlement_due_at IS NOT NULL
+                UNION ALL
+                SELECT min(settlement_due_at) FROM gateway.crypto_payment
+                 WHERE client_id = @client_id AND status = 'READY_TO_SETTLE' AND settlement_due_at IS NOT NULL
+            ) AS waiting
+            """,
+            connection);
+        command.With("client_id", clientId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken) && !reader.IsDBNull(0) ? reader.GetFieldValue<DateTimeOffset>(0) : null;
+    }
+
     /// <summary>Reads rows of entry columns 0-3, line columns 4-7 and provider-reference columns 8-12, ordered by entry.</summary>
     private async Task<IReadOnlyList<JournalEntry>> ReadEntriesAsync(NpgsqlCommand command, CancellationToken cancellationToken)
     {

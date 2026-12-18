@@ -1,5 +1,50 @@
 # Change log
 
+## 2026-12-18 — M4, third part: a merchant is paid on a payout schedule
+
+- **How soon a merchant is paid is now a setting.** The gateway has a default (`Gateway:Settlement:Schedule`) and a merchant can
+  have its own (`Gateway:ApiKeys:Clients:N:SettlementSchedule`), each part optional and each replacing only itself, the way a
+  merchant's fee terms do. `Mode` is `Immediate` (the default, and how the gateway has always paid) or `Daily`; with `Daily`, a
+  `CutOff` (a time of day in UTC written `HH:mm`, `00:00` by default) and `DelayDays` (0 to 30, 0 by default). A payment bought up
+  to the day's cut-off falls due at that cut-off plus the delay; one bought after it, a day later. Days are calendar days: there is
+  no bank-holiday calendar yet, and India time is UTC+5:30, so a cut-off of `12:30` is 18:00 in India. A wrong value stops the
+  gateway starting, and the message names the setting (and the merchant).
+- **A merchant reads its schedule.** `GET /v1/settlement/schedule` gives its `mode`, `cutOffUtc` and `delayDays` (both null for
+  `Immediate`) and `customTerms`, whether any of it is the merchant's own. A merchant cannot change it: it is a commercial setting
+  the operator agrees with the merchant, as its fee terms are (M6 moves both into the product).
+- **A card or UPI payment waits for its day.** When the gateway buys the stablecoins the payment is worth, it works out when the
+  merchant falls due and writes it on the order as `settlementDueAt`. The order stays in `CryptoPurchased`, the status the merchant
+  already sees between the purchase and the send, and the worker sends the crypto on its first run at or after that time. The time
+  is fixed once, so a change to a merchant's schedule moves only payments bought after it. The order is refused an early send
+  (`SETTLEMENT_NOT_DUE`) in the domain, and the database refuses it too (migration 027).
+- **A payment in a stablecoin waits for its day too.** On the gateway's first look at a payment that is ready to be paid out (the
+  crypto is in custody and the screening has approved it) the time is fixed and what is held for the merchant is booked: a new
+  entry, `CRYPTO_SETTLEMENT_DUE`, releases the customer's funds into the service fee, the GST and what is payable to the merchant.
+  `CRYPTO_SENT`, when the merchant is paid, clears what is payable and records the network fee and the transfer. Until then the
+  merchant's balance shows the money as waiting to settle, and its statement shows `SettlementDue` and `SettlementSent`: the limit
+  noted for the second part, that such a payment showed no settlement rows, is gone. A payment that was already past this step
+  keeps its single `CRYPTO_SENT` entry. A payment paid out in rupees (M9) is sold and paid at once, as before. The database holds
+  the same rules (migration 028).
+- **A payment that waits is not a payment that is stuck.** The alert for a payout that has not gone out counts from the later of the
+  approval and the day the merchant falls due, and says so ("the merchant fell due to be paid N minutes ago"). A card or UPI order
+  that is late has no alert yet (M4's console and alerts part).
+- **The balance says when the next payout is.** `GET /v1/balance` gains `nextSettlementAt`: the earliest time any card or UPI order
+  or stablecoin payment of the merchant falls due, or null when none waits. A time already past means it is due and being sent.
+  Responses for orders and for payments in crypto gain `settlementDueAt` (null for one that is paid at once, or was before this
+  change).
+- **Database:** two migrations, `027_order_settlement_due` and `028_crypto_payment_settlement_due`: a nullable column on each,
+  an index of what is waiting, and guards that hold whatever the code does (the time is set only at the right step and never
+  changes, it is not before the purchase or approval, and nothing is sent before it). Each guard has its own error code (OR003 to
+  OR008), and the database tests prove each by its code and its words.
+- **Known limits:** the sweep reads every waiting payment on every run (it wants a "due by" filter at volume); the cut-off is in
+  UTC with no holiday calendar; a payment paid out in rupees is not scheduled; a card or UPI order that waits cannot yet be
+  refunded or disputed (a refund and a dispute both need a completed order); `nextSettlementAt` is read apart from the books, so
+  the two can disagree for a moment around a payout; and a statement still reads all of a merchant's entries.
+- **For your lawyer:** how long the gateway may hold a merchant's money and under what terms the merchant agrees to a schedule
+  (compliance backlog A4); what happens to a refund or a dispute of a payment still waiting to be paid out (A16). **For your
+  accountant:** how held amounts are shown in the books while a payment waits (D8).
+- **Checked by breaking it on purpose:** the numbers are in the commit message.
+
 ## 2026-12-18 — M4, second part: a merchant reads its balance and a statement
 
 - **A merchant can read what the gateway holds for it and what it owes.** `GET /v1/balance` answers with `waitingToSettle` (what

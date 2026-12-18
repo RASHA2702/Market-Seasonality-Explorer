@@ -105,6 +105,9 @@ public sealed class SettlementScheduleApiTests(GatewayApiFactory factory) : ICla
         Assert.Equal(("CryptoPurchased", due), (paid.Status, paid.SettlementDueAt));
         Assert.Null(paid.TransactionHash);
         Assert.Equal(due, (await ReadOrderAsync(merchant, order.OrderId)).SettlementDueAt);
+        Assert.Equal(due, (await ReadBalanceAsync(merchant)).NextSettlementAt);              // the balance says when the merchant is next paid
+        using var other = ClientFor(host, GatewayApiFactory.ClientBKey);
+        Assert.Null((await ReadBalanceAsync(other)).NextSettlementAt);                       // and another merchant's says nothing of it
 
         // Nothing is sent, and the merchant's own sandbox confirmation finds no transfer yet, until the moment it falls due.
         own.Time.Advance(due - own.Time.GetUtcNow() - TimeSpan.FromSeconds(1));
@@ -123,6 +126,7 @@ public sealed class SettlementScheduleApiTests(GatewayApiFactory factory) : ICla
         var sent = await ReadOrderAsync(merchant, order.OrderId);
         Assert.Equal(("CryptoSent", due), (sent.Status, sent.SettlementDueAt));
         Assert.NotNull(sent.TransactionHash);
+        Assert.Null((await ReadBalanceAsync(merchant)).NextSettlementAt);                    // nothing waits any more
         var completed = await ApiFlows.PostAsync<OrderResponse>(merchant, $"/v1/sandbox/orders/{order.OrderId}/confirm", new { });
         Assert.Equal(("Completed", due), (completed.Status, completed.SettlementDueAt));
     }
@@ -180,6 +184,9 @@ public sealed class SettlementScheduleApiTests(GatewayApiFactory factory) : ICla
 
     private static async Task<OrderResponse> ReadOrderAsync(HttpClient merchant, Guid orderId) =>
         (await merchant.GetFromJsonAsync<OrderResponse>(new Uri($"/v1/orders/{orderId}", UriKind.Relative)))!;
+
+    private static async Task<MerchantBalanceResponse> ReadBalanceAsync(HttpClient merchant) =>
+        (await merchant.GetFromJsonAsync<MerchantBalanceResponse>(new Uri("/v1/balance", UriKind.Relative)))!;
 
     private static async Task<SettlementScheduleResponse> ReadAsync(HttpClient merchant) =>
         (await merchant.GetFromJsonAsync<SettlementScheduleResponse>(new Uri("/v1/settlement/schedule", UriKind.Relative)))!;

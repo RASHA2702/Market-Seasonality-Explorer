@@ -28,5 +28,12 @@ public sealed class InMemoryMerchantLedger(ILedgerStore ledger, InMemoryOrderSto
         ];
     }
 
+    public Task<DateTimeOffset?> NextSettlementDueAsync(string clientId, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(clientId);
+        DateTimeOffset?[] due = [orders.NextSettlementDue(clientId), payments.NextSettlementDue(clientId)];
+        return Task.FromResult(due.Min());
+    }
+
     private string? MerchantOf(Guid orderId) => orders.ClientOf(orderId) ?? payments.ClientOf(orderId);
 }

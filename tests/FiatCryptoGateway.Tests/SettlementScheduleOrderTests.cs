@@ -83,18 +83,62 @@ public sealed class SettlementScheduleOrderTests : IDisposable
         var order = await _h.CreateOrderAsync();
         await _h.StartCardAsync(order, "4111 1111 1111 1111");
 
-        var waiting = (await accounts.GetBalanceAsync(Client, None)).Balance;
+        var view = await accounts.GetBalanceAsync(Client, None);
+        var waiting = view.Balance;
 
         var held = Assert.Single(waiting.WaitingToSettle);
         Assert.Equal(order.Quote.DestinationAmount.Asset.Id, held.Asset.Id);
         Assert.True(held.IsPositive);
         Assert.Empty(waiting.OwedToGateway);
+        Assert.Equal(Due, view.NextSettlementAt);                                           // and the balance says when the merchant is next paid
 
         _h.Time.Advance(Due - _h.Time.GetUtcNow());
         await _h.OnRamp.ProcessPendingOrdersAsync(None);
 
-        var settled = (await accounts.GetBalanceAsync(Client, None)).Balance;
-        Assert.Empty(settled.WaitingToSettle);
+        var settled = await accounts.GetBalanceAsync(Client, None);
+        Assert.Empty(settled.Balance.WaitingToSettle);
+        Assert.Null(settled.NextSettlementAt);
+    }
+
+    [Fact]
+    public async Task TheNextSettlement_IsTheEarliestDueTimeAmongTheMerchantsWaitingOrders_AndMovesOnAsEachIsSent()
+    {
+        var accounts = _h.Services.GetRequiredService<MerchantAccountService>();
+        Assert.Null((await accounts.GetBalanceAsync(Client, None)).NextSettlementAt);       // nothing is waiting yet
+        var first = await _h.CreateOrderAsync();
+        await _h.StartCardAsync(first, "4111 1111 1111 1111");                              // 12:00 on the 24th: falls due at 18:00 on the 25th
+        _h.Time.Advance(TimeSpan.FromHours(7));                                             // 19:00, after the cut-off
+        var second = await _h.CreateOrderAsync();
+        await _h.StartCardAsync(second, "4111 1111 1111 1111");                             // a day later: 18:00 on the 26th
+
+        Assert.Equal(Due, (await accounts.GetBalanceAsync(Client, None)).NextSettlementAt);
+
+        _h.Time.Advance(Due - _h.Time.GetUtcNow());
+        await _h.OnRamp.ProcessPendingOrdersAsync(None);
+        Assert.Equal(Due.AddDays(1), (await accounts.GetBalanceAsync(Client, None)).NextSettlementAt);
+
+        _h.Time.Advance(TimeSpan.FromDays(1));
+        await _h.OnRamp.ProcessPendingOrdersAsync(None);
+        Assert.Null((await accounts.GetBalanceAsync(Client, None)).NextSettlementAt);
+    }
+
+    [Fact]
+    public async Task EachMerchantsNextSettlement_IsItsOwn_WhateverOtherMerchantsAreWaitingFor()
+    {
+        var terms = new ScheduleTerms(new Dictionary<string, MerchantScheduleTerms>
+        {
+            [Client] = new(SettlementMode.Daily, new TimeOnly(18, 0), 2),
+            [OtherClient] = new(SettlementMode.Daily, new TimeOnly(18, 0), 0),
+        });
+        using var h = new ProcessorHarness(terms: terms);
+        var slow = await h.CreateOrderAsync(client: Client);
+        var quick = await h.CreateOrderAsync(client: OtherClient, address: ProcessorHarness.OtherAddress);
+        await h.StartCardAsync(slow, "4111 1111 1111 1111");
+        await h.StartCardAsync(quick, "4111 1111 1111 1111");
+        var accounts = h.Services.GetRequiredService<MerchantAccountService>();
+
+        Assert.Equal(new DateTimeOffset(2026, 11, 26, 18, 0, 0, TimeSpan.Zero), (await accounts.GetBalanceAsync(Client, None)).NextSettlementAt);
+        Assert.Equal(new DateTimeOffset(2026, 11, 24, 18, 0, 0, TimeSpan.Zero), (await accounts.GetBalanceAsync(OtherClient, None)).NextSettlementAt);
     }
 
     [Fact]
@@ -114,6 +158,29 @@ public sealed class SettlementScheduleOrderTests : IDisposable
         finally
         {
             late.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task TheDueTimeIsCountedFromThePurchase_NotFromWhenTheOrderWasCreated()
+    {
+        // The order is created at 12:00 and the card is charged, and the crypto bought, at 12:05: after the 12:02 cut-off, which
+        // came between the two.
+        var slow = new ProcessorHarness(Daily("12:02", 0));
+        try
+        {
+            var order = await slow.CreateOrderAsync();
+            slow.Time.Advance(TimeSpan.FromMinutes(5));
+            await slow.StartCardAsync(order, "4111 1111 1111 1111");
+
+            var stored = await slow.Orders.FindAsync(order.OrderId, None);
+
+            Assert.Equal(new DateTimeOffset(2026, 11, 25, 12, 2, 0, TimeSpan.Zero), stored!.SettlementDueAt);
+            Assert.Equal(OrderStatus.CryptoPurchased, stored.Status);
+        }
+        finally
+        {
+            slow.Dispose();
         }
     }
 

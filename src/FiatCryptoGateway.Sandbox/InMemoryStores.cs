@@ -69,6 +69,15 @@ public sealed class InMemoryOrderStore(InMemoryLedgerStore ledger, InMemoryOutbo
     /// <summary>The merchant that owns the order, or null if there is no such order.</summary>
     internal string? ClientOf(Guid orderId) => _orders.TryGetValue(orderId, out var order) ? order.ClientId : null;
 
+    /// <summary>
+    /// The earliest time one of the merchant's orders, its crypto bought and not yet sent, falls due to be paid: null if none waits,
+    /// and an order bought before schedules existed, which has no time and is sent at once, is not counted.
+    /// </summary>
+    internal DateTimeOffset? NextSettlementDue(string clientId) =>
+        _orders.Values
+            .Where(order => order.Status == OrderStatus.CryptoPurchased && string.Equals(order.ClientId, clientId, StringComparison.Ordinal))
+            .Min(order => order.SettlementDueAt);
+
     // Orders are held by reference, so only the journal entries need recording, together with the change.
     public Task SaveAsync(PaymentOrder order, IReadOnlyList<JournalEntry> journalEntries, CancellationToken cancellationToken)
     {
