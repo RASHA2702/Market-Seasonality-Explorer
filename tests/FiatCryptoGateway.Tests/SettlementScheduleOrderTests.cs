@@ -196,12 +196,4 @@ public sealed class SettlementScheduleOrderTests : IDisposable
         ["Gateway:Settlement:Schedule:CutOff"] = cutOff,
         ["Gateway:Settlement:Schedule:DelayDays"] = delayDays.ToString(CultureInfo.InvariantCulture),
     };
-
-    private sealed class ScheduleTerms(Dictionary<string, MerchantScheduleTerms> schedules) : IMerchantTerms
-    {
-        public void Set(string clientId, MerchantScheduleTerms schedule) => schedules[clientId] = schedule;
-
-        public MerchantTerms Find(string clientId) =>
-            schedules.TryGetValue(clientId, out var schedule) ? new MerchantTerms(MerchantFeeTerms.None, schedule) : MerchantTerms.Standard;
-    }
 }

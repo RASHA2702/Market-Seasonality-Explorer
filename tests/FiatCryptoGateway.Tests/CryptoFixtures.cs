@@ -199,9 +199,17 @@ internal static class CryptoFixtures
         return payment;
     }
 
-    public static CryptoPaymentOrder SettlementSent()
+    /// <summary>A payment ready to settle whose merchant fell due to be paid the moment it was approved, as on the standard schedule.</summary>
+    public static CryptoPaymentOrder ScheduledToSettle()
     {
         var payment = ReadyToSettle();
+        payment.ScheduleSettlement(Fixtures.Start.AddMinutes(3), Fixtures.Start.AddMinutes(3));
+        return payment;
+    }
+
+    public static CryptoPaymentOrder SettlementSent()
+    {
+        var payment = ScheduledToSettle();
         payment.RecordSettlementTransfer(Settlement(payment), Fixtures.Start.AddMinutes(4));
         return payment;
     }

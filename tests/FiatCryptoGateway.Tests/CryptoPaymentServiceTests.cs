@@ -103,7 +103,7 @@ public sealed partial class CryptoPaymentServiceTests : IDisposable
         Assert.Equal("114.411400", terms.Amount.ToFixedString());
 
         var entries = await Ledger.ListAsync(payment.PaymentId, None);
-        Assert.Equal(["CRYPTO_RECEIVED", "CRYPTO_SENT"], entries.Select(entry => entry.Kind));
+        Assert.Equal(["CRYPTO_RECEIVED", "CRYPTO_SETTLEMENT_DUE", "CRYPTO_SENT"], entries.Select(entry => entry.Kind));
         AssertBalancedAndCustomerCleared(LedgerBalances.Compute(entries));
     }
 
@@ -118,7 +118,7 @@ public sealed partial class CryptoPaymentServiceTests : IDisposable
 
         Assert.Equal(CryptoPaymentStatus.Completed, payment.Status);
         Assert.Single(Chain.TransfersTo(Merchant, Usdc));
-        Assert.Equal(2, (await Ledger.ListAsync(payment.PaymentId, None)).Count);
+        Assert.Equal(3, (await Ledger.ListAsync(payment.PaymentId, None)).Count);        // received, due and sent: each once
     }
 
     [Fact]

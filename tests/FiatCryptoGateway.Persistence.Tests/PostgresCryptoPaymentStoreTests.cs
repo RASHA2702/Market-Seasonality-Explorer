@@ -115,6 +115,7 @@ public sealed class PostgresCryptoPaymentStoreTests(PostgresFixture fixture)
                 settlement.SeenAt),
             reloaded.SettlementTransfer);
         Assert.Equal(Required, reloaded.SettlementConfirmations);
+        Assert.Equal(Start, reloaded.SettlementDueAt);                           // the standard schedule: due the moment it was approved, as written
 
         var (quote, original) = (reloaded.Quote, created.Quote);
         Assert.Equal(("10000.00", "118.000000", 0.0118m), (quote.Price.ToFixedString(), quote.PayAmount.ToFixedString(), quote.MarketRate));
@@ -128,9 +129,10 @@ public sealed class PostgresCryptoPaymentStoreTests(PostgresFixture fixture)
         Assert.Equal(("INR", "USD", 0.0118m), (quote.PricePath[0].BaseAsset.ToString(), quote.PricePath[0].QuoteAsset.ToString(), quote.PricePath[0].Rate));
 
         var entries = await second.GetRequiredService<ILedgerStore>().ListAsync(created.PaymentId, None);
-        Assert.Equal(["CRYPTO_RECEIVED", "CRYPTO_SENT"], entries.Select(entry => entry.Kind));
+        Assert.Equal(["CRYPTO_RECEIVED", "CRYPTO_SETTLEMENT_DUE", "CRYPTO_SENT"], entries.Select(entry => entry.Kind));
         Assert.Equal(new ExternalReference("sandbox-custody", deposit.Hash, created.Quote.PayAmount, deposit.SeenAt), entries[0].External);
-        Assert.Equal(new ExternalReference("sandbox-custody", settlement.Hash, CryptoTerms(created).Amount, settlement.SeenAt), entries[1].External);
+        Assert.Null(entries[1].External);                                         // nothing moved on the network when the merchant fell due
+        Assert.Equal(new ExternalReference("sandbox-custody", settlement.Hash, CryptoTerms(created).Amount, settlement.SeenAt), entries[2].External);
         var balances = LedgerBalances.Compute(entries);
         Assert.All(balances.GroupBy(balance => balance.Asset), asset => Assert.Equal(0m, asset.Sum(balance => balance.DebitMinusCredit)));
         Assert.Equal(0m, balances.Single(balance => balance.Account == "liabilities:funds_held_for_customers").DebitMinusCredit);
@@ -299,6 +301,7 @@ public sealed class PostgresCryptoPaymentStoreTests(PostgresFixture fixture)
         await using var instanceB = fixture.BuildServices(time);
         var merchant = await PostgresOrders.NewMerchantAsync(instanceA);
         var payment = await ReadyToSettleAsync(instanceA, merchant);
+        time.Advance(TimeSpan.FromMinutes(5));                                   // the instances look at it after it was approved, as they always do
 
         await Task.WhenAll(
             instanceA.GetRequiredService<CryptoPaymentService>().ProcessAsync(payment.PaymentId, None),
@@ -312,7 +315,7 @@ public sealed class PostgresCryptoPaymentStoreTests(PostgresFixture fixture)
         var stored = await instanceA.GetRequiredService<ICryptoPaymentStore>().FindAsync(payment.PaymentId, None);
         Assert.Equal(CryptoPaymentStatus.SettlementSent, stored!.Status);
         var entries = await instanceA.GetRequiredService<ILedgerStore>().ListAsync(payment.PaymentId, None);
-        Assert.Equal(["CRYPTO_RECEIVED", "CRYPTO_SENT"], entries.Select(entry => entry.Kind));
+        Assert.Equal(["CRYPTO_RECEIVED", "CRYPTO_SETTLEMENT_DUE", "CRYPTO_SENT"], entries.Select(entry => entry.Kind));
     }
 
     [Fact]
@@ -661,6 +664,8 @@ public sealed class PostgresCryptoPaymentStoreTests(PostgresFixture fixture)
             var transfer = new CryptoTransfer(
                 "sandbox-custody", $"0xsettle{payment.PaymentId:N}", payment.PaymentId, CryptoTerms(payment).Amount, payment.MerchantAddress,
                 new Money(0.0004m, services.GetRequiredService<AssetCatalog>().Get(SandboxAssets.Ether)), now);
+            payment.ScheduleSettlement(now, now);                                  // the merchant falls due the moment it is approved, as on the standard schedule
+            await SaveAsync();
             payment.RecordSettlementTransfer(transfer, now);
             await SaveAsync();
             if (status == CryptoPaymentStatus.Completed)

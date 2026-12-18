@@ -150,7 +150,7 @@ public sealed class PostgresCryptoPaymentStore(NpgsqlDataSource dataSource, Asse
                    settlement_confirmations = @settlement_confirmations, refund = @refund,
                    sale_provider = @sale_provider, sale_execution_id = @sale_execution_id, sale_proceeds = @sale_proceeds,
                    sale_rate = @sale_rate, sold_at = @sold_at, payout_destination_id = @payout_destination,
-                   updated_at = @updated_at, row_version = row_version + 1
+                   settlement_due_at = @settlement_due_at, updated_at = @updated_at, row_version = row_version + 1
              WHERE payment_id = @id
             """,
             connection,
@@ -179,7 +179,7 @@ public sealed class PostgresCryptoPaymentStore(NpgsqlDataSource dataSource, Asse
         decimal priceAmount, payAmount, marketRate, serviceFee, gst, networkFee, settlementAmount, pivotAmount;
         decimal? spread, payoutFee, saleProceeds, saleRate;
         DateTimeOffset quoteCreatedAt, payBy, createdAt, updatedAt;
-        DateTimeOffset? soldAt;
+        DateTimeOffset? soldAt, settlementDueAt;
         Guid? destinationId;
         int settlementConfirmations, version;
         await using (var command = new NpgsqlCommand(
@@ -191,7 +191,7 @@ public sealed class PostgresCryptoPaymentStore(NpgsqlDataSource dataSource, Asse
                    deposit_provider, deposit_address, deposit::text, settlement_transfer::text, settlement_confirmations, refund::text,
                    created_at, updated_at, row_version,
                    settlement_kind, trim_scale(spread), trim_scale(payout_fee), payout_rail, payout_destination_id,
-                   sale_provider, sale_execution_id, trim_scale(sale_proceeds), sale_rate, sold_at
+                   sale_provider, sale_execution_id, trim_scale(sale_proceeds), sale_rate, sold_at, settlement_due_at
               FROM gateway.crypto_payment
              WHERE payment_id = @id
             """,
@@ -242,6 +242,7 @@ public sealed class PostgresCryptoPaymentStore(NpgsqlDataSource dataSource, Asse
             saleProceeds = reader.IsDBNull(35) ? null : reader.GetDecimal(35);
             saleRate = reader.IsDBNull(36) ? null : reader.GetDecimal(36);
             soldAt = reader.IsDBNull(37) ? null : reader.GetFieldValue<DateTimeOffset>(37);
+            settlementDueAt = reader.IsDBNull(38) ? null : reader.GetFieldValue<DateTimeOffset>(38);
         }
 
         var events = new List<CryptoPaymentEvent>();
@@ -378,7 +379,8 @@ public sealed class PostgresCryptoPaymentStore(NpgsqlDataSource dataSource, Asse
             saleExecutionId is null
                 ? null
                 : new CryptoSale(saleProvider!, saleExecutionId, paymentId, quote.PayAmount, _mapper.Money(saleProceeds!.Value, priceAsset), saleRate!.Value, soldAt!.Value),
-            payouts);
+            payouts,
+            settlementDueAt);
 
         if (DbNames.Of(payment.Status) != status)
         {
@@ -489,6 +491,7 @@ public sealed class PostgresCryptoPaymentStore(NpgsqlDataSource dataSource, Asse
             .With("sale_rate", payment.Sale?.Rate)
             .With("sold_at", payment.Sale?.ExecutedAt.Utc())
             .With("payout_destination", payment.PayoutDestinationId)          // changes only when a person sends a payout elsewhere
+            .With("settlement_due_at", payment.SettlementDueAt?.Utc())        // set once, when the payment is first ready to be paid
             .With("updated_at", payment.UpdatedAt.Utc());
 
     /// <summary>

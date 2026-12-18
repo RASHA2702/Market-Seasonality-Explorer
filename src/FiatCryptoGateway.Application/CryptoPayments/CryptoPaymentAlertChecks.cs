@@ -10,7 +10,8 @@ namespace FiatCryptoGateway.Application.CryptoPayments;
 /// <summary>
 /// What needs a person among payments in crypto: payments held for a person or rejected too long, payments the gateway's own
 /// sweep cannot move on (it should take seconds: the customer's crypto is in custody and the merchant has not been paid, or the
-/// customer has not been refunded), a refund too small to be worth sending, and a transfer that is still short of
+/// customer has not been refunded; a payment waiting for the day its merchant falls due to be paid is not one of them, and is counted
+/// from that day), a refund too small to be worth sending, and a transfer that is still short of
 /// confirmations long after it was made. For a merchant paid in rupees: a payout that waits for a person's decision, one the
 /// gateway cannot send because the payout network cannot be reached, and one the network has not confirmed long after it was
 /// sent. A payment the sweep cannot move on is urgent: a customer's money is involved. Texts carry no customer details, no
@@ -62,11 +63,11 @@ public sealed class CryptoPaymentAlertChecks(
                 "able to screen it. It keeps trying."));
         }
 
-        foreach (var (payment, waiting) in await WaitingAsync([CryptoPaymentStatus.ReadyToSettle], stuckAfter, cancellationToken))
+        foreach (var (payment, waiting) in await WaitingAsync([CryptoPaymentStatus.ReadyToSettle], stuckAfter, cancellationToken, since: PaidOutFrom))
         {
             problems.Add(new($"crypto:stuck:{payment.PaymentId:N}:payout", AlertSeverity.Urgent,
-                $"Payment {Short(payment.PaymentId)} ({payment.ClientId}) was paid in crypto and approved {Minutes(waiting)} minutes ago, but the merchant has not been paid. " +
-                "The gateway keeps trying."));
+                $"Payment {Short(payment.PaymentId)} ({payment.ClientId}) was paid in crypto and approved, and the merchant fell due to be paid {Minutes(waiting)} minutes ago, " +
+                "but has not been paid. The gateway keeps trying."));
         }
 
         foreach (var (payment, waiting) in await WaitingAsync([CryptoPaymentStatus.RefundPending], stuckAfter, cancellationToken))
@@ -174,11 +175,26 @@ public sealed class CryptoPaymentAlertChecks(
         span < TimeSpan.FromHours(1) ? Count((int)Math.Floor(span.TotalMinutes), "minute") : Count((int)Math.Floor(span.TotalHours), "hour");
 
     /// <summary>
+    /// A payment that is ready to settle is the gateway's to move on from the later of its approval and the day its merchant falls due
+    /// to be paid: until that day it is waiting for its schedule, not stuck.
+    /// </summary>
+    private static DateTimeOffset PaidOutFrom(CryptoPaymentOrder payment)
+    {
+        var approved = payment.Events[^1].OccurredAt;
+        return payment.SettlementDueAt is { } due && due > approved ? due : approved;
+    }
+
+    /// <summary>
     /// Payments in one of <paramref name="statuses"/> for longer than <paramref name="threshold"/>, with how long they have been
-    /// there (since their last change), longest first. The store is asked by status; each payment is read to see it is still there.
+    /// there (since their last change, or since the time <paramref name="since"/> gives), longest first. The store is asked by status;
+    /// each payment is read to see it is still there.
     /// </summary>
     private async Task<IReadOnlyList<(CryptoPaymentOrder Payment, TimeSpan Waiting)>> WaitingAsync(
-        IReadOnlyCollection<CryptoPaymentStatus> statuses, TimeSpan threshold, CancellationToken cancellationToken, HashSet<Guid>? except = null)
+        IReadOnlyCollection<CryptoPaymentStatus> statuses,
+        TimeSpan threshold,
+        CancellationToken cancellationToken,
+        HashSet<Guid>? except = null,
+        Func<CryptoPaymentOrder, DateTimeOffset>? since = null)
     {
         var now = time.GetUtcNow();
         var found = new List<(CryptoPaymentOrder, TimeSpan)>();
@@ -191,7 +207,7 @@ public sealed class CryptoPaymentAlertChecks(
 
             if (await payments.FindAsync(paymentId, cancellationToken) is { } payment && statuses.Contains(payment.Status))
             {
-                var waiting = now - payment.Events[^1].OccurredAt;
+                var waiting = now - (since?.Invoke(payment) ?? payment.Events[^1].OccurredAt);
                 if (waiting >= threshold)
                 {
                     found.Add((payment, waiting));

@@ -124,7 +124,7 @@ public sealed partial class CryptoPaymentServiceTests
         Assert.Equal((ComplianceOutcome.Approved, "reviewer:officer"), (decided.Compliance!.Outcome, decided.Compliance.Screener));
         Assert.Equal(["REVIEWER_APPROVED"], decided.Compliance.Reasons);
         var entries = await Ledger.ListAsync(payment.PaymentId, None);
-        Assert.Equal(["CRYPTO_RECEIVED", "CRYPTO_SENT"], entries.Select(entry => entry.Kind));
+        Assert.Equal(["CRYPTO_RECEIVED", "CRYPTO_SETTLEMENT_DUE", "CRYPTO_SENT"], entries.Select(entry => entry.Kind));
         AssertBalancedAndCustomerCleared(LedgerBalances.Compute(entries));
     }
 

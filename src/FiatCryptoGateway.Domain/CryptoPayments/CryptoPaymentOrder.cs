@@ -186,6 +186,12 @@ public sealed class CryptoPaymentOrder
 
     public int SettlementConfirmations { get; private set; }
 
+    /// <summary>
+    /// When the merchant falls due to be paid in the stablecoin: the merchant's payout schedule applied to the moment the payment was
+    /// first seen ready to settle. Set once and never changed. Null until then, and for a payment that is not settled in a stablecoin.
+    /// </summary>
+    public DateTimeOffset? SettlementDueAt { get; private set; }
+
     public CryptoRefund? Refund { get; private set; }
 
     /// <summary>The sale of the customer's stablecoin for rupees (a merchant paid in rupees).</summary>
@@ -374,7 +380,35 @@ public sealed class CryptoPaymentOrder
         }
     }
 
-    /// <summary>Records the transfer that paid the merchant. It must be exactly the settlement amount, to the merchant's wallet.</summary>
+    /// <summary>
+    /// Fixes when the merchant falls due to be paid, which is never before <paramref name="now"/>. It is done once, when the payment
+    /// is first seen ready to settle, and what the merchant's schedule says later does not move it.
+    /// </summary>
+    public void ScheduleSettlement(DateTimeOffset dueAt, DateTimeOffset now)
+    {
+        EnsureStatus(CryptoPaymentStatus.ReadyToSettle);
+        if (Quote.Settlement is not StablecoinTerms)
+        {
+            throw new InvalidOperationException("This payment is not settled in a stablecoin.");
+        }
+
+        if (SettlementDueAt is not null)
+        {
+            throw new GatewayRuleException("PAYMENT_STATE_CONFLICT", "The time the merchant falls due to be paid is already fixed.");
+        }
+
+        ArgumentOutOfRangeException.ThrowIfLessThan(dueAt, now);
+        SettlementDueAt = dueAt;
+        UpdatedAt = now;
+    }
+
+    /// <summary>True once the merchant has fallen due to be paid. A payment whose time is not fixed yet is not due.</summary>
+    public bool IsSettlementDue(DateTimeOffset now) => SettlementDueAt is { } due && due <= now;
+
+    /// <summary>
+    /// Records the transfer that paid the merchant. It must be exactly the settlement amount, to the merchant's wallet, and it is
+    /// not made before the merchant falls due to be paid.
+    /// </summary>
     public void RecordSettlementTransfer(CryptoTransfer transfer, DateTimeOffset now)
     {
         ArgumentNullException.ThrowIfNull(transfer);
@@ -382,6 +416,11 @@ public sealed class CryptoPaymentOrder
         EnsureStatus(CryptoPaymentStatus.ReadyToSettle);
 
         var terms = Quote.Settlement as StablecoinTerms ?? throw new InvalidOperationException("This payment is not settled in a stablecoin.");
+        if (!IsSettlementDue(now))
+        {
+            throw new GatewayRuleException("SETTLEMENT_NOT_DUE", "The merchant is not due to be paid yet.");
+        }
+
         if (transfer.Amount != terms.Amount || !string.Equals(transfer.DestinationAddress, MerchantAddress, StringComparison.Ordinal))
         {
             throw new GatewayRuleException("TRANSFER_MISMATCH", "The transfer does not match the settlement amount and the merchant's wallet.");
@@ -673,7 +712,8 @@ public sealed class CryptoPaymentOrder
         int version,
         Guid? payoutDestinationId = null,
         CryptoSale? sale = null,
-        IEnumerable<RupeePayout>? payouts = null)
+        IEnumerable<RupeePayout>? payouts = null,
+        DateTimeOffset? settlementDueAt = null)
     {
         var payment = new CryptoPaymentOrder(paymentId, clientId, customerId, quote, merchantAddress, payoutDestinationId, createdAt)
         {
@@ -683,6 +723,7 @@ public sealed class CryptoPaymentOrder
             Deposit = deposit,
             SettlementTransfer = settlementTransfer,
             SettlementConfirmations = settlementConfirmations,
+            SettlementDueAt = settlementDueAt,
             Refund = refund,
             Sale = sale,
             Version = version,

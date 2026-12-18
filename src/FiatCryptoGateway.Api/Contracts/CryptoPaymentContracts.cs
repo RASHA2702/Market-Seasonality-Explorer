@@ -89,7 +89,9 @@ public sealed record CryptoRefundResponse(string TransactionHash, string Amount,
 /// <see cref="CryptoPaymentMerchantView"/>), and the paying wallet is not shown. <c>CheckoutUrl</c> is the gateway's hosted
 /// page the merchant sends its customer to: it shows what to send and where, and how the payment is getting on. A merchant paid
 /// in rupees sees the payout destination the payment is paid into and, once sent, the payout; one paid in the stablecoin sees the
-/// transfer to its wallet (<c>Settlement</c>). A reviewer gets the full view (<c>fullDetail</c>): the real status and every step,
+/// transfer to its wallet (<c>Settlement</c>) and, from the moment the payment is approved, when it falls due to be paid
+/// (<c>SettlementDueAt</c>: its payout schedule applied to that moment; null for a payment approved before schedules existed and
+/// for one paid in rupees). A reviewer gets the full view (<c>fullDetail</c>): the real status and every step,
 /// including review, rejection and freezing.
 /// </summary>
 public sealed record CryptoPaymentResponse(
@@ -110,7 +112,8 @@ public sealed record CryptoPaymentResponse(
     CryptoRefundResponse? Refund,
     IReadOnlyList<OrderEventResponse> Events,
     Guid? PayoutDestinationId = null,
-    CryptoPayoutResponse? Payout = null)
+    CryptoPayoutResponse? Payout = null,
+    DateTimeOffset? SettlementDueAt = null)
 {
     public static CryptoPaymentResponse From(CryptoPaymentOrder payment, CheckoutLinks links, bool fullDetail = false)
     {
@@ -144,7 +147,8 @@ public sealed record CryptoPaymentResponse(
                 : null,
             [.. events],
             payment.PayoutDestinationId,
-            CryptoPayoutResponse.From(payment));
+            CryptoPayoutResponse.From(payment),
+            payment.SettlementDueAt);
     }
 }
 

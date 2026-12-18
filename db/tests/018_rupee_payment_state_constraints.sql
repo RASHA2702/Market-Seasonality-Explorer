@@ -44,22 +44,28 @@ CREATE FUNCTION pg_temp.payment_at(payment_id UUID, VARIADIC path TEXT[]) RETURN
 DECLARE
     step INTEGER;
 BEGIN
+    -- A stablecoin is sent only once its merchant falls due to be paid (migration 028), so a path that sends it has fixed that time: the very
+    -- moment it is sent, which is after the approval. A path that does not send it has none (array_position is then null). The time is checked
+    -- against the history, so that check waits until the whole path is written, and the file's own timing is put back after it.
+    SET CONSTRAINTS ALL DEFERRED;
     INSERT INTO gateway.crypto_payment (
         payment_id, client_id, customer_id, merchant_address, status,
         price_asset_key, price_amount, pay_asset_key, pay_amount, market_rate,
         settlement_kind, service_fee, gst_amount, network_fee, settlement_amount, pivot_amount, pivot_asset_key,
-        price_path, pricing_policy_version, quote_created_at, pay_by, created_at, updated_at)
+        price_path, pricing_policy_version, quote_created_at, pay_by, created_at, updated_at, settlement_due_at)
     VALUES (
         payment_id, 'client-a', 'cust_verified', '0x1111111111111111111111111111111111111111', 'AWAITING_DEPOSIT',
         'INR', 10000, 'USDC@ethereum', 118, 0.0118,
         'STABLECOIN', 1.77, 0.3186, 1.5, 114.4114, 118, 'USD',
-        '[]', 'test', '2026-12-01T10:00:00Z', '2026-12-01T10:30:00Z', '2026-12-01T10:00:00Z', '2026-12-01T10:00:00Z');
+        '[]', 'test', '2026-12-01T10:00:00Z', '2026-12-01T10:30:00Z', '2026-12-01T10:00:00Z', '2026-12-01T10:00:00Z',
+        '2026-12-01T10:00:00Z'::timestamptz + array_position(path, 'SETTLEMENT_SENT') * interval '1 minute');
 
     FOR step IN 1 .. array_length(path, 1) LOOP
         INSERT INTO gateway.crypto_payment_event (payment_id, sequence, from_status, to_status, occurred_at, reason)
         VALUES (payment_id, step, CASE WHEN step = 1 THEN NULL ELSE path[step - 1] END, path[step],
                 '2026-12-01T10:00:00Z'::timestamptz + step * interval '1 minute', 'TEST');
     END LOOP;
+    SET CONSTRAINTS ALL IMMEDIATE;
 END $$;
 
 CREATE FUNCTION pg_temp.refused(payment_id UUID, sequence INTEGER, from_status TEXT, to_status TEXT) RETURNS BOOLEAN LANGUAGE plpgsql AS $$

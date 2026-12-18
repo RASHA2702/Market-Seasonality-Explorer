@@ -94,6 +94,12 @@ public static class EntryKinds
     /// <summary>Crypto returned to the paying wallet (a payment made in crypto that was refunded).</summary>
     public const string CryptoRefunded = "CRYPTO_REFUNDED";
 
+    /// <summary>
+    /// The merchant's share of a payment made in crypto, settled in the stablecoin, became payable: the fee and the GST are taken
+    /// and the rest is held for the merchant until its payout schedule says it is paid (<see cref="CryptoSent"/>).
+    /// </summary>
+    public const string CryptoSettlementDue = "CRYPTO_SETTLEMENT_DUE";
+
     /// <summary>A customer's stablecoin sold for rupees on an exchange (a merchant paid in rupees).</summary>
     public const string CryptoSold = "CRYPTO_SOLD";
 
@@ -431,9 +437,29 @@ public static class CryptoPaymentPostings
     }
 
     /// <summary>
-    /// The merchant is paid: the whole deposit leaves funds held for customers, the fee, the GST and the network fee
-    /// recovered are taken from it, and the rest goes to the merchant's wallet. What the network charged for the send is
-    /// an expense in the network's own asset.
+    /// The merchant's share of the payment becomes payable: the whole deposit leaves funds held for customers, the fee and the
+    /// GST are taken from it, and the rest, which is what the merchant is sent and the network fee recovered from it, is held for
+    /// the merchant (waiting to settle) until the merchant falls due to be paid. Nothing moves on the network, so the entry
+    /// carries no reference of a partner's. <see cref="SettlementSent"/> books the payment itself.
+    /// </summary>
+    public static JournalEntry SettlementDue(CryptoPaymentOrder payment, DateTimeOffset at)
+    {
+        ArgumentNullException.ThrowIfNull(payment);
+        var terms = payment.Quote.Settlement as StablecoinTerms
+            ?? throw new InvalidOperationException("Only a payment settled in a stablecoin is booked this way.");
+        var asset = payment.Quote.PayAmount.Asset.Id;
+
+        return new JournalEntryBuilder()
+            .Debit(LedgerAccount.FundsHeldForCustomers(asset), payment.Quote.PayAmount)
+            .Credit(LedgerAccount.ServiceFees(asset), terms.ServiceFee)
+            .Credit(LedgerAccount.GstPayable(asset), terms.Gst)
+            .Credit(LedgerAccount.PayableToMerchants(asset), terms.Amount.Add(terms.NetworkFee))
+            .Build(EntryKinds.CryptoSettlementDue, payment.PaymentId, at);
+    }
+
+    /// <summary>
+    /// The merchant is paid: what was held for it (<see cref="SettlementDue"/>) leaves, the network fee recovered from it is taken,
+    /// and the rest goes to the merchant's wallet. What the network charged for the send is an expense in the network's own asset.
     /// </summary>
     public static JournalEntry SettlementSent(CryptoPaymentOrder payment, CryptoTransfer transfer, DateTimeOffset at)
     {
@@ -445,9 +471,7 @@ public static class CryptoPaymentPostings
         var feeAsset = transfer.NetworkFeePaid.Asset.Id;
 
         return new JournalEntryBuilder()
-            .Debit(LedgerAccount.FundsHeldForCustomers(asset), payment.Quote.PayAmount)
-            .Credit(LedgerAccount.ServiceFees(asset), terms.ServiceFee)
-            .Credit(LedgerAccount.GstPayable(asset), terms.Gst)
+            .Debit(LedgerAccount.PayableToMerchants(asset), terms.Amount.Add(terms.NetworkFee))
             .Credit(LedgerAccount.NetworkFeeRecovery(asset), terms.NetworkFee)
             .Credit(LedgerAccount.HotWallet(transfer.Provider, asset), transfer.Amount)
             .Debit(LedgerAccount.NetworkFees(feeAsset), transfer.NetworkFeePaid)

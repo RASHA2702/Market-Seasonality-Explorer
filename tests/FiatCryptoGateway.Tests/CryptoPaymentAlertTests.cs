@@ -62,7 +62,7 @@ public sealed partial class CryptoPaymentServiceTests
 
         Assert.Equal(($"crypto:stuck:{payment.PaymentId:N}:payout", AlertSeverity.Urgent), (problem.Key, problem.Severity));
         Assert.Equal(
-            $"Payment {Short(payment)} (client-a) was paid in crypto and approved 30 minutes ago, but the merchant has not been paid. The gateway keeps trying.",
+            $"Payment {Short(payment)} (client-a) was paid in crypto and approved, and the merchant fell due to be paid 30 minutes ago, but has not been paid. The gateway keeps trying.",
             problem.Text);
         AssertNoDetails(problem.Text, payment);
 
@@ -70,6 +70,42 @@ public sealed partial class CryptoPaymentServiceTests
         await Service.ProcessPendingAsync(None);
         Assert.Equal(CryptoPaymentStatus.SettlementSent, payment.Status);
         Assert.Empty(await CryptoProblemsAsync());
+    }
+
+    [Fact]
+    public async Task APaymentWaitingForTheDayItsMerchantFallsDue_IsNotStuck_UntilThatDayHasPassedForTheUsualTime()
+    {
+        var waiting = CryptoFixtures.ReadyToSettle();                                // approved three minutes after it was made
+        waiting.ScheduleSettlement(Fixtures.Start.AddDays(2), Fixtures.Start.AddMinutes(3));
+        await Store.AddAsync(waiting, None);
+
+        _time.Advance(TimeSpan.FromDays(1));                                         // a day after the approval: well past the usual time, and nothing is wrong
+        Assert.Empty(await CryptoProblemsAsync());
+
+        _time.Advance(TimeSpan.FromDays(1) + TimeSpan.FromMinutes(29));              // the merchant's day has come, and 29 minutes of it have gone
+        Assert.Empty(await CryptoProblemsAsync());
+        _time.Advance(TimeSpan.FromMinutes(1));
+        var problem = Assert.Single(await CryptoProblemsAsync());
+
+        Assert.Equal(($"crypto:stuck:{waiting.PaymentId:N}:payout", AlertSeverity.Urgent), (problem.Key, problem.Severity));
+        Assert.Equal(
+            $"Payment {Short(waiting)} (client-a) was paid in crypto and approved, and the merchant fell due to be paid 30 minutes ago, but has not been paid. The gateway keeps trying.",
+            problem.Text);
+        AssertNoDetails(problem.Text, waiting);
+    }
+
+    [Fact]
+    public async Task AnApprovedPaymentWithNoDayFixedForItsMerchantYet_IsCountedFromItsApproval()
+    {
+        var approved = CryptoFixtures.ReadyToSettle();                               // approved at 12:03, the sweep has not looked at it since
+        await Store.AddAsync(approved, None);
+
+        _time.Advance(TimeSpan.FromMinutes(32));                                     // 29 minutes after the approval
+        Assert.Empty(await CryptoProblemsAsync());
+        _time.Advance(TimeSpan.FromMinutes(1));
+
+        var problem = Assert.Single(await CryptoProblemsAsync());
+        Assert.Equal(($"crypto:stuck:{approved.PaymentId:N}:payout", AlertSeverity.Urgent), (problem.Key, problem.Severity));
     }
 
     [Fact]

@@ -50,7 +50,26 @@ public sealed class CryptoPaymentPostingsTests
     }
 
     [Fact]
-    public void Settling_TakesTheFeeTheGstAndTheNetworkFee_AndSendsTheRestToTheMerchant()
+    public void WhenTheMerchantFallsDue_TheFeeAndTheGstAreTaken_AndTheRestIsHeldForTheMerchant()
+    {
+        var payment = CryptoFixtures.ScheduledToSettle();
+
+        var entry = CryptoPaymentPostings.SettlementDue(payment, At);
+
+        Assert.Equal((EntryKinds.CryptoSettlementDue, payment.PaymentId, At), (entry.Kind, entry.OrderId, entry.PostedAt));
+        Assert.Equal(
+            [
+                "Debit liabilities:funds_held_for_customers 118.000000 USDC@ethereum",
+                "Credit revenue:service_fees 1.770000 USDC@ethereum",
+                "Credit liabilities:gst_payable 0.318600 USDC@ethereum",
+                "Credit liabilities:payable_to_merchants 115.911400 USDC@ethereum",      // what is sent, and the network fee taken from it
+            ],
+            Describe(entry));
+        Assert.Null(entry.External);                                                      // nothing moved on the network, so there is nothing to match
+    }
+
+    [Fact]
+    public void Settling_ReleasesWhatWasHeldForTheMerchant_TakesTheNetworkFee_AndSendsTheRest()
     {
         var payment = CryptoFixtures.SettlementSent();
         var transfer = payment.SettlementTransfer!;
@@ -60,9 +79,7 @@ public sealed class CryptoPaymentPostingsTests
         Assert.Equal((EntryKinds.CryptoSent, payment.PaymentId), (entry.Kind, entry.OrderId));
         Assert.Equal(
             [
-                "Debit liabilities:funds_held_for_customers 118.000000 USDC@ethereum",
-                "Credit revenue:service_fees 1.770000 USDC@ethereum",
-                "Credit liabilities:gst_payable 0.318600 USDC@ethereum",
+                "Debit liabilities:payable_to_merchants 115.911400 USDC@ethereum",
                 "Credit revenue:network_fee_recovery 1.500000 USDC@ethereum",
                 "Credit assets:hot_wallet:test-custody 114.411400 USDC@ethereum",
                 "Debit expenses:network_fees 0.000400000000000000 ETH@ethereum",
@@ -74,18 +91,39 @@ public sealed class CryptoPaymentPostingsTests
     }
 
     [Fact]
-    public void AfterTheMerchantIsPaid_NothingIsLeftHeldForTheCustomer_AndWhatTheGatewayKeepsAddsUp()
+    public void WhileTheMerchantWaitsForItsDay_TheGatewayOwesItWhatIsLeftAfterTheFeeAndTheGst()
+    {
+        var payment = CryptoFixtures.ScheduledToSettle();
+
+        var balances = LedgerBalances.Compute(
+                [CryptoPaymentPostings.DepositReceived(payment, Custodian, At), CryptoPaymentPostings.SettlementDue(payment, At)],
+                payment.PaymentId)
+            .ToDictionary(balance => (balance.Account, balance.Asset.ToString()), balance => balance.DebitMinusCredit);
+
+        Assert.Equal(0m, balances[("liabilities:funds_held_for_customers", "USDC@ethereum")]);       // the customer has paid and is owed nothing
+        Assert.Equal(-115.9114m, balances[("liabilities:payable_to_merchants", "USDC@ethereum")]);
+        Assert.Equal(-1.77m, balances[("revenue:service_fees", "USDC@ethereum")]);
+        Assert.Equal(-0.3186m, balances[("liabilities:gst_payable", "USDC@ethereum")]);
+        Assert.Equal(118m, balances[("assets:hot_wallet:test-custody", "USDC@ethereum")]);           // all of it is still in custody
+        Assert.DoesNotContain(balances.Keys, key => key.Item1 == "revenue:network_fee_recovery");    // recovered when the send is made, not before
+        Assert.All(balances.GroupBy(pair => pair.Key.Item2), asset => Assert.Equal(0m, asset.Sum(pair => pair.Value)));
+    }
+
+    [Fact]
+    public void AfterTheMerchantIsPaid_NothingIsLeftHeldOrOwed_AndWhatTheGatewayKeepsAddsUp()
     {
         var payment = CryptoFixtures.SettlementSent();
         var entries = new[]
         {
             CryptoPaymentPostings.DepositReceived(payment, Custodian, At),
+            CryptoPaymentPostings.SettlementDue(payment, At),
             CryptoPaymentPostings.SettlementSent(payment, payment.SettlementTransfer!, At),
         };
 
         var balances = LedgerBalances.Compute(entries, payment.PaymentId).ToDictionary(balance => (balance.Account, balance.Asset.ToString()), balance => balance.DebitMinusCredit);
 
         Assert.Equal(0m, balances[("liabilities:funds_held_for_customers", "USDC@ethereum")]);
+        Assert.Equal(0m, balances[("liabilities:payable_to_merchants", "USDC@ethereum")]);
         Assert.Equal(-1.77m, balances[("revenue:service_fees", "USDC@ethereum")]);
         Assert.Equal(-0.3186m, balances[("liabilities:gst_payable", "USDC@ethereum")]);
         Assert.Equal(-1.5m, balances[("revenue:network_fee_recovery", "USDC@ethereum")]);
@@ -139,6 +177,7 @@ public sealed class CryptoPaymentPostingsTests
         var payment = CryptoFixtures.SettlementSent();
 
         Assert.Throws<ArgumentNullException>(() => CryptoPaymentPostings.DepositReceived(null!, Custodian, At));
+        Assert.Throws<ArgumentNullException>(() => CryptoPaymentPostings.SettlementDue(null!, At));
         Assert.Throws<ArgumentNullException>(() => CryptoPaymentPostings.SettlementSent(payment, null!, At));
         Assert.Throws<ArgumentNullException>(() => CryptoPaymentPostings.SettlementSent(null!, payment.SettlementTransfer!, At));
         Assert.Throws<ArgumentNullException>(() => CryptoPaymentPostings.Refunded(payment, null!, At));

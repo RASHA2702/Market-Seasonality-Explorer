@@ -388,13 +388,16 @@ public sealed class MerchantAccountServiceTests : IDisposable
         var mine = await accounts.GetStatementAsync(RupeeWorld.Client, null, null, null, null, None);
         var theirs = await accounts.GetStatementAsync(Other, null, null, null, null, None);
 
-        Assert.Equal(CryptoPaymentStatus.SettlementSent, payment.Status); // sent, and booked at the send
-        // The settlement of a payment in a stablecoin is one entry with no amount owed to the merchant in it, so its fees are shown and
-        // its settlement is not, until that entry is split in two (the payout schedule's slice).
+        Assert.Equal(CryptoPaymentStatus.SettlementSent, payment.Status);
+        // What is owed to the merchant is booked when it falls due (here at once, on the standard schedule) and released when it is
+        // sent: the fee and the GST come with the first, the network fee recovered with the second.
+        var owed = terms.Amount.Add(terms.NetworkFee).ToString();
         Assert.Equal(
             [
                 (MerchantMovementType.ServiceFee, terms.ServiceFee.ToString()),
                 (MerchantMovementType.Gst, terms.Gst.ToString()),
+                (MerchantMovementType.SettlementDue, owed),
+                (MerchantMovementType.SettlementSent, owed),
                 (MerchantMovementType.NetworkFee, terms.NetworkFee.ToString()),
             ],
             mine.Statement.Movements.Select(movement => (movement.Type, movement.Amount.ToString())));

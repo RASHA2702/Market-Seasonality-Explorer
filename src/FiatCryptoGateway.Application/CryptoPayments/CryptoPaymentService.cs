@@ -50,6 +50,7 @@ public sealed partial class CryptoPaymentService(
     IOrderLocks locks,
     IOptions<PricingOptions> pricing,
     IMerchantTerms merchants,
+    SettlementSchedules schedules,
     IOptions<CryptoPaymentOptions> options,
     IOptions<RupeeSettlementOptions> rupeeSettlement,
     TimeProvider time,
@@ -232,6 +233,18 @@ public sealed partial class CryptoPaymentService(
 
             case CryptoPaymentStatus.ReadyToSettle when payment.Quote.Settlement is RupeeTerms:
                 return await SellAsync(payment, now, cancellationToken);
+
+            case CryptoPaymentStatus.ReadyToSettle when payment.SettlementDueAt is null:
+            {
+                // The first look at a payment that is ready to be paid: the merchant falls due when its payout schedule says, counted
+                // from now, and what is held for it is booked then. The payment is saved with that before anything is sent.
+                payment.ScheduleSettlement(schedules.For(payment.ClientId).DueAt(now), now);
+                return new Step([CryptoPaymentPostings.SettlementDue(payment, now)], Again: true);
+            }
+
+            case CryptoPaymentStatus.ReadyToSettle when !payment.IsSettlementDue(now):
+                // Waiting for the merchant's day: nothing to do and nothing to save, until the sweep finds the time has come.
+                return null;
 
             case CryptoPaymentStatus.ReadyToSettle:
             {

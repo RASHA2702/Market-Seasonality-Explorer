@@ -150,6 +150,7 @@ public sealed class CryptoPaymentApiTests(GatewayApiFactory factory) : IClassFix
         Assert.Equal((12, "114.411400", "0x1111111111111111111111111111111111111111"),
             (sent.Deposit!.Confirmations, sent.Settlement!.Amount, sent.Settlement.DestinationAddress));
         Assert.Equal(0, sent.Settlement.Confirmations);
+        Assert.Equal(sent.Events.Single(step => step.To == "ReadyToSettle").OccurredAt, sent.SettlementDueAt);      // on the standard schedule: the moment it was approved
 
         var done = await PostAsync<CryptoPaymentResponse>(merchant, $"/v1/sandbox/crypto-payments/{created.PaymentId}/confirm", new { blocks = 12 });
         Assert.Equal("Completed", done.Status);
@@ -162,11 +163,49 @@ public sealed class CryptoPaymentApiTests(GatewayApiFactory factory) : IClassFix
         Assert.Equal(done.Events, read.Events);
 
         var ledger = (await merchant.GetFromJsonAsync<List<LedgerEntryResponse>>($"/v1/crypto-payments/{created.PaymentId}/ledger"))!;
-        Assert.Equal(["CRYPTO_RECEIVED", "CRYPTO_SENT"], ledger.Select(entry => entry.Kind));
+        Assert.Equal(["CRYPTO_RECEIVED", "CRYPTO_SETTLEMENT_DUE", "CRYPTO_SENT"], ledger.Select(entry => entry.Kind));
         var held = ledger.SelectMany(entry => entry.Lines)
             .Where(line => line.Account == "liabilities:funds_held_for_customers")
             .Sum(line => (line.Side == "Debit" ? 1 : -1) * decimal.Parse(line.Amount, System.Globalization.CultureInfo.InvariantCulture));
         Assert.Equal(0m, held);                                                  // nothing of the customer's is left held
+    }
+
+    [Fact]
+    public async Task OnADailySchedule_AnApprovedPayment_ShowsWhenItFallsDue_AndTheMerchantIsSentThen()
+    {
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 11, 24, 12, 0, 0, TimeSpan.Zero));
+        var due = new DateTimeOffset(2026, 11, 25, 18, 0, 0, TimeSpan.Zero);               // approved before the 18:00 cut-off, a day to wait
+        using var host = factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("Gateway:Settlement:Schedule:Mode", "Daily");
+            builder.UseSetting("Gateway:Settlement:Schedule:CutOff", "18:00");
+            builder.UseSetting("Gateway:Settlement:Schedule:DelayDays", "1");
+            builder.ConfigureTestServices(services => services.AddSingleton<TimeProvider>(clock));
+        });
+        using var merchant = await MerchantWithWalletAsync(host);
+        var created = await CreateAsync(merchant);
+        Assert.Null(created.SettlementDueAt);                                                // not approved yet, so no day is fixed
+
+        var waiting = await PostAsync<CryptoPaymentResponse>(merchant, $"/v1/sandbox/crypto-payments/{created.PaymentId}/deposit", new { });
+
+        Assert.Equal(("ReadyToSettle", due), (waiting.Status, waiting.SettlementDueAt));
+        Assert.Null(waiting.Settlement);
+        var sweep = host.Services.GetRequiredService<CryptoPaymentService>();
+        await sweep.ProcessPendingAsync(CancellationToken.None);
+        var stillWaiting = (await merchant.GetFromJsonAsync<CryptoPaymentResponse>($"/v1/crypto-payments/{created.PaymentId}"))!;
+        Assert.Equal(("ReadyToSettle", due), (stillWaiting.Status, stillWaiting.SettlementDueAt));
+        var balance = (await merchant.GetFromJsonAsync<MerchantBalanceResponse>("/v1/balance"))!;
+        Assert.Equal(["115.911400 USDC@ethereum"], balance.WaitingToSettle.Select(money => $"{money.Amount} {money.Asset}"));
+
+        clock.Advance(due - clock.GetUtcNow());
+        await sweep.ProcessPendingAsync(CancellationToken.None);
+
+        var sent = (await merchant.GetFromJsonAsync<CryptoPaymentResponse>($"/v1/crypto-payments/{created.PaymentId}"))!;
+        Assert.Equal(("SettlementSent", due, "114.411400"), (sent.Status, sent.SettlementDueAt, sent.Settlement!.Amount));
+        Assert.Equal(due, sent.Events[^1].OccurredAt);
+        var ledger = (await merchant.GetFromJsonAsync<List<LedgerEntryResponse>>($"/v1/crypto-payments/{created.PaymentId}/ledger"))!;
+        Assert.Equal(["CRYPTO_RECEIVED", "CRYPTO_SETTLEMENT_DUE", "CRYPTO_SENT"], ledger.Select(entry => entry.Kind));
+        Assert.Empty((await merchant.GetFromJsonAsync<MerchantBalanceResponse>("/v1/balance"))!.WaitingToSettle);
     }
 
     [Theory]

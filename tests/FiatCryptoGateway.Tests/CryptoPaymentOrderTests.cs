@@ -23,6 +23,7 @@ public sealed class CryptoPaymentOrderTests
         payment.RecordDeposit(CryptoFixtures.Deposit(payment), Later);
         payment.RecordConfirmations(Hash, Required, Required, Later);
         payment.ApplyCompliance(CryptoFixtures.Decision(payment), Later);
+        payment.ScheduleSettlement(Later, Later); // due the moment it is approved: scheduling is no step of the payment's history
         payment.RecordSettlementTransfer(CryptoFixtures.Settlement(payment), Later);
         payment.RecordSettlementConfirmations(CryptoFixtures.SettlementHash, Required, Required, Later);
 
@@ -482,9 +483,102 @@ public sealed class CryptoPaymentOrderTests
     }
 
     [Fact]
-    public void TheSettlementTransfer_MustMatchTheQuoteTheMerchantAndTheFeeAsset()
+    public void TheTimeTheMerchantFallsDue_IsFixedOnce_AndIsNotAChangeOfStatus()
     {
         var payment = CryptoFixtures.ReadyToSettle();
+        var events = payment.Events.Count;
+        Assert.Null(payment.SettlementDueAt);
+        Assert.False(payment.IsSettlementDue(Fixtures.Start.AddYears(10)));         // a payment whose time is not fixed is never due
+
+        var due = Later.AddDays(1);
+        payment.ScheduleSettlement(due, Later);
+
+        Assert.Equal((due, Later, CryptoPaymentStatus.ReadyToSettle), (payment.SettlementDueAt, payment.UpdatedAt, payment.Status));
+        Assert.Equal(events, payment.Events.Count);
+
+        foreach (var another in new[] { due.AddDays(1), due.AddSeconds(-1), Later })
+        {
+            var refusal = Assert.Throws<GatewayRuleException>(() => payment.ScheduleSettlement(another, Later));
+            Assert.Equal("PAYMENT_STATE_CONFLICT", refusal.Code);
+        }
+
+        Assert.Equal(due, payment.SettlementDueAt);
+    }
+
+    [Fact]
+    public void TheTimeTheMerchantFallsDue_IsNeverBeforeTheMomentItIsFixed_ButMayBeThatMoment()
+    {
+        var early = CryptoFixtures.ReadyToSettle();
+        var updatedAt = early.UpdatedAt;
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => early.ScheduleSettlement(Later.AddTicks(-1), Later));
+
+        Assert.Equal((null, updatedAt), (early.SettlementDueAt, early.UpdatedAt));        // nothing was changed
+
+        var standard = CryptoFixtures.ReadyToSettle();
+        standard.ScheduleSettlement(Later, Later);                                          // the standard schedule: due the moment it is fixed
+        Assert.True(standard.IsSettlementDue(Later));
+    }
+
+    [Fact]
+    public void TheTimeTheMerchantFallsDue_IsOnlyFixedForAPaymentReadyToSettleInAStablecoin()
+    {
+        foreach (var payment in new[] { CryptoFixtures.Payment(), CryptoFixtures.Received(), CryptoFixtures.InReview(), CryptoFixtures.SettlementSent(), CryptoFixtures.RefundPending() })
+        {
+            var before = payment.SettlementDueAt;
+
+            var refusal = Assert.Throws<GatewayRuleException>(() => payment.ScheduleSettlement(Later.AddDays(1), Later));
+
+            Assert.Equal("PAYMENT_STATE_CONFLICT", refusal.Code);
+            Assert.Equal(before, payment.SettlementDueAt);
+        }
+
+        var rupees = CryptoFixtures.RupeeReadyToSell();
+        Assert.Throws<InvalidOperationException>(() => rupees.ScheduleSettlement(Later.AddDays(1), Later));
+        Assert.Null(rupees.SettlementDueAt);
+    }
+
+    [Fact]
+    public void TheMerchantIsDue_FromTheMomentTheTimeComes_AndNotOneTickBefore()
+    {
+        var payment = CryptoFixtures.ReadyToSettle();
+        var due = Later.AddHours(6);
+        payment.ScheduleSettlement(due, Later);
+
+        Assert.False(payment.IsSettlementDue(Later));
+        Assert.False(payment.IsSettlementDue(due.AddTicks(-1)));
+        Assert.True(payment.IsSettlementDue(due));
+        Assert.True(payment.IsSettlementDue(due.AddTicks(1)));
+    }
+
+    [Fact]
+    public void TheMerchantIsNotPaid_UntilItFallsDue()
+    {
+        var unscheduled = CryptoFixtures.ReadyToSettle();
+        var refusal = Assert.Throws<GatewayRuleException>(() => unscheduled.RecordSettlementTransfer(CryptoFixtures.Settlement(unscheduled), Later));
+        Assert.Equal("SETTLEMENT_NOT_DUE", refusal.Code);
+        Assert.Null(unscheduled.SettlementTransfer);
+
+        var waiting = CryptoFixtures.ReadyToSettle();
+        var due = Later.AddDays(1);
+        waiting.ScheduleSettlement(due, Later);
+        var transfer = CryptoFixtures.Settlement(waiting);
+
+        var early = Assert.Throws<GatewayRuleException>(() => waiting.RecordSettlementTransfer(transfer, due.AddTicks(-1)));
+
+        Assert.Equal("SETTLEMENT_NOT_DUE", early.Code);
+        Assert.Null(waiting.SettlementTransfer);
+        Assert.Equal(CryptoPaymentStatus.ReadyToSettle, waiting.Status);
+
+        waiting.RecordSettlementTransfer(transfer, due);                                    // at the very moment it falls due
+
+        Assert.Equal((CryptoPaymentStatus.SettlementSent, due), (waiting.Status, waiting.Events[^1].OccurredAt));
+    }
+
+    [Fact]
+    public void TheSettlementTransfer_MustMatchTheQuoteTheMerchantAndTheFeeAsset()
+    {
+        var payment = CryptoFixtures.ScheduledToSettle();
         var terms = CryptoFixtures.Terms(payment);
 
         var wrongAmount = CryptoFixtures.Settlement(payment, amount: terms.Amount.Add(new Money(0.000001m, Fixtures.Usdc)));
