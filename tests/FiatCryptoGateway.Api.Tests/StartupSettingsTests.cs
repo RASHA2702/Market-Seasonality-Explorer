@@ -96,6 +96,18 @@ public sealed class StartupSettingsTests
     [InlineData("Gateway:ApiKeys:Clients:0:Fees:MinimumFee", "-0.01")]
     [InlineData("Gateway:ApiKeys:Clients:0:Fees:MinimumFee", "10000.01")]
     [InlineData("Gateway:ApiKeys:Clients:0:Fees:MinimumFee", "1.005")]
+    [InlineData("Gateway:Settlement:Schedule:Mode", "7")]                                        // a number that is no mode
+    [InlineData("Gateway:Settlement:Schedule:CutOff", "24:00")]
+    [InlineData("Gateway:Settlement:Schedule:CutOff", "9:30")]                                   // one digit for the hour
+    [InlineData("Gateway:Settlement:Schedule:CutOff", "12:30:15")]                               // seconds
+    [InlineData("Gateway:Settlement:Schedule:CutOff", "midday")]
+    [InlineData("Gateway:Settlement:Schedule:DelayDays", "-1")]
+    [InlineData("Gateway:Settlement:Schedule:DelayDays", "31")]
+    [InlineData("Gateway:ApiKeys:Clients:0:SettlementSchedule:Mode", "7")]
+    [InlineData("Gateway:ApiKeys:Clients:0:SettlementSchedule:CutOff", "12:60")]
+    [InlineData("Gateway:ApiKeys:Clients:0:SettlementSchedule:CutOff", "1230")]
+    [InlineData("Gateway:ApiKeys:Clients:0:SettlementSchedule:DelayDays", "-1")]
+    [InlineData("Gateway:ApiKeys:Clients:0:SettlementSchedule:DelayDays", "31")]
     [InlineData("Gateway:Alerts:StuckPaymentAfterMinutes", "4")]
     [InlineData("Gateway:Alerts:LapsedApprovalReportDays", "0")]
     [InlineData("Gateway:Alerts:DepositUnconfirmedAfterMinutes", "9")]
@@ -149,6 +161,35 @@ public sealed class StartupSettingsTests
             ("Gateway:ApiKeys:Clients:0:Fees:FixedFee", "10000"),
             ("Gateway:ApiKeys:Clients:0:Fees:MinimumFee", "0"));
         Validate(("Gateway:ApiKeys:Clients:0:Fees:ServiceFeeBasisPoints", "9999"), ("Gateway:ApiKeys:Clients:0:Fees:FixedFee", "0.01"));
+    }
+
+    [Fact]
+    public void ScheduleSettings_AreAcceptedAtTheirLimits()
+    {
+        Validate(
+            ("Gateway:Settlement:Schedule:Mode", "Daily"),
+            ("Gateway:Settlement:Schedule:CutOff", "23:59"),
+            ("Gateway:Settlement:Schedule:DelayDays", "30"),
+            ("Gateway:ApiKeys:Clients:0:SettlementSchedule:Mode", "Immediate"),
+            ("Gateway:ApiKeys:Clients:0:SettlementSchedule:CutOff", "00:00"),
+            ("Gateway:ApiKeys:Clients:0:SettlementSchedule:DelayDays", "0"));
+        Validate(("Gateway:ApiKeys:Clients:1:SettlementSchedule:Mode", "daily"), ("Gateway:ApiKeys:Clients:1:SettlementSchedule:DelayDays", "30"));
+    }
+
+    [Fact]
+    public void ASettlementScheduleThatIsWrong_StopsStartup_AndTheRefusalNamesWhereItIs()
+    {
+        var gateway = Assert.Throws<OptionsValidationException>(() => Validate(("Gateway:Settlement:Schedule:CutOff", "noon")));
+        var merchant = Assert.Throws<OptionsValidationException>(() => Validate(
+            ("Gateway:ApiKeys:Clients:1:SettlementSchedule:DelayDays", "40"),
+            ("Gateway:ApiKeys:Clients:1:SettlementSchedule:CutOff", "7:00")));
+
+        Assert.Contains("Settlement Schedule: CutOff must be a time of day in UTC written HH:mm", gateway.Message, StringComparison.Ordinal);
+        Assert.Contains("'noon'", gateway.Message, StringComparison.Ordinal);
+        Assert.Contains("'client-b'", merchant.Message, StringComparison.Ordinal);
+        Assert.Contains("SettlementSchedule", merchant.Message, StringComparison.Ordinal);
+        Assert.Contains("DelayDays", merchant.Message, StringComparison.Ordinal);
+        Assert.Contains("CutOff", merchant.Message, StringComparison.Ordinal);
     }
 
     [Fact]

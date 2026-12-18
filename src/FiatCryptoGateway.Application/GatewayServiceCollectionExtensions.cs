@@ -69,6 +69,7 @@ public static class GatewayServiceCollectionExtensions
             .Bind(configuration.GetSection(Settlement.SettlementOptions.SectionName))
             .ValidateOnStart();
         services.AddSingleton<Settlement.SettlementService>();
+        services.AddSingleton<Settlement.SettlementSchedules>();
         services.AddSingleton<IValidateOptions<Payouts.PayoutOptions>, Payouts.PayoutOptionsValidator>();
         services.AddOptions<Payouts.PayoutOptions>()
             .Bind(configuration.GetSection(Payouts.PayoutOptions.SectionName))

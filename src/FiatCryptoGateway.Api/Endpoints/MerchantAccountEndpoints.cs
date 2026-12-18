@@ -2,10 +2,13 @@ using System.Security.Claims;
 using FiatCryptoGateway.Api.Auth;
 using FiatCryptoGateway.Api.Contracts;
 using FiatCryptoGateway.Application.Merchants;
+using FiatCryptoGateway.Application.Settlement;
 
 namespace FiatCryptoGateway.Api.Endpoints;
 
-/// <summary>A merchant reads what the gateway holds for it, what it owes the gateway, and a statement of both.</summary>
+/// <summary>
+/// A merchant reads what the gateway holds for it, what it owes the gateway, a statement of both, and the schedule it is paid on.
+/// </summary>
 public static class MerchantAccountEndpoints
 {
     public static IEndpointRouteBuilder MapMerchantAccountEndpoints(this IEndpointRouteBuilder app)
@@ -15,7 +18,15 @@ public static class MerchantAccountEndpoints
         var api = app.MapGroup("/v1").RequireAuthorization(ApiPolicies.Merchant).AddEndpointFilter<GatewayErrorFilter>();
         api.MapGet("/balance", GetBalance);
         api.MapGet("/statement", GetStatement);
+        api.MapGet("/settlement/schedule", GetSettlementSchedule);
         return app;
+    }
+
+    /// <summary>The schedule the merchant is paid on: its own terms laid over the gateway's, which is what its next payment will use.</summary>
+    private static SettlementScheduleResponse GetSettlementSchedule(ClaimsPrincipal user, SettlementSchedules schedules, IMerchantTerms terms)
+    {
+        var clientId = user.GetClientId();
+        return SettlementScheduleResponse.From(schedules.For(clientId), terms.Find(clientId).Schedule.IsCustom);
     }
 
     private static async Task<MerchantBalanceResponse> GetBalance(ClaimsPrincipal user, MerchantAccountService accounts, CancellationToken cancellationToken) =>

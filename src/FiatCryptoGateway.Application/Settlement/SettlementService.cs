@@ -23,6 +23,12 @@ public sealed partial class SettlementOptions
     /// <summary>Networks merchants can be paid on, comma-separated. Defaults to the networks chosen in question 13.</summary>
     public string Networks { get; set; } = "tron,polygon,ethereum,solana";
 
+    /// <summary>
+    /// How soon merchants are paid once the stablecoins are bought, unless a merchant has its own schedule. Left out, merchants
+    /// are paid at once (<c>Immediate</c>), as before.
+    /// </summary>
+    public SettlementScheduleSettings Schedule { get; set; } = new();
+
     public IReadOnlyList<string> NetworkList =>
         [.. Networks.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Select(network => network.ToLowerInvariant()).Distinct(StringComparer.Ordinal)];
 
@@ -53,6 +59,8 @@ public sealed class SettlementOptionsValidator(AssetCatalog catalog) : IValidate
                 failures.Add($"Settlement network '{network}' is not a network in the asset catalogue.");
             }
         }
+
+        failures.AddRange(options.Schedule.Problems().Select(problem => $"Settlement Schedule: {problem}"));
 
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
     }

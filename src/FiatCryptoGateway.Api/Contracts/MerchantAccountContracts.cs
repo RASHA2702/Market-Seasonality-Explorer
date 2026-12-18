@@ -2,6 +2,7 @@ using System.Globalization;
 using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Domain.Ledger;
+using FiatCryptoGateway.Domain.Settlement;
 
 namespace FiatCryptoGateway.Api.Contracts;
 
@@ -31,6 +32,23 @@ public sealed record MerchantBalanceResponse(
     }
 
     internal static IReadOnlyList<AmountResponse> Amounts(IReadOnlyList<Money> amounts) => [.. amounts.Select(AmountResponse.From)];
+}
+
+/// <summary>
+/// When the merchant is paid. <c>Immediate</c>: as soon as the stablecoins are bought. <c>Daily</c>: a payment bought up to
+/// <c>CutOffUtc</c> (a time of day in UTC, <c>HH:mm</c>) is paid at that cut-off plus <c>DelayDays</c> days, and one bought after
+/// it a day later. <c>CutOffUtc</c> and <c>DelayDays</c> are null for <c>Immediate</c>. <c>CustomTerms</c> says whether the merchant
+/// has any part of its schedule of its own, rather than the gateway's.
+/// </summary>
+public sealed record SettlementScheduleResponse(string Mode, string? CutOffUtc, int? DelayDays, bool CustomTerms)
+{
+    public static SettlementScheduleResponse From(SettlementSchedule schedule, bool customTerms)
+    {
+        ArgumentNullException.ThrowIfNull(schedule);
+        return schedule.Mode == SettlementMode.Immediate
+            ? new SettlementScheduleResponse(nameof(SettlementMode.Immediate), null, null, customTerms)
+            : new SettlementScheduleResponse(nameof(SettlementMode.Daily), SettlementSchedule.FormatCutOff(schedule.CutOff), schedule.DelayDays, customTerms);
+    }
 }
 
 public sealed record StatementBalanceResponse(IReadOnlyList<AmountResponse> WaitingToSettle, IReadOnlyList<AmountResponse> OwedToGateway)

@@ -5,6 +5,7 @@ using System.Text.Encodings.Web;
 using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Application.Reviewers;
+using FiatCryptoGateway.Application.Settlement;
 using FiatCryptoGateway.Domain.Pricing;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Options;
@@ -49,6 +50,13 @@ public sealed class ApiKeyClient
     /// not change them. M6 moves them into the product.
     /// </summary>
     public MerchantFeeSettings? Fees { get; set; }
+
+    /// <summary>
+    /// This merchant's own payout schedule (merchants only). What is left out stays the gateway's schedule
+    /// (<c>Gateway:Settlement:Schedule</c>). Like the fee terms it is a commercial setting the gateway's operator agrees with the
+    /// merchant: the merchant can read it (<c>GET /v1/settlement/schedule</c>) but not change it. M6 moves it into the product.
+    /// </summary>
+    public SettlementScheduleSettings? SettlementSchedule { get; set; }
 }
 
 /// <summary>A merchant's own fee terms as they are written in settings (see <see cref="MerchantFeeTerms"/>).</summary>
@@ -117,6 +125,7 @@ public sealed class ApiKeyOptionsValidator(IOptions<ReviewerAccessOptions> revie
             ValidateWebhook(client, failures);
             ValidateCheckout(client, failures);
             ValidateFees(client, failures);
+            ValidateSchedule(client, failures);
         }
 
         if (options.Clients.Select(client => client.ClientId).Distinct(StringComparer.Ordinal).Count() != options.Clients.Count)
@@ -171,6 +180,16 @@ public sealed class ApiKeyOptionsValidator(IOptions<ReviewerAccessOptions> revie
         }
 
         failures.AddRange(client.Fees.ToTerms().Problems().Select(problem => $"API client '{client.ClientId}' Fees: {problem}"));
+    }
+
+    private static void ValidateSchedule(ApiKeyClient client, List<string> failures)
+    {
+        if (client.SettlementSchedule is null)
+        {
+            return;
+        }
+
+        failures.AddRange(client.SettlementSchedule.Problems().Select(problem => $"API client '{client.ClientId}' SettlementSchedule: {problem}"));
     }
 
     private static bool IsSafeCallbackUrl(Uri? url) =>
