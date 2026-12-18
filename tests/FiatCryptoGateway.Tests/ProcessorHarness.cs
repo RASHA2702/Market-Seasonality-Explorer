@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using FiatCryptoGateway.Application;
+using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Application.OnRamp;
 using FiatCryptoGateway.Application.Payments;
 using FiatCryptoGateway.Application.Ports;
@@ -331,7 +332,7 @@ public sealed class ProcessorHarness : IDisposable
 
     private static readonly CancellationToken None = CancellationToken.None;
 
-    public ProcessorHarness(IDictionary<string, string?>? settings = null)
+    public ProcessorHarness(IDictionary<string, string?>? settings = null, IMerchantTerms? terms = null)
     {
         // New settlement wallets are usable at once here; the cooling-off period has its own tests.
         var values = new Dictionary<string, string?> { ["Gateway:Settlement:CoolingOffHours"] = "0" };
@@ -350,6 +351,11 @@ public sealed class ProcessorHarness : IDisposable
         services.AddSingleton<TimeProvider>(Time);
         services.AddSingleton(Logs);
         services.AddSingleton(typeof(ILogger<>), typeof(CapturingLogger<>));
+        if (terms is not null)
+        {
+            services.AddSingleton(terms); // registered first, so the gateway's own default (every merchant on the standard rules) is not used
+        }
+
         services.AddGatewayCore(configuration);
         services.AddSandboxProviders(configuration);
         services.AddInMemoryStores();

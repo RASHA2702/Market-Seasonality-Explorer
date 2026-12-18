@@ -59,11 +59,11 @@ public sealed class PostgresOrderStore(NpgsqlDataSource dataSource, AssetCatalog
             INSERT INTO gateway.payment_order (
                 order_id, client_id, customer_id, quote_id, destination_address, status, fiat_session_id, checkout_url,
                 payment_deadline, fiat_provider, fiat_payment_id, transaction_hash, confirmations, created_at, updated_at,
-                row_version, fiat_payment, purchase, transfer, refund)
+                row_version, fiat_payment, purchase, transfer, refund, settlement_due_at)
             VALUES (
                 @id, @client, @customer, @quote, @destination, @status, @session, @checkout,
                 @deadline, @fiat_provider, @fiat_payment_id, @transaction_hash, @confirmations, @created_at, @updated_at,
-                0, @fiat_payment, @purchase, @transfer, @refund)
+                0, @fiat_payment, @purchase, @transfer, @refund, @settlement_due_at)
             """,
             connection,
             transaction))
@@ -128,7 +128,8 @@ public sealed class PostgresOrderStore(NpgsqlDataSource dataSource, AssetCatalog
                SET status = @status, fiat_session_id = @session, checkout_url = @checkout,
                    fiat_provider = @fiat_provider, fiat_payment_id = @fiat_payment_id, transaction_hash = @transaction_hash,
                    confirmations = @confirmations, updated_at = @updated_at, fiat_payment = @fiat_payment,
-                   purchase = @purchase, transfer = @transfer, refund = @refund, row_version = row_version + 1
+                   purchase = @purchase, transfer = @transfer, refund = @refund, settlement_due_at = @settlement_due_at,
+                   row_version = row_version + 1
              WHERE order_id = @id
             """,
             connection,
@@ -155,12 +156,13 @@ public sealed class PostgresOrderStore(NpgsqlDataSource dataSource, AssetCatalog
         string clientId, customerId, destination, status;
         string? sessionId, checkoutUrl, fiatPayment, purchase, transfer, refund;
         DateTimeOffset deadline, createdAt, updatedAt;
+        DateTimeOffset? settlementDueAt;
         int confirmations, version;
         await using (var command = new NpgsqlCommand(
             """
             SELECT client_id, customer_id, quote_id, destination_address, status, fiat_session_id, checkout_url,
                    payment_deadline, confirmations, created_at, updated_at, row_version,
-                   fiat_payment::text, purchase::text, transfer::text, refund::text
+                   fiat_payment::text, purchase::text, transfer::text, refund::text, settlement_due_at
               FROM gateway.payment_order
              WHERE order_id = @id
             """,
@@ -189,6 +191,7 @@ public sealed class PostgresOrderStore(NpgsqlDataSource dataSource, AssetCatalog
             purchase = reader.IsDBNull(13) ? null : reader.GetString(13);
             transfer = reader.IsDBNull(14) ? null : reader.GetString(14);
             refund = reader.IsDBNull(15) ? null : reader.GetString(15);
+            settlementDueAt = reader.IsDBNull(16) ? null : reader.GetFieldValue<DateTimeOffset>(16);
         }
 
         var quote = await QuoteRows.ReadAsync(connection, quoteId, _mapper, cancellationToken)
@@ -264,6 +267,7 @@ public sealed class PostgresOrderStore(NpgsqlDataSource dataSource, AssetCatalog
             _mapper.Purchase(purchase, orderId),
             _mapper.Transfer(transfer, orderId),
             _mapper.Refund(refund, orderId),
+            settlementDueAt,
             confirmations,
             decisions,
             reviews,
@@ -348,7 +352,8 @@ public sealed class PostgresOrderStore(NpgsqlDataSource dataSource, AssetCatalog
             .WithJson("fiat_payment", RecordMapper.Serialize(order.FiatPayment))
             .WithJson("purchase", RecordMapper.Serialize(order.Purchase))
             .WithJson("transfer", RecordMapper.Serialize(order.Transfer))
-            .WithJson("refund", RecordMapper.Serialize(order.Refund));
+            .WithJson("refund", RecordMapper.Serialize(order.Refund))
+            .With("settlement_due_at", order.SettlementDueAt?.Utc());
 
     private static async Task InsertHistoryAsync(
         NpgsqlConnection connection,

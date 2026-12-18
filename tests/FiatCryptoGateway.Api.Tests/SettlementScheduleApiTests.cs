@@ -2,7 +2,9 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using FiatCryptoGateway.Api.Contracts;
+using FiatCryptoGateway.Application.OnRamp;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace FiatCryptoGateway.Api.Tests;
 
@@ -84,6 +86,61 @@ public sealed class SettlementScheduleApiTests(GatewayApiFactory factory) : ICla
     }
 
     [Fact]
+    public async Task AnOrderOnADailySchedule_ShowsWhenItIsDue_WaitsUntilThen_AndIsSentWhenItFallsDue()
+    {
+        using var own = new GatewayApiFactory();    // its own clock, so the dates below are known: 12:00 on 24 November 2026
+        using var host = own.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("Gateway:Settlement:Schedule:Mode", "Daily");
+            builder.UseSetting("Gateway:Settlement:Schedule:CutOff", "12:30");
+            builder.UseSetting("Gateway:Settlement:Schedule:DelayDays", "1");
+        });
+        using var merchant = ClientFor(host, GatewayApiFactory.ClientAKey);
+        var order = await ApiFlows.CreateOrderAsync(merchant);
+        var due = new DateTimeOffset(2026, 11, 25, 12, 30, 0, TimeSpan.Zero);   // bought before the 12:30 cut-off: that day's, plus a day
+
+        Assert.Null(order.SettlementDueAt);
+        var paid = await ApiFlows.PostAsync<OrderResponse>(merchant, $"/v1/sandbox/orders/{order.OrderId}/pay", new { });
+
+        Assert.Equal(("CryptoPurchased", due), (paid.Status, paid.SettlementDueAt));
+        Assert.Null(paid.TransactionHash);
+        Assert.Equal(due, (await ReadOrderAsync(merchant, order.OrderId)).SettlementDueAt);
+
+        // Nothing is sent, and the merchant's own sandbox confirmation finds no transfer yet, until the moment it falls due.
+        own.Time.Advance(due - own.Time.GetUtcNow() - TimeSpan.FromSeconds(1));
+        await host.Services.GetRequiredService<OnRampService>().ProcessPendingOrdersAsync(CancellationToken.None);
+        var waiting = await ReadOrderAsync(merchant, order.OrderId);
+        Assert.Equal(("CryptoPurchased", due), (waiting.Status, waiting.SettlementDueAt));
+        Assert.Null(waiting.TransactionHash);
+        using (var early = await merchant.PostAsJsonAsync(new Uri($"/v1/sandbox/orders/{order.OrderId}/confirm", UriKind.Relative), new { }))
+        {
+            Assert.Equal("ORDER_STATE_CONFLICT", await DisputeFlows.CodeAsync(early));
+        }
+
+        own.Time.Advance(TimeSpan.FromSeconds(1));
+        await host.Services.GetRequiredService<OnRampService>().ProcessPendingOrdersAsync(CancellationToken.None);
+
+        var sent = await ReadOrderAsync(merchant, order.OrderId);
+        Assert.Equal(("CryptoSent", due), (sent.Status, sent.SettlementDueAt));
+        Assert.NotNull(sent.TransactionHash);
+        var completed = await ApiFlows.PostAsync<OrderResponse>(merchant, $"/v1/sandbox/orders/{order.OrderId}/confirm", new { });
+        Assert.Equal(("Completed", due), (completed.Status, completed.SettlementDueAt));
+    }
+
+    [Fact]
+    public async Task OnTheStandardSchedule_AnOrdersDueTimeIsWhenItsCryptoWasBought_AndItIsSentAtOnce()
+    {
+        using var own = new GatewayApiFactory();
+        using var merchant = ClientFor(own, GatewayApiFactory.ClientAKey);
+        var order = await ApiFlows.CreateOrderAsync(merchant);
+
+        var paid = await ApiFlows.PostAsync<OrderResponse>(merchant, $"/v1/sandbox/orders/{order.OrderId}/pay", new { });
+
+        Assert.Equal("CryptoSent", paid.Status);
+        Assert.Equal(paid.Events.Single(e => e.To == "CryptoPurchased").OccurredAt, paid.SettlementDueAt);
+    }
+
+    [Fact]
     public async Task WithoutAKey_TheScheduleIsRefused()
     {
         using var anonymous = factory.CreateClient();
@@ -120,6 +177,9 @@ public sealed class SettlementScheduleApiTests(GatewayApiFactory factory) : ICla
             builder.UseSetting("Gateway:Settlement:Schedule:DelayDays", "1");
             more?.Invoke(builder);
         });
+
+    private static async Task<OrderResponse> ReadOrderAsync(HttpClient merchant, Guid orderId) =>
+        (await merchant.GetFromJsonAsync<OrderResponse>(new Uri($"/v1/orders/{orderId}", UriKind.Relative)))!;
 
     private static async Task<SettlementScheduleResponse> ReadAsync(HttpClient merchant) =>
         (await merchant.GetFromJsonAsync<SettlementScheduleResponse>(new Uri("/v1/settlement/schedule", UriKind.Relative)))!;

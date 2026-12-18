@@ -164,6 +164,12 @@ public sealed class PaymentOrder
 
     public CryptoTransfer? Transfer { get; private set; }
 
+    /// <summary>
+    /// When the merchant falls due to be paid, set once when the crypto is bought (its payout schedule applied to the purchase
+    /// time). The crypto is sent no earlier. Null for an order bought before payout schedules existed, which is paid at once.
+    /// </summary>
+    public DateTimeOffset? SettlementDueAt { get; private set; }
+
     public FiatRefund? Refund { get; private set; }
 
     public int Confirmations { get; private set; }
@@ -283,11 +289,19 @@ public sealed class PaymentOrder
         }
     }
 
-    public void RecordPurchase(LiquidityExecution execution, DateTimeOffset now)
+    /// <summary>
+    /// Records that the crypto was bought. <paramref name="settlementDueAt"/> is when the merchant falls due to be paid; left out,
+    /// the merchant is paid at once.
+    /// </summary>
+    public void RecordPurchase(LiquidityExecution execution, DateTimeOffset now, DateTimeOffset? settlementDueAt = null)
     {
         ArgumentNullException.ThrowIfNull(execution);
         EnsureSameOrder(execution.OrderId);
         EnsureStatus(OrderStatus.ReadyToSettle);
+        if (settlementDueAt is { } due && due < now)
+        {
+            throw new ArgumentOutOfRangeException(nameof(settlementDueAt), due, "The merchant cannot fall due to be paid before the crypto is bought.");
+        }
 
         if (execution.FiatSpent != Quote.NetSourceAmount)
         {
@@ -300,14 +314,22 @@ public sealed class PaymentOrder
         }
 
         Purchase = execution;
+        SettlementDueAt = settlementDueAt;
         MoveTo(OrderStatus.CryptoPurchased, now, "CRYPTO_PURCHASED");
     }
+
+    /// <summary>Whether the merchant has fallen due to be paid: the crypto may be sent now.</summary>
+    public bool IsSettlementDue(DateTimeOffset now) => SettlementDueAt is not { } due || due <= now;
 
     public void RecordTransfer(CryptoTransfer transfer, DateTimeOffset now)
     {
         ArgumentNullException.ThrowIfNull(transfer);
         EnsureSameOrder(transfer.OrderId);
         EnsureStatus(OrderStatus.CryptoPurchased);
+        if (!IsSettlementDue(now))
+        {
+            throw new GatewayRuleException("SETTLEMENT_NOT_DUE", "The merchant is not due to be paid yet.");
+        }
 
         if (transfer.Amount != Quote.DestinationAmount ||
             !string.Equals(transfer.DestinationAddress, DestinationAddress, StringComparison.Ordinal))
@@ -456,6 +478,7 @@ public sealed class PaymentOrder
         LiquidityExecution? purchase,
         CryptoTransfer? transfer,
         FiatRefund? refund,
+        DateTimeOffset? settlementDueAt,
         int confirmations,
         IEnumerable<ComplianceDecision> complianceHistory,
         IEnumerable<ReviewAction> reviewActions,
@@ -471,6 +494,7 @@ public sealed class PaymentOrder
             Purchase = purchase,
             Transfer = transfer,
             Refund = refund,
+            SettlementDueAt = settlementDueAt,
             Confirmations = confirmations,
             Version = version,
         };

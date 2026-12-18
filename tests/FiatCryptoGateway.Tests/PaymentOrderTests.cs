@@ -29,6 +29,74 @@ public sealed class PaymentOrderTests
     }
 
     [Fact]
+    public void APurchaseWithADueTime_KeepsIt_AndTheTransferIsRefusedUntilItFallsDue()
+    {
+        var order = Fixtures.Order();
+        var due = Later.AddDays(1);
+        order.RecordFiatPayment(Fixtures.Payment(order), Later);
+        order.ApplyCompliance(Fixtures.Decision(order), Later);
+
+        order.RecordPurchase(Fixtures.Execution(order), Later, due);
+
+        Assert.Equal(due, order.SettlementDueAt);
+        Assert.False(order.IsSettlementDue(Later));
+        Assert.False(order.IsSettlementDue(due.AddTicks(-1)));
+        Assert.True(order.IsSettlementDue(due));
+        Assert.True(order.IsSettlementDue(due.AddDays(3)));
+
+        var early = Assert.Throws<GatewayRuleException>(() => order.RecordTransfer(Fixtures.Transfer(order), due.AddTicks(-1)));
+        Assert.Equal("SETTLEMENT_NOT_DUE", early.Code);
+        Assert.Equal((OrderStatus.CryptoPurchased, null), (order.Status, order.Transfer));
+        Assert.Equal(4, order.Events.Count);
+
+        order.RecordTransfer(Fixtures.Transfer(order), due);
+
+        Assert.Equal(OrderStatus.CryptoSent, order.Status);
+        Assert.Equal(due, order.SettlementDueAt);
+    }
+
+    [Fact]
+    public void APurchaseWithNoDueTime_IsDueAtOnce_AsEveryOrderWasBeforePayoutSchedules()
+    {
+        var order = Fixtures.Order();
+        order.RecordFiatPayment(Fixtures.Payment(order), Later);
+        order.ApplyCompliance(Fixtures.Decision(order), Later);
+
+        order.RecordPurchase(Fixtures.Execution(order), Later);
+
+        Assert.Null(order.SettlementDueAt);
+        Assert.True(order.IsSettlementDue(Later));
+        order.RecordTransfer(Fixtures.Transfer(order), Later);
+        Assert.Equal(OrderStatus.CryptoSent, order.Status);
+    }
+
+    [Fact]
+    public void ADueTimeAtThePurchaseTime_IsDueAtOnce_AndOneBeforeItIsRefused_LeavingTheOrderReadyToSettle()
+    {
+        var order = Fixtures.Order();
+        order.RecordFiatPayment(Fixtures.Payment(order), Later);
+        order.ApplyCompliance(Fixtures.Decision(order), Later);
+        var execution = Fixtures.Execution(order);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => order.RecordPurchase(execution, Later, Later.AddTicks(-1)));
+        Assert.Equal((OrderStatus.ReadyToSettle, null, null), (order.Status, order.Purchase, order.SettlementDueAt));
+
+        order.RecordPurchase(execution, Later, Later);
+
+        Assert.Equal(Later, order.SettlementDueAt);
+        Assert.True(order.IsSettlementDue(Later));
+    }
+
+    [Fact]
+    public void AnOrderNotYetBought_HasNoDueTime_AndIsReportedDueSoNothingWaitsOnIt()
+    {
+        var order = Fixtures.Order();
+
+        Assert.Null(order.SettlementDueAt);
+        Assert.True(order.IsSettlementDue(Later));
+    }
+
+    [Fact]
     public void PaymentAfterTheDeadline_IsRefundedNotConverted()
     {
         var order = Fixtures.Order();

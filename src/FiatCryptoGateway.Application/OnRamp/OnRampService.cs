@@ -47,6 +47,7 @@ public sealed partial class OnRampService(
     IOrderLocks locks,
     IOptions<PricingOptions> pricing,
     IMerchantTerms merchants,
+    SettlementSchedules schedules,
     TimeProvider time,
     ILogger<OnRampService> logger)
 {
@@ -280,12 +281,20 @@ public sealed partial class OnRampService(
             {
                 var execution = await providers.Liquidity.BuyAsync(order, cancellationToken);
                 var now = time.GetUtcNow();
-                order.RecordPurchase(execution, now);
+
+                // The merchant's payout schedule applied to the purchase time says when it falls due to be paid. Until then the order
+                // waits in CryptoPurchased, and the books show the money as waiting to settle.
+                order.RecordPurchase(execution, now, schedules.For(order.ClientId).DueAt(now));
                 return [OnRampPostings.CryptoPurchased(order, execution, providers.Custody.Name, now)];
             }
 
             case OrderStatus.CryptoPurchased:
             {
+                if (!order.IsSettlementDue(time.GetUtcNow()))
+                {
+                    return null;
+                }
+
                 var transfer = await providers.Custody.SendAsync(order, cancellationToken);
                 var now = time.GetUtcNow();
                 order.RecordTransfer(transfer, now);

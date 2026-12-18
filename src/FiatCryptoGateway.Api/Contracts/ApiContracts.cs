@@ -109,11 +109,15 @@ public sealed record OrderResponse(
     DateTimeOffset PaymentDeadline,
     string? TransactionHash,
     int Confirmations,
+    DateTimeOffset? SettlementDueAt,
     IReadOnlyList<OrderEventResponse> Events)
 {
     /// <summary>
     /// The merchant view hides compliance detail (see <see cref="MerchantView"/>); reviewers get the full view.
-    /// <c>CheckoutUrl</c> is the gateway's hosted page the merchant sends its customer to.
+    /// <c>CheckoutUrl</c> is the gateway's hosted page the merchant sends its customer to. <c>SettlementDueAt</c> is when the
+    /// merchant falls due to be paid, known once the crypto is bought (its payout schedule applied to the purchase time): the
+    /// crypto is sent no earlier, and an order waiting for that time shows <c>CryptoPurchased</c> until then. Null before the
+    /// purchase, and for an order bought before payout schedules existed.
     /// </summary>
     public static OrderResponse From(PaymentOrder order, CheckoutLinks links, bool fullDetail = false)
     {
@@ -136,6 +140,7 @@ public sealed record OrderResponse(
             order.PaymentDeadline,
             order.Transfer?.TransactionHash,
             order.Confirmations,
+            order.SettlementDueAt,
             [.. events]);
     }
 }
