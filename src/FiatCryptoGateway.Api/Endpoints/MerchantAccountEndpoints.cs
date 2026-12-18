@@ -1,0 +1,44 @@
+using System.Security.Claims;
+using FiatCryptoGateway.Api.Auth;
+using FiatCryptoGateway.Api.Contracts;
+using FiatCryptoGateway.Application.Merchants;
+
+namespace FiatCryptoGateway.Api.Endpoints;
+
+/// <summary>A merchant reads what the gateway holds for it, what it owes the gateway, and a statement of both.</summary>
+public static class MerchantAccountEndpoints
+{
+    public static IEndpointRouteBuilder MapMerchantAccountEndpoints(this IEndpointRouteBuilder app)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+
+        var api = app.MapGroup("/v1").RequireAuthorization(ApiPolicies.Merchant).AddEndpointFilter<GatewayErrorFilter>();
+        api.MapGet("/balance", GetBalance);
+        api.MapGet("/statement", GetStatement);
+        return app;
+    }
+
+    private static async Task<MerchantBalanceResponse> GetBalance(ClaimsPrincipal user, MerchantAccountService accounts, CancellationToken cancellationToken) =>
+        MerchantBalanceResponse.From(await accounts.GetBalanceAsync(user.GetClientId(), cancellationToken));
+
+    /// <summary>
+    /// The books for the days <paramref name="from"/> to <paramref name="to"/> (yyyy-MM-dd, both included, India time like the
+    /// daily report): the last 30 days unless asked. <paramref name="limit"/> movements (100 unless asked, 1 to 500) after the
+    /// first <paramref name="skip"/>.
+    /// </summary>
+    private static async Task<StatementResponse> GetStatement(
+        string? from,
+        string? to,
+        int? skip,
+        int? limit,
+        ClaimsPrincipal user,
+        MerchantAccountService accounts,
+        CancellationToken cancellationToken) =>
+        StatementResponse.FromView(await accounts.GetStatementAsync(
+            user.GetClientId(),
+            from is null ? null : GatewayEndpoints.ParseDay(from),
+            to is null ? null : GatewayEndpoints.ParseDay(to),
+            skip,
+            limit,
+            cancellationToken));
+}

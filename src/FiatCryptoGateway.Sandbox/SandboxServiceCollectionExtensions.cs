@@ -71,9 +71,11 @@ public static class SandboxServiceCollectionExtensions
         services.AddSingleton<InMemoryOutbox>();
         services.AddSingleton<IOutbox>(provider => provider.GetRequiredService<InMemoryOutbox>());
         services.AddSingleton<IQuoteStore, InMemoryQuoteStore>();
-        services.AddSingleton<IOrderStore, InMemoryOrderStore>();
+        services.AddSingleton<InMemoryOrderStore>();
+        services.AddSingleton<IOrderStore>(provider => provider.GetRequiredService<InMemoryOrderStore>());
         services.AddSingleton<InMemoryCryptoPaymentStore>();
         services.AddSingleton<ICryptoPaymentStore>(provider => provider.GetRequiredService<InMemoryCryptoPaymentStore>());
+        services.AddSingleton<Application.Merchants.IMerchantLedger, InMemoryMerchantLedger>();
         services.AddSingleton<IIdempotencyStore, InMemoryIdempotencyStore>();
         services.AddSingleton<IWebhookInbox, InMemoryWebhookInbox>();
         services.AddSingleton<IOrderLocks, InMemoryOrderLocks>();

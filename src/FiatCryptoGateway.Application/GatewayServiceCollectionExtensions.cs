@@ -46,6 +46,7 @@ public static class GatewayServiceCollectionExtensions
         // Each merchant's own terms. Everyone is on the standard rules unless the host registers something that knows better
         // (the API reads them from each merchant's client settings).
         services.TryAddSingleton<Merchants.IMerchantTerms, Merchants.StandardMerchantTerms>();
+        services.AddSingleton<Merchants.MerchantAccountService>();
         services.AddSingleton<Ports.ICustomerVolumeSource>(provider => provider.GetRequiredService<Ports.IOrderStore>());
         services.AddSingleton<ComplianceScreeningService>();
         services.AddSingleton(provider => new OnRampProviders(

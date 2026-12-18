@@ -1,0 +1,108 @@
+using System.Globalization;
+using FiatCryptoGateway.Application.Merchants;
+using FiatCryptoGateway.Domain.Assets;
+using FiatCryptoGateway.Domain.Ledger;
+
+namespace FiatCryptoGateway.Api.Contracts;
+
+/// <summary>An amount of one asset, as text so that no client loses precision.</summary>
+public sealed record AmountResponse(string Asset, string Amount)
+{
+    public static AmountResponse From(Money money)
+    {
+        ArgumentNullException.ThrowIfNull(money);
+        return new AmountResponse(money.Asset.Id.ToString(), money.ToFixedString());
+    }
+}
+
+/// <summary>
+/// What the gateway holds for the merchant, waiting to be sent to it, and what the merchant owes the gateway (refunds and
+/// disputes it has not paid back). Each is one amount for every asset that is not zero.
+/// </summary>
+public sealed record MerchantBalanceResponse(
+    DateTimeOffset AsOf,
+    IReadOnlyList<AmountResponse> WaitingToSettle,
+    IReadOnlyList<AmountResponse> OwedToGateway)
+{
+    public static MerchantBalanceResponse From(MerchantBalanceView view)
+    {
+        ArgumentNullException.ThrowIfNull(view);
+        return new MerchantBalanceResponse(view.AsOf, Amounts(view.Balance.WaitingToSettle), Amounts(view.Balance.OwedToGateway));
+    }
+
+    internal static IReadOnlyList<AmountResponse> Amounts(IReadOnlyList<Money> amounts) => [.. amounts.Select(AmountResponse.From)];
+}
+
+public sealed record StatementBalanceResponse(IReadOnlyList<AmountResponse> WaitingToSettle, IReadOnlyList<AmountResponse> OwedToGateway)
+{
+    public static StatementBalanceResponse From(MerchantBalance balance)
+    {
+        ArgumentNullException.ThrowIfNull(balance);
+        return new StatementBalanceResponse(
+            MerchantBalanceResponse.Amounts(balance.WaitingToSettle),
+            MerchantBalanceResponse.Amounts(balance.OwedToGateway));
+    }
+}
+
+/// <summary>The movements of one type in one asset over the whole period, added up.</summary>
+public sealed record StatementTotalResponse(string Type, string Asset, string Amount, int Count)
+{
+    public static StatementTotalResponse From(MerchantTotal total)
+    {
+        ArgumentNullException.ThrowIfNull(total);
+        return new StatementTotalResponse(total.Type.ToString(), total.Amount.Asset.Id.ToString(), total.Amount.ToFixedString(), total.Count);
+    }
+}
+
+/// <summary>One movement on the merchant's books: what it is, its amount, and the payment it belongs to.</summary>
+public sealed record StatementMovementResponse(Guid EntryId, Guid OrderId, string Kind, DateTimeOffset At, string Type, string Asset, string Amount)
+{
+    public static StatementMovementResponse From(MerchantMovement movement)
+    {
+        ArgumentNullException.ThrowIfNull(movement);
+        return new StatementMovementResponse(
+            movement.EntryId,
+            movement.OrderId,
+            movement.Kind,
+            movement.At,
+            movement.Type.ToString(),
+            movement.Amount.Asset.Id.ToString(),
+            movement.Amount.ToFixedString());
+    }
+}
+
+/// <summary>
+/// The merchant's books for the days <c>from</c> to <c>to</c> (both included, in <c>timeZone</c>): the balances before and after,
+/// the totals over the whole period, and a page of the movements, oldest first. Opening plus the movements is the closing.
+/// </summary>
+public sealed record StatementResponse(
+    string TimeZone,
+    string From,
+    string To,
+    StatementBalanceResponse Opening,
+    StatementBalanceResponse Closing,
+    IReadOnlyList<StatementTotalResponse> Totals,
+    IReadOnlyList<StatementMovementResponse> Movements,
+    int MovementCount,
+    int Skip,
+    int Limit,
+    bool HasMore)
+{
+    public static StatementResponse FromView(MerchantStatementView view)
+    {
+        ArgumentNullException.ThrowIfNull(view);
+        var statement = view.Statement;
+        return new StatementResponse(
+            view.TimeZone,
+            view.FirstDay.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            view.LastDay.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            StatementBalanceResponse.From(statement.Opening),
+            StatementBalanceResponse.From(statement.Closing),
+            [.. statement.Totals.Select(StatementTotalResponse.From)],
+            [.. statement.Movements.Select(StatementMovementResponse.From)],
+            statement.MovementCount,
+            view.Skip,
+            view.Limit,
+            view.HasMore);
+    }
+}

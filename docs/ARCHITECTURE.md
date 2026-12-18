@@ -88,6 +88,18 @@ port (`IMerchantTerms`), are applied once, when the quote is made, and are marke
 (`sandbox-2/acme`), so every payment can be traced to the rules that priced it. The fixed and the minimum fee are in rupees: a
 payment priced in another currency pays the percentage only, and a payment in crypto converts them at the quote's market rate.
 
+A merchant reads its books from the ledger, which does not change. Every journal entry belongs to a payment (an order or a payment
+in crypto) and every payment to a merchant, so the lines of an entry on five accounts (`payable_to_merchants`,
+`receivable_from_merchants`, `service_fees`, `gst_payable` and `network_fee_recovery`) are that merchant's; the gateway's own
+margin (`spread`, `fx_gain_loss`) is not shown. `MerchantBooks` (in the domain, with no I/O) turns those lines into movements
+(`SettlementDue`, `SettlementSent`, `ServiceFee`, `Gst`, `NetworkFee`, `Refund`, `Chargeback`, `ChargebackReversed`, `Other`) and
+works out the balances and a statement from them: what is waiting to settle is the payable account's credits less its debits, and
+what is owed is the receivable account's debits less its credits. The `IMerchantLedger` port lists a merchant's entries (in
+PostgreSQL by joining `ledger.journal_entry` to the merchant's `gateway.payment_order` and `gateway.crypto_payment` rows, so there
+is no new column or table) and the entries that touch a merchant's accounts but belong to no merchant, which the reviewer's check
+reports. Nothing is stored beside the ledger, so a balance can only be what the entries say. A payment in crypto settled in
+stablecoins is posted as one entry with no payable leg, so it shows no settlement rows until the payout schedule splits it.
+
 ## Ledger postings for that order
 
 | Entry | Debit | Credit |

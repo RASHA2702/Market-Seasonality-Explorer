@@ -198,6 +198,9 @@ public sealed class InMemoryCryptoPaymentStore(InMemoryLedgerStore ledger, InMem
     private readonly ConcurrentDictionary<Guid, int> _storedEvents = new();
     private readonly Lock _saveGate = new();
 
+    /// <summary>The merchant that owns the payment, or null if there is no such payment.</summary>
+    internal string? ClientOf(Guid paymentId) => _payments.TryGetValue(paymentId, out var payment) ? payment.ClientId : null;
+
     public Task AddAsync(CryptoPaymentOrder payment, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(payment);

@@ -39,20 +39,20 @@ public sealed record LedgerAccount(string Code, AssetId Asset)
     /// What is owed to merchants for payments that have been converted and not yet sent, in the asset the merchant is
     /// settled in: a liability, never revenue.
     /// </summary>
-    public static LedgerAccount PayableToMerchants(AssetId asset) => new("liabilities:payable_to_merchants", asset);
+    public static LedgerAccount PayableToMerchants(AssetId asset) => new(AccountCodes.PayableToMerchants, asset);
 
     public static LedgerAccount LiquidityPayable(string provider, AssetId asset) => new($"liabilities:liquidity_provider:{provider}", asset);
 
-    public static LedgerAccount ServiceFees(AssetId asset) => new("revenue:service_fees", asset);
+    public static LedgerAccount ServiceFees(AssetId asset) => new(AccountCodes.ServiceFees, asset);
 
     /// <summary>
     /// GST charged on the service fee and owed to the tax authority: a liability, not revenue, and not customer money either.
     /// </summary>
-    public static LedgerAccount GstPayable(AssetId asset) => new("liabilities:gst_payable", asset);
+    public static LedgerAccount GstPayable(AssetId asset) => new(AccountCodes.GstPayable, asset);
 
-    public static LedgerAccount Spread(AssetId asset) => new("revenue:spread", asset);
+    public static LedgerAccount Spread(AssetId asset) => new(AccountCodes.Spread, asset);
 
-    public static LedgerAccount NetworkFeeRecovery(AssetId asset) => new("revenue:network_fee_recovery", asset);
+    public static LedgerAccount NetworkFeeRecovery(AssetId asset) => new(AccountCodes.NetworkFeeRecovery, asset);
 
     public static LedgerAccount NetworkFees(AssetId asset) => new("expenses:network_fees", asset);
 
@@ -66,7 +66,7 @@ public sealed record LedgerAccount(string Code, AssetId Asset)
     /// The difference between what the exchange paid for the stablecoin and what the merchant's price said it was worth. The
     /// merchant's share is fixed in the quote, so this is the gateway's: a gain when the exchange paid more, a loss when less.
     /// </summary>
-    public static LedgerAccount FxGainLoss(AssetId asset) => new("revenue:fx_gain_loss", asset);
+    public static LedgerAccount FxGainLoss(AssetId asset) => new(AccountCodes.FxGainLoss, asset);
 
     public static LedgerAccount OwnerFunding(AssetId asset) => new("equity:owner_funding", asset);
 
@@ -75,7 +75,7 @@ public sealed record LedgerAccount(string Code, AssetId Asset)
     /// the merchant had been paid. An asset (a claim on the merchant) until the merchant pays it back. Each line carries its
     /// order, and so its merchant.
     /// </summary>
-    public static LedgerAccount ReceivableFromMerchants(AssetId asset) => new("assets:receivable_from_merchants", asset);
+    public static LedgerAccount ReceivableFromMerchants(AssetId asset) => new(AccountCodes.ReceivableFromMerchants, asset);
 }
 
 public sealed record JournalLine(LedgerAccount Account, EntrySide Side, Money Amount);

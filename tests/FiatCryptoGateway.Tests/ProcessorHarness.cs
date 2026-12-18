@@ -326,6 +326,9 @@ public sealed class ProcessorHarness : IDisposable
     public const string Client = "client-a";
     public const string Address = "0x1111111111111111111111111111111111111111";
 
+    /// <summary>The settlement wallet of a second merchant, so two merchants never share one address.</summary>
+    public const string OtherAddress = "0x2222222222222222222222222222222222222222";
+
     private static readonly CancellationToken None = CancellationToken.None;
 
     public ProcessorHarness(IDictionary<string, string?>? settings = null)
@@ -412,27 +415,30 @@ public sealed class ProcessorHarness : IDisposable
 
     public static CardInput Card(string number, string securityCode = "737") => new(number, 12, 2028, securityCode, "Asha Verma");
 
-    /// <summary>Creates an order paying out to <paramref name="address"/>, made the merchant's active wallet first.</summary>
-    public async Task<PaymentOrder> CreateOrderAsync(decimal amount = 10_000m, string currency = "INR", string address = Address)
+    /// <summary>
+    /// Creates an order paying out to <paramref name="address"/>, made the merchant's active wallet first. It belongs to
+    /// <paramref name="client"/>, the harness's own merchant unless another is named.
+    /// </summary>
+    public async Task<PaymentOrder> CreateOrderAsync(decimal amount = 10_000m, string currency = "INR", string address = Address, string client = Client)
     {
         var settlement = Services.GetRequiredService<SettlementService>();
-        var (wallet, _) = await settlement.RegisterAsync(Client, "ethereum", address, null, None);
+        var (wallet, _) = await settlement.RegisterAsync(client, "ethereum", address, null, None);
         if (wallet.Status == SettlementWalletStatus.UnderReview)
         {
             await settlement.ApproveAsync(wallet.WalletId, "officer", "Test wallet, approved for this scenario.", None);
         }
 
-        var quote = await OnRamp.CreateQuoteAsync(Client, new CreateQuoteCommand(currency, amount, "USDC@ethereum"), None);
-        return await OnRamp.CreateOrderAsync(Client, new CreateOrderCommand(quote.QuoteId, SandboxCustomerDirectory.Verified), None);
+        var quote = await OnRamp.CreateQuoteAsync(client, new CreateQuoteCommand(currency, amount, "USDC@ethereum"), None);
+        return await OnRamp.CreateOrderAsync(client, new CreateOrderCommand(quote.QuoteId, SandboxCustomerDirectory.Verified), None);
     }
 
     /// <summary>
     /// An order paid through the processor (by a card needing no code, or by UPI) and completed: the crypto reached the
     /// merchant's wallet, so the merchant has been paid for it.
     /// </summary>
-    public async Task<PaymentOrder> CompletedOrderAsync(decimal amount = 10_000m, PaymentMethod method = PaymentMethod.Card)
+    public async Task<PaymentOrder> CompletedOrderAsync(decimal amount = 10_000m, PaymentMethod method = PaymentMethod.Card, string client = Client)
     {
-        var order = await CreateOrderAsync(amount);
+        var order = await CreateOrderAsync(amount, client: client, address: client == Client ? Address : OtherAddress);
         var paid = method == PaymentMethod.Card
             ? await StartCardAsync(order, "4111 1111 1111 1111")
             : await ApproveAsync(order, await StartUpiAsync(order));
@@ -442,7 +448,7 @@ public sealed class ProcessorHarness : IDisposable
         }
 
         var sent = await Orders.FindAsync(order.OrderId, None) ?? throw new InvalidOperationException("The order is not stored.");
-        var completed = await OnRamp.RecordConfirmationsAsync(Client, order.OrderId, sent.Transfer!.TransactionHash, 100, None);
+        var completed = await OnRamp.RecordConfirmationsAsync(client, order.OrderId, sent.Transfer!.TransactionHash, 100, None);
         return completed.Status == OrderStatus.Completed
             ? completed
             : throw new InvalidOperationException($"The test order did not complete: {completed.Status}.");

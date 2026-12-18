@@ -10,6 +10,7 @@ using FiatCryptoGateway.Application.Alerts;
 using FiatCryptoGateway.Application.Checkout;
 using FiatCryptoGateway.Application.Compliance;
 using FiatCryptoGateway.Application.Configuration;
+using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Application.OnRamp;
 using FiatCryptoGateway.Application.Payments;
 using FiatCryptoGateway.Application.Ports;
@@ -435,7 +436,7 @@ public static class GatewayEndpoints
         return (await reconciliation.RunAsync(ParseDay(day), cancellationToken)).Select(ReconciliationRunResponse.From);
     }
 
-    private static DateOnly ParseDay(string value) =>
+    internal static DateOnly ParseDay(string value) =>
         DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)
             ? day
             : throw new GatewayRuleException("INVALID_DAY", "Give the day in the form yyyy-MM-dd.");
@@ -444,16 +445,19 @@ public static class GatewayEndpoints
     private static async Task<SystemStatusResponse> GetSystemStatus(SystemStatusService status, CancellationToken cancellationToken) =>
         SystemStatusResponse.From(await status.GetAsync(cancellationToken));
 
-    private static async Task<LedgerBalancesResponse> GetLedgerBalances(ILedgerStore ledger, CancellationToken cancellationToken)
+    private static async Task<LedgerBalancesResponse> GetLedgerBalances(ILedgerStore ledger, MerchantAccountService merchants, CancellationToken cancellationToken)
     {
         var balances = LedgerBalances.Compute(await ledger.ListAsync(orderId: null, cancellationToken));
+        var books = await merchants.CheckAsync(cancellationToken);
         var balanced = balances.GroupBy(balance => balance.Asset).All(asset => asset.Sum(balance => balance.DebitMinusCredit) == 0);
         return new LedgerBalancesResponse(
             balanced,
             [.. balances.Select(balance => new BalanceResponse(
                 balance.Account,
                 balance.Asset.ToString(),
-                balance.DebitMinusCredit.ToString(CultureInfo.InvariantCulture)))]);
+                balance.DebitMinusCredit.ToString(CultureInfo.InvariantCulture)))],
+            books.AddUp,
+            books.UnattributedEntries);
     }
 
     private static IResult Error(int status, string code, string message) =>

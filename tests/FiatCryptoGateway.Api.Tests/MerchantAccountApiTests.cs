@@ -1,0 +1,270 @@
+using System.Globalization;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text;
+using FiatCryptoGateway.Api.Contracts;
+using FiatCryptoGateway.Application.Ports;
+using FiatCryptoGateway.Domain.Assets;
+using FiatCryptoGateway.Domain.Ledger;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
+using static FiatCryptoGateway.Api.Tests.DisputeFlows;
+
+namespace FiatCryptoGateway.Api.Tests;
+
+/// <summary>
+/// A merchant reads what the gateway holds for it and what it owes, and a statement of both, over HTTP, after paying, refunding and
+/// disputing real orders through the hosted page and the sandbox card network.
+/// </summary>
+public sealed class MerchantAccountApiTests(GatewayApiFactory factory) : IClassFixture<GatewayApiFactory>
+{
+    private static readonly Uri BalanceUri = new("/v1/balance", UriKind.Relative);
+
+    [Fact]
+    public async Task ACompletedCardPayment_IsFiveRowsInTheStatement_ThatAgreeWithTheOrdersOwnLedger_AndNothingIsWaitingOrOwed()
+    {
+        using var host = Host();
+        using var merchant = Client(host, GatewayApiFactory.ClientAKey);
+        var order = await CardPaidOrderAsync(host, merchant);
+        var ledger = await LedgerAsync(merchant, order.OrderId);
+        var purchase = ledger.Single(entry => entry.Kind == "CRYPTO_PURCHASED");
+        var sent = ledger.Single(entry => entry.Kind == "CRYPTO_SENT");
+
+        var balance = (await merchant.GetFromJsonAsync<MerchantBalanceResponse>(BalanceUri))!;
+        var statement = await StatementAsync(merchant);
+
+        Assert.Empty(balance.WaitingToSettle);
+        Assert.Empty(balance.OwedToGateway);
+        Assert.Equal(factory.Time.GetUtcNow(), balance.AsOf);
+        var gross = Line(purchase, "liabilities:payable_to_merchants", "Credit");
+        var networkFee = Line(sent, "revenue:network_fee_recovery", "Credit");
+        Assert.Equal(("INR", "150.00"), (Line(purchase, "revenue:service_fees", "Credit").Asset, Line(purchase, "revenue:service_fees", "Credit").Amount));
+        Assert.Equal(
+            [
+                ("ServiceFee", "CRYPTO_PURCHASED", "INR", "150.00"),
+                ("Gst", "CRYPTO_PURCHASED", "INR", "27.00"),
+                ("SettlementDue", "CRYPTO_PURCHASED", gross.Asset, gross.Amount),
+                ("SettlementSent", "CRYPTO_SENT", gross.Asset, gross.Amount),
+                ("NetworkFee", "CRYPTO_SENT", networkFee.Asset, networkFee.Amount),
+            ],
+            statement.Movements.Select(movement => (movement.Type, movement.Kind, movement.Asset, movement.Amount)));
+        Assert.Equal(
+            [purchase.EntryId, purchase.EntryId, purchase.EntryId, sent.EntryId, sent.EntryId],
+            statement.Movements.Select(movement => movement.EntryId));
+        Assert.All(statement.Movements, movement => Assert.Equal((order.OrderId, factory.Time.GetUtcNow()), (movement.OrderId, movement.At)));
+        Assert.Equal(
+            ["SettlementDue", "SettlementSent", "ServiceFee", "Gst", "NetworkFee"],
+            statement.Totals.Select(total => total.Type));
+        Assert.All(statement.Totals, total => Assert.Equal(1, total.Count));
+        Assert.Equal(("Asia/Kolkata", 5, 0, 100, false), (statement.TimeZone, statement.MovementCount, statement.Skip, statement.Limit, statement.HasMore));
+        Assert.Empty(statement.Opening.OwedToGateway);
+        Assert.Empty(statement.Closing.WaitingToSettle);
+    }
+
+    [Fact]
+    public async Task ARefundAndADispute_AreWhatTheMerchantOwes_UntilTheMerchantWinsTheDispute()
+    {
+        using var host = Host();
+        using var merchant = Client(host, GatewayApiFactory.ClientAKey);
+        var order = await CardPaidOrderAsync(host, merchant);
+        using (var refund = await PostRefundAsync(merchant, order.OrderId, """{ "amount": "2500.00", "currency": "INR", "reason": "Item returned." }"""))
+        {
+            Assert.Equal(HttpStatusCode.Created, refund.StatusCode);
+        }
+
+        var afterRefund = (await merchant.GetFromJsonAsync<MerchantBalanceResponse>(BalanceUri))!;
+        using var disputed = await DisputeAsync(merchant, order.OrderId, null);
+        var dispute = await ReadAsync(disputed);
+        var afterDispute = (await merchant.GetFromJsonAsync<MerchantBalanceResponse>(BalanceUri))!;
+        using (var answered = await AnswerAsync(merchant, dispute.DisputeId, """{ "text": "Delivered and signed for." }"""))
+        {
+            Assert.Equal(HttpStatusCode.OK, answered.StatusCode);
+        }
+
+        using (var won = await DecideAsync(merchant, dispute.DisputeId, """{ "outcome": "Won" }"""))
+        {
+            Assert.Equal(HttpStatusCode.OK, won.StatusCode);
+        }
+
+        var afterWin = (await merchant.GetFromJsonAsync<MerchantBalanceResponse>(BalanceUri))!;
+        var statement = await StatementAsync(merchant);
+
+        Assert.Equal([new AmountResponse("INR", "2500.00")], afterRefund.OwedToGateway);
+        Assert.Equal([new AmountResponse("INR", "10000.00")], afterDispute.OwedToGateway);  // 2,500 refunded and the 7,500 left disputed
+        Assert.Equal([new AmountResponse("INR", "2500.00")], afterWin.OwedToGateway);       // the dispute was won: the refund is still owed
+        Assert.Equal(
+            [
+                ("Refund", "INR", "2500.00", 1),
+                ("Chargeback", "INR", "7500.00", 1),
+                ("ChargebackReversed", "INR", "7500.00", 1),
+            ],
+            statement.Totals
+                .Where(total => total.Type is "Refund" or "Chargeback" or "ChargebackReversed")
+                .Select(total => (total.Type, total.Asset, total.Amount, total.Count)));
+        Assert.Equal([new AmountResponse("INR", "2500.00")], statement.Closing.OwedToGateway);
+        Assert.Empty(statement.Opening.OwedToGateway);
+    }
+
+    [Fact]
+    public async Task EachMerchantSeesOnlyItsOwnPayments_AndTheReviewerSeesWhetherTheMerchantsAddUpToTheLedger()
+    {
+        using var host = Host();
+        using var a = Client(host, GatewayApiFactory.ClientAKey);
+        using var b = Client(host, GatewayApiFactory.ClientBKey);
+        using var reviewer = await host.SignInReviewerAsync();
+        var orderA = await CardPaidOrderAsync(host, a);
+        var orderB = await CardPaidOrderAsync(host, b);
+        using (var refund = await PostRefundAsync(a, orderA.OrderId, """{ "amount": "2500.00", "currency": "INR", "reason": "Item returned." }"""))
+        {
+            Assert.Equal(HttpStatusCode.Created, refund.StatusCode);
+        }
+
+        var statementA = await StatementAsync(a);
+        var statementB = await StatementAsync(b);
+        var clean = (await reviewer.GetFromJsonAsync<LedgerBalancesResponse>(new Uri("/v1/review/ledger/balances", UriKind.Relative)))!;
+
+        Assert.All(statementA.Movements, movement => Assert.Equal(orderA.OrderId, movement.OrderId));
+        Assert.All(statementB.Movements, movement => Assert.Equal(orderB.OrderId, movement.OrderId));
+        Assert.Equal((6, 5), (statementA.MovementCount, statementB.MovementCount)); // A's five and its refund; B's five
+        Assert.Equal([new AmountResponse("INR", "2500.00")], (await a.GetFromJsonAsync<MerchantBalanceResponse>(BalanceUri))!.OwedToGateway);
+        Assert.Empty((await b.GetFromJsonAsync<MerchantBalanceResponse>(BalanceUri))!.OwedToGateway); // each is told its own balance
+        Assert.True(clean.BalancedPerAsset);
+        Assert.True(clean.MerchantsAddUp);
+        Assert.Empty(clean.UnattributedEntries);
+
+        // A line on a merchant's account that belongs to no payment is a mistake in the books: the reviewer is told, no merchant sees it.
+        var inr = host.Services.GetRequiredService<AssetCatalog>().Get(AssetId.Parse("INR"));
+        var amount = new Money(5m, inr);
+        var stray = new JournalEntryBuilder()
+            .Debit(LedgerAccount.PspClearing("test", inr.Id), amount)
+            .Credit(LedgerAccount.PayableToMerchants(inr.Id), amount)
+            .Build("TEST_ENTRY", null, factory.Time.GetUtcNow());
+        await host.Services.GetRequiredService<ILedgerStore>().AppendAsync(stray, CancellationToken.None);
+
+        var unclean = (await reviewer.GetFromJsonAsync<LedgerBalancesResponse>(new Uri("/v1/review/ledger/balances", UriKind.Relative)))!;
+
+        Assert.True(unclean.BalancedPerAsset);
+        Assert.False(unclean.MerchantsAddUp);
+        Assert.Equal([stray.EntryId], unclean.UnattributedEntries);
+        Assert.Equal(6, (await StatementAsync(a)).MovementCount);
+        Assert.Empty((await a.GetFromJsonAsync<MerchantBalanceResponse>(BalanceUri))!.WaitingToSettle);
+    }
+
+    [Fact]
+    public async Task APeriodAndAPage_AreAskedForInTheQuery()
+    {
+        using var host = Host();
+        using var merchant = Client(host, GatewayApiFactory.ClientAKey);
+        await CardPaidOrderAsync(host, merchant);
+        var today = TodayInIndia();
+
+        var page = await StatementAsync(merchant, $"?from={today}&to={today}&skip=1&limit=2");
+        var yesterday = await StatementAsync(merchant, $"?from={Days(today, -1)}&to={Days(today, -1)}");
+        var defaults = await StatementAsync(merchant);
+
+        Assert.Equal((today, today, 1, 2, 5, true), (page.From, page.To, page.Skip, page.Limit, page.MovementCount, page.HasMore));
+        Assert.Equal(["Gst", "SettlementDue"], page.Movements.Select(movement => movement.Type));
+        Assert.Equal(("5", "5"), (page.Totals.Sum(total => total.Count).ToString(CultureInfo.InvariantCulture), defaults.MovementCount.ToString(CultureInfo.InvariantCulture)));
+        Assert.Equal((0, false), (yesterday.MovementCount, yesterday.HasMore));
+        Assert.Equal((Days(today, -29), today), (defaults.From, defaults.To));
+    }
+
+    [Theory]
+    [InlineData("?limit=0", 0, 1)]
+    [InlineData("?limit=100000", 0, 500)]
+    [InlineData("?skip=-4", 0, 100)]
+    public async Task ASkipBelowZero_AndALimitOutsideOneToFiveHundred_AreKeptInRange(string query, int skip, int limit)
+    {
+        using var host = Host();
+        using var merchant = Client(host, GatewayApiFactory.ClientAKey);
+
+        var statement = await StatementAsync(merchant, query);
+
+        Assert.Equal((skip, limit), (statement.Skip, statement.Limit));
+    }
+
+    [Theory]
+    [InlineData("?from=2026-13-40", "INVALID_DAY")]
+    [InlineData("?to=yesterday", "INVALID_DAY")]
+    [InlineData("?from=2026-11-25&to=2026-11-24", "INVALID_PERIOD")]
+    [InlineData("?from=2025-01-01&to=2026-11-24", "INVALID_PERIOD")]
+    public async Task ABadDayOrPeriod_IsRefusedWithAStableCode(string query, string code)
+    {
+        using var host = Host();
+        using var merchant = Client(host, GatewayApiFactory.ClientAKey);
+
+        using var response = await merchant.GetAsync(new Uri($"/v1/statement{query}", UriKind.Relative));
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+        Assert.Equal(code, await CodeAsync(response));
+    }
+
+    [Fact]
+    public async Task AMerchantWithNoPayments_HasEmptyBooks()
+    {
+        using var host = Host();
+        using var merchant = Client(host, GatewayApiFactory.ClientBKey);
+
+        var balance = (await merchant.GetFromJsonAsync<MerchantBalanceResponse>(BalanceUri))!;
+        var statement = await StatementAsync(merchant);
+
+        Assert.Empty(balance.WaitingToSettle);
+        Assert.Empty(balance.OwedToGateway);
+        Assert.Equal((0, false), (statement.MovementCount, statement.HasMore));
+        Assert.Empty(statement.Movements);
+        Assert.Empty(statement.Totals);
+    }
+
+    [Theory]
+    [InlineData("/v1/balance")]
+    [InlineData("/v1/statement")]
+    public async Task WithoutAKey_TheBooksAreRefused_AndAReviewerIsNotAMerchant(string path)
+    {
+        using var host = Host();
+        using var anonymous = host.CreateClient();
+        using var reviewer = await host.SignInReviewerAsync();
+
+        using var withoutKey = await anonymous.GetAsync(new Uri(path, UriKind.Relative));
+        using var asReviewer = await reviewer.GetAsync(new Uri(path, UriKind.Relative));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, withoutKey.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, asReviewer.StatusCode);
+    }
+
+    private WebApplicationFactory<Program> Host() =>
+        factory.WithWebHostBuilder(builder => builder.UseSetting("Gateway:Fiat:Provider", "Processor"));
+
+    private static HttpClient Client(WebApplicationFactory<Program> host, string apiKey)
+    {
+        var client = host.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+        return client;
+    }
+
+    private static async Task<StatementResponse> StatementAsync(HttpClient merchant, string query = "") =>
+        (await merchant.GetFromJsonAsync<StatementResponse>(new Uri($"/v1/statement{query}", UriKind.Relative)))!;
+
+    private static async Task<List<LedgerEntryResponse>> LedgerAsync(HttpClient merchant, Guid orderId) =>
+        (await merchant.GetFromJsonAsync<List<LedgerEntryResponse>>(new Uri($"/v1/orders/{orderId}/ledger", UriKind.Relative)))!;
+
+    private static LedgerLineResponse Line(LedgerEntryResponse entry, string account, string side) =>
+        entry.Lines.Single(line => line.Account == account && line.Side == side);
+
+    private static async Task<HttpResponseMessage> PostRefundAsync(HttpClient client, Guid orderId, string body)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri($"/v1/orders/{orderId}/refunds", UriKind.Relative))
+        {
+            Content = new StringContent(body, Encoding.UTF8, "application/json"),
+        };
+        request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+        return await client.SendAsync(request);
+    }
+
+    /// <summary>Today in India as yyyy-MM-dd, by the clock the host runs on. India has no summer time, so its offset is fixed.</summary>
+    private string TodayInIndia() =>
+        factory.Time.GetUtcNow().ToOffset(TimeSpan.FromHours(5.5)).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    private static string Days(string day, int by) =>
+        DateOnly.ParseExact(day, "yyyy-MM-dd", CultureInfo.InvariantCulture).AddDays(by).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+}

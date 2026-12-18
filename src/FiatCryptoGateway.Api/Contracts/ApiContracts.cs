@@ -505,7 +505,15 @@ public sealed record LedgerEntryResponse(Guid EntryId, string Kind, Guid? OrderI
 
 public sealed record BalanceResponse(string Account, string Asset, string DebitMinusCredit);
 
-public sealed record LedgerBalancesResponse(bool BalancedPerAsset, IReadOnlyList<BalanceResponse> Balances);
+/// <summary>
+/// The whole ledger's balances, whether they balance, and whether every line on a merchant's account belongs to a merchant's payment
+/// (<c>merchantsAddUp</c>), so that what the merchants are owed and owe adds up to the ledger's own totals.
+/// </summary>
+public sealed record LedgerBalancesResponse(
+    bool BalancedPerAsset,
+    IReadOnlyList<BalanceResponse> Balances,
+    bool MerchantsAddUp,
+    IReadOnlyList<Guid> UnattributedEntries);
 
 public sealed record BackupRunResponse(DateTimeOffset FinishedAt, bool Succeeded, string? File, long? Bytes, string? Detail)
 {

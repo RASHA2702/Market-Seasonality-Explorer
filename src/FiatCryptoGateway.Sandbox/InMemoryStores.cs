@@ -66,6 +66,9 @@ public sealed class InMemoryOrderStore(InMemoryLedgerStore ledger, InMemoryOutbo
     public Task<PaymentOrder?> FindAsync(Guid orderId, CancellationToken cancellationToken) =>
         Task.FromResult(_orders.TryGetValue(orderId, out var order) ? order : null);
 
+    /// <summary>The merchant that owns the order, or null if there is no such order.</summary>
+    internal string? ClientOf(Guid orderId) => _orders.TryGetValue(orderId, out var order) ? order.ClientId : null;
+
     // Orders are held by reference, so only the journal entries need recording, together with the change.
     public Task SaveAsync(PaymentOrder order, IReadOnlyList<JournalEntry> journalEntries, CancellationToken cancellationToken)
     {

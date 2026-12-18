@@ -1,5 +1,36 @@
 # Change log
 
+## 2026-12-18 — M4, second part: a merchant reads its balance and a statement
+
+- **A merchant can read what the gateway holds for it and what it owes.** `GET /v1/balance` answers with `waitingToSettle` (what
+  the gateway owes the merchant and has not sent yet) and `owedToGateway` (refunds the gateway paid customers after the merchant
+  had been paid, and disputed payments the card network took back, less what the merchant won back): one amount for every asset
+  that is not zero. `GET /v1/statement?from=&to=&skip=&limit=` gives the books over a period of days in India time (the last 30
+  by default, 366 at most; `INVALID_PERIOD` and `INVALID_DAY` otherwise): the balances at the start and the end, the totals by
+  type and asset, and a page of the movements, oldest first (100 by default, 1 to 500, with `hasMore`). The opening balance plus
+  the movements is always the closing balance, and the totals cover every page.
+- **Nine kinds of movement:** `SettlementDue`, `SettlementSent`, `ServiceFee`, `Gst`, `NetworkFee`, `Refund`, `Chargeback`,
+  `ChargebackReversed` and `Other`. A line none of the first eight explains is shown as `Other` rather than left out, so the
+  balances always add up to the books. Each movement names the order or payment it belongs to and the ledger entry it comes from.
+- **Nothing new is stored.** The figures are read from the ledger's entries when asked for. An entry belongs to a payment and a
+  payment to a merchant, so a merchant's lines are the lines of its payments' entries on five accounts (payable, receivable,
+  service fees, GST and network fee); the gateway's spread and exchange gain or loss are not shown. The ledger and the database
+  did not change (no migration).
+- **A check that the merchants add up.** `GET /v1/review/ledger/balances` also says whether every entry that touches one of those
+  accounts belongs to a merchant (`merchantsAddUp`) and lists the ones that do not (`unattributedEntries`). Its other fields are
+  as before. The console shows it with the rest of M4's console work.
+- **The ledger's account codes are written once** (`AccountCodes`) instead of in each posting; the texts are the same, and a test
+  pins them, because renaming one would split a merchant's history in two.
+- **Known limits:** a payment in crypto settled in stablecoins (M8) shows its fee, GST and network fee but no settlement rows,
+  because it is sent in one step with no amount owed in between (the payout schedule changes that); the fee the gateway keeps
+  from a customer's refund of a payment in crypto is shown as `Other`; nothing takes what a merchant owes out of its settlements
+  yet; and a statement reads all of a merchant's entries, which wants a stored balance before a merchant has many thousands of
+  payments.
+- **For your lawyer:** what "waiting to settle" and "owed" mean in the merchant agreement, and when the gateway may hold or set
+  off a merchant's money (compliance backlog A4). **For your accountant:** how chargebacks and their reversals are shown in the
+  books (D8).
+- **Checked by breaking it on purpose:** the numbers are in the commit message.
+
 ## 2026-12-16 — M4, first part: a merchant can have its own fee terms
 
 - **A merchant can be given its own fee terms.** Until now every merchant was quoted with the gateway's rules (a 1.5% service

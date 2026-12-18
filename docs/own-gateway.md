@@ -389,6 +389,19 @@ They are checked when the API starts, are read through the `IMerchantTerms` port
 M6 will fill it from the product), are applied when a quote is made, and are marked on the quote's pricing version
 (`sandbox-2/acme`). A merchant reads its terms with `GET /v1/pricing`. Nothing in the database changed.
 
+**Built (second part, 4b, 2026-12-18): a merchant's balance and statement.** `GET /v1/balance` and `GET /v1/statement` show a
+merchant what the gateway is holding for it (`waitingToSettle`, the payable account) and what it owes the gateway
+(`owedToGateway`, the receivable account), and over a period (India days, the last 30 by default, 366 at most) the opening and
+closing balances, the totals by type and the movements, a page at a time. Every figure is read from the ledger's entries, tied
+to a merchant through the order or payment they belong to (a join: no new column or table, so the database did not change). Five
+accounts are shown to the merchant (payable, receivable, service fees, GST and network fee) and the gateway's own margin (spread,
+exchange gain or loss) is kept out; a line none of the eight named types explains is shown as `Other`. The reviewer's ledger check
+also reports whether every entry that touches one of those accounts belongs to a merchant (`merchantsAddUp` and
+`unattributedEntries`); the console shows it in 4e. **Known limits:** a payment in crypto settled in stablecoins (M8) is posted
+as one entry with no payable leg, so it shows its fee, GST and network fee but no settlement rows until 4c splits it into due and
+sent; the fee kept from a customer's refund of a payment in crypto is shown as `Other`; a statement reads a merchant's whole
+history, which wants a stored balance before real volumes.
+
 ### M8: customers pay in stablecoins (started 2026-12-01)
 
 **WORKING ASSUMPTIONS**, for the lawyer and the accountant to confirm or replace. Everything below is simulated: there is no

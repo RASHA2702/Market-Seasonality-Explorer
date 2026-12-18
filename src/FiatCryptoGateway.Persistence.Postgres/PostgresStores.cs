@@ -1,4 +1,5 @@
 using System.Data;
+using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Application.Reconciliation;
 using FiatCryptoGateway.Application.Webhooks;
@@ -419,7 +420,7 @@ public sealed class PostgresOrderStore(NpgsqlDataSource dataSource, AssetCatalog
     }
 }
 
-public sealed class PostgresLedgerStore(NpgsqlDataSource dataSource, AssetCatalog catalog) : ILedgerStore
+public sealed class PostgresLedgerStore(NpgsqlDataSource dataSource, AssetCatalog catalog) : ILedgerStore, IMerchantLedger
 {
     private readonly RecordMapper _mapper = new(catalog);
 
@@ -475,6 +476,51 @@ public sealed class PostgresLedgerStore(NpgsqlDataSource dataSource, AssetCatalo
             .With("window_start", windowStart.Utc())
             .With("window_end", windowEnd.Utc())
             .With("references", references.ToArray());
+        return await ReadEntriesAsync(command, cancellationToken);
+    }
+
+    /// <summary>
+    /// A merchant's entries: those of its orders and of its payments in crypto. An entry is tied to its merchant through the order or
+    /// payment it carries, so the ledger itself needs no merchant column.
+    /// </summary>
+    public async Task<IReadOnlyList<JournalEntry>> ListEntriesAsync(string clientId, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(clientId);
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(
+            """
+            SELECT e.entry_id, e.kind, e.order_id, e.posted_at, l.account_code, l.asset_key, l.side, trim_scale(l.amount),
+                   e.external_provider, e.external_id, e.external_asset_key, trim_scale(e.external_amount), e.external_occurred_at
+              FROM ledger.journal_entry e
+              JOIN ledger.journal_line l USING (entry_id)
+             WHERE e.order_id IN (SELECT order_id FROM gateway.payment_order WHERE client_id = @client_id
+                                  UNION ALL
+                                  SELECT payment_id FROM gateway.crypto_payment WHERE client_id = @client_id)
+             ORDER BY e.entry_number, l.line_number
+            """,
+            connection);
+        command.With("client_id", clientId);
+        return await ReadEntriesAsync(command, cancellationToken);
+    }
+
+    /// <summary>Entries with a line on a merchant's account that belong to no order and no payment in crypto.</summary>
+    public async Task<IReadOnlyList<JournalEntry>> ListUnattributedAsync(CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(
+            """
+            SELECT e.entry_id, e.kind, e.order_id, e.posted_at, l.account_code, l.asset_key, l.side, trim_scale(l.amount),
+                   e.external_provider, e.external_id, e.external_asset_key, trim_scale(e.external_amount), e.external_occurred_at
+              FROM ledger.journal_entry e
+              JOIN ledger.journal_line l USING (entry_id)
+             WHERE e.entry_id IN (SELECT entry_id FROM ledger.journal_line WHERE account_code = ANY(@accounts))
+               AND (e.order_id IS NULL
+                    OR (NOT EXISTS (SELECT 1 FROM gateway.payment_order o WHERE o.order_id = e.order_id)
+                        AND NOT EXISTS (SELECT 1 FROM gateway.crypto_payment p WHERE p.payment_id = e.order_id)))
+             ORDER BY e.entry_number, l.line_number
+            """,
+            connection);
+        command.With("accounts", MerchantBooks.MerchantAccountCodes.ToArray());
         return await ReadEntriesAsync(command, cancellationToken);
     }
 
