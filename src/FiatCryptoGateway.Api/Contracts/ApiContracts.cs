@@ -110,14 +110,16 @@ public sealed record OrderResponse(
     string? TransactionHash,
     int Confirmations,
     DateTimeOffset? SettlementDueAt,
-    IReadOnlyList<OrderEventResponse> Events)
+    IReadOnlyList<OrderEventResponse> Events,
+    OrderSetOffResponse? SetOff = null)
 {
     /// <summary>
     /// The merchant view hides compliance detail (see <see cref="MerchantView"/>); reviewers get the full view.
     /// <c>CheckoutUrl</c> is the gateway's hosted page the merchant sends its customer to. <c>SettlementDueAt</c> is when the
     /// merchant falls due to be paid, known once the crypto is bought (its payout schedule applied to the purchase time): the
     /// crypto is sent no earlier, and an order waiting for that time shows <c>CryptoPurchased</c> until then. Null before the
-    /// purchase, and for an order bought before payout schedules existed.
+    /// purchase, and for an order bought before payout schedules existed. <c>SetOff</c> says what the merchant owed the gateway that
+    /// was taken out of this settlement, and what was sent: null when nothing was taken, or before the merchant fell due.
     /// </summary>
     public static OrderResponse From(PaymentOrder order, CheckoutLinks links, bool fullDetail = false)
     {
@@ -141,9 +143,21 @@ public sealed record OrderResponse(
             order.Transfer?.TransactionHash,
             order.Confirmations,
             order.SettlementDueAt,
-            [.. events]);
+            [.. events],
+            order.SetOff is { TakesAnything: true } setOff
+                ? new OrderSetOffResponse(
+                    setOff.Repaid.Asset.Id.ToString(), setOff.Repaid.ToFixedString(), setOff.Taken.ToFixedString(), order.AmountToSend.ToFixedString())
+                : null);
     }
 }
+
+/// <summary>
+/// What a merchant owed the gateway for refunds and card disputes that was taken out of one settlement: the debt repaid
+/// (<c>OwedRepaid</c>, in <c>OwedCurrency</c>, the currency the customer paid), the crypto kept back for it (<c>Taken</c>, in the
+/// order's destination asset, at the payment's market rate) and what was left to send (<c>AmountSent</c>; zero when all of it was
+/// taken, and the order is then complete with nothing sent).
+/// </summary>
+public sealed record OrderSetOffResponse(string OwedCurrency, string OwedRepaid, string Taken, string AmountSent);
 
 /// <summary>
 /// A merchant's refund of all or part of a payment it has been paid for: the amount in the currency the customer paid

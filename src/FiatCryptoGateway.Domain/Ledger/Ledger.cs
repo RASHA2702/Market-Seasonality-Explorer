@@ -76,6 +76,12 @@ public sealed record LedgerAccount(string Code, AssetId Asset)
     /// order, and so its merchant.
     /// </summary>
     public static LedgerAccount ReceivableFromMerchants(AssetId asset) => new(AccountCodes.ReceivableFromMerchants, asset);
+
+    /// <summary>
+    /// The gateway's clearing account for what merchants owe that is taken out of their settlements: in the crypto kept back, and in
+    /// the currency of the debt it repays (see <see cref="AccountCodes.SetOffClearing"/>).
+    /// </summary>
+    public static LedgerAccount SetOffClearing(AssetId asset) => new(AccountCodes.SetOffClearing, asset);
 }
 
 public sealed record JournalLine(LedgerAccount Account, EntrySide Side, Money Amount);
@@ -111,6 +117,18 @@ public static class EntryKinds
 
     /// <summary>A card network gave a disputed payment back to the processor, because the merchant won the dispute.</summary>
     public const string ChargebackReversed = "CHARGEBACK_REVERSED";
+
+    /// <summary>
+    /// What a merchant owed the gateway was taken out of one of its settlements: part or all of the crypto held for the merchant is
+    /// kept, and the debt it pays is repaid. Nothing moves on a network, so the entry carries no partner's reference.
+    /// </summary>
+    public const string SettlementSetOff = "SETTLEMENT_SET_OFF";
+
+    /// <summary>
+    /// A settlement taken whole for what the merchant owed leaves nothing to send, so the order is closed without a transfer: what
+    /// the quote charged for the network fee is kept, as it is when a transfer is sent.
+    /// </summary>
+    public const string SettlementClosed = "SETTLEMENT_CLOSED";
 }
 
 /// <summary>
@@ -311,8 +329,11 @@ public static class OnRampPostings
         var crypto = quote.DestinationAmount.Asset.Id;
         var feeAsset = transfer.NetworkFeePaid.Asset.Id;
 
+        // What was taken for what the merchant owed left payable earlier (SettlementSetOffPostings), so only the rest leaves now.
+        var taken = order.SetOff?.Taken ?? Money.Zero(quote.DestinationAmount.Asset);
+
         return new JournalEntryBuilder()
-            .Debit(LedgerAccount.PayableToMerchants(crypto), quote.GrossDestinationAmount)
+            .Debit(LedgerAccount.PayableToMerchants(crypto), quote.GrossDestinationAmount.Subtract(taken))
             .Credit(LedgerAccount.HotWallet(custodian, crypto), transfer.Amount)
             .Credit(LedgerAccount.NetworkFeeRecovery(crypto), quote.NetworkFee)
             .Debit(LedgerAccount.NetworkFees(feeAsset), transfer.NetworkFeePaid)
@@ -337,6 +358,56 @@ public static class OnRampPostings
                 order.OrderId,
                 at,
                 new ExternalReference(refund.Provider, refund.RefundId, refund.Amount, refund.RefundedAt));
+    }
+}
+
+/// <summary>
+/// The journal entries of taking what a merchant owes out of one of its card or UPI settlements (M4, fourth part). The crypto kept
+/// back leaves what is payable to the merchant and the debt it pays leaves what the merchant owes, each through the gateway's
+/// clearing account in its own asset, so every asset balances on its own and the books show the conversion at the payment's market
+/// rate. The crypto itself stays in the custodian's wallet: it is no longer owed to anyone.
+/// </summary>
+public static class SettlementSetOffPostings
+{
+    public static JournalEntry SetOff(PaymentOrder order, DateTimeOffset at)
+    {
+        ArgumentNullException.ThrowIfNull(order);
+        var setOff = order.SetOff is { TakesAnything: true } recorded
+            ? recorded
+            : throw new InvalidOperationException("Only a set-off that takes something, recorded on the order, is booked.");
+        var crypto = setOff.Taken.Asset.Id;
+        var fiat = setOff.Repaid.Asset.Id;
+        return new JournalEntryBuilder()
+            .Debit(LedgerAccount.PayableToMerchants(crypto), setOff.Taken)
+            .Credit(LedgerAccount.SetOffClearing(crypto), setOff.Taken)
+            .Debit(LedgerAccount.SetOffClearing(fiat), setOff.Repaid)
+            .Credit(LedgerAccount.ReceivableFromMerchants(fiat), setOff.Repaid)
+            .Build(EntryKinds.SettlementSetOff, order.OrderId, at);
+    }
+
+    /// <summary>
+    /// The order was settled whole by the set-off, so nothing is sent: the network fee the quote charged, all that is left payable,
+    /// is kept as it is when a transfer goes out. Null when the quote charged no network fee, as nothing is then left.
+    /// </summary>
+    public static JournalEntry? Closed(PaymentOrder order, DateTimeOffset at)
+    {
+        ArgumentNullException.ThrowIfNull(order);
+        if (order.SetOff is null || order.AmountToSend.IsPositive)
+        {
+            throw new InvalidOperationException("Only an order whose whole settlement was taken for what the merchant owed is closed without a transfer.");
+        }
+
+        var fee = order.Quote.NetworkFee;
+        if (!fee.IsPositive)
+        {
+            return null;
+        }
+
+        var crypto = fee.Asset.Id;
+        return new JournalEntryBuilder()
+            .Debit(LedgerAccount.PayableToMerchants(crypto), fee)
+            .Credit(LedgerAccount.NetworkFeeRecovery(crypto), fee)
+            .Build(EntryKinds.SettlementClosed, order.OrderId, at);
     }
 }
 

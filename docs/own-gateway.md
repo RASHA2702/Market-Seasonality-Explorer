@@ -283,7 +283,8 @@ open, books it and tells the merchant. In the sandbox the simulated card network
   append-only and what it is never changes.
 - **Known limits in the sandbox:**
   - What merchants owe for disputes counts against the ₹50,000 refund limit (4d, step 1): the limit is judged on what the books say
-    the merchant owes, plus refunds still waiting for the network. M4 takes what is owed out of settlements.
+    the merchant owes, plus refunds still waiting for the network. What is owed is taken out of card and UPI settlements (4d,
+    step 2) and, next, out of payments made in stablecoins.
   - A refund still waiting for the network when the payment is disputed stays pending: the network refuses to give back more
     than it has left, and the sweep tries again on every run. The alert for refunds that stay pending (3c) shows it.
   - A dispute of an order that is paid but not completed (its crypto not yet confirmed) is refused. A real network does not
@@ -418,6 +419,28 @@ merchant's balance gains `nextSettlementAt`. Payments paid out in rupees are not
 sweep reads every waiting payment on each run (it wants a "due by" filter at volume); the cut-off is in UTC with no holiday
 calendar; a waiting card or UPI order cannot be refunded or disputed (assumption 5; A16); a late card or UPI order has no alert
 until 4e; `nextSettlementAt` is read apart from the books.
+
+**Built (fourth part, 4d, steps 1 and 2, 2026-12-18 and 2026-12-19): what merchants owe.** Step 1: the ₹50,000 limit on what a
+merchant may owe is judged on the books (refunds and card disputes, less what was won back or repaid) plus refunds still waiting
+for the network. Step 2: what a merchant owes is taken out of its card and UPI settlements (assumption 7). When an order falls
+due to be paid, the gateway decides once, under the lock on the merchant's refunds and disputes, how much of the stablecoins it
+would send go to the merchant's debt in the currency the customer paid (`SettlementSetOff`, kept on the order as `set_off`):
+the debt at the payment's market rate, rounded down, when the settlement covers it, and otherwise the whole settlement, repaying
+what it is worth rounded up and never more than was owed, so the merchant is never charged more than it owes and the gateway
+carries the rounding. The decision is saved before anything is sent, also when it takes nothing, so a send repeated after a
+failure sends the same amount. The rest is sent; a settlement taken whole leaves nothing to send and the order goes straight to
+`Completed` (`SETTLED_BY_SET_OFF`). The books: `SETTLEMENT_SET_OFF` takes the crypto out of what is payable to the merchant and
+the debt out of what it owes, each through the gateway's clearing account (`assets:merchant_set_off_clearing`) in its own asset;
+`CRYPTO_SENT` then pays out only the rest; an order settled whole gets `SETTLEMENT_CLOSED`, which keeps the network fee the quote
+charged, as a send would have. The crypto kept stays in the custodian's wallet, owed to no one. A merchant sees it on the order
+(`setOff`) and in its statement (`SettlementSetOff`, `OwedRepaid`). The database holds the rules (migration 029, OR009 and OR010):
+the set-off is written once, only while the order waits to be sent, in the order's own two assets and never more than the
+merchant would be sent; an order is sent only after it is decided, for exactly what is left, and completed without a send only
+when all of it was taken and not before the merchant fell due. **Known limits:** only card and UPI settlements are set off so
+far (payments made in stablecoins are step 3); a debt in a currency the payment was not made in is left for one that is; a
+merchant that owes and has no settlement to take it from is not yet flagged to a reviewer (step 4, with the console); a
+settlement taken whole keeps the quoted network fee though nothing was sent, which is the accountant's to confirm (D8); and two
+settlements cannot take the same debt only because they take the same lock, which holds across instances in PostgreSQL.
 
 ### M8: customers pay in stablecoins (started 2026-12-01)
 

@@ -301,10 +301,12 @@ public sealed class MerchantRefundServiceTests : IDisposable
     public async Task TheMerchantsDecision_AndTheSending_EachTakeTheirOwnLock_AndReleaseIt()
     {
         var order = await _h.CompletedOrderAsync();
+        var beforeRefund = _h.Locks.Acquisitions(OrderLockKeys.Refunds(Client)); // settling the order took it once, to see what the merchant owed
 
         var refund = await Refund(order, 1_000m);
 
-        Assert.Equal(1, _h.Locks.Acquisitions(OrderLockKeys.Refunds(Client)));
+        Assert.Equal(1, beforeRefund);
+        Assert.Equal(beforeRefund + 1, _h.Locks.Acquisitions(OrderLockKeys.Refunds(Client)));
         Assert.Equal(1, _h.Locks.Acquisitions(OrderLockKeys.Refund(refund.RefundId)));
         Assert.False(_h.Locks.IsHeld(OrderLockKeys.Refunds(Client)));
         Assert.False(_h.Locks.IsHeld(OrderLockKeys.Refund(refund.RefundId)));

@@ -20,4 +20,11 @@ public static class AccountCodes
     public const string Spread = "revenue:spread";
 
     public const string FxGainLoss = "revenue:fx_gain_loss";
+
+    /// <summary>
+    /// Where a merchant's debt meets the crypto kept back from its settlement to pay it (M4, fourth part). It is the gateway's own
+    /// account, in two assets: what the merchant owed in the currency it was owed in, and the crypto taken for it. Each asset
+    /// balances on its own; together they are the gateway's position from turning a debt in rupees into crypto it keeps.
+    /// </summary>
+    public const string SetOffClearing = "assets:merchant_set_off_clearing";
 }

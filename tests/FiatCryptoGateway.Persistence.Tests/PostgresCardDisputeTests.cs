@@ -714,6 +714,11 @@ public sealed class PostgresCardDisputeTests(PostgresFixture fixture)
         var paid = await services.GetRequiredService<PaymentProcessor>().StartAsync(order.OrderId, Card(services.GetRequiredService<TimeProvider>()), None);
         Assert.True(paid.IsPaid);
         var sent = (await services.GetRequiredService<IOrderStore>().FindAsync(order.OrderId, None))!;
+        if (sent.Status == OrderStatus.Completed)
+        {
+            return sent; // what the merchant owed for earlier disputes took the whole settlement: nothing was sent
+        }
+
         var completed = await services.GetRequiredService<OnRampService>().RecordConfirmationsAsync(
             order.ClientId, order.OrderId, sent.Transfer!.TransactionHash, 100, None);
         Assert.Equal(OrderStatus.Completed, completed.Status);

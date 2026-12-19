@@ -107,6 +107,36 @@ public sealed class MerchantAccountApiTests(GatewayApiFactory factory) : IClassF
     }
 
     [Fact]
+    public async Task WhatTheMerchantOwes_IsTakenOutOfItsNextSettlement_AndTheOrderAndTheStatementSaySo()
+    {
+        using var host = Host();
+        using var merchant = Client(host, GatewayApiFactory.ClientAKey);
+        var first = await CardPaidOrderAsync(host, merchant);
+        using (var refund = await PostRefundAsync(merchant, first.OrderId, """{ "amount": "2500.00", "currency": "INR", "reason": "Item returned." }"""))
+        {
+            Assert.Equal(HttpStatusCode.Created, refund.StatusCode);
+        }
+
+        var order = await CardPaidOrderAsync(host, merchant);
+
+        var setOff = order.SetOff!;
+        var destination = decimal.Parse(order.DestinationAmount, CultureInfo.InvariantCulture);
+        var taken = decimal.Parse(setOff.Taken, CultureInfo.InvariantCulture);
+        Assert.Equal(("INR", "2500.00"), (setOff.OwedCurrency, setOff.OwedRepaid));
+        Assert.True(taken > 0m);
+        Assert.Equal(destination - taken, decimal.Parse(setOff.AmountSent, CultureInfo.InvariantCulture));
+        Assert.Null(first.SetOff); // nothing was owed when the first order was paid
+        var balance = (await merchant.GetFromJsonAsync<MerchantBalanceResponse>(BalanceUri))!;
+        Assert.Empty(balance.OwedToGateway);
+        Assert.Empty(balance.WaitingToSettle);
+        var statement = await StatementAsync(merchant);
+        Assert.Equal(
+            [("SettlementSetOff", "SETTLEMENT_SET_OFF", order.DestinationAsset, setOff.Taken), ("OwedRepaid", "SETTLEMENT_SET_OFF", "INR", "2500.00")],
+            statement.Movements.Where(movement => movement.Kind == "SETTLEMENT_SET_OFF").Select(movement => (movement.Type, movement.Kind, movement.Asset, movement.Amount)));
+        Assert.DoesNotContain(statement.Totals, total => total.Type == "Other");
+    }
+
+    [Fact]
     public async Task EachMerchantSeesOnlyItsOwnPayments_AndTheReviewerSeesWhetherTheMerchantsAddUpToTheLedger()
     {
         using var host = Host();

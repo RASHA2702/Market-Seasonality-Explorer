@@ -11,6 +11,7 @@ using FiatCryptoGateway.Domain.Compliance;
 using FiatCryptoGateway.Domain.Ledger;
 using FiatCryptoGateway.Domain.Orders;
 using FiatCryptoGateway.Domain.Pricing;
+using FiatCryptoGateway.Domain.Settlement;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -48,6 +49,7 @@ public sealed partial class OnRampService(
     IOptions<PricingOptions> pricing,
     IMerchantTerms merchants,
     SettlementSchedules schedules,
+    IMerchantLedger merchantLedger,
     TimeProvider time,
     ILogger<OnRampService> logger)
 {
@@ -295,6 +297,17 @@ public sealed partial class OnRampService(
                     return null;
                 }
 
+                // What the merchant owes is taken out first, decided once and saved before anything is sent, so a send repeated
+                // after a failure sends the same amount. A settlement taken whole leaves nothing to send: the order is complete.
+                if (order.SetOff is null)
+                {
+                    await SetOffAsync(order, cancellationToken);
+                    if (order.Status != OrderStatus.CryptoPurchased)
+                    {
+                        return null;
+                    }
+                }
+
                 var transfer = await providers.Custody.SendAsync(order, cancellationToken);
                 var now = time.GetUtcNow();
                 order.RecordTransfer(transfer, now);
@@ -312,6 +325,37 @@ public sealed partial class OnRampService(
 
             default:
                 return null;
+        }
+    }
+
+    /// <summary>
+    /// Decides how much of the order's settlement goes to what its merchant owes the gateway in the currency the customer paid (the
+    /// books' figure: refunds and card disputes, less what was won back or repaid), records it on the order with its entries and
+    /// saves it. It runs under the lock on the merchant's refunds and disputes, so two settlements cannot both take the same debt
+    /// and a refund or a dispute is never judged against a debt half taken. A debt in another currency is left for a payment in it.
+    /// </summary>
+    private async Task SetOffAsync(PaymentOrder order, CancellationToken cancellationToken)
+    {
+        await using (await locks.AcquireAsync(OrderLockKeys.Refunds(order.ClientId), cancellationToken))
+        {
+            var currency = order.Quote.SourceAmount.Asset;
+            var owed = await merchantLedger.OwedAsync(order.ClientId, currency.Id, cancellationToken);
+            var now = time.GetUtcNow();
+            var setOff = SettlementSetOff.Calculate(new Money(owed, currency), order.Quote.DestinationAmount, order.Quote.MarketRate, now);
+            order.RecordSetOff(setOff, now);
+
+            List<JournalEntry> entries = [];
+            if (setOff.TakesAnything)
+            {
+                entries.Add(SettlementSetOffPostings.SetOff(order, now));
+            }
+
+            if (order.Status == OrderStatus.Completed && SettlementSetOffPostings.Closed(order, now) is { } closed)
+            {
+                entries.Add(closed);
+            }
+
+            await stores.Orders.SaveAsync(order, entries, cancellationToken);
         }
     }
 
