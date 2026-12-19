@@ -105,6 +105,20 @@ public sealed class SettlementSetOffTests
     }
 
     [Fact]
+    public void AnOrderWithPartTaken_CannotBeWrittenOffAsFailed_ButOneThatTookNothingCan()
+    {
+        var part = ReadyToSend();
+        part.RecordSetOff(SettlementSetOff.Calculate(Inr(2_500m), part.Quote.DestinationAmount, part.Quote.MarketRate, Later), Later);
+        var nothing = ReadyToSend();
+        nothing.RecordSetOff(SettlementSetOff.Calculate(Inr(0m), nothing.Quote.DestinationAmount, nothing.Quote.MarketRate, Later), Later);
+
+        Assert.Equal("SET_OFF_RECORDED", Refused(() => part.MarkFailed("CUSTODY_UNAVAILABLE", Later)));
+        Assert.Equal(OrderStatus.CryptoPurchased, part.Status);
+        nothing.MarkFailed("CUSTODY_UNAVAILABLE", Later);
+        Assert.Equal(OrderStatus.Failed, nothing.Status);
+    }
+
+    [Fact]
     public void ADecisionThatTakesNothing_IsKept_AndTheWholeSettlementIsSent()
     {
         var order = ReadyToSend();
