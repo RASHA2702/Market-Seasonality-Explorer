@@ -521,6 +521,13 @@ public sealed class PaymentOrder
 
     public void MarkFailed(string reason, DateTimeOffset now)
     {
+        // Once part of the settlement has gone to what the merchant owed, the books have repaid that debt: the order can only be sent
+        // the rest, never written off as failed with the set-off left standing.
+        if (SetOff is { TakesAnything: true })
+        {
+            throw new GatewayRuleException("SET_OFF_RECORDED", "Part of this settlement already repaid what the merchant owed; send the rest.");
+        }
+
         ArgumentException.ThrowIfNullOrWhiteSpace(reason);
         MoveTo(OrderStatus.Failed, now, reason);
     }
@@ -547,7 +554,7 @@ public sealed class PaymentOrder
         IEnumerable<ReviewAction> reviewActions,
         IEnumerable<OrderEvent> events,
         int version,
-        SettlementSetOff? setOff = null)
+        SettlementSetOff? setOff)
     {
         var order = new PaymentOrder(orderId, clientId, customerId, quote, destinationAddress, createdAt, paymentDeadline)
         {

@@ -298,6 +298,8 @@ BEGIN
         VALUES (pg_temp.order_id(11), 6, 'COMPLETED', 'CRYPTO_SENT', '2026-11-25T18:01:00Z', 'CRYPTO_BROADCAST');
         RAISE EXCEPTION 'FAILED: a closed order was sent afterwards';
     EXCEPTION WHEN foreign_key_violation THEN
+        GET STACKED DIAGNOSTICS refusal = MESSAGE_TEXT;
+        PERFORM pg_temp.refused_because(refusal, 'fk_order_event_transition'); -- refused as a move the state machine does not allow
         RAISE NOTICE 'ok: an order closed by its set-off is never sent afterwards';
     END;
 
