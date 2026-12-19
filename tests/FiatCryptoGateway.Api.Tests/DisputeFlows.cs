@@ -32,6 +32,13 @@ internal static class DisputeFlows
             return order;
         }
 
+        // What the merchant owes for earlier disputes may have taken the whole settlement: then nothing was sent to confirm.
+        var settled = (await merchant.GetFromJsonAsync<OrderResponse>($"/v1/orders/{order.OrderId}"))!;
+        if (settled.Status == "Completed")
+        {
+            return settled;
+        }
+
         var completed = await ApiFlows.PostAsync<OrderResponse>(merchant, $"/v1/sandbox/orders/{order.OrderId}/confirm", new { });
         Assert.Equal("Completed", completed.Status);
         return completed;

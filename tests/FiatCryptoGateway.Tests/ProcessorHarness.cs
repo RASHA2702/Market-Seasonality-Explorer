@@ -440,7 +440,7 @@ public sealed class ProcessorHarness : IDisposable
 
     /// <summary>
     /// An order paid through the processor (by a card needing no code, or by UPI) and completed: the crypto reached the
-    /// merchant's wallet, so the merchant has been paid for it.
+    /// merchant's wallet, or went to what the merchant owed the gateway, so the merchant has been paid for it.
     /// </summary>
     public async Task<PaymentOrder> CompletedOrderAsync(decimal amount = 10_000m, PaymentMethod method = PaymentMethod.Card, string client = Client)
     {
@@ -454,6 +454,12 @@ public sealed class ProcessorHarness : IDisposable
         }
 
         var sent = await Orders.FindAsync(order.OrderId, None) ?? throw new InvalidOperationException("The order is not stored.");
+        if (sent.Status == OrderStatus.Completed)
+        {
+            // What the merchant owed took the whole settlement: nothing was sent, and the merchant has been paid all the same.
+            return sent;
+        }
+
         var completed = await OnRamp.RecordConfirmationsAsync(client, order.OrderId, sent.Transfer!.TransactionHash, 100, None);
         return completed.Status == OrderStatus.Completed
             ? completed

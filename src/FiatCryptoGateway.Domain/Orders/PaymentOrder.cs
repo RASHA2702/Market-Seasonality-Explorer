@@ -1,6 +1,7 @@
 using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Domain.Compliance;
 using FiatCryptoGateway.Domain.Pricing;
+using FiatCryptoGateway.Domain.Settlement;
 
 namespace FiatCryptoGateway.Domain.Orders;
 
@@ -92,7 +93,8 @@ public sealed class PaymentOrder
         // A payment held by the risk rules alone may also be refunded at once (RefundRiskHold).
         [OrderStatus.ComplianceReview] = [OrderStatus.ReadyToSettle, OrderStatus.ComplianceRejected, OrderStatus.RefundPending],
         [OrderStatus.ReadyToSettle] = [OrderStatus.CryptoPurchased, OrderStatus.Failed],
-        [OrderStatus.CryptoPurchased] = [OrderStatus.CryptoSent, OrderStatus.Failed],
+        // A settlement taken whole for what the merchant owed the gateway leaves nothing to send: the order is complete (RecordSetOff).
+        [OrderStatus.CryptoPurchased] = [OrderStatus.CryptoSent, OrderStatus.Completed, OrderStatus.Failed],
         [OrderStatus.CryptoSent] = [OrderStatus.Completed, OrderStatus.Failed],
         [OrderStatus.Expired] = [OrderStatus.RefundPending],
         // Rejected money is frozen and reported first; it can only be released by a later, reasoned decision.
@@ -169,6 +171,16 @@ public sealed class PaymentOrder
     /// time). The crypto is sent no earlier. Null for an order bought before payout schedules existed, which is paid at once.
     /// </summary>
     public DateTimeOffset? SettlementDueAt { get; private set; }
+
+    /// <summary>
+    /// What the merchant owed the gateway that was taken out of this settlement (M4, fourth part). Decided once the merchant falls
+    /// due to be paid and before the crypto is sent, and kept even when it takes nothing; <see cref="AmountToSend"/> is what is
+    /// left. Null before that, and for an order sent before set-offs existed.
+    /// </summary>
+    public SettlementSetOff? SetOff { get; private set; }
+
+    /// <summary>What the merchant's wallet is sent: the quoted amount, less what was taken for what the merchant owed.</summary>
+    public Money AmountToSend => SetOff is null ? Quote.DestinationAmount : Quote.DestinationAmount.Subtract(SetOff.Taken);
 
     public FiatRefund? Refund { get; private set; }
 
@@ -321,6 +333,56 @@ public sealed class PaymentOrder
     /// <summary>Whether the merchant has fallen due to be paid: the crypto may be sent now.</summary>
     public bool IsSettlementDue(DateTimeOffset now) => SettlementDueAt is not { } due || due <= now;
 
+    /// <summary>
+    /// Records what the merchant owed that is taken out of this settlement, once it falls due and before anything is sent. The
+    /// debt is in the currency the customer paid and the crypto taken in the settlement's own asset, never more than the merchant
+    /// would be sent. When it takes all of that, nothing is left to send and the order is complete.
+    /// </summary>
+    public void RecordSetOff(SettlementSetOff setOff, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(setOff);
+        EnsureStatus(OrderStatus.CryptoPurchased);
+        if (!IsSettlementDue(now))
+        {
+            throw new GatewayRuleException("SETTLEMENT_NOT_DUE", "The merchant is not due to be paid yet.");
+        }
+
+        if (SetOff is not null)
+        {
+            throw new GatewayRuleException("SET_OFF_ALREADY_RECORDED", "What the merchant owed has already been taken out of this settlement.");
+        }
+
+        if (setOff.Repaid.Asset != Quote.SourceAmount.Asset || setOff.Repaid.IsNegative)
+        {
+            throw new GatewayRuleException("SET_OFF_MISMATCH", $"A set-off repays an amount in {Quote.SourceAmount.Asset.Id}, the currency the customer paid.");
+        }
+
+        if (setOff.Taken.Asset != Quote.DestinationAmount.Asset || setOff.Taken.IsNegative || setOff.Taken.Amount > Quote.DestinationAmount.Amount)
+        {
+            throw new GatewayRuleException(
+                "SET_OFF_MISMATCH", $"A set-off takes an amount of {Quote.DestinationAmount.Asset.Id}, no more than the merchant would be sent.");
+        }
+
+        if (setOff.Taken.IsPositive != setOff.Repaid.IsPositive)
+        {
+            throw new GatewayRuleException("SET_OFF_MISMATCH", "A set-off either takes crypto and repays a debt, or does neither.");
+        }
+
+        if (setOff.Rate != Quote.MarketRate)
+        {
+            throw new GatewayRuleException("SET_OFF_MISMATCH", "A set-off uses the payment's own market rate.");
+        }
+
+        SetOff = setOff;
+        if (AmountToSend.IsPositive)
+        {
+            UpdatedAt = now;
+            return;
+        }
+
+        MoveTo(OrderStatus.Completed, now, "SETTLED_BY_SET_OFF");
+    }
+
     public void RecordTransfer(CryptoTransfer transfer, DateTimeOffset now)
     {
         ArgumentNullException.ThrowIfNull(transfer);
@@ -331,10 +393,11 @@ public sealed class PaymentOrder
             throw new GatewayRuleException("SETTLEMENT_NOT_DUE", "The merchant is not due to be paid yet.");
         }
 
-        if (transfer.Amount != Quote.DestinationAmount ||
+        if (transfer.Amount != AmountToSend ||
             !string.Equals(transfer.DestinationAddress, DestinationAddress, StringComparison.Ordinal))
         {
-            throw new GatewayRuleException("TRANSFER_MISMATCH", "The transfer does not match the quoted amount and destination.");
+            throw new GatewayRuleException(
+                "TRANSFER_MISMATCH", "The transfer does not match the quoted amount (less any set-off) and destination.");
         }
 
         if (transfer.NetworkFeePaid.Asset.Id != Quote.DestinationAmount.Asset.NetworkFeeAsset)
@@ -483,7 +546,8 @@ public sealed class PaymentOrder
         IEnumerable<ComplianceDecision> complianceHistory,
         IEnumerable<ReviewAction> reviewActions,
         IEnumerable<OrderEvent> events,
-        int version)
+        int version,
+        SettlementSetOff? setOff = null)
     {
         var order = new PaymentOrder(orderId, clientId, customerId, quote, destinationAddress, createdAt, paymentDeadline)
         {
@@ -495,6 +559,7 @@ public sealed class PaymentOrder
             Transfer = transfer,
             Refund = refund,
             SettlementDueAt = settlementDueAt,
+            SetOff = setOff,
             Confirmations = confirmations,
             Version = version,
         };

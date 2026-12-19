@@ -36,6 +36,15 @@ public enum MerchantMovementType
     ChargebackReversed,
 
     /// <summary>
+    /// Part or all of a settlement kept back to pay what the merchant owed the gateway, in the settlement's crypto: it leaves what is
+    /// waiting to settle without being sent.
+    /// </summary>
+    SettlementSetOff,
+
+    /// <summary>What the merchant owed the gateway, repaid out of one of its settlements: the merchant no longer owes it.</summary>
+    OwedRepaid,
+
+    /// <summary>
     /// A line on one of the merchant's accounts that none of the others explains. It is shown, never hidden, so that the
     /// balances always add up to the books.
     /// </summary>
@@ -209,11 +218,14 @@ public static class MerchantBooks
 
     private static MerchantMovementType TypeOf(string account, EntrySide side, string kind) => (account, side) switch
     {
+        (AccountCodes.PayableToMerchants, EntrySide.Debit) when kind == EntryKinds.SettlementSetOff => MerchantMovementType.SettlementSetOff,
+        (AccountCodes.ReceivableFromMerchants, EntrySide.Credit) when kind == EntryKinds.SettlementSetOff => MerchantMovementType.OwedRepaid,
         (AccountCodes.PayableToMerchants, EntrySide.Credit) => MerchantMovementType.SettlementDue,
         (AccountCodes.PayableToMerchants, EntrySide.Debit) => MerchantMovementType.SettlementSent,
         (AccountCodes.ServiceFees, EntrySide.Credit) => MerchantMovementType.ServiceFee,
         (AccountCodes.GstPayable, EntrySide.Credit) => MerchantMovementType.Gst,
-        (AccountCodes.NetworkFeeRecovery, EntrySide.Credit) when kind is EntryKinds.CryptoSent or EntryKinds.CryptoSold => MerchantMovementType.NetworkFee,
+        (AccountCodes.NetworkFeeRecovery, EntrySide.Credit) when kind is EntryKinds.CryptoSent or EntryKinds.CryptoSold or EntryKinds.SettlementClosed =>
+            MerchantMovementType.NetworkFee,
         (AccountCodes.ReceivableFromMerchants, EntrySide.Debit) when kind == EntryKinds.FiatRefunded => MerchantMovementType.Refund,
         (AccountCodes.ReceivableFromMerchants, EntrySide.Debit) when kind == EntryKinds.Chargeback => MerchantMovementType.Chargeback,
         (AccountCodes.ReceivableFromMerchants, EntrySide.Credit) when kind == EntryKinds.ChargebackReversed => MerchantMovementType.ChargebackReversed,

@@ -7,6 +7,7 @@ using FiatCryptoGateway.Domain.CryptoPayments;
 using FiatCryptoGateway.Domain.Ledger;
 using FiatCryptoGateway.Domain.Orders;
 using FiatCryptoGateway.Domain.Pricing;
+using FiatCryptoGateway.Domain.Settlement;
 using Npgsql;
 using NpgsqlTypes;
 
@@ -73,6 +74,8 @@ internal sealed record TransferRecord(
 
 internal sealed record RefundRecord(string Provider, string RefundId, MoneyRecord Amount, DateTimeOffset RefundedAt);
 
+internal sealed record SetOffRecord(MoneyRecord Repaid, MoneyRecord Taken, string Rate, DateTimeOffset DecidedAt);
+
 internal sealed record DepositRecord(
     string TransactionHash,
     string FromAddress,
@@ -119,6 +122,12 @@ internal sealed class RecordMapper(AssetCatalog catalog)
                 transfer.DestinationAddress,
                 ToRecord(transfer.NetworkFeePaid),
                 transfer.BroadcastAt.Utc()),
+            Json);
+
+    public static string? Serialize(SettlementSetOff? setOff) => setOff is null
+        ? null
+        : JsonSerializer.Serialize(
+            new SetOffRecord(ToRecord(setOff.Repaid), ToRecord(setOff.Taken), setOff.Rate.ToString(CultureInfo.InvariantCulture), setOff.DecidedAt.Utc()),
             Json);
 
     public static string? Serialize(FiatRefund? refund) => refund is null
@@ -183,6 +192,15 @@ internal sealed class RecordMapper(AssetCatalog catalog)
                 record.DestinationAddress,
                 Money(record.NetworkFeePaid),
                 record.BroadcastAt)
+            : null;
+
+    public SettlementSetOff? SetOff(string? json) =>
+        Read<SetOffRecord>(json) is { } record
+            ? new SettlementSetOff(
+                Money(record.Repaid),
+                Money(record.Taken),
+                decimal.Parse(record.Rate, NumberStyles.Number, CultureInfo.InvariantCulture),
+                record.DecidedAt)
             : null;
 
     public FiatRefund? Refund(string? json, Guid orderId) =>

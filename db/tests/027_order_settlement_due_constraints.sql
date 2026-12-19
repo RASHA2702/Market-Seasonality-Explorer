@@ -56,14 +56,22 @@ BEGIN
     VALUES (pg_temp.order_id(n), 4, 'READY_TO_SETTLE', 'CRYPTO_PURCHASED', moment, 'CRYPTO_PURCHASED');
 END $$;
 
--- The merchant is sent its crypto at the moment given.
+-- The merchant is sent its crypto at the moment given. Since 029 the gateway first decides what of the settlement goes to what the
+-- merchant owes (nothing, here) and saves that, then sends the rest, as the store does: the row before its new event.
 CREATE FUNCTION pg_temp.send(n INT, moment TIMESTAMPTZ) RETURNS VOID LANGUAGE plpgsql AS $$
 BEGIN
+    UPDATE gateway.payment_order
+       SET set_off = '{"repaid": {"asset": "INR", "amount": "0"}, "taken": {"asset": "USDC@ethereum", "amount": "0"},
+                       "rate": "0.0118", "decidedAt": "2026-11-24T12:02:00Z"}',
+           row_version = row_version + 1
+     WHERE order_id = pg_temp.order_id(n);
+    UPDATE gateway.payment_order
+       SET status = 'CRYPTO_SENT', transaction_hash = '0x' || repeat('a', 62) || lpad(n::text, 2, '0'),
+           transfer = jsonb_build_object('amount', jsonb_build_object('asset', 'USDC@ethereum', 'amount', '114.14885')),
+           updated_at = moment, row_version = row_version + 1
+     WHERE order_id = pg_temp.order_id(n);
     INSERT INTO gateway.order_event (order_id, sequence, from_status, to_status, occurred_at, reason)
     VALUES (pg_temp.order_id(n), 5, 'CRYPTO_PURCHASED', 'CRYPTO_SENT', moment, 'CRYPTO_SENT');
-    UPDATE gateway.payment_order
-       SET status = 'CRYPTO_SENT', transaction_hash = '0x' || repeat('a', 62) || lpad(n::text, 2, '0'), updated_at = moment, row_version = row_version + 1
-     WHERE order_id = pg_temp.order_id(n);
 END $$;
 
 -- Passes when the database's own words for a refusal include the words given.

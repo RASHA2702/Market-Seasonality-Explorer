@@ -239,7 +239,7 @@ public sealed partial class SandboxCustodyProvider(AssetCatalog catalog, TimePro
             Name,
             $"sandboxtx_{hash}",
             order.OrderId,
-            order.Quote.DestinationAmount,
+            order.AmountToSend,
             order.DestinationAddress,
             new Money(gasPaid, feeAsset),
             time.GetUtcNow());
