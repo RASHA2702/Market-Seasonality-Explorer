@@ -569,7 +569,7 @@ ones that do not (`unattributedEntries`); the console shows it with the rest of 
 Known limits: a payment in crypto settled in stablecoins (M8) that was sent before the payout schedule existed shows its fee, GST
 and network fee but no `SettlementDue` or `SettlementSent`, because it was sent in one step with nothing owed in between; the fee the
 gateway keeps from a customer's refund of a payment in crypto is shown as `Other`, because it is not the merchant's network fee;
-what a merchant owes is taken out of its card and UPI settlements (below) but not yet out of payments made in stablecoins; and a statement
+what a merchant owes is taken out of its card and UPI settlements and out of payments made in stablecoins (below), but not out of payments paid out in rupees; and a statement
 reads all of a merchant's entries to work out its opening balance, which is right for the sandbox and wants a stored balance
 before a merchant has many thousands of payments. What "waiting to settle" and "owed" mean in the merchant agreement, and when
 the gateway may hold or set off a merchant's money, are for your lawyer (compliance backlog A4); how chargebacks and their
@@ -655,7 +655,7 @@ curl -s -X POST http://127.0.0.1:5080/v1/orders/<orderId>/refunds \
 
 A payment can be refunded in several parts, as long as together they come to no more than was taken. The gateway's
 processor returns the money over the network it came by (card or UPI) at once, and the merchant owes it to the gateway from
-then on, and it is taken out of the merchant's next card or UPI settlement. The answer is the refund, `Succeeded` with the
+then on, and it is taken out of the merchant's next card or UPI settlement, or out of its next payment made in a stablecoin, whichever falls due first. The answer is the refund, `Succeeded` with the
 time the network returned the money. If the network cannot be reached, the refund is kept as `Pending` and the background
 sweep sends it later; it is always sent under its own identifier, so the customer is never paid twice. The same request
 sent again with the same `Idempotency-Key` gets the first answer and refunds nothing more.

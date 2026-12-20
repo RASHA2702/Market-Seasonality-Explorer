@@ -111,7 +111,7 @@ public sealed record OrderResponse(
     int Confirmations,
     DateTimeOffset? SettlementDueAt,
     IReadOnlyList<OrderEventResponse> Events,
-    OrderSetOffResponse? SetOff = null)
+    SettlementSetOffResponse? SetOff = null)
 {
     /// <summary>
     /// The merchant view hides compliance detail (see <see cref="MerchantView"/>); reviewers get the full view.
@@ -145,19 +145,20 @@ public sealed record OrderResponse(
             order.SettlementDueAt,
             [.. events],
             order.SetOff is { TakesAnything: true } setOff
-                ? new OrderSetOffResponse(
+                ? new SettlementSetOffResponse(
                     setOff.Repaid.Asset.Id.ToString(), setOff.Repaid.ToFixedString(), setOff.Taken.ToFixedString(), order.AmountToSend.ToFixedString())
                 : null);
     }
 }
 
 /// <summary>
-/// What a merchant owed the gateway for refunds and card disputes that was taken out of one settlement: the debt repaid
-/// (<c>OwedRepaid</c>, in <c>OwedCurrency</c>, the currency the customer paid), the crypto kept back for it (<c>Taken</c>, in the
-/// order's destination asset, at the payment's market rate) and what was left to send (<c>AmountSent</c>; zero when all of it was
-/// taken, and the order is then complete with nothing sent).
+/// What a merchant owed the gateway for refunds and card disputes that was taken out of one settlement, an order's or a payment
+/// made in a stablecoin: the debt repaid (<c>OwedRepaid</c>, in <c>OwedCurrency</c>, the currency the customer paid or the
+/// payment was priced in), the crypto kept back for it (<c>Taken</c>, in the settlement's own asset, at the payment's market rate)
+/// and what was left to send (<c>AmountSent</c>; zero when all of it was taken, and the order or payment is then complete with
+/// nothing sent).
 /// </summary>
-public sealed record OrderSetOffResponse(string OwedCurrency, string OwedRepaid, string Taken, string AmountSent);
+public sealed record SettlementSetOffResponse(string OwedCurrency, string OwedRepaid, string Taken, string AmountSent);
 
 /// <summary>
 /// A merchant's refund of all or part of a payment it has been paid for: the amount in the currency the customer paid

@@ -718,6 +718,7 @@ public sealed class CryptoPaymentOrderTests
             (CryptoPaymentStatus.ComplianceReview, CryptoPaymentStatus.ReadyToSettle),
             (CryptoPaymentStatus.ComplianceReview, CryptoPaymentStatus.ComplianceRejected),
             (CryptoPaymentStatus.ReadyToSettle, CryptoPaymentStatus.SettlementSent),
+            (CryptoPaymentStatus.ReadyToSettle, CryptoPaymentStatus.Completed), // a settlement taken whole for what the merchant owed
             (CryptoPaymentStatus.ReadyToSettle, CryptoPaymentStatus.Failed),
             (CryptoPaymentStatus.SettlementSent, CryptoPaymentStatus.Completed),
             (CryptoPaymentStatus.SettlementSent, CryptoPaymentStatus.Failed),

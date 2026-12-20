@@ -50,6 +50,7 @@ public sealed partial class CryptoPaymentService(
     IOrderLocks locks,
     IOptions<PricingOptions> pricing,
     IMerchantTerms merchants,
+    IMerchantLedger merchantLedger,
     SettlementSchedules schedules,
     IOptions<CryptoPaymentOptions> options,
     IOptions<RupeeSettlementOptions> rupeeSettlement,
@@ -176,6 +177,40 @@ public sealed partial class CryptoPaymentService(
     }
 
     /// <summary>
+    /// Decides how much of the payment's settlement goes to what its merchant owes the gateway in the currency the payment was priced
+    /// in (the books' figure: refunds and card disputes, less what was won back or repaid), records it on the payment with its
+    /// entries and saves it. It runs under the lock on the merchant's refunds and disputes, so two settlements cannot both take the
+    /// same debt and a refund or a dispute is never judged against a debt half taken. A debt in another currency is left for a
+    /// payment in it.
+    /// </summary>
+    private async Task SetOffAsync(CryptoPaymentOrder payment, CancellationToken cancellationToken)
+    {
+        var terms = payment.Quote.Settlement as StablecoinTerms
+            ?? throw new InvalidOperationException("Only a payment settled in a stablecoin has a settlement to take a debt from.");
+        await using (await locks.AcquireAsync(OrderLockKeys.Refunds(payment.ClientId), cancellationToken))
+        {
+            var currency = payment.Quote.Price.Asset;
+            var owed = await merchantLedger.OwedAsync(payment.ClientId, currency.Id, cancellationToken);
+            var now = time.GetUtcNow();
+            var setOff = SettlementSetOff.Calculate(new Money(owed, currency), terms.Amount, payment.Quote.MarketRate, now);
+            payment.RecordSetOff(setOff, now);
+
+            List<JournalEntry> entries = [];
+            if (setOff.TakesAnything)
+            {
+                entries.Add(SettlementSetOffPostings.SetOff(payment, now));
+            }
+
+            if (payment.Status == CryptoPaymentStatus.Completed && SettlementSetOffPostings.Closed(payment, now) is { } closed)
+            {
+                entries.Add(closed);
+            }
+
+            await payments.SaveAsync(payment, entries, cancellationToken);
+        }
+    }
+
+    /// <summary>
     /// Performs the next step, if one can run without an outside event, and returns what it did. Returns null when the
     /// payment has to wait, with nothing to save.
     /// </summary>
@@ -248,6 +283,17 @@ public sealed partial class CryptoPaymentService(
 
             case CryptoPaymentStatus.ReadyToSettle:
             {
+                // What the merchant owes is taken out first, decided once and saved before anything is sent, so a send repeated after
+                // a failure sends the same amount. A settlement taken whole leaves nothing to send: the payment is complete.
+                if (payment.SetOff is null)
+                {
+                    await SetOffAsync(payment, cancellationToken);
+                    if (payment.Status != CryptoPaymentStatus.ReadyToSettle)
+                    {
+                        return null;
+                    }
+                }
+
                 var transfer = await providers.Crypto.SettleAsync(payment, cancellationToken);
                 payment.RecordSettlementTransfer(transfer, now);
                 return new Step([CryptoPaymentPostings.SettlementSent(payment, transfer, now)], Again: true);

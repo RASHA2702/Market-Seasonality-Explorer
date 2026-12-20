@@ -92,9 +92,11 @@ public sealed class SandboxCryptoPaymentProvider(AssetCatalog catalog, SandboxCh
         {
             if (!_settlements.TryGetValue(payment.PaymentId, out var transfer))
             {
-                var sent = chain.Send(address, payment.MerchantAddress, terms.Amount);
+                // What is left of the settlement after anything taken for what the merchant owed the gateway.
+                var amount = payment.AmountToSend;
+                var sent = chain.Send(address, payment.MerchantAddress, amount);
                 transfer = new CryptoTransfer(
-                    Name, sent.Hash, payment.PaymentId, terms.Amount, payment.MerchantAddress, NetworkFee(terms.Amount.Asset), sent.SeenAt);
+                    Name, sent.Hash, payment.PaymentId, amount, payment.MerchantAddress, NetworkFee(terms.Amount.Asset), sent.SeenAt);
                 _settlements.Add(payment.PaymentId, transfer);
             }
 

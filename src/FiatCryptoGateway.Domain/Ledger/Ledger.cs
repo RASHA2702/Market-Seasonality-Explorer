@@ -2,6 +2,7 @@ using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Domain.CryptoPayments;
 using FiatCryptoGateway.Domain.Orders;
 using FiatCryptoGateway.Domain.Payments;
+using FiatCryptoGateway.Domain.Settlement;
 
 namespace FiatCryptoGateway.Domain.Ledger;
 
@@ -362,10 +363,11 @@ public static class OnRampPostings
 }
 
 /// <summary>
-/// The journal entries of taking what a merchant owes out of one of its card or UPI settlements (M4, fourth part). The crypto kept
-/// back leaves what is payable to the merchant and the debt it pays leaves what the merchant owes, each through the gateway's
-/// clearing account in its own asset, so every asset balances on its own and the books show the conversion at the payment's market
-/// rate. The crypto itself stays in the custodian's wallet: it is no longer owed to anyone.
+/// The journal entries of taking what a merchant owes out of one of its settlements, a card or UPI order or a payment made in a
+/// stablecoin (M4, fourth part). The crypto kept back leaves what is payable to the merchant and the debt it pays leaves what the
+/// merchant owes, each through the gateway's clearing account in its own asset, so every asset balances on its own and the books
+/// show the conversion at the payment's market rate. The crypto itself stays in the custodian's wallet: it is no longer owed to
+/// anyone.
 /// </summary>
 public static class SettlementSetOffPostings
 {
@@ -375,6 +377,21 @@ public static class SettlementSetOffPostings
         var setOff = order.SetOff is { TakesAnything: true } recorded
             ? recorded
             : throw new InvalidOperationException("Only a set-off that takes something, recorded on the order, is booked.");
+        return Booked(setOff, order.OrderId, at);
+    }
+
+    /// <summary>The same entry for a payment made in a stablecoin: its settlement is what is held for the merchant.</summary>
+    public static JournalEntry SetOff(CryptoPaymentOrder payment, DateTimeOffset at)
+    {
+        ArgumentNullException.ThrowIfNull(payment);
+        var setOff = payment.SetOff is { TakesAnything: true } recorded
+            ? recorded
+            : throw new InvalidOperationException("Only a set-off that takes something, recorded on the payment, is booked.");
+        return Booked(setOff, payment.PaymentId, at);
+    }
+
+    private static JournalEntry Booked(SettlementSetOff setOff, Guid subject, DateTimeOffset at)
+    {
         var crypto = setOff.Taken.Asset.Id;
         var fiat = setOff.Repaid.Asset.Id;
         return new JournalEntryBuilder()
@@ -382,7 +399,7 @@ public static class SettlementSetOffPostings
             .Credit(LedgerAccount.SetOffClearing(crypto), setOff.Taken)
             .Debit(LedgerAccount.SetOffClearing(fiat), setOff.Repaid)
             .Credit(LedgerAccount.ReceivableFromMerchants(fiat), setOff.Repaid)
-            .Build(EntryKinds.SettlementSetOff, order.OrderId, at);
+            .Build(EntryKinds.SettlementSetOff, subject, at);
     }
 
     /// <summary>
@@ -397,7 +414,28 @@ public static class SettlementSetOffPostings
             throw new InvalidOperationException("Only an order whose whole settlement was taken for what the merchant owed is closed without a transfer.");
         }
 
-        var fee = order.Quote.NetworkFee;
+        return NetworkFeeKept(order.Quote.NetworkFee, order.OrderId, at);
+    }
+
+    /// <summary>
+    /// The payment was settled whole by the set-off, so nothing is sent: the network fee its terms charged, all that is left payable,
+    /// is kept as it is when a transfer goes out. Null when the terms charged no network fee, as nothing is then left.
+    /// </summary>
+    public static JournalEntry? Closed(CryptoPaymentOrder payment, DateTimeOffset at)
+    {
+        ArgumentNullException.ThrowIfNull(payment);
+        if (payment.SetOff is null || payment.AmountToSend.IsPositive)
+        {
+            throw new InvalidOperationException("Only a payment whose whole settlement was taken for what the merchant owed is closed without a transfer.");
+        }
+
+        var terms = payment.Quote.Settlement as StablecoinTerms
+            ?? throw new InvalidOperationException("Only a payment settled in a stablecoin is closed this way.");
+        return NetworkFeeKept(terms.NetworkFee, payment.PaymentId, at);
+    }
+
+    private static JournalEntry? NetworkFeeKept(Money fee, Guid subject, DateTimeOffset at)
+    {
         if (!fee.IsPositive)
         {
             return null;
@@ -407,7 +445,7 @@ public static class SettlementSetOffPostings
         return new JournalEntryBuilder()
             .Debit(LedgerAccount.PayableToMerchants(crypto), fee)
             .Credit(LedgerAccount.NetworkFeeRecovery(crypto), fee)
-            .Build(EntryKinds.SettlementClosed, order.OrderId, at);
+            .Build(EntryKinds.SettlementClosed, subject, at);
     }
 }
 
@@ -541,8 +579,11 @@ public static class CryptoPaymentPostings
         var asset = payment.Quote.PayAmount.Asset.Id;
         var feeAsset = transfer.NetworkFeePaid.Asset.Id;
 
+        // What was taken for what the merchant owed left payable earlier (SettlementSetOffPostings), so only the rest leaves now.
+        var taken = payment.SetOff?.Taken ?? Money.Zero(terms.Amount.Asset);
+
         return new JournalEntryBuilder()
-            .Debit(LedgerAccount.PayableToMerchants(asset), terms.Amount.Add(terms.NetworkFee))
+            .Debit(LedgerAccount.PayableToMerchants(asset), terms.Amount.Add(terms.NetworkFee).Subtract(taken))
             .Credit(LedgerAccount.NetworkFeeRecovery(asset), terms.NetworkFee)
             .Credit(LedgerAccount.HotWallet(transfer.Provider, asset), transfer.Amount)
             .Debit(LedgerAccount.NetworkFees(feeAsset), transfer.NetworkFeePaid)

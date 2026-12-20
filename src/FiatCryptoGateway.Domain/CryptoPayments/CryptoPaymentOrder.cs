@@ -1,6 +1,7 @@
 using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Domain.Compliance;
 using FiatCryptoGateway.Domain.Orders;
+using FiatCryptoGateway.Domain.Settlement;
 
 namespace FiatCryptoGateway.Domain.CryptoPayments;
 
@@ -104,7 +105,8 @@ public sealed class CryptoPaymentOrder
         [CryptoPaymentStatus.Expired] = [CryptoPaymentStatus.Confirming],
         [CryptoPaymentStatus.Received] = [CryptoPaymentStatus.ReadyToSettle, CryptoPaymentStatus.ComplianceReview, CryptoPaymentStatus.ComplianceRejected],
         [CryptoPaymentStatus.ComplianceReview] = [CryptoPaymentStatus.ReadyToSettle, CryptoPaymentStatus.ComplianceRejected],
-        [CryptoPaymentStatus.ReadyToSettle] = [CryptoPaymentStatus.SettlementSent, CryptoPaymentStatus.Sold, CryptoPaymentStatus.Failed],
+        // A settlement taken whole for what the merchant owed the gateway leaves nothing to send: the payment is complete (RecordSetOff).
+        [CryptoPaymentStatus.ReadyToSettle] = [CryptoPaymentStatus.SettlementSent, CryptoPaymentStatus.Completed, CryptoPaymentStatus.Sold, CryptoPaymentStatus.Failed],
         [CryptoPaymentStatus.SettlementSent] = [CryptoPaymentStatus.Completed, CryptoPaymentStatus.Failed],
         // A merchant paid in rupees: the stablecoin is sold, the payout is sent, and either confirmed or tried again.
         [CryptoPaymentStatus.Sold] = [CryptoPaymentStatus.PayoutInitiated, CryptoPaymentStatus.Failed],
@@ -191,6 +193,23 @@ public sealed class CryptoPaymentOrder
     /// first seen ready to settle. Set once and never changed. Null until then, and for a payment that is not settled in a stablecoin.
     /// </summary>
     public DateTimeOffset? SettlementDueAt { get; private set; }
+
+    /// <summary>
+    /// What the merchant owed the gateway that was taken out of this settlement (M4, fourth part). Decided once the merchant falls
+    /// due to be paid and before the stablecoin is sent, and kept even when it takes nothing; <see cref="AmountToSend"/> is what is
+    /// left. Null before that, for a payment sent before set-offs existed, and for a payment paid out in rupees.
+    /// </summary>
+    public SettlementSetOff? SetOff { get; private set; }
+
+    /// <summary>What the merchant's wallet is sent: the settlement amount, less what was taken for what the merchant owed.</summary>
+    public Money AmountToSend
+    {
+        get
+        {
+            var terms = Quote.Settlement as StablecoinTerms ?? throw new InvalidOperationException("This payment is not settled in a stablecoin.");
+            return SetOff is null ? terms.Amount : terms.Amount.Subtract(SetOff.Taken);
+        }
+    }
 
     public CryptoRefund? Refund { get; private set; }
 
@@ -406,6 +425,57 @@ public sealed class CryptoPaymentOrder
     public bool IsSettlementDue(DateTimeOffset now) => SettlementDueAt is { } due && due <= now;
 
     /// <summary>
+    /// Records what the merchant owed that is taken out of this settlement, once the merchant falls due to be paid and before
+    /// anything is sent. The debt is in the currency the payment was priced in and the stablecoin taken is the settlement's own,
+    /// never more than the merchant would be sent. When it takes all of that, nothing is left to send and the payment is complete.
+    /// </summary>
+    public void RecordSetOff(SettlementSetOff setOff, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(setOff);
+        EnsureStatus(CryptoPaymentStatus.ReadyToSettle);
+        var terms = Quote.Settlement as StablecoinTerms ?? throw new InvalidOperationException("This payment is not settled in a stablecoin.");
+        if (!IsSettlementDue(now))
+        {
+            throw new GatewayRuleException("SETTLEMENT_NOT_DUE", "The merchant is not due to be paid yet.");
+        }
+
+        if (SetOff is not null)
+        {
+            throw new GatewayRuleException("SET_OFF_ALREADY_RECORDED", "What the merchant owed has already been taken out of this settlement.");
+        }
+
+        if (setOff.Repaid.Asset != Quote.Price.Asset || setOff.Repaid.IsNegative)
+        {
+            throw new GatewayRuleException("SET_OFF_MISMATCH", $"A set-off repays an amount in {Quote.Price.Asset.Id}, the currency the payment was priced in.");
+        }
+
+        if (setOff.Taken.Asset != terms.Amount.Asset || setOff.Taken.IsNegative || setOff.Taken.Amount > terms.Amount.Amount)
+        {
+            throw new GatewayRuleException(
+                "SET_OFF_MISMATCH", $"A set-off takes an amount of {terms.Amount.Asset.Id}, no more than the merchant would be sent.");
+        }
+
+        if (setOff.Taken.IsPositive != setOff.Repaid.IsPositive)
+        {
+            throw new GatewayRuleException("SET_OFF_MISMATCH", "A set-off either takes crypto and repays a debt, or does neither.");
+        }
+
+        if (setOff.Rate != Quote.MarketRate)
+        {
+            throw new GatewayRuleException("SET_OFF_MISMATCH", "A set-off uses the payment's own market rate.");
+        }
+
+        SetOff = setOff;
+        if (AmountToSend.IsPositive)
+        {
+            UpdatedAt = now;
+            return;
+        }
+
+        MoveTo(CryptoPaymentStatus.Completed, now, "SETTLED_BY_SET_OFF");
+    }
+
+    /// <summary>
     /// Records the transfer that paid the merchant. It must be exactly the settlement amount, to the merchant's wallet, and it is
     /// not made before the merchant falls due to be paid.
     /// </summary>
@@ -415,15 +485,20 @@ public sealed class CryptoPaymentOrder
         EnsureSamePayment(transfer.OrderId);
         EnsureStatus(CryptoPaymentStatus.ReadyToSettle);
 
-        var terms = Quote.Settlement as StablecoinTerms ?? throw new InvalidOperationException("This payment is not settled in a stablecoin.");
+        if (Quote.Settlement is not StablecoinTerms)
+        {
+            throw new InvalidOperationException("This payment is not settled in a stablecoin.");
+        }
+
         if (!IsSettlementDue(now))
         {
             throw new GatewayRuleException("SETTLEMENT_NOT_DUE", "The merchant is not due to be paid yet.");
         }
 
-        if (transfer.Amount != terms.Amount || !string.Equals(transfer.DestinationAddress, MerchantAddress, StringComparison.Ordinal))
+        if (transfer.Amount != AmountToSend || !string.Equals(transfer.DestinationAddress, MerchantAddress, StringComparison.Ordinal))
         {
-            throw new GatewayRuleException("TRANSFER_MISMATCH", "The transfer does not match the settlement amount and the merchant's wallet.");
+            throw new GatewayRuleException(
+                "TRANSFER_MISMATCH", "The transfer does not match the settlement amount (less any set-off) and the merchant's wallet.");
         }
 
         if (transfer.NetworkFeePaid.Asset.Id != Quote.PayAmount.Asset.NetworkFeeAsset)
@@ -687,6 +762,13 @@ public sealed class CryptoPaymentOrder
 
     public void MarkFailed(string reason, DateTimeOffset now)
     {
+        // Once part of the settlement has gone to what the merchant owed, the books have repaid that debt: the payment can only be
+        // sent the rest, never written off as failed with the set-off left standing.
+        if (SetOff is { TakesAnything: true })
+        {
+            throw new GatewayRuleException("SET_OFF_RECORDED", "Part of this settlement already repaid what the merchant owed; send the rest.");
+        }
+
         ArgumentException.ThrowIfNullOrWhiteSpace(reason);
         MoveTo(CryptoPaymentStatus.Failed, now, reason);
     }
@@ -710,6 +792,7 @@ public sealed class CryptoPaymentOrder
         IEnumerable<ReviewAction> reviewActions,
         IEnumerable<CryptoPaymentEvent> events,
         int version,
+        SettlementSetOff? setOff,
         Guid? payoutDestinationId = null,
         CryptoSale? sale = null,
         IEnumerable<RupeePayout>? payouts = null,
@@ -724,6 +807,7 @@ public sealed class CryptoPaymentOrder
             SettlementTransfer = settlementTransfer,
             SettlementConfirmations = settlementConfirmations,
             SettlementDueAt = settlementDueAt,
+            SetOff = setOff,
             Refund = refund,
             Sale = sale,
             Version = version,

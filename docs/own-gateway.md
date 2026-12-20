@@ -284,7 +284,7 @@ open, books it and tells the merchant. In the sandbox the simulated card network
 - **Known limits in the sandbox:**
   - What merchants owe for disputes counts against the ₹50,000 refund limit (4d, step 1): the limit is judged on what the books say
     the merchant owes, plus refunds still waiting for the network. What is owed is taken out of card and UPI settlements (4d,
-    step 2) and, next, out of payments made in stablecoins.
+    step 2) and out of payments made in stablecoins (4d, step 3).
   - A refund still waiting for the network when the payment is disputed stays pending: the network refuses to give back more
     than it has left, and the sweep tries again on every run. The alert for refunds that stay pending (3c) shows it.
   - A dispute of an order that is paid but not completed (its crypto not yet confirmed) is refused. A real network does not
@@ -420,7 +420,7 @@ sweep reads every waiting payment on each run (it wants a "due by" filter at vol
 calendar; a waiting card or UPI order cannot be refunded or disputed (assumption 5; A16); a late card or UPI order has no alert
 until 4e; `nextSettlementAt` is read apart from the books.
 
-**Built (fourth part, 4d, steps 1 and 2, 2026-12-18 and 2026-12-19): what merchants owe.** Step 1: the ₹50,000 limit on what a
+**Built (fourth part, 4d, steps 1 to 3, 2026-12-18 to 2026-12-20): what merchants owe.** Step 1: the ₹50,000 limit on what a
 merchant may owe is judged on the books (refunds and card disputes, less what was won back or repaid) plus refunds still waiting
 for the network. Step 2: what a merchant owes is taken out of its card and UPI settlements (assumption 7). When an order falls
 due to be paid, the gateway decides once, under the lock on the merchant's refunds and disputes, how much of the stablecoins it
@@ -436,11 +436,20 @@ charged, as a send would have. The crypto kept stays in the custodian's wallet, 
 (`setOff`) and in its statement (`SettlementSetOff`, `OwedRepaid`). The database holds the rules (migration 029, OR009 and OR010):
 the set-off is written once, only while the order waits to be sent, in the order's own two assets and never more than the
 merchant would be sent; an order is sent only after it is decided, for exactly what is left, and completed without a send only
-when all of it was taken and not before the merchant fell due. **Known limits:** only card and UPI settlements are set off so
-far (payments made in stablecoins are step 3); a debt in a currency the payment was not made in is left for one that is; a
-merchant that owes and has no settlement to take it from is not yet flagged to a reviewer (step 4, with the console); a
-settlement taken whole keeps the quoted network fee though nothing was sent, which is the accountant's to confirm (D8); and two
-settlements cannot take the same debt only because they take the same lock, which holds across instances in PostgreSQL.
+when all of it was taken and not before the merchant fell due. Step 3: payments made in stablecoins (M8) are set off the same way
+(`set_off` on the payment, migration 030, OR011 and OR012). When a payment falls due the decision is made once, under the same
+lock, and saved before the transfer; the merchant is sent the settlement less what was taken (`CRYPTO_SENT` pays out only the
+rest, since the payment's books already split what is due from what is sent), and a settlement taken whole takes the payment from
+`ReadyToSettle` straight to `Completed` (`SETTLED_BY_SET_OFF`) with `SETTLEMENT_SET_OFF` and `SETTLEMENT_CLOSED` entries. The
+merchant sees `setOff` on the payment next to its `settlement` (the transfer that was really sent), and the custody partner's
+report still matches the books, because the books record the transfer for what it sent. The database refuses a payment's
+set-off that changes, is written at any other time than while it waits to be sent, or takes more than the settlement, and a send
+or a close that does not match it. **Known limits:** payments paid out in rupees (M9) are not set off, because they are sold
+and paid through the exchange and the payout network rather than sent in a stablecoin; a debt in a currency the payment was not
+made in is left for one that is; a merchant that owes and has no settlement to take it from is not yet flagged to a reviewer (step 4,
+with the console); a settlement taken whole keeps the quoted network fee though nothing was sent, which is the accountant's to
+confirm (D8); and two settlements cannot take the same debt only because they take the same lock, which holds across instances in
+PostgreSQL.
 
 ### M8: customers pay in stablecoins (started 2026-12-01)
 

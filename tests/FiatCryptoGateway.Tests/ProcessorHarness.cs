@@ -332,7 +332,12 @@ public sealed class ProcessorHarness : IDisposable
 
     private static readonly CancellationToken None = CancellationToken.None;
 
-    public ProcessorHarness(IDictionary<string, string?>? settings = null, IMerchantTerms? terms = null)
+    /// <summary>
+    /// <paramref name="configure"/> adds to the services once everything else is registered, for a test that needs more of the gateway
+    /// than card and UPI orders (payments made in crypto, say), next to the refunds and disputes that give a merchant a debt.
+    /// </summary>
+    public ProcessorHarness(
+        IDictionary<string, string?>? settings = null, IMerchantTerms? terms = null, Action<IServiceCollection, IConfiguration>? configure = null)
     {
         // New settlement wallets are usable at once here; the cooling-off period has its own tests.
         var values = new Dictionary<string, string?> { ["Gateway:Settlement:CoolingOffHours"] = "0" };
@@ -373,6 +378,7 @@ public sealed class ProcessorHarness : IDisposable
             new InMemoryMerchantRefundStore(provider.GetRequiredService<InMemoryLedgerStore>(), provider.GetRequiredService<InMemoryOutbox>())));
         services.RemoveAll<ILiquidityProvider>();
         services.AddSingleton<ILiquidityProvider>(provider => new ProbingLiquidity(provider.GetRequiredService<SandboxLiquidityProvider>()));
+        configure?.Invoke(services, configuration);
         Services = services.BuildServiceProvider(validateScopes: true);
     }
 

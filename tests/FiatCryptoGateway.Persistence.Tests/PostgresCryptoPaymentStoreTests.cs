@@ -7,6 +7,7 @@ using FiatCryptoGateway.Domain.Compliance;
 using FiatCryptoGateway.Domain.CryptoPayments;
 using FiatCryptoGateway.Domain.Ledger;
 using FiatCryptoGateway.Domain.Orders;
+using FiatCryptoGateway.Domain.Settlement;
 using FiatCryptoGateway.Sandbox;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
@@ -665,6 +666,9 @@ public sealed class PostgresCryptoPaymentStoreTests(PostgresFixture fixture)
                 "sandbox-custody", $"0xsettle{payment.PaymentId:N}", payment.PaymentId, CryptoTerms(payment).Amount, payment.MerchantAddress,
                 new Money(0.0004m, services.GetRequiredService<AssetCatalog>().Get(SandboxAssets.Ether)), now);
             payment.ScheduleSettlement(now, now);                                  // the merchant falls due the moment it is approved, as on the standard schedule
+            await SaveAsync();
+            // What the merchant owes is decided before the settlement is sent (the database refuses a send without it): nothing was owed here.
+            payment.RecordSetOff(SettlementSetOff.Calculate(Money.Zero(payment.Quote.Price.Asset), CryptoTerms(payment).Amount, payment.Quote.MarketRate, now), now);
             await SaveAsync();
             payment.RecordSettlementTransfer(transfer, now);
             await SaveAsync();

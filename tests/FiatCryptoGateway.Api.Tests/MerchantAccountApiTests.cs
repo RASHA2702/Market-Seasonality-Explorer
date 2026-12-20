@@ -137,6 +137,62 @@ public sealed class MerchantAccountApiTests(GatewayApiFactory factory) : IClassF
     }
 
     [Fact]
+    public async Task WhatTheMerchantOwes_IsTakenOutOfItsNextPaymentInStablecoins_AndThePaymentAndTheStatementSaySo()
+    {
+        using var host = Host();
+        using var merchant = Client(host, GatewayApiFactory.ClientAKey);
+        var first = await CardPaidOrderAsync(host, merchant);
+        using (var refund = await PostRefundAsync(merchant, first.OrderId, """{ "amount": "2500.00", "currency": "INR", "reason": "Item returned." }"""))
+        {
+            Assert.Equal(HttpStatusCode.Created, refund.StatusCode);
+        }
+
+        var payment = await CryptoPaidPaymentAsync(merchant);
+
+        var setOff = payment.SetOff!;
+        Assert.Equal("Completed", payment.Status);
+        Assert.Equal(("INR", "2500.00", "29.500000", "84.911400"), (setOff.OwedCurrency, setOff.OwedRepaid, setOff.Taken, setOff.AmountSent));
+        Assert.Equal("114.411400", payment.Terms.SettlementAmount); // what the payment's terms promised stays whole; the set-off says what was taken from it
+        Assert.Equal("84.911400", payment.Settlement!.Amount);       // and what was really sent
+        var balance = (await merchant.GetFromJsonAsync<MerchantBalanceResponse>(BalanceUri))!;
+        Assert.Empty(balance.OwedToGateway);
+        Assert.Empty(balance.WaitingToSettle);
+        var statement = await StatementAsync(merchant);
+        Assert.Equal(
+            [("SettlementSetOff", "SETTLEMENT_SET_OFF", "USDC@ethereum", "29.500000"), ("OwedRepaid", "SETTLEMENT_SET_OFF", "INR", "2500.00")],
+            statement.Movements.Where(movement => movement.Kind == "SETTLEMENT_SET_OFF").Select(movement => (movement.Type, movement.Kind, movement.Asset, movement.Amount)));
+        Assert.DoesNotContain(statement.Totals, total => total.Type == "Other");
+        var ledger = (await merchant.GetFromJsonAsync<List<LedgerEntryResponse>>(new Uri($"/v1/crypto-payments/{payment.PaymentId}/ledger", UriKind.Relative)))!;
+        Assert.Equal(["CRYPTO_RECEIVED", "CRYPTO_SETTLEMENT_DUE", "SETTLEMENT_SET_OFF", "CRYPTO_SENT"], ledger.Select(entry => entry.Kind));
+    }
+
+    [Fact]
+    public async Task APaymentInStablecoinsTakenWhole_IsCompletedWithNothingSent_AndSaysSo()
+    {
+        using var host = Host();
+        using var merchant = Client(host, GatewayApiFactory.ClientAKey);
+        var first = await CardPaidOrderAsync(host, merchant);
+        using (var refund = await PostRefundAsync(merchant, first.OrderId, """{ "amount": "10000.00", "currency": "INR", "reason": "Item returned." }"""))
+        {
+            Assert.Equal(HttpStatusCode.Created, refund.StatusCode);
+        }
+
+        var payment = await CryptoPaidPaymentAsync(merchant, 5_000m);
+
+        Assert.Equal("Completed", payment.Status);
+        Assert.Null(payment.Settlement); // nothing went to the merchant's wallet
+        var setOff = payment.SetOff!;
+        Assert.Equal((payment.Terms.SettlementAsset, payment.Terms.SettlementAmount, "0.000000"), (payment.PayAsset, setOff.Taken, setOff.AmountSent));
+        var last = payment.Events[^1];
+        Assert.Equal(("ReadyToSettle", "Completed", "SETTLED_BY_SET_OFF"), (last.From, last.To, last.Reason));
+        var owed = Assert.Single((await merchant.GetFromJsonAsync<MerchantBalanceResponse>(BalanceUri))!.OwedToGateway);
+        Assert.Equal("INR", owed.Asset);
+        Assert.Equal(10_000m - decimal.Parse(setOff.OwedRepaid, CultureInfo.InvariantCulture), decimal.Parse(owed.Amount, CultureInfo.InvariantCulture));
+        var ledger = (await merchant.GetFromJsonAsync<List<LedgerEntryResponse>>(new Uri($"/v1/crypto-payments/{payment.PaymentId}/ledger", UriKind.Relative)))!;
+        Assert.Equal(["CRYPTO_RECEIVED", "CRYPTO_SETTLEMENT_DUE", "SETTLEMENT_SET_OFF", "SETTLEMENT_CLOSED"], ledger.Select(entry => entry.Kind));
+    }
+
+    [Fact]
     public async Task EachMerchantSeesOnlyItsOwnPayments_AndTheReviewerSeesWhetherTheMerchantsAddUpToTheLedger()
     {
         using var host = Host();
@@ -270,6 +326,25 @@ public sealed class MerchantAccountApiTests(GatewayApiFactory factory) : IClassF
         var client = host.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
         return client;
+    }
+
+    /// <summary>A payment in USDC the customer made: created, deposited, and confirmed on the simulated network until it is complete.</summary>
+    private static async Task<CryptoPaymentResponse> CryptoPaidPaymentAsync(HttpClient merchant, decimal amount = 10_000m)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/v1/crypto-payments", UriKind.Relative))
+        {
+            Content = JsonContent.Create(new { priceCurrency = "INR", priceAmount = amount, payAsset = "USDC@ethereum", customerId = "cust_verified" }),
+        };
+        request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+        using var response = await merchant.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var created = (await response.Content.ReadFromJsonAsync<CryptoPaymentResponse>())!;
+
+        await ApiFlows.PostAsync<CryptoPaymentResponse>(merchant, $"/v1/sandbox/crypto-payments/{created.PaymentId}/deposit", new { confirmed = false });
+        var approved = await ApiFlows.PostAsync<CryptoPaymentResponse>(merchant, $"/v1/sandbox/crypto-payments/{created.PaymentId}/confirm", new { });
+        return approved.Status == "Completed"
+            ? approved // what the merchant owed took the whole settlement: nothing was sent to confirm
+            : await ApiFlows.PostAsync<CryptoPaymentResponse>(merchant, $"/v1/sandbox/crypto-payments/{created.PaymentId}/confirm", new { blocks = 12 });
     }
 
     private static async Task<StatementResponse> StatementAsync(HttpClient merchant, string query = "") =>

@@ -91,8 +91,9 @@ public sealed record CryptoRefundResponse(string TransactionHash, string Amount,
 /// in rupees sees the payout destination the payment is paid into and, once sent, the payout; one paid in the stablecoin sees the
 /// transfer to its wallet (<c>Settlement</c>) and, from the moment the payment is approved, when it falls due to be paid
 /// (<c>SettlementDueAt</c>: its payout schedule applied to that moment; null for a payment approved before schedules existed and
-/// for one paid in rupees). A reviewer gets the full view (<c>fullDetail</c>): the real status and every step,
-/// including review, rejection and freezing.
+/// for one paid in rupees). <c>SetOff</c> says what the merchant owed the gateway that was taken out of that settlement, and what
+/// was sent: null when nothing was taken, and before the merchant fell due. A reviewer gets the full view (<c>fullDetail</c>): the
+/// real status and every step, including review, rejection and freezing.
 /// </summary>
 public sealed record CryptoPaymentResponse(
     Guid PaymentId,
@@ -113,7 +114,8 @@ public sealed record CryptoPaymentResponse(
     IReadOnlyList<OrderEventResponse> Events,
     Guid? PayoutDestinationId = null,
     CryptoPayoutResponse? Payout = null,
-    DateTimeOffset? SettlementDueAt = null)
+    DateTimeOffset? SettlementDueAt = null,
+    SettlementSetOffResponse? SetOff = null)
 {
     public static CryptoPaymentResponse From(CryptoPaymentOrder payment, CheckoutLinks links, bool fullDetail = false)
     {
@@ -148,7 +150,11 @@ public sealed record CryptoPaymentResponse(
             [.. events],
             payment.PayoutDestinationId,
             CryptoPayoutResponse.From(payment),
-            payment.SettlementDueAt);
+            payment.SettlementDueAt,
+            payment.SetOff is { TakesAnything: true } setOff
+                ? new SettlementSetOffResponse(
+                    setOff.Repaid.Asset.Id.ToString(), setOff.Repaid.ToFixedString(), setOff.Taken.ToFixedString(), payment.AmountToSend.ToFixedString())
+                : null);
     }
 }
 

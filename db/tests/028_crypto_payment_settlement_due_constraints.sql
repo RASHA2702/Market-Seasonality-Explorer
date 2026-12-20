@@ -68,26 +68,42 @@ BEGIN
      WHERE payment_id = pg_temp.payment_id(n);
 END $$;
 
--- The merchant is sent its stablecoin at the moment given.
+-- The merchant is sent its stablecoin at the moment given, as the store saves it once what the merchant owes has been decided (030:
+-- nothing was owed here): the decision, then the row with the transfer of the whole settlement, then the new event.
 CREATE FUNCTION pg_temp.send(n INT, moment TIMESTAMPTZ) RETURNS VOID LANGUAGE plpgsql AS $$
 BEGIN
-    INSERT INTO gateway.crypto_payment_event (payment_id, sequence, from_status, to_status, occurred_at, reason)
-    VALUES (pg_temp.payment_id(n), 5, 'READY_TO_SETTLE', 'SETTLEMENT_SENT', moment, 'SETTLEMENT_BROADCAST');
+    UPDATE gateway.crypto_payment
+       SET set_off = jsonb_build_object(
+               'repaid', jsonb_build_object('asset', 'INR', 'amount', '0'),
+               'taken', jsonb_build_object('asset', 'USDC@ethereum', 'amount', '0'),
+               'rate', '0.0118', 'decidedAt', '2026-11-24T12:03:00Z'),
+           row_version = row_version + 1
+     WHERE payment_id = pg_temp.payment_id(n) AND set_off IS NULL;
     UPDATE gateway.crypto_payment
        SET status = 'SETTLEMENT_SENT',
-           settlement_transfer = jsonb_build_object('transactionHash', 'sent-' || n),
+           settlement_transfer = jsonb_build_object('transactionHash', 'sent-' || n, 'amount', jsonb_build_object('asset', 'USDC@ethereum', 'amount', '114.4114')),
            settlement_transaction_hash = '0x' || repeat('b', 62) || lpad(n::text, 2, '0'),
            updated_at = moment, row_version = row_version + 1
      WHERE payment_id = pg_temp.payment_id(n);
+    INSERT INTO gateway.crypto_payment_event (payment_id, sequence, from_status, to_status, occurred_at, reason)
+    VALUES (pg_temp.payment_id(n), 5, 'READY_TO_SETTLE', 'SETTLEMENT_SENT', moment, 'SETTLEMENT_BROADCAST');
 END $$;
 
--- A payment sent before this migration: approved and sent with no time fixed. The database's own guards (which are proved below)
--- would refuse that to any session that applies them, so this one steps outside them to make it, as the gateway's old code did.
+-- A payment sent before these migrations: approved and sent with no time fixed and no set-off decided. The database's own guards (which
+-- are proved below, and by 030) would refuse that to any session that applies them, so this one steps outside them to make it, as the
+-- gateway's old code did.
 CREATE FUNCTION pg_temp.legacy_sent(n INT) RETURNS VOID LANGUAGE plpgsql AS $$
 BEGIN
     PERFORM pg_temp.payment(n);
     SET LOCAL session_replication_role = replica;
-    PERFORM pg_temp.send(n, '2026-11-24T12:03:00Z');
+    INSERT INTO gateway.crypto_payment_event (payment_id, sequence, from_status, to_status, occurred_at, reason)
+    VALUES (pg_temp.payment_id(n), 5, 'READY_TO_SETTLE', 'SETTLEMENT_SENT', '2026-11-24T12:03:00Z', 'SETTLEMENT_BROADCAST');
+    UPDATE gateway.crypto_payment
+       SET status = 'SETTLEMENT_SENT',
+           settlement_transfer = jsonb_build_object('transactionHash', 'sent-' || n),
+           settlement_transaction_hash = '0x' || repeat('b', 62) || lpad(n::text, 2, '0'),
+           updated_at = '2026-11-24T12:03:00Z', row_version = row_version + 1
+     WHERE payment_id = pg_temp.payment_id(n);
     SET LOCAL session_replication_role = origin;
 END $$;
 
