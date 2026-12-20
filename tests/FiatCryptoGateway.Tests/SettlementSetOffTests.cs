@@ -71,6 +71,31 @@ public sealed class SettlementSetOffTests
     }
 
     [Fact]
+    public void ADebtOrASettlementThatIsMissing_IsRefused()
+    {
+        Assert.Throws<ArgumentNullException>(() => SettlementSetOff.Calculate(null!, Usdc(1m), Rate, Later));
+        Assert.Throws<ArgumentNullException>(() => SettlementSetOff.Calculate(Inr(100m), null!, Rate, Later));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-5)]
+    public void ASettlementOfNothing_OrBelowIt_HasNothingToTakeADebtFrom_AndTheDecisionIsKept(decimal settlement)
+    {
+        var setOff = SettlementSetOff.Calculate(Inr(100m), Usdc(settlement), Rate, Later);
+
+        Assert.False(setOff.TakesAnything);
+        Assert.Equal((Inr(0m), Usdc(0m), Rate, Later), (setOff.Repaid, setOff.Taken, setOff.Rate, setOff.DecidedAt));
+    }
+
+    [Fact]
+    public void ASetOffTakesSomething_WhenCryptoIsKeptBack_WhateverTheDebtRepaidSays()
+    {
+        Assert.True(new SettlementSetOff(Inr(0m), Usdc(1m), Rate, Later).TakesAnything);
+        Assert.False(new SettlementSetOff(Inr(100m), Usdc(0m), Rate, Later).TakesAnything);
+    }
+
+    [Fact]
     public void AnOrderWithPartTaken_SendsTheRest_AndTheTransferMustMatchIt()
     {
         var order = ReadyToSend();
@@ -86,6 +111,30 @@ public sealed class SettlementSetOffTests
         Assert.Equal("TRANSFER_MISMATCH", Refused(() => order.RecordTransfer(whole, Later)));
         order.RecordTransfer(whole with { Amount = order.AmountToSend }, Later);
         Assert.Equal(OrderStatus.CryptoSent, order.Status);
+    }
+
+    [Fact]
+    public void ASetOffThatTakesPartOfASettlement_MovesTheOrdersTimeOfChange_ButNotItsStatus()
+    {
+        var order = ReadyToSend();
+        var decidedAt = Later.AddMinutes(10); // the order was last changed at Later, when the crypto was bought
+
+        order.RecordSetOff(SettlementSetOff.Calculate(Inr(2_500m), order.Quote.DestinationAmount, order.Quote.MarketRate, decidedAt), decidedAt);
+
+        Assert.Equal((OrderStatus.CryptoPurchased, decidedAt), (order.Status, order.UpdatedAt));
+    }
+
+    [Fact]
+    public void ASetOffThatTookPartOfTheSettlement_CannotBeDecidedAgain()
+    {
+        var order = ReadyToSend();
+        var first = SettlementSetOff.Calculate(Inr(2_500m), order.Quote.DestinationAmount, order.Quote.MarketRate, Later);
+        order.RecordSetOff(first, Later);
+
+        var second = SettlementSetOff.Calculate(Inr(5_000m), order.Quote.DestinationAmount, order.Quote.MarketRate, Later);
+
+        Assert.Equal("SET_OFF_ALREADY_RECORDED", Refused(() => order.RecordSetOff(second, Later)));
+        Assert.Same(first, order.SetOff);
     }
 
     [Fact]
@@ -162,6 +211,8 @@ public sealed class SettlementSetOffTests
         Assert.Equal("SET_OFF_MISMATCH", Refused(() => order.RecordSetOff(new SettlementSetOff(Inr(100m), Usdc(0m), Rate, Later), Later)));
         Assert.Equal("SET_OFF_MISMATCH", Refused(() => order.RecordSetOff(new SettlementSetOff(Inr(0m), Usdc(1.18m), Rate, Later), Later)));
         Assert.Equal("SET_OFF_MISMATCH", Refused(() => order.RecordSetOff(new SettlementSetOff(Inr(-100m), Usdc(-1.18m), Rate, Later), Later)));
+        Assert.Equal("SET_OFF_MISMATCH", Refused(() => order.RecordSetOff(new SettlementSetOff(Inr(-100m), Usdc(0m), Rate, Later), Later))); // a debt repaid below nothing
+        Assert.Equal("SET_OFF_MISMATCH", Refused(() => order.RecordSetOff(new SettlementSetOff(Inr(0m), Usdc(-1.18m), Rate, Later), Later))); // crypto taken below nothing
         Assert.Equal("SET_OFF_MISMATCH", Refused(() => order.RecordSetOff(new SettlementSetOff(Inr(100m), Usdc(1.2m), 0.012m, Later), Later)));
 
         Assert.Null(order.SetOff);

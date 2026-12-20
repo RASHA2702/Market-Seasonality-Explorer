@@ -2,6 +2,7 @@ using System.Globalization;
 using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Application.OnRamp;
 using FiatCryptoGateway.Application.Payments;
+using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Domain.Ledger;
 using FiatCryptoGateway.Domain.Orders;
@@ -160,4 +161,71 @@ public sealed class SettlementSetOffServiceTests : IDisposable
 
     private static decimal BalanceOf(IReadOnlyList<AccountBalance> balances, string account, AssetId? asset = null) =>
         balances.Where(balance => balance.Account == account && (asset is null || balance.Asset == asset)).Sum(balance => balance.DebitMinusCredit);
+}
+
+/// <summary>
+/// A send that fails after the set-off was decided is tried again with the same decision: what was taken is taken once, and the
+/// merchant is sent the same amount the first time would have sent.
+/// </summary>
+public sealed class SettlementSetOffRetryTests : IDisposable
+{
+    private const string Client = ProcessorHarness.Client;
+    private static readonly CancellationToken None = CancellationToken.None;
+
+    private readonly ProcessorHarness _h = new(configure: (services, _) =>
+    {
+        services.AddSingleton<SendSwitch>();
+        services.AddSingleton<ICustodyProvider>(provider => new SendDownCustody(
+            provider.GetRequiredService<SandboxCustodyProvider>(), provider.GetRequiredService<SendSwitch>()));
+    });
+
+    public void Dispose() => _h.Dispose();
+
+    [Fact]
+    public async Task ASendThatFailsAfterTheSetOffTookPartOfTheSettlement_IsRepeatedWithTheSameDecision_AndTheDebtIsTakenOnce()
+    {
+        var first = await _h.CompletedOrderAsync();
+        await _h.Refunds.RefundAsync(Client, first.OrderId, new RefundCommand(2_500m, "INR", "Item returned by the customer."), None);
+        var sends = _h.Services.GetRequiredService<SendSwitch>();
+        sends.Down = true;
+        var second = await _h.CreateOrderAsync();
+        Assert.True((await _h.StartCardAsync(second, "4111 1111 1111 1111")).IsPaid); // the payment is taken whatever happens to the send
+
+        var stuck = (await _h.Orders.FindAsync(second.OrderId, None))!;
+        Assert.Equal(OrderStatus.CryptoPurchased, stuck.Status);
+        Assert.Null(stuck.Transfer);
+        var decided = stuck.SetOff!;
+        Assert.True(decided.TakesAnything);
+        Assert.Equal(1, await _h.LedgerEntriesAsync(stuck, EntryKinds.SettlementSetOff)); // the debt was taken when it was decided
+
+        sends.Down = false;
+        var sent = await _h.OnRamp.ProcessAsync(second.OrderId, None);
+
+        var again = sent.SetOff!;
+        Assert.Equal((decided.Repaid, decided.Taken, decided.Rate, decided.DecidedAt), (again.Repaid, again.Taken, again.Rate, again.DecidedAt));
+        Assert.Equal(sent.Quote.DestinationAmount.Subtract(decided.Taken), sent.Transfer!.Amount);
+        Assert.Equal(1, await _h.LedgerEntriesAsync(sent, EntryKinds.SettlementSetOff)); // and not a second time
+    }
+}
+
+/// <summary>Whether the custodian is refusing to send.</summary>
+public sealed class SendSwitch
+{
+    public bool Down { get; set; }
+}
+
+/// <summary>The sandbox custodian, which can be made to fail every send: the network was down, or the custodian did not answer.</summary>
+public sealed class SendDownCustody(ICustodyProvider inner, SendSwitch sends) : ICustodyProvider
+{
+    public string Name => inner.Name;
+
+    public bool IsValidAddress(Asset asset, string address) => inner.IsValidAddress(asset, address);
+
+    public int RequiredConfirmations(Asset asset) => inner.RequiredConfirmations(asset);
+
+    public Task<Money> EstimateCustomerNetworkFeeAsync(Asset asset, CancellationToken cancellationToken) =>
+        inner.EstimateCustomerNetworkFeeAsync(asset, cancellationToken);
+
+    public Task<CryptoTransfer> SendAsync(PaymentOrder order, CancellationToken cancellationToken) =>
+        sends.Down ? throw new TimeoutException("The custodian did not answer.") : inner.SendAsync(order, cancellationToken);
 }

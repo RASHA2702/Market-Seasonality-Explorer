@@ -293,6 +293,20 @@ BEGIN
         GET STACKED DIAGNOSTICS refusal = MESSAGE_TEXT;
         PERFORM pg_temp.refused_because(refusal, 'settlement''s own asset');
     END;
+    BEGIN
+        PERFORM pg_temp.decide(7, jsonb_set(pg_temp.set_off('100.00', '1.18'), '{repaid}', '{"amount": "100.00"}'));
+        RAISE EXCEPTION 'FAILED: a set-off repaid a debt in no currency at all';
+    EXCEPTION WHEN SQLSTATE 'OR011' THEN
+        GET STACKED DIAGNOSTICS refusal = MESSAGE_TEXT;
+        PERFORM pg_temp.refused_because(refusal, 'in the currency the payment was priced in');
+    END;
+    BEGIN
+        PERFORM pg_temp.decide(7, jsonb_set(pg_temp.set_off('100.00', '1.18'), '{taken}', '{"amount": "1.18"}'));
+        RAISE EXCEPTION 'FAILED: a set-off took crypto of no kind';
+    EXCEPTION WHEN SQLSTATE 'OR011' THEN
+        GET STACKED DIAGNOSTICS refusal = MESSAGE_TEXT;
+        PERFORM pg_temp.refused_because(refusal, 'settlement''s own asset');
+    END;
     RAISE NOTICE 'ok: a set-off repays a debt in the currency the payment was priced in with the settlement''s own asset';
 
     -- Both amounts or neither, never negative, and never more than the merchant would be sent (OR011).
@@ -313,6 +327,20 @@ BEGIN
     BEGIN
         PERFORM pg_temp.decide(8, pg_temp.set_off('-100.00', '-1.18'));
         RAISE EXCEPTION 'FAILED: a set-off gave the merchant money';
+    EXCEPTION WHEN SQLSTATE 'OR011' THEN
+        GET STACKED DIAGNOSTICS refusal = MESSAGE_TEXT;
+        PERFORM pg_temp.refused_because(refusal, 'or does neither');
+    END;
+    BEGIN
+        PERFORM pg_temp.decide(8, pg_temp.set_off('-100.00', '0'));
+        RAISE EXCEPTION 'FAILED: a set-off repaid less than nothing';
+    EXCEPTION WHEN SQLSTATE 'OR011' THEN
+        GET STACKED DIAGNOSTICS refusal = MESSAGE_TEXT;
+        PERFORM pg_temp.refused_because(refusal, 'or does neither');
+    END;
+    BEGIN
+        PERFORM pg_temp.decide(8, pg_temp.set_off('0', '-1.18'));
+        RAISE EXCEPTION 'FAILED: a set-off took less than nothing';
     EXCEPTION WHEN SQLSTATE 'OR011' THEN
         GET STACKED DIAGNOSTICS refusal = MESSAGE_TEXT;
         PERFORM pg_temp.refused_because(refusal, 'or does neither');
@@ -345,6 +373,28 @@ BEGIN
             RAISE EXCEPTION 'FAILED: refused, but by % and not by the check on the set-off''s shape', constraint_name;
         END IF;
     END;
+    -- The check also stands for what was repaid and what was taken, which the guard above would refuse first: so it is proved
+    -- here with the guard stepped outside of, as for a row the guard never saw.
+    SET LOCAL session_replication_role = replica;
+    BEGIN
+        PERFORM pg_temp.decide(9, pg_temp.set_off('0', '0') - 'repaid');
+        RAISE EXCEPTION 'FAILED: a set-off with no debt repaid was kept';
+    EXCEPTION WHEN check_violation THEN
+        GET STACKED DIAGNOSTICS constraint_name = CONSTRAINT_NAME;
+        IF constraint_name IS DISTINCT FROM 'ck_crypto_payment_set_off_shape' THEN
+            RAISE EXCEPTION 'FAILED: refused, but by % and not by the check on the set-off''s shape', constraint_name;
+        END IF;
+    END;
+    BEGIN
+        PERFORM pg_temp.decide(9, pg_temp.set_off('0', '0') - 'taken');
+        RAISE EXCEPTION 'FAILED: a set-off with no crypto taken was kept';
+    EXCEPTION WHEN check_violation THEN
+        GET STACKED DIAGNOSTICS constraint_name = CONSTRAINT_NAME;
+        IF constraint_name IS DISTINCT FROM 'ck_crypto_payment_set_off_shape' THEN
+            RAISE EXCEPTION 'FAILED: refused, but by % and not by the check on the set-off''s shape', constraint_name;
+        END IF;
+    END;
+    SET LOCAL session_replication_role = origin;
     RAISE NOTICE 'ok: a set-off is kept only in the shape the store writes';
 
     -- A payment is not sent before its set-off is decided (OR012), and then only what is left (OR012).
@@ -399,6 +449,13 @@ BEGIN
     BEGIN
         PERFORM pg_temp.send(11, '114.4114', '2026-11-25T17:59:59.999999Z');
         RAISE EXCEPTION 'FAILED: a payment was sent a microsecond before its merchant fell due';
+    EXCEPTION WHEN SQLSTATE 'OR008' THEN
+        GET STACKED DIAGNOSTICS refusal = MESSAGE_TEXT;
+        PERFORM pg_temp.refused_because(refusal, 'before its merchant falls due');
+    END;
+    BEGIN
+        PERFORM pg_temp.send(16, '114.4114', '2026-11-25T17:59:59.999999Z'); -- with no set-off decided either, the time is what is refused first
+        RAISE EXCEPTION 'FAILED: a payment with no set-off decided was sent a microsecond before its merchant fell due';
     EXCEPTION WHEN SQLSTATE 'OR008' THEN
         GET STACKED DIAGNOSTICS refusal = MESSAGE_TEXT;
         PERFORM pg_temp.refused_because(refusal, 'before its merchant falls due');

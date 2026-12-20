@@ -143,6 +143,7 @@ public sealed class PostgresMerchantRefundTests(PostgresFixture fixture)
 
         Assert.Equal([older.RefundId, newer.RefundId], Mine(await store.ListPendingAsync(10_000, None)));
         Assert.Equal(3_000m, await store.GetPendingAmountAsync(order.ClientId, AssetId.Fiat("INR"), None)); // both are still waiting for the network
+        Assert.Equal(0m, await store.GetPendingAmountAsync(order.ClientId, AssetId.Fiat("USD"), None)); // and both are in rupees: none in dollars
 
         await CompleteAsync(store, (await store.FindAsync(older.RefundId, None))!);
         Assert.Equal(2_000m, await store.GetPendingAmountAsync(order.ClientId, AssetId.Fiat("INR"), None)); // the confirmed one has left
