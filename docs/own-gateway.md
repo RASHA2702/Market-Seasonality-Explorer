@@ -118,7 +118,7 @@ and what depends on you.
 | M6 | **Merchant onboarding and dashboard.** Business verification, API keys and settings managed in the product, not in settings files. | A new merchant is onboarded, goes through verification and takes a test payment without anyone editing configuration. |
 | M8 | **Customers pay in stablecoins.** A deposit address per order; the transfer and its confirmations watched on a simulated network; too little, too much and too late handled; the paying wallet screened; a rejected payment refunded to the paying wallet. | A customer pays an order in a stablecoin on a test network and the merchant is settled in stablecoins, with the books and the reconciliation matching. |
 | M9 | **Merchants settled in rupees (crypto to fiat).** Merchants register a bank account or UPI address, verified and cooled off like a settlement wallet; the stablecoin is sold for rupees on a simulated exchange and paid out over a simulated payout network (IMPS, NEFT, RTGS, UPI), with retries, history and reconciliation. | A customer pays in stablecoins and the merchant is paid rupees in a test bank account, with the books and the reconciliation matching. |
-| M7 | **Startup readiness pack.** Security review, load test, monitoring, and the licensing and compliance checklist below turned into a plan. | A written list of what remains between the sample and a first real merchant. |
+| M7 | **Startup readiness pack.** Security review, load test, monitoring, and the licensing and compliance checklist below turned into a plan. Written 2026-12-20: [docs/readiness](readiness/README.md). | A written list of what remains between the sample and a first real merchant. |
 
 ### M1 result (built 2026-11-27, accepted 2026-11-28)
 
