@@ -8,6 +8,7 @@ using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Domain.Ledger;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using static FiatCryptoGateway.Api.Tests.DisputeFlows;
 
@@ -193,6 +194,20 @@ public sealed class MerchantAccountApiTests(GatewayApiFactory factory) : IClassF
     }
 
     [Fact]
+    public async Task APaymentInStablecoinsOfAMerchantThatOwesNothing_ShowsNoSetOff_AndTheWholeSettlementIsSent()
+    {
+        using var host = Host();
+        using var merchant = Client(host, GatewayApiFactory.ClientAKey);
+        await CardPaidOrderAsync(host, merchant); // paid in full and never refunded; it also gives the merchant its settlement wallet
+
+        var payment = await CryptoPaidPaymentAsync(merchant);
+
+        Assert.Null(payment.SetOff); // the settlement was checked for a debt and none was found: nothing to show, not a set-off of nothing
+        Assert.Equal("Completed", payment.Status);
+        Assert.Equal(payment.Terms.SettlementAmount, payment.Settlement!.Amount); // nothing was kept back
+    }
+
+    [Fact]
     public async Task EachMerchantSeesOnlyItsOwnPayments_AndTheReviewerSeesWhetherTheMerchantsAddUpToTheLedger()
     {
         using var host = Host();
@@ -235,6 +250,96 @@ public sealed class MerchantAccountApiTests(GatewayApiFactory factory) : IClassF
         Assert.Equal([stray.EntryId], unclean.UnattributedEntries);
         Assert.Equal(6, (await StatementAsync(a)).MovementCount);
         Assert.Empty((await a.GetFromJsonAsync<MerchantBalanceResponse>(BalanceUri))!.WaitingToSettle);
+    }
+
+    [Fact]
+    public async Task TheReviewerSeesTheMerchantsThatOweTheGateway_WithWhatEachOwesAndSinceWhen_AndNoMerchantCanReadIt()
+    {
+        using var host = Host();
+        using var a = Client(host, GatewayApiFactory.ClientAKey);
+        using var b = Client(host, GatewayApiFactory.ClientBKey);
+        using var reviewer = await host.SignInReviewerAsync();
+        var orderA = await CardPaidOrderAsync(host, a);
+        var orderB = await CardPaidOrderAsync(host, b);
+        var uri = new Uri("/v1/review/merchants/owing", UriKind.Relative);
+        Assert.Empty((await reviewer.GetFromJsonAsync<List<OwingMerchantResponse>>(uri))!); // paid in full, nobody owes anything
+
+        using (var refund = await PostRefundAsync(b, orderB.OrderId, """{ "amount": "1000.00", "currency": "INR", "reason": "Item returned." }"""))
+        {
+            Assert.Equal(HttpStatusCode.Created, refund.StatusCode);
+        }
+
+        var bSince = factory.Time.GetUtcNow();
+        factory.Time.Advance(TimeSpan.FromMinutes(10)); // client-a owes later; short of the reviewer's 30 idle minutes, so the session stays
+        using (var refund = await PostRefundAsync(a, orderA.OrderId, """{ "amount": "2500.00", "currency": "INR", "reason": "Item returned." }"""))
+        {
+            Assert.Equal(HttpStatusCode.Created, refund.StatusCode);
+        }
+
+        var aSince = factory.Time.GetUtcNow();
+        var owing = (await reviewer.GetFromJsonAsync<List<OwingMerchantResponse>>(uri))!;
+
+        Assert.Equal(["client-b", "client-a"], owing.Select(merchant => merchant.ClientId)); // the one that has owed longest first
+        Assert.Equal(["client-b", "client-a"], owing.Select(merchant => merchant.Merchant));
+        Assert.Equal([bSince, aSince], owing.Select(merchant => merchant.OwingSince));
+        Assert.Equal(
+            [new MerchantDebtResponse(new AmountResponse("INR", "1000.00"), bSince), new MerchantDebtResponse(new AmountResponse("INR", "2500.00"), aSince)],
+            owing.Select(merchant => Assert.Single(merchant.Debts)));
+        Assert.All(owing, merchant => Assert.Equal((null, true), (merchant.NextSettlementAt, merchant.NothingWaiting))); // paid in full: nothing waits to take it from
+
+        using var asMerchant = await a.GetAsync(uri);
+        using var anonymous = host.CreateClient();
+        using var withoutKey = await anonymous.GetAsync(uri);
+        Assert.Equal(HttpStatusCode.Forbidden, asMerchant.StatusCode);   // the debts of all merchants are for a reviewer
+        Assert.Equal(HttpStatusCode.Unauthorized, withoutKey.StatusCode);
+
+        await CardPaidOrderAsync(host, a); // its settlement takes what client-a owed
+        Assert.Equal(["client-b"], (await reviewer.GetFromJsonAsync<List<OwingMerchantResponse>>(uri))!.Select(merchant => merchant.ClientId));
+    }
+
+    [Fact]
+    public async Task TheReviewersList_NamesTheMerchant_ShowsEachDebtWithItsOwnStart_AndWhenTheMerchantsWaitingPaymentFallsDue()
+    {
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 11, 24, 12, 0, 0, TimeSpan.Zero));
+        using var host = factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("Gateway:Fiat:Provider", "Processor");
+            builder.UseSetting("Gateway:ApiKeys:Clients:0:DisplayName", "Acme Books");
+            builder.UseSetting("Gateway:ApiKeys:Clients:0:SettlementSchedule:Mode", "Daily"); // client-a is paid once a day, a day after the cut-off
+            builder.UseSetting("Gateway:ApiKeys:Clients:0:SettlementSchedule:CutOff", "18:00");
+            builder.UseSetting("Gateway:ApiKeys:Clients:0:SettlementSchedule:DelayDays", "1");
+            builder.ConfigureTestServices(services => services.AddSingleton<TimeProvider>(clock));
+        });
+        using var merchant = Client(host, GatewayApiFactory.ClientAKey);
+
+        // A first payment waits for its day, is paid out and is then refunded: the merchant owes rupees from that moment.
+        var first = await CardPaidOrderAsync(host, merchant, confirm: false);
+        var due = (await merchant.GetFromJsonAsync<OrderResponse>(new Uri($"/v1/orders/{first.OrderId}", UriKind.Relative)))!.SettlementDueAt!.Value;
+        clock.Advance(due - clock.GetUtcNow());
+        await host.Services.GetRequiredService<Application.OnRamp.OnRampService>().ProcessPendingOrdersAsync(CancellationToken.None);
+        await ApiFlows.PostAsync<OrderResponse>(merchant, $"/v1/sandbox/orders/{first.OrderId}/confirm", new { });
+        using (var refund = await PostRefundAsync(merchant, first.OrderId, """{ "amount": "2500.00", "currency": "INR", "reason": "Item returned." }"""))
+        {
+            Assert.Equal(HttpStatusCode.Created, refund.StatusCode);
+        }
+
+        var rupeesSince = clock.GetUtcNow();
+        clock.Advance(TimeSpan.FromDays(3));
+        var dollarsSince = clock.GetUtcNow();
+        await PostDebtAsync(host, first.OrderId, new Money(12.5m, host.Services.GetRequiredService<AssetCatalog>().Get(AssetId.Fiat("USD"))), dollarsSince); // dollars, three days later
+        var second = await CardPaidOrderAsync(host, merchant, confirm: false); // a payment now waits for its day: what a debt will be taken from
+        var secondDue = (await merchant.GetFromJsonAsync<OrderResponse>(new Uri($"/v1/orders/{second.OrderId}", UriKind.Relative)))!.SettlementDueAt;
+        using var reviewer = await host.SignInReviewerAsync();
+
+        var owing = Assert.Single((await reviewer.GetFromJsonAsync<List<OwingMerchantResponse>>(new Uri("/v1/review/merchants/owing", UriKind.Relative)))!);
+
+        Assert.Equal(("client-a", "Acme Books"), (owing.ClientId, owing.Merchant));
+        Assert.Equal(rupeesSince, owing.OwingSince); // since its oldest debt
+        Assert.Equal(
+            [new MerchantDebtResponse(new AmountResponse("INR", "2500.00"), rupeesSince), new MerchantDebtResponse(new AmountResponse("USD", "12.50"), dollarsSince)],
+            owing.Debts);
+        Assert.NotNull(secondDue);
+        Assert.Equal((secondDue, false), (owing.NextSettlementAt, owing.NothingWaiting));
     }
 
     [Fact]
@@ -364,6 +469,19 @@ public sealed class MerchantAccountApiTests(GatewayApiFactory factory) : IClassF
         };
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         return await client.SendAsync(request);
+    }
+
+    /// <summary>
+    /// A debt in a currency no real flow reaches here (a payment can only be in rupees), posted to the books against one of the merchant's
+    /// orders at the time given.
+    /// </summary>
+    private static Task PostDebtAsync(WebApplicationFactory<Program> host, Guid orderId, Money amount, DateTimeOffset at)
+    {
+        var entry = new JournalEntryBuilder()
+            .Debit(new LedgerAccount(AccountCodes.ReceivableFromMerchants, amount.Asset.Id), amount)
+            .Credit(LedgerAccount.PspClearing("test", amount.Asset.Id), amount)
+            .Build(EntryKinds.FiatRefunded, orderId, at);
+        return host.Services.GetRequiredService<ILedgerStore>().AppendAsync(entry, CancellationToken.None);
     }
 
     /// <summary>Today in India as yyyy-MM-dd, by the clock the host runs on. India has no summer time, so its offset is fixed.</summary>

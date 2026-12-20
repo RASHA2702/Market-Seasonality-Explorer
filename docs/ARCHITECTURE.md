@@ -113,6 +113,30 @@ merchant's waiting payments; it is read apart from the books, so the two can dis
 in crypto settled in rupees (M9) is sold and paid at once and is not scheduled. A payment still waiting cannot be refunded or
 disputed, because both need a completed order (compliance backlog A16).
 
+What a merchant owes is taken out of its settlements. The rule is `SettlementSetOff.Calculate` in the domain (no I/O): given what
+the merchant owes in the currency the customer paid, the settlement in crypto and the payment's market rate, it says how much
+crypto is kept back and how much debt that repays (the debt at the rate rounded down when the settlement covers it, otherwise the
+whole settlement and what it is worth rounded up, never more than was owed). `OnRampService` (card and UPI orders) and
+`CryptoPaymentService` (payments in a stablecoin) apply it on the payment's first look once it is due, under the lock
+`OrderLockKeys.Refunds(clientId)` that also serialises the merchant's refunds and disputes, so a debt is taken by one payment only.
+The decision is saved on the payment (`set_off`, a JSONB column on `gateway.payment_order` and `gateway.crypto_payment`) before
+anything is sent, also when it takes nothing, and the send is for `AmountToSend`, the settlement less what was taken, so a retry
+after a failure sends the same amount. A settlement taken whole moves the payment straight to `Completed`
+(`SETTLED_BY_SET_OFF`). The postings are `SettlementSetOffPostings` in the domain: `SETTLEMENT_SET_OFF` debits what is payable to the
+merchant and credits what it owes, each against the clearing account `assets:merchant_set_off_clearing` in its own asset, and
+`SETTLEMENT_CLOSED` keeps the quoted network fee when nothing is sent; `CRYPTO_SENT` pays out only the rest and records the
+transfer for what was really sent, so the custody partner's report still matches. The database refuses a set-off that changes, one
+written at any other time than while the payment waits to be sent, one that takes more than the settlement or is in the wrong
+assets, and a send or a close that does not match it (migrations 029 and 030, guards OR009 to OR012). The refund limit reads
+`IMerchantLedger.OwedAsync`, the same figure the balance shows, so disputes count toward it.
+
+A merchant that owes and has nothing to take it from is flagged to a reviewer. `IMerchantLedger.ListOwingAsync` lists the merchants
+that owe (in PostgreSQL one grouped query over the receivable account, joined to the merchants' orders and payments in crypto, so no
+merchant's history is read), `MerchantBooks.OwedSince` works out from a merchant's entries when its present debt began, and
+`MerchantAccountService.ListOwingAsync` puts them together with `NextSettlementDueAsync`, the one that has owed longest first. The
+reviewer's `GET /v1/review/merchants/owing` and `MerchantDebtAlertChecks` read it; the alert only reads the merchants with no payment
+waiting, and so does not read the others' histories. Nothing is stored beside the ledger.
+
 ## Ledger postings for that order
 
 | Entry | Debit | Credit |
@@ -493,6 +517,10 @@ The schema enforces in the database what the domain enforces in code:
   `AuthorizationLapseHours` (for `LapsedApprovalReportDays` after it was given up; the customer may be debited, so a
   person checks the network's own report). The processor's sweep keeps trying meanwhile, so these appear only when it
   cannot finish. The lapsed look-up has its own partial index (migration 014).
+- **Merchants that owe.** `MerchantDebtAlertChecks` (through `MerchantAccountService`, not the stores) warns for a merchant that has
+  owed the gateway money for `MerchantOwesAfterDays` (7) while none of its payments is waiting to be paid out, longest first. A
+  merchant paid as soon as it sells always owes something for a moment before its next settlement takes it, so only a debt that
+  stays is reported. The text names the merchant and the whole days, never an amount.
 - **When to email.** `AlertService` compares the problems with the last email in `ops.alert_log`: new keys mean an
   email; open problems are emailed again after `RemindAfterHours`; an empty list after problems means one "all
   clear". A failed send records nothing, so the next check tries again. The check holds a lock (the order lock, on an

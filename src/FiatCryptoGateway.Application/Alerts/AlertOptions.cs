@@ -68,6 +68,12 @@ public sealed class AlertOptions
     /// </summary>
     public int RupeePayoutUnconfirmedAfterMinutes { get; set; } = 120;
 
+    /// <summary>
+    /// A merchant that owes the gateway money and has no payment waiting to be paid out is reported once it has owed this many days
+    /// (see <c>MerchantDebtAlertChecks</c>). A working assumption until the lawyer says how long the gateway may wait (A4).
+    /// </summary>
+    public int MerchantOwesAfterDays { get; set; } = 7;
+
     /// <summary>The reviewer console's address, linked from every email.</summary>
     public Uri? ConsoleUrl { get; set; }
 
@@ -123,6 +129,11 @@ public sealed class AlertOptionsValidator : IValidateOptions<AlertOptions>
         if (options.RupeePayoutUnconfirmedAfterMinutes is < 10 or > 1_440)
         {
             failures.Add("Alerts RupeePayoutUnconfirmedAfterMinutes must be 10 to 1440.");
+        }
+
+        if (options.MerchantOwesAfterDays is < 1 or > 365)
+        {
+            failures.Add("Alerts MerchantOwesAfterDays must be 1 to 365.");
         }
 
         if (options.ConsoleUrl is { } console && (!console.IsAbsoluteUri || console.Scheme is not ("https" or "http")))

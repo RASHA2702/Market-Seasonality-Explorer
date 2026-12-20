@@ -535,6 +535,38 @@ public sealed class PostgresLedgerStore(NpgsqlDataSource dataSource, AssetCatalo
         return (decimal)(await command.ExecuteScalarAsync(cancellationToken))!;
     }
 
+    /// <summary>
+    /// Every merchant that owes the gateway something, by asset: the receivable account's debit balance over each merchant's orders
+    /// and payments in crypto, added up in the database, the same figure <see cref="OwedAsync"/> gives. Only balances above nothing.
+    /// </summary>
+    public async Task<IReadOnlyList<MerchantOwed>> ListOwingAsync(CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(
+            """
+            SELECT m.client_id, l.asset_key, trim_scale(sum(CASE l.side WHEN 'DEBIT' THEN l.amount ELSE -l.amount END))
+              FROM ledger.journal_line l
+              JOIN ledger.journal_entry e USING (entry_id)
+              JOIN (SELECT order_id AS id, client_id FROM gateway.payment_order
+                    UNION ALL
+                    SELECT payment_id, client_id FROM gateway.crypto_payment) m ON m.id = e.order_id
+             WHERE l.account_code = @account
+             GROUP BY m.client_id, l.asset_key
+            HAVING sum(CASE l.side WHEN 'DEBIT' THEN l.amount ELSE -l.amount END) > 0
+             ORDER BY m.client_id, l.asset_key
+            """,
+            connection);
+        command.With("account", AccountCodes.ReceivableFromMerchants);
+        var owing = new List<MerchantOwed>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            owing.Add(new MerchantOwed(reader.GetString(0), _mapper.Money(reader.GetDecimal(2), reader.GetString(1))));
+        }
+
+        return owing.AsReadOnly();
+    }
+
     /// <summary>Entries with a line on a merchant's account that belong to no order and no payment in crypto.</summary>
     public async Task<IReadOnlyList<JournalEntry>> ListUnattributedAsync(CancellationToken cancellationToken)
     {

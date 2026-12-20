@@ -104,6 +104,7 @@ public static class GatewayServiceCollectionExtensions
         services.AddSingleton<Payments.MerchantRefundService>();
         services.AddSingleton<Payments.CardDisputeService>();
         services.AddSingleton<Alerts.IAlertCheck, Payments.CardPaymentAlertChecks>();
+        services.AddSingleton<Alerts.IAlertCheck, Merchants.MerchantDebtAlertChecks>();
         services.AddSingleton<IValidateOptions<Reconciliation.ReconciliationOptions>, Reconciliation.ReconciliationOptionsValidator>();
         services.AddOptions<Reconciliation.ReconciliationOptions>()
             .Bind(configuration.GetSection(Reconciliation.ReconciliationOptions.SectionName))

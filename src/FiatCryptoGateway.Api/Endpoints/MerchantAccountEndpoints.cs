@@ -3,6 +3,7 @@ using FiatCryptoGateway.Api.Auth;
 using FiatCryptoGateway.Api.Contracts;
 using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Application.Settlement;
+using Microsoft.Extensions.Options;
 
 namespace FiatCryptoGateway.Api.Endpoints;
 
@@ -19,8 +20,18 @@ public static class MerchantAccountEndpoints
         api.MapGet("/balance", GetBalance);
         api.MapGet("/statement", GetStatement);
         api.MapGet("/settlement/schedule", GetSettlementSchedule);
+
+        // The compliance officer's view across merchants. Reviewers only look: they cannot record a repayment or write a debt off yet.
+        var review = app.MapGroup("/v1/review/merchants").RequireAuthorization(ApiPolicies.Reviewer).AddEndpointFilter<GatewayErrorFilter>();
+        review.MapGet("/owing", ListOwingForReview);
         return app;
     }
+
+    /// <summary>The merchants that owe the gateway money, the one that has owed longest first.</summary>
+    private static async Task<IEnumerable<OwingMerchantResponse>> ListOwingForReview(
+        MerchantAccountService accounts, IOptions<ApiKeyOptions> merchants, CancellationToken cancellationToken) =>
+        (await accounts.ListOwingAsync(nothingWaitingOnly: false, cancellationToken))
+            .Select(view => OwingMerchantResponse.From(view, MerchantNames.Of(merchants.Value, view.ClientId)));
 
     /// <summary>The schedule the merchant is paid on: its own terms laid over the gateway's, which is what its next payment will use.</summary>
     private static SettlementScheduleResponse GetSettlementSchedule(ClaimsPrincipal user, SettlementSchedules schedules, IMerchantTerms terms)

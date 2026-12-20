@@ -99,6 +99,82 @@ public sealed class PostgresMerchantLedgerTests(PostgresFixture fixture)
     }
 
     [Fact]
+    public async Task TheMerchantsThatOwe_AreAddedUpInTheDatabaseByMerchantAndAsset_AndOnlyThoseThatOweSomethingAreListed()
+    {
+        await using var services = fixture.BuildServices(TimeProvider.System);
+        var ledger = services.GetRequiredService<ILedgerStore>();
+        var merchantLedger = services.GetRequiredService<IMerchantLedger>();
+        var catalog = services.GetRequiredService<AssetCatalog>();
+        var inr = catalog.Get(AssetId.Parse("INR"));
+        var usdc = catalog.Get(AssetId.Parse("USDC@ethereum"));
+        var orderA = await PostgresOrders.CreateAsync(services);
+        var orderB = await PostgresOrders.CreateAsync(services);
+        var orderC = await PostgresOrders.CreateAsync(services);
+        var orderD = await PostgresOrders.CreateAsync(services);
+        var paymentA = await services.GetRequiredService<CryptoPaymentService>().CreateAsync(
+            orderA.ClientId, new CreateCryptoPaymentCommand("INR", 10_000m, "USDC@ethereum", SandboxCustomerDirectory.Verified), None);
+        var owedInr = LedgerAccount.ReceivableFromMerchants(inr.Id);
+        _ = await AppendAsync(ledger, inr, EntryKinds.FiatRefunded, orderA.OrderId, (owedInr, EntrySide.Debit, 2_500m));
+        _ = await AppendAsync(ledger, inr, EntryKinds.Chargeback, orderA.OrderId, (owedInr, EntrySide.Debit, 7_500.25m));
+        _ = await AppendAsync(ledger, inr, EntryKinds.ChargebackReversed, paymentA.PaymentId, (owedInr, EntrySide.Credit, 1_000m)); // a payment in crypto of the same merchant
+        _ = await AppendAsync(ledger, usdc, EntryKinds.FiatRefunded, orderA.OrderId, (LedgerAccount.ReceivableFromMerchants(usdc.Id), EntrySide.Debit, 5m));
+        _ = await AppendAsync(ledger, inr, EntryKinds.FiatRefunded, orderB.OrderId, (owedInr, EntrySide.Debit, 40m));
+        _ = await AppendAsync(ledger, inr, EntryKinds.FiatRefunded, orderC.OrderId, (owedInr, EntrySide.Debit, 600m));
+        _ = await AppendAsync(ledger, inr, EntryKinds.SettlementSetOff, orderC.OrderId, (owedInr, EntrySide.Credit, 600m));   // repaid in full
+        _ = await AppendAsync(ledger, inr, EntryKinds.ChargebackReversed, orderD.OrderId, (owedInr, EntrySide.Credit, 10m)); // owes nothing, is only owed
+        _ = await AppendAsync(ledger, inr, EntryKinds.CryptoSent, orderB.OrderId, (LedgerAccount.PayableToMerchants(inr.Id), EntrySide.Debit, 99m)); // not what is owed
+        string[] ours = [orderA.ClientId, orderB.ClientId, orderC.ClientId, orderD.ClientId]; // the database is shared with other tests' merchants
+
+        var listed = (await merchantLedger.ListOwingAsync(None)).Where(row => ours.Contains(row.ClientId)).ToList();
+
+        Assert.Equal(
+            new (string ClientId, string Asset, decimal Amount)[]
+            {
+                (orderA.ClientId, inr.Id.ToString(), 9_000.25m), // 2,500 + 7,500.25 less the 1,000 given back
+                (orderA.ClientId, usdc.Id.ToString(), 5m),
+                (orderB.ClientId, inr.Id.ToString(), 40m),
+            }.OrderBy(row => row.ClientId, StringComparer.Ordinal).ThenBy(row => row.Asset, StringComparer.Ordinal),
+            listed.Select(row => (row.ClientId, Asset: row.Owed.Asset.Id.ToString(), row.Owed.Amount))
+                .OrderBy(row => row.ClientId, StringComparer.Ordinal).ThenBy(row => row.Asset, StringComparer.Ordinal));
+        foreach (var row in listed)
+        {
+            // The database adds it up the way it does for one merchant, and the way the books do in memory.
+            Assert.Equal(await merchantLedger.OwedAsync(row.ClientId, row.Owed.Asset.Id, None), row.Owed.Amount);
+            Assert.Equal(MerchantBooks.Owed(await merchantLedger.ListEntriesAsync(row.ClientId, None), row.Owed.Asset.Id), row.Owed.Amount);
+        }
+
+        // What a reviewer is shown: merchant A owes in two assets from the day of its first refund; none of the others has anything waiting.
+        var firstRefundAt = (await merchantLedger.ListEntriesAsync(orderA.ClientId, None))[0].PostedAt;
+        var view = (await services.GetRequiredService<MerchantAccountService>().ListOwingAsync(nothingWaitingOnly: false, None)).Single(merchant => merchant.ClientId == orderA.ClientId);
+        Assert.Equal(2, view.Debts.Count);
+        Assert.Equal(firstRefundAt, view.OwingSince);
+        Assert.Null(view.NextSettlementAt);
+    }
+
+    [Fact]
+    public async Task TheMerchantsThatOwe_AreListedByMerchantFirstAndThenByAsset_NotByAssetFirst()
+    {
+        await using var services = fixture.BuildServices(TimeProvider.System);
+        var ledger = services.GetRequiredService<ILedgerStore>();
+        var merchantLedger = services.GetRequiredService<IMerchantLedger>();
+        var catalog = services.GetRequiredService<AssetCatalog>();
+        var inr = catalog.Get(AssetId.Parse("INR"));
+        var usdc = catalog.Get(AssetId.Parse("USDC@ethereum"));
+        var orders = new[] { await PostgresOrders.CreateAsync(services), await PostgresOrders.CreateAsync(services) }
+            .OrderBy(order => order.ClientId, StringComparer.Ordinal).ToList();
+        // The merchant that sorts first owes in USDC and the one that sorts second owes in rupees, which sort before USDC: a list by
+        // merchant keeps them in that order, a list by asset would swap them.
+        _ = await AppendAsync(ledger, usdc, EntryKinds.FiatRefunded, orders[0].OrderId, (LedgerAccount.ReceivableFromMerchants(usdc.Id), EntrySide.Debit, 5m));
+        _ = await AppendAsync(ledger, inr, EntryKinds.FiatRefunded, orders[1].OrderId, (LedgerAccount.ReceivableFromMerchants(inr.Id), EntrySide.Debit, 40m));
+
+        var listed = (await merchantLedger.ListOwingAsync(None)).Where(row => row.ClientId == orders[0].ClientId || row.ClientId == orders[1].ClientId).ToList();
+
+        Assert.Equal(
+            [(orders[0].ClientId, usdc.Id.ToString()), (orders[1].ClientId, inr.Id.ToString())],
+            listed.Select(row => (row.ClientId, row.Owed.Asset.Id.ToString())));
+    }
+
+    [Fact]
     public async Task AnEntryOnAMerchantsAccountThatBelongsToNoPayment_IsListedAsUnattributed_AndNoOtherIs()
     {
         await using var services = fixture.BuildServices(TimeProvider.System);

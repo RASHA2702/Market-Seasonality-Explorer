@@ -28,7 +28,7 @@ provider setting that looks live (a non-test environment or URL, or a live-looki
 | Risk rules | Before the payment network is asked, a payment is checked against settings: rupees only, a cap on one payment, a daily limit per merchant, and limits on tries with one card or UPI address and by one merchant. A merchant you list as verified gets higher caps. A payment over a limit is declined and recorded with its own reason, and nothing is charged. The numbers are placeholders for your lawyer and accountant. |
 | Merchant refunds | A merchant refunds all or part of a card or UPI payment it has been paid for, through the API (`POST /v1/orders/{id}/refunds`), in several parts if it likes, within 180 days, and never more than was taken. The gateway's processor returns the money to the customer at once, and the merchant owes it to the gateway from then on, up to a limit (₹50,000 to start), and it is taken out of the merchant's next card or UPI settlements (M4, see Merchant balance and statement). Each refund is booked, listed on the processor's daily report and reconciled, and the merchant is notified by webhook. If the payment network cannot be reached, the refund waits and is sent later, never twice. The figures are placeholders for your lawyer and accountant. |
 | Card disputes | When a customer's bank disputes a card payment, the card network takes the disputed amount back at once and tells the gateway, which records the dispute, books what the merchant now owes and tells the merchant by webhook. The merchant has 7 days to answer once, in its own words, or to accept it (`/v1/disputes/{id}/evidence`, `/accept`); the card network then rules. A dispute left unanswered is lost when its deadline passes, and the gateway closes it by itself; one the network rules for the merchant gives the money back, and the books show it. A disputed payment is never also refunded. The reviewer console lists every merchant's disputes and the refunds still waiting for the card network, and an alert email warns when a deadline is near. In the sandbox, the simulated card network opens a dispute and rules on it when asked (`POST /v1/sandbox/orders/{id}/dispute`, `POST /v1/sandbox/disputes/{id}/decide`). The deadline and the rules are placeholders for your lawyer and accountant. |
-| Merchant balance and statement | A merchant reads what the gateway is holding for it and has not yet sent, and what it owes the gateway for refunds and disputes (`GET /v1/balance`), and a statement over any period of up to a year: the balances at the start and at the end, the totals by type and every movement (the fee, the GST, what was due and sent, the network's charge, a refund, a chargeback and its reversal) with the payment each belongs to (`GET /v1/statement`). Nothing is stored beside the ledger: the figures are read from its entries, which are tied to a merchant through their payment, so they cannot disagree with the books, and the reviewer's ledger check (in the API; the console shows it later in M4) also says whether every entry that touches a merchant's accounts belongs to a merchant. What a merchant owes is taken out of its next card or UPI settlement when that falls due: the crypto worth the debt at the payment's market rate is kept back (never more than the settlement), the rest is sent, and the debt goes down by what was taken; a settlement taken whole is complete with nothing sent. The order shows it (`setOff`) and the statement has two more types, `SettlementSetOff` and `OwedRepaid` (migration 029). Payments made in stablecoins are not set off yet. |
+| Merchant balance and statement | A merchant reads what the gateway is holding for it and has not yet sent, and what it owes the gateway for refunds and disputes (`GET /v1/balance`), and a statement over any period of up to a year: the balances at the start and at the end, the totals by type and every movement (the fee, the GST, what was due and sent, the network's charge, a refund, a chargeback and its reversal) with the payment each belongs to (`GET /v1/statement`). Nothing is stored beside the ledger: the figures are read from its entries, which are tied to a merchant through their payment, so they cannot disagree with the books, and the reviewer's ledger check (in the API; the console shows it later in M4) also says whether every entry that touches a merchant's accounts belongs to a merchant. What a merchant owes is taken out of its next card or UPI settlement, or its next payment made in a stablecoin, when that falls due: the crypto worth the debt at the payment's market rate is kept back (never more than the settlement), the rest is sent, and the debt goes down by what was taken; a settlement taken whole is complete with nothing sent. The order or payment shows it (`setOff`) and the statement has two more types, `SettlementSetOff` and `OwedRepaid` (migrations 029 and 030). A reviewer reads the merchants that owe, since when and whether anything waits to take it from (`GET /v1/review/merchants/owing`), and an alert says when one has owed for a week with nothing to take it from. |
 | Payout schedule | A merchant is paid on a schedule instead of the moment its crypto is bought: `Immediate` (as before) or `Daily`, with a cut-off time in UTC and a delay of 0 to 30 days, so with a cut-off of 18:00 and a delay of 1 day a payment bought at 12:00 is paid at 18:00 the next day. The gateway sets one for everyone, and a merchant can be given its own in settings until M6; a merchant reads it (`GET /v1/settlement/schedule`). When a payment falls due is fixed once, when its crypto is bought (card and UPI) or when it is approved (a payment in a stablecoin), is shown on it as `settlementDueAt` and never moves; until then it waits, the books show the money as waiting to settle, the balance says when the merchant is next paid (`nextSettlementAt`), and the database refuses to send before the time. Calendar days in UTC, with no bank-holiday calendar. The figures are placeholders for your lawyer (compliance backlog A4). |
 | Hosted checkout | Every order comes with a signed link to a mobile-first page the gateway hosts. The customer sees the merchant, the amount in rupees and the deadline, and pays by UPI or card. The details go to the gateway's own processor; the page handles the bank's check (a one-time password, or approving a UPI request) and says in plain words why a payment did not go through, with the forms back to try again. Nothing typed is ever put back into a page or an address. Customers see only "waiting for payment", "payment received", "refund started", "refunded" or "expired": compliance holds look like any received payment. The page loads nothing from other sites and cannot be framed. |
 | Settlement wallets | Each merchant registers one wallet per network to be paid into. Every new wallet is screened: a clean one can receive payments only after a 24-hour cooling-off period, so a merchant can disable a wallet it did not add; a risky one, or one whose screening could not finish, waits for a reviewer; a sanctioned one can never be approved. Merchants see only neutral statuses. |
@@ -298,6 +298,7 @@ it checks for:
 | A card dispute the merchant has not answered | A warning, once the merchant has 48 hours or less left to answer (`DisputeDeadlineWarnHours`): a dispute left unanswered is lost, so a person may ask the merchant. |
 | A card dispute left open past its deadline | URGENT, once it is still open 30 minutes after its deadline (`StuckPaymentAfterMinutes`): the gateway closes such a dispute within seconds, so check that the gateway is running. |
 | A refund the card network has not confirmed | A warning, once it has waited 60 minutes since the merchant asked for it (`RefundPendingAfterMinutes`): the gateway keeps sending it, but the network may be down or keep refusing it, and the customer is waiting for the money. |
+| A merchant that owes the gateway money and has nothing to take it from | A warning, once the merchant has owed for 7 days (`MerchantOwesAfterDays`) and none of its payments is waiting to be paid out, so no settlement will take what it owes. The email names the merchant and the days, never the amount: the reviewer's list of merchants that owe has what each owes and since when. |
 | An approval the gateway gave up on | URGENT, for 7 days (`LapsedApprovalReportDays`) after the gateway gave up (24 hours after the approval): the customer may have been debited, so check the payment network's own report. |
 | A reconciliation difference | As soon as a run finds one; URGENT when the provider reports money the books do not have. |
 | A merchant notification the gateway gave up on | Within the last day. |
@@ -321,7 +322,7 @@ Gateway__Alerts__Smtp__Username=<from your email provider>
 Gateway__Alerts__Smtp__Password=<from your email provider>
 ```
 
-Several addresses are separated by commas. How long things may wait is also a setting: `Gateway__Alerts__ReviewWarnAfterHours` (18), `Gateway__Alerts__StuckPaymentAfterMinutes` (30, from 5 to 1440), `Gateway__Alerts__LapsedApprovalReportDays` (7, from 1 to 90), `Gateway__Alerts__DepositUnconfirmedAfterMinutes` (120, from 10 to 1440), `Gateway__Alerts__RupeePayoutUnconfirmedAfterMinutes` (120, from 10 to 1440), `Gateway__Alerts__DisputeDeadlineWarnHours` (48, from 1 to 168), `Gateway__Alerts__RefundPendingAfterMinutes` (60, from 10 to 1440) and `Gateway__Alerts__RemindAfterHours` (12). The settings are checked at startup; unencrypted SMTP is accepted only for
+Several addresses are separated by commas. How long things may wait is also a setting: `Gateway__Alerts__ReviewWarnAfterHours` (18), `Gateway__Alerts__StuckPaymentAfterMinutes` (30, from 5 to 1440), `Gateway__Alerts__LapsedApprovalReportDays` (7, from 1 to 90), `Gateway__Alerts__DepositUnconfirmedAfterMinutes` (120, from 10 to 1440), `Gateway__Alerts__RupeePayoutUnconfirmedAfterMinutes` (120, from 10 to 1440), `Gateway__Alerts__DisputeDeadlineWarnHours` (48, from 1 to 168), `Gateway__Alerts__RefundPendingAfterMinutes` (60, from 10 to 1440), `Gateway__Alerts__MerchantOwesAfterDays` (7, from 1 to 365) and `Gateway__Alerts__RemindAfterHours` (12). The settings are checked at startup; unencrypted SMTP is accepted only for
 a mail server on the same machine. If an email cannot be sent, the next check tries again.
 
 ### Merchant webhooks
@@ -557,6 +558,8 @@ in `GET /v1/orders/{id}/ledger`:
 | `Refund` | A refund the gateway paid the customer after the merchant had been paid. The merchant owes it. |
 | `Chargeback` | A disputed payment the card network took back. The merchant owes it. |
 | `ChargebackReversed` | The card network gave a disputed payment back because the merchant won. The merchant no longer owes it. |
+| `SettlementSetOff` | Part or all of a settlement kept back to repay what the merchant owed, in the settlement's own crypto. It leaves what is waiting to settle without being sent. |
+| `OwedRepaid` | What the merchant owed, repaid out of one of its settlements. The merchant no longer owes it. |
 | `Other` | A line on the merchant's accounts that none of the above explains. It is shown, never hidden, so the balances always add up. |
 
 A merchant's lines are found through the payment they belong to: every journal entry belongs to a payment and every payment to a
@@ -569,7 +572,7 @@ ones that do not (`unattributedEntries`); the console shows it with the rest of 
 Known limits: a payment in crypto settled in stablecoins (M8) that was sent before the payout schedule existed shows its fee, GST
 and network fee but no `SettlementDue` or `SettlementSent`, because it was sent in one step with nothing owed in between; the fee the
 gateway keeps from a customer's refund of a payment in crypto is shown as `Other`, because it is not the merchant's network fee;
-what a merchant owes is taken out of its card and UPI settlements and out of payments made in stablecoins (below), but not out of payments paid out in rupees; and a statement
+what a merchant owes is taken out of its card and UPI settlements and out of payments made in stablecoins ([What a merchant owes](#what-a-merchant-owes-the-gateway)), but not out of payments paid out in rupees; and a statement
 reads all of a merchant's entries to work out its opening balance, which is right for the sandbox and wants a stored balance
 before a merchant has many thousands of payments. What "waiting to settle" and "owed" mean in the merchant agreement, and when
 the gateway may hold or set off a merchant's money, are for your lawyer (compliance backlog A4); how chargebacks and their
@@ -767,6 +770,67 @@ dispute leaves it with the merchant; the sandbox charges no dispute fee; and a d
 refused. What is owed for disputes counts against the refund limit (`Gateway:Refunds:MaxOwedByMerchant`) from the moment the
 network takes the money until the merchant wins; the limit is judged on what the books say the merchant owes, plus refunds
 still waiting for the network.
+
+### What a merchant owes the gateway
+
+A merchant owes the gateway what the gateway paid out for it after the merchant had been paid: a refund (`Refund` in the
+statement) and a card dispute the network took back (`Chargeback`, until the merchant wins it: `ChargebackReversed`).
+`GET /v1/balance` shows the total as `owedToGateway`. The most a merchant may owe at a time is `MaxOwedByMerchant` (see
+[Merchant refunds](#merchant-refunds)); the limit is judged on what the books say the merchant owes, plus refunds still waiting for
+the network, so disputes count toward it.
+
+**It is taken out of the merchant's next settlement.** When a card or UPI order, or a payment made in a stablecoin, falls due to be
+paid out, the gateway first looks at what the merchant owes in the currency the customer paid. It decides once, under the lock on
+the merchant's refunds and disputes (so a refund arriving at that moment is counted or left for the next payment, never both), and
+saves the decision on the order or the payment before it sends anything:
+
+- A settlement worth more than the debt repays all of it. The crypto kept back is what the debt is worth at the payment's market
+  rate, rounded down, and the merchant is sent the rest.
+- A settlement worth less repays what it is worth, rounded up, and is taken whole: nothing is sent, the order or payment is
+  complete at once, and what is still owed waits for the next payment. The merchant is never charged more than it owes; the
+  gateway carries the rounding.
+- When nothing is owed the decision is saved all the same, as "nothing taken", so a send that is repeated after a failure sends
+  the same amount and never asks the books again.
+
+The merchant sees it on the order or the payment, next to the settlement that was really sent:
+
+```json
+"setOff": { "owedCurrency": "INR", "owedRepaid": "2500.00", "taken": "29.500000", "amountSent": "84.911400" }
+```
+
+and in its statement as `SettlementSetOff` (the crypto kept back, which leaves what is waiting to settle without being sent) and
+`OwedRepaid` (the debt it repays). `setOff` is `null` when nothing was taken. The ledger records it as `SETTLEMENT_SET_OFF`, through
+a clearing account of the gateway's own (`assets:merchant_set_off_clearing`) in each of the two assets, so the books balance in both;
+`CRYPTO_SENT` then pays out only the rest, and a settlement taken whole gets `SETTLEMENT_CLOSED`, which keeps the network fee the
+quote charged. The crypto kept back stays in the custodian's wallet and is owed to nobody, and the custody partner's report still
+matches the books, because the transfer is recorded for what was really sent. A payment paid out in rupees is not set off: it is
+sold and paid through the exchange and the payout network, not sent in a stablecoin.
+
+The database holds the rules whatever the code does: a set-off is written once, only while the order or payment waits to be
+sent, in its own two assets and never taking more than the merchant would be sent; one is sent only after it is decided, for
+exactly what is left; and one is completed with nothing sent only when all of it was taken and not before the merchant fell due
+(migrations 029 for orders and 030 for payments; refusals `OR009` to `OR012`).
+
+**A merchant that owes and has nothing to take it from is flagged to a reviewer.** A merchant that is paid as soon as it sells will
+always owe something for a moment before its next settlement takes it, so the flag is for a debt that stays: one that has gone
+`MerchantOwesAfterDays` (7) without being repaid while none of the merchant's payments is waiting to be paid out. A reviewer reads
+every merchant that owes, the one that has owed longest first, with what it owes in each currency, since when, when its next
+payment falls due, and whether anything waits at all:
+
+```bash
+curl -s http://127.0.0.1:5080/v1/review/merchants/owing -H "Authorization: Bearer $reviewer_session"
+```
+
+A debt begins when the merchant's balance goes above nothing and lasts until it is repaid to nothing: repaying part of it, or
+owing more on top, does not start a new one. The same merchants are reported by email alert (README, Email alerts), which names the
+merchant and the number of days and never an amount. A reviewer cannot record a repayment or write a debt off yet, so such a debt
+stays on the books until a settlement takes it. The reviewer console shows these merchants in M4's console part.
+
+Known limits: a payment paid out in rupees is not set off; a debt in a currency the payment was not made in is left for one that
+is; the quoted network fee is kept when a settlement is taken whole, though nothing was sent; the list reads each owing merchant's
+whole history to find since when it has owed, which is fine for the sandbox and wants a stored balance at volume. When the gateway
+may take a merchant's money, and from which payments, is for your lawyer (compliance backlog A4 and A16); how a set-off, a lost
+dispute and a debt that is never repaid are shown in the books and taxed is for your accountant (D8).
 
 ### Hosted checkout page
 
@@ -1115,6 +1179,7 @@ storage keeps them with its own retention rules.
 | `POST /v1/review/payout-destinations/{id}/approve`, `/reject`, `/disable` | Reviewer decisions on a payout destination, each with a `reason`. A destination whose holder is sanctioned cannot be approved. |
 | `GET /v1/review/disputes`, `GET /v1/review/disputes/ended`, `GET /v1/review/disputes/{id}` | Reviewers only: every merchant's card disputes still going (nearest deadline first, with the merchant, the hours left and the merchant's answer), the last 50 that ended (the one that ended last first), and one in full with its history. They only watch: nothing changes a dispute. |
 | `GET /v1/review/disputes/{id}/webhooks` | Reviewers only: the merchant notifications about a dispute, with their delivery state. |
+| `GET /v1/review/merchants/owing` | Reviewers only: the merchants that owe the gateway money, the one that has owed longest first: what each owes in each currency and since when, when its next payment falls due (`nextSettlementAt`, null when none waits) and `nothingWaiting`, which says that nothing can take the debt out of a settlement. Reviewers cannot record a repayment or write a debt off yet. |
 | `GET /v1/review/refunds/pending` | Reviewers only: the refunds merchants asked for that the card network has not confirmed, longest first, with how long each has waited. |
 | `GET /v1/review/ledger/balances` | Reviewers only: whole-ledger balances across all merchants, whether the ledger balances (`balancedPerAsset`), and whether every entry that touches a merchant's accounts belongs to a merchant (`merchantsAddUp`, with the `unattributedEntries` that do not). |
 | `GET /v1/review/system` | Reviewers only: the state of the database backups (`Ok`, `Failed`, `Stale`, `WaitingForFirst` or `NotSetUp`, with the latest successful attempt and the last seven), the problems the alert check sees now, and the alert emails sent lately. |

@@ -420,7 +420,7 @@ sweep reads every waiting payment on each run (it wants a "due by" filter at vol
 calendar; a waiting card or UPI order cannot be refunded or disputed (assumption 5; A16); a late card or UPI order has no alert
 until 4e; `nextSettlementAt` is read apart from the books.
 
-**Built (fourth part, 4d, steps 1 to 3, 2026-12-18 to 2026-12-20): what merchants owe.** Step 1: the ₹50,000 limit on what a
+**Built (fourth part, 4d, steps 1 to 4, 2026-12-18 to 2026-12-20): what merchants owe.** Step 1: the ₹50,000 limit on what a
 merchant may owe is judged on the books (refunds and card disputes, less what was won back or repaid) plus refunds still waiting
 for the network. Step 2: what a merchant owes is taken out of its card and UPI settlements (assumption 7). When an order falls
 due to be paid, the gateway decides once, under the lock on the merchant's refunds and disputes, how much of the stablecoins it
@@ -444,12 +444,23 @@ rest, since the payment's books already split what is due from what is sent), an
 merchant sees `setOff` on the payment next to its `settlement` (the transfer that was really sent), and the custody partner's
 report still matches the books, because the books record the transfer for what it sent. The database refuses a payment's
 set-off that changes, is written at any other time than while it waits to be sent, or takes more than the settlement, and a send
-or a close that does not match it. **Known limits:** payments paid out in rupees (M9) are not set off, because they are sold
-and paid through the exchange and the payout network rather than sent in a stablecoin; a debt in a currency the payment was not
-made in is left for one that is; a merchant that owes and has no settlement to take it from is not yet flagged to a reviewer (step 4,
-with the console); a settlement taken whole keeps the quoted network fee though nothing was sent, which is the accountant's to
-confirm (D8); and two settlements cannot take the same debt only because they take the same lock, which holds across instances in
-PostgreSQL.
+or a close that does not match it. Step 4: a merchant that owes and has no settlement to take it from is flagged to a reviewer
+(assumption 7). A merchant paid as soon as it sells always owes something for a moment before its next settlement takes it, so the
+flag is for a debt that stays: `MerchantBooks.OwedSince` works out from a merchant's entries when its present debt began (the
+movement that took what it owes above nothing; repaying part of it, or owing more on top, does not begin a new one), and
+`MerchantAccountService.ListOwingAsync` lists the merchants that owe (`IMerchantLedger.ListOwingAsync`: in PostgreSQL one grouped
+query over the receivable account, joined to the merchants' orders and payments), the one that has owed longest first, with what
+each owes in each currency, since when, and when its next payment falls due (`nextSettlementAt`; none means nothing waits to take
+the debt from). A reviewer reads it at `GET /v1/review/merchants/owing`. `MerchantDebtAlertChecks` warns when a merchant has owed
+`Gateway:Alerts:MerchantOwesAfterDays` (7, 1 to 365: a working assumption until the lawyer says how long the gateway may wait, A4)
+and none of its payments is waiting to be paid out; the text names the merchant and the days, never an amount. A reviewer cannot
+record a repayment or write a debt off yet (D8), so the debt stays on the books until a settlement takes it. **Known limits:**
+payments paid out in rupees (M9) are not set off, because they are sold and paid through the exchange and the payout network
+rather than sent in a stablecoin; a debt in a currency the payment was not made in is left for one that is; a settlement taken
+whole keeps the quoted network fee though nothing was sent, which is the accountant's to confirm (D8); two settlements cannot take
+the same debt only because they take the same lock, which holds across instances in PostgreSQL; the list of merchants that owe
+reads each owing merchant's whole history to find since when (as a statement does), which wants a stored balance at volume; and
+the console shows the list in 4e.
 
 ### M8: customers pay in stablecoins (started 2026-12-01)
 

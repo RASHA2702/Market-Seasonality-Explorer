@@ -209,10 +209,15 @@ public sealed class SystemStatusEndpointTests(GatewayApiFactory factory) : IClas
         clock.Advance(TimeSpan.FromDays(2) - TimeSpan.FromHours(1) + TimeSpan.FromMinutes(31)); // 31 minutes past the deadline, and nothing has closed it (the worker is off here)
         using (var reviewer = await host.SignInReviewerAsync())
         {
-            var late = Assert.Single((await GetAsync(reviewer)).Alerts.Open);
+            // The network took the disputed money back the day the disputes opened, so by now the merchant has owed the gateway for
+            // seven days with no payment waiting to be paid out: that is a second problem, reported on its own (MerchantDebtAlertChecks).
+            var open = (await GetAsync(reviewer)).Alerts.Open;
             Assert.Equal(
-                ("Urgent", $"Card dispute {Short(unanswered.DisputeId)} of client-a is 31 minutes past the merchant's deadline and still open. The gateway closes it by itself, so check that the gateway is running."),
-                (late.Severity, late.Text));
+                [
+                    ("Urgent", $"Card dispute {Short(unanswered.DisputeId)} of client-a is 31 minutes past the merchant's deadline and still open. The gateway closes it by itself, so check that the gateway is running."),
+                    ("Warning", "Merchant client-a has owed the gateway money for 7 days and has no payment waiting to be paid out, so nothing can take it out of a settlement. The merchants that owe are in the reviewer's list."),
+                ],
+                open.Select(problem => (problem.Severity, problem.Text)));
         }
     }
 

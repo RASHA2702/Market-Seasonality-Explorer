@@ -313,21 +313,8 @@ public sealed class CryptoPaymentSetOffScheduleTests : IDisposable
 
     private async Task<(PaymentOrder First, PaymentOrder Second)> TwoOrdersPaidOutAsync()
     {
-        var first = await _h.CreateOrderAsync();
-        var second = await _h.CreateOrderAsync();
-        Assert.True((await _h.StartCardAsync(first, "4111 1111 1111 1111")).IsPaid);
-        Assert.True((await _h.StartCardAsync(second, "4111 1111 1111 1111")).IsPaid);
-
-        _h.Time.Advance(OrdersDue - _h.Time.GetUtcNow());
-        await _h.OnRamp.ProcessPendingOrdersAsync(None);
-        foreach (var order in new[] { first, second })
-        {
-            var sent = await _h.Orders.FindAsync(order.OrderId, None) ?? throw new InvalidOperationException("The order is not stored.");
-            var completed = await _h.OnRamp.RecordConfirmationsAsync(Client, order.OrderId, sent.Transfer!.TransactionHash, 100, None);
-            Assert.Equal(OrderStatus.Completed, completed.Status);
-        }
-
-        return (first, second);
+        var orders = await StablecoinSteps.OrdersPaidOutAsync(_h, OrdersDue, 2);
+        return (orders[0], orders[1]);
     }
 }
 
@@ -347,6 +334,32 @@ internal static class StablecoinSteps
             services.AddSingleton<ICryptoPaymentProvider>(provider =>
                 new FlakyCryptoProvider(provider.GetRequiredService<SandboxCryptoPaymentProvider>(), provider.GetRequiredService<FlakyDeposits>()));
         });
+
+    /// <summary>
+    /// <paramref name="count"/> card orders of the merchant, paid at the start, sent to it when they fall due at <paramref name="due"/>
+    /// and confirmed: payments that are paid out and can be refunded.
+    /// </summary>
+    public static async Task<IReadOnlyList<PaymentOrder>> OrdersPaidOutAsync(ProcessorHarness harness, DateTimeOffset due, int count)
+    {
+        var orders = new List<PaymentOrder>();
+        for (var index = 0; index < count; index++)
+        {
+            var order = await harness.CreateOrderAsync();
+            Assert.True((await harness.StartCardAsync(order, "4111 1111 1111 1111")).IsPaid);
+            orders.Add(order);
+        }
+
+        harness.Time.Advance(due - harness.Time.GetUtcNow());
+        await harness.OnRamp.ProcessPendingOrdersAsync(None);
+        foreach (var order in orders)
+        {
+            var sent = await harness.Orders.FindAsync(order.OrderId, None) ?? throw new InvalidOperationException("The order is not stored.");
+            var completed = await harness.OnRamp.RecordConfirmationsAsync(ProcessorHarness.Client, order.OrderId, sent.Transfer!.TransactionHash, 100, None);
+            Assert.Equal(OrderStatus.Completed, completed.Status);
+        }
+
+        return orders;
+    }
 
     /// <summary>A payment of <paramref name="inr"/> rupees with the customer's deposit sent and confirmed on the chain, not yet processed.</summary>
     public static async Task<CryptoPaymentOrder> DepositedAsync(

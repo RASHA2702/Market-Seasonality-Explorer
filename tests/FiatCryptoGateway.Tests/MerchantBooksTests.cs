@@ -203,6 +203,74 @@ public sealed class MerchantBooksTests
         Assert.Equal(10_000m, MerchantBooks.Owed(entries.Take(entries.Count - 1), Fixtures.Inr.Id)); // before the dispute was won
     }
 
+    private static DateTimeOffset? OwedSince(IEnumerable<JournalEntry> entries, Asset asset) => MerchantBooks.OwedSince(MerchantBooks.Movements(entries), asset.Id);
+
+    [Fact]
+    public void ADebtBegins_AtTheMovementThatTookWhatTheMerchantOwesAboveNothing_AndOwingMoreOrLessOnTopDoesNotRestartIt()
+    {
+        var entries = Sample();
+
+        // The refund on day 2 began it; the dispute on day 3 made it bigger and winning it on day 4 made it smaller, but the merchant
+        // never owed nothing in between.
+        Assert.Equal(Noon.AddDays(2), OwedSince(entries, Fixtures.Inr));
+        Assert.Equal(Noon.AddDays(2), OwedSince(entries.Take(entries.Count - 1), Fixtures.Inr));
+        Assert.Equal(Noon.AddDays(2), OwedSince(entries.Take(entries.Count - 2), Fixtures.Inr));
+    }
+
+    [Fact]
+    public void WhenAMerchantRepaysEverything_ItOwesNothingSince_AndANewDebtBeginsAgain()
+    {
+        var refunded = Entry(EntryKinds.FiatRefunded, OrderA, Noon, (AccountCodes.ReceivableFromMerchants, EntrySide.Debit, Rupees(1_000m)));
+        var partlyRepaid = Entry(EntryKinds.SettlementSetOff, OrderA, Noon.AddDays(1), (AccountCodes.ReceivableFromMerchants, EntrySide.Credit, Rupees(400m)));
+        var repaid = Entry(EntryKinds.SettlementSetOff, OrderB, Noon.AddDays(2), (AccountCodes.ReceivableFromMerchants, EntrySide.Credit, Rupees(600m)));
+        var refundedAgain = Entry(EntryKinds.FiatRefunded, OrderB, Noon.AddDays(5), (AccountCodes.ReceivableFromMerchants, EntrySide.Debit, Rupees(250m)));
+
+        Assert.Equal(Noon, OwedSince([refunded, partlyRepaid], Fixtures.Inr));                 // part repaid: the same debt
+        Assert.Null(OwedSince([refunded, partlyRepaid, repaid], Fixtures.Inr));                // all repaid: no debt
+        Assert.Equal(Noon.AddDays(5), OwedSince([refunded, partlyRepaid, repaid, refundedAgain], Fixtures.Inr)); // a new one
+    }
+
+    [Fact]
+    public void ADebtIsOneAssetsOwn_AndAMerchantThatOwesNothingHasNoDebtToDate()
+    {
+        var entries = Sample();
+        var usdcRefund = Entry(EntryKinds.FiatRefunded, OrderB, Noon.AddDays(6), (AccountCodes.ReceivableFromMerchants, EntrySide.Debit, Usdc(5m)));
+
+        Assert.Null(OwedSince(entries, Fixtures.Usdc));                                         // nothing owed in USDC
+        Assert.Equal(Noon.AddDays(6), OwedSince([.. entries, usdcRefund], Fixtures.Usdc));      // owed in USDC from its own day
+        Assert.Equal(Noon.AddDays(2), OwedSince([.. entries, usdcRefund], Fixtures.Inr));       // the rupee debt is untouched
+        Assert.Null(OwedSince([], Fixtures.Inr));
+        Assert.Null(OwedSince(entries.Where(entry => entry.Kind is EntryKinds.CryptoPurchased or EntryKinds.CryptoSent), Fixtures.Inr)); // what is held for it is not a debt
+    }
+
+    [Fact]
+    public void AListOfMovementsThatIsMissing_IsRefused_NotTakenForNoMovements()
+    {
+        var refused = Assert.Throws<ArgumentNullException>(() => MerchantBooks.OwedSince(null!, Fixtures.Inr.Id));
+
+        Assert.Equal("movements", refused.ParamName); // refused at the door, not by whatever reads the list first
+    }
+
+    [Fact]
+    public void AMerchantThatHasBeenRepaidMoreThanItOwed_IsNotInDebt()
+    {
+        var refunded = Entry(EntryKinds.FiatRefunded, OrderA, Noon, (AccountCodes.ReceivableFromMerchants, EntrySide.Debit, Rupees(100m)));
+        var repaidTooMuch = Entry(EntryKinds.SettlementSetOff, OrderA, Noon.AddDays(1), (AccountCodes.ReceivableFromMerchants, EntrySide.Credit, Rupees(150m)));
+
+        Assert.Null(OwedSince([refunded, repaidTooMuch], Fixtures.Inr));
+    }
+
+    [Fact]
+    public void ADebtThatBeginsAfterTheMerchantWasRepaidMoreThanItOwed_BeginsAtItsOwnMovement_NotAtTheOldOne()
+    {
+        var refunded = Entry(EntryKinds.FiatRefunded, OrderA, Noon, (AccountCodes.ReceivableFromMerchants, EntrySide.Debit, Rupees(100m)));
+        var repaidTooMuch = Entry(EntryKinds.SettlementSetOff, OrderA, Noon.AddDays(1), (AccountCodes.ReceivableFromMerchants, EntrySide.Credit, Rupees(150m)));
+        var refundedAgain = Entry(EntryKinds.FiatRefunded, OrderB, Noon.AddDays(2), (AccountCodes.ReceivableFromMerchants, EntrySide.Debit, Rupees(80m))); // from -50 to 30
+
+        Assert.Null(OwedSince([refunded, repaidTooMuch], Fixtures.Inr));
+        Assert.Equal(Noon.AddDays(2), OwedSince([refunded, repaidTooMuch, refundedAgain], Fixtures.Inr));
+    }
+
     [Fact]
     public void ABalanceThatIsNegative_IsShown_NotHidden()
     {

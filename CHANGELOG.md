@@ -1,5 +1,42 @@
 # Change log
 
+## 2026-12-20 — M4, fourth part: what a merchant owes is taken out of its settlements
+
+- **Disputes count toward the refund limit.** The most a merchant may owe the gateway at a time (`Gateway:Refunds:MaxOwedByMerchant`,
+  ₹50,000) is judged on what the books say the merchant owes, plus refunds still waiting for the network: a card dispute counts from
+  the moment the network takes the money until the merchant wins it, and a dispute lost keeps counting. The refusal says what it
+  counts; its code, `MERCHANT_REFUND_LIMIT`, is the same. Nothing was changed in the database for this.
+- **What a merchant owes is taken out of its next settlement.** When a card or UPI order, or a payment made in a stablecoin, falls
+  due to be paid out, the gateway decides once, under the lock on the merchant's refunds and disputes, how much of the settlement
+  goes to the debt in the currency the customer paid: the debt at the payment's market rate, rounded down, when the settlement
+  covers it, otherwise the whole settlement, repaying what it is worth rounded up and never more than was owed. The decision is
+  saved on the order or the payment (`set_off`) before anything is sent, also when it takes nothing, so a send repeated after a
+  failure sends the same amount. The merchant is sent the rest; a settlement taken whole leaves nothing to send, and the order or
+  payment completes at once (`SETTLED_BY_SET_OFF`).
+- **The books and what the merchant sees.** `SETTLEMENT_SET_OFF` takes the crypto out of what is payable to the merchant and the
+  debt out of what it owes, each through the gateway's own clearing account (`assets:merchant_set_off_clearing`) in its own asset;
+  `CRYPTO_SENT` then pays out only the rest, and a settlement taken whole gets `SETTLEMENT_CLOSED`, which keeps the network fee the
+  quote charged. A payment's transfer is still recorded for what was really sent, so the custody partner's report still matches.
+  An order or a payment shows what was taken as `setOff` (`owedCurrency`, `owedRepaid`, `taken`, `amountSent`), and the statement
+  gains two types, `SettlementSetOff` and `OwedRepaid`.
+- **A merchant that owes and has nothing to take it from is flagged.** `GET /v1/review/merchants/owing` (reviewers only) lists the
+  merchants that owe, the one that has owed longest first: what each owes in each currency and since when (a debt begins when the
+  merchant's balance goes above nothing; repaying part of it or owing more on top does not begin a new one), when its next payment
+  falls due, and `nothingWaiting`. An email alert warns when a merchant has owed for `Gateway:Alerts:MerchantOwesAfterDays` days
+  (7, from 1 to 365) and none of its payments is waiting to be paid out, so no settlement will take it; it names the merchant and
+  the days, never an amount. A reviewer cannot record a repayment or write a debt off yet.
+- **Database:** two migrations, `029_order_settlement_set_off` and `030_crypto_payment_settlement_set_off`: a `set_off` column on
+  orders and on payments in crypto, and guards that hold whatever the code does (`OR009` to `OR012`): a set-off is written once,
+  only while the payment waits to be sent, in its own two assets and never taking more than the merchant would be sent; a send
+  needs the decision first and is for exactly what is left; a close with nothing sent needs all of it taken and the merchant to
+  have fallen due. A payment in a stablecoin can now move from ready-to-settle straight to completed. The database tests prove each
+  guard by its code and its words.
+- **Known limits:** a payment paid out in rupees (M9) is not set off; a debt in a currency the payment was not made in is left for a
+  payment that is; a settlement taken whole keeps the quoted network fee though nothing was sent (the accountant's, D8); the list of
+  merchants that owe reads each owing merchant's whole history, which wants a stored balance at volume; the console does not show
+  the list yet (M4's console part). Whether and when the gateway may take a merchant's money, and how long it may wait, are for the
+  lawyer (A4, A16); how a set-off, a lost dispute and a debt never repaid are booked and taxed is for the accountant (D8).
+
 ## 2026-12-18 — M4, third part: a merchant is paid on a payout schedule
 
 - **How soon a merchant is paid is now a setting.** The gateway has a default (`Gateway:Settlement:Schedule`) and a merchant can
