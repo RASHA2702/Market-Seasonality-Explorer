@@ -300,7 +300,7 @@ public static partial class CheckoutPage
             $"<tr><td><code>{Html.Encode(address.Address)}</code></td><td>{Html.Encode(address.Meaning)}</td></tr>"));
         var banks = model.Methods.Contains(PaymentMethod.Netbanking)
             ? string.Concat(SandboxTestInstruments.Banks.Select(bank =>
-                $"<tr><td><code>{Html.Encode(bank.Name)}</code></td><td>{Html.Encode(bank.Meaning)}</td></tr>"))
+                $"<tr><td><code class=\"wrap\">{Html.Encode(bank.Name)}</code></td><td>{Html.Encode(bank.Meaning)}</td></tr>"))
             : string.Empty;
         return $"""
             <details class="sandbox-help">
@@ -361,6 +361,7 @@ public static partial class CheckoutPage
         th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
         td small { display: block; color: var(--muted); }
         code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; white-space: nowrap; }
+        code.wrap { white-space: normal; }
         .buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0 0; }
         .after-status { margin: 12px 0 0; }
         button.secondary { background: transparent; color: var(--text); border: 1px solid var(--line); }

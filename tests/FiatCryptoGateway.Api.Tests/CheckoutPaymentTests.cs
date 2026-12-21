@@ -284,7 +284,7 @@ public sealed partial class CheckoutPaymentTests(GatewayApiFactory factory) : IC
     }
 
     [Theory]
-    [InlineData("sandbox-bank-low", "yes", "There was not enough money available")]
+    [InlineData("sandbox-bank-low", "yes", "There was not enough money available. Try a different way to pay.")]
     [InlineData("sandbox-bank", "no", "You declined the request, so nothing was charged")]
     [InlineData("sandbox-bank-silent", "yes", "The request timed out, so we could not confirm a charge")]
     public async Task NetbankingPayments_ThatEndBadly_SayWhy(string bank, string answer, string words)
@@ -370,7 +370,7 @@ public sealed partial class CheckoutPaymentTests(GatewayApiFactory factory) : IC
 
         foreach (var bank in SandboxTestInstruments.Banks)
         {
-            Assert.Contains($"<code>{bank.Name}</code>", help, StringComparison.Ordinal);
+            Assert.Contains($"<code class=\"wrap\">{bank.Name}</code>", help, StringComparison.Ordinal);
             Assert.Contains(bank.Meaning.Replace("'", "&#x27;", StringComparison.Ordinal), help, StringComparison.Ordinal);
         }
     }
@@ -633,6 +633,26 @@ public sealed partial class CheckoutPaymentTests(GatewayApiFactory factory) : IC
         // Every other message, and one for a code nobody has met yet, says nothing about charges at all.
         var silent = codes.Except(claimsNoCharge).Except(cannotBeSure).Select(CustomerMessages.ForDecline).Append(CustomerMessages.ForDecline("SOMETHING_NEW"));
         Assert.All(silent, text => Assert.DoesNotContain("charge", text, StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void TheDeclinesAnyWayOfPayingCanMeet_NeverNameACardOrAUpiAddress()
+    {
+        // A bank's customer, a UPI customer and a card's holder can all be told "your bank declined this payment" or "not enough money",
+        // and the gateway's own limits apply to all three: none of these messages may tell them to try a kind of payment they are not using.
+        var forEveryWayOfPaying = new[]
+        {
+            DeclineCodes.DoNotHonor, DeclineCodes.InsufficientFunds, DeclineCodes.CustomerDeclined, DeclineCodes.RailUnavailable, DeclineCodes.TimedOut,
+            DeclineCodes.AuthorizationLapsed, DeclineCodes.Superseded, DeclineCodes.OrderClosed, DeclineCodes.CurrencyNotAccepted,
+            DeclineCodes.AmountAboveLimit, DeclineCodes.MerchantDailyLimit, DeclineCodes.MerchantVelocityLimit,
+        };
+
+        Assert.All(forEveryWayOfPaying, code =>
+        {
+            var text = CustomerMessages.ForDecline(code);
+            Assert.DoesNotContain("card", text, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("UPI", text, StringComparison.Ordinal);
+        });
     }
 
     [Fact]

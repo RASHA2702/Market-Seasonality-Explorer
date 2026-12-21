@@ -100,11 +100,14 @@ public sealed class CheckoutPageNetbankingRenderTests
         var decoded = WebUtility.HtmlDecode(page); // a meaning may hold an apostrophe, which the page escapes
         foreach (var bank in SandboxTestInstruments.Banks)
         {
-            Assert.Contains($"<tr><td><code>{bank.Name}</code></td><td>{bank.Meaning}</td></tr>", decoded, StringComparison.Ordinal);
+            Assert.Contains($"<tr><td><code class=\"wrap\">{bank.Name}</code></td><td>{bank.Meaning}</td></tr>", decoded, StringComparison.Ordinal);
         }
 
-        Assert.Contains("4111 1111 1111 1111", page, StringComparison.Ordinal);
-        Assert.Contains("success@sandbox", page, StringComparison.Ordinal);
+        // A bank's name may wrap, so that the table fits a 390px phone; a card number and a UPI address never do.
+        Assert.Contains("code.wrap { white-space: normal; }", page, StringComparison.Ordinal);
+        Assert.Contains("code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; white-space: nowrap; }", page, StringComparison.Ordinal);
+        Assert.Contains("<td><code>4111 1111 1111 1111</code>", page, StringComparison.Ordinal);
+        Assert.Contains("<td><code>success@sandbox</code>", page, StringComparison.Ordinal);
     }
 
     private static CheckoutAttemptModel Attempt(string bank = "Sandbox Bank") =>

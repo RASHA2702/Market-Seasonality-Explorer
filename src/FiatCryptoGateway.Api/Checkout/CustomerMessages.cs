@@ -24,8 +24,8 @@ public static class CustomerMessages
 
     private static readonly Dictionary<string, string> Declines = new(StringComparer.Ordinal)
     {
-        [DeclineCodes.DoNotHonor] = "Your bank declined this payment. Try another card or a different way to pay.",
-        [DeclineCodes.InsufficientFunds] = "There was not enough money available. Try another card or a different way to pay.",
+        [DeclineCodes.DoNotHonor] = "Your bank declined this payment. Try a different way to pay.",
+        [DeclineCodes.InsufficientFunds] = "There was not enough money available. Try a different way to pay.",
         [DeclineCodes.ExpiredCard] = "This card has expired. Try another card.",
         [DeclineCodes.IncorrectSecurityCode] = "The security code was not accepted. Check it and try again.",
         [DeclineCodes.InvalidUpiAddress] = "That UPI address could not be found. Check it and try again.",

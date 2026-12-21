@@ -11,6 +11,9 @@
 - **It is a payment like any other.** The processor, the books, refunds, the settlement schedule, set-off and the alerts handle it
   unchanged: a merchant's refund of a netbanking payment goes back through the bank. Disputes stay card-only, so a netbanking payment
   is refused as `DISPUTE_NOT_SUPPORTED`.
+- **A bank's decline no longer says "try another card".** The two messages that every way of paying shares (the bank declined, and not
+  enough money) told a UPI customer, and now a netbanking customer, to "try another card or a different way to pay". They now say "try a
+  different way to pay", and a test pins that no message a card, a UPI address or a bank can all meet names a kind of payment.
 - **Risk.** A bank's name is shared by all its customers, so the rules that count one card's or address's tries and declines
   (`MaxTriesPerInstrument`, `RISK_AFTER_DECLINES`) do not apply to a bank; the cap on one payment and the merchant's daily and burst limits
   do.
