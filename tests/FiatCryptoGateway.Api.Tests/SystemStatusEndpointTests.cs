@@ -160,6 +160,19 @@ public sealed class SystemStatusEndpointTests(GatewayApiFactory factory) : IClas
         Assert.False(status.Alerts.EmailOn);
         Assert.Equal(0, status.Alerts.Recipients);
         Assert.Equal((48, 60), (status.Alerts.DisputeDeadlineWarnHours, status.Alerts.RefundPendingAfterMinutes)); // what the console marks by default
+        Assert.Equal(7, status.Alerts.MerchantOwesAfterDays);
+    }
+
+    [Fact]
+    public async Task TheStatus_SaysHowLongAMerchantMayOweBeforeItIsMarked_AsTheSettingsGiveIt()
+    {
+        using var host = factory.WithWebHostBuilder(builder => builder.UseSetting("Gateway:Alerts:MerchantOwesAfterDays", "3"));
+        using var reviewer = await host.SignInReviewerAsync();
+
+        using var response = await reviewer.GetAsync(SystemPath);
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+
+        Assert.Equal(3, json.RootElement.GetProperty("alerts").GetProperty("merchantOwesAfterDays").GetInt32()); // the name the console's code reads
     }
 
     [Fact]

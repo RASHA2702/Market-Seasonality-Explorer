@@ -87,6 +87,7 @@ public sealed record AlertStatus(
     int ReviewWarnAfterHours,
     int DisputeDeadlineWarnHours,
     int RefundPendingAfterMinutes,
+    int MerchantOwesAfterDays,
     IReadOnlyList<AlertProblem> Open,
     IReadOnlyList<AlertEmail> RecentEmails);
 
@@ -134,6 +135,7 @@ public sealed class SystemStatusService(
                 settings.ReviewWarnAfterHours,
                 settings.DisputeDeadlineWarnHours,
                 settings.RefundPendingAfterMinutes,
+                settings.MerchantOwesAfterDays,
                 open,
                 [.. emails.Select(entry => new AlertEmail(entry.SentAt, entry.Kind, entry.ProblemKeys.Count, AlertKeys.Describe(entry.ProblemKeys)))]));
     }

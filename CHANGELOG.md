@@ -1,5 +1,29 @@
 # Change log
 
+## 2026-12-21 — M4, fifth part: the console shows who owes, and a late order is reported
+
+- **An order whose merchant has not been paid is reported.** A card or UPI order waits with its crypto bought until its merchant
+  falls due on the payout schedule, and the gateway's own sweep then sends within seconds. An order still waiting
+  `Gateway:Alerts:StuckPaymentAfterMinutes` (30) after that is an URGENT alert: the custody partner or the database may be down, or
+  the merchant has no wallet the crypto can go to. An order that is only waiting for a due time still to come is never reported,
+  however long that is: the wait is counted from the time the merchant fell due. The text names a short
+  order ID, the merchant and how long ago the merchant fell due, never an amount or a customer; at most 200 orders are named, the
+  longest wait first. The alert email's summary now names this kind, and the merchants that owe with nothing to take it from, in
+  words. Nothing in the database changed.
+- **The console lists the merchants that owe.** A new section and tile, "Merchants that owe", show every merchant that owes the
+  gateway, the one that has owed longest first, as the server gives them: what it owes in each currency, since when, for how many days,
+  when its next payment falls due, and whether any of its payments is waiting. A merchant with nothing waiting that has owed the days
+  the alert goes by (`MerchantOwesAfterDays`) or more is outlined with a warning badge, counted on the gateway's clock; the status
+  response carries the setting for it as `alerts.merchantOwesAfterDays`. A reviewer cannot yet record a repayment or write a debt off.
+- **The console says whether the merchants' books add up.** A new "Merchants' books" tile beside the ledger's says `Add up` when every
+  entry on a merchant's account belongs to one merchant's payment, and otherwise `Do not add up` and how many entries belong to no
+  merchant.
+- **Fixed: the console's reconciliation line.** With no differences it named "the latest clean run", which was the run made last: a
+  day checked again after a newer one was named instead of the newest. It now names the newest day checked clean.
+- **Known limits:** an order whose crypto has not been bought yet (paid for, but the sweep cannot buy it) has no alert of its own; the
+  check reads every order waiting to be paid out on each pass, which wants a "due by" filter at volume, as the sweep does; a reviewer
+  cannot record a repayment or write a debt off (the accountant's, D8).
+
 ## 2026-12-20 — M4, fourth part: what a merchant owes is taken out of its settlements
 
 - **Disputes count toward the refund limit.** The most a merchant may owe the gateway at a time (`Gateway:Refunds:MaxOwedByMerchant`,

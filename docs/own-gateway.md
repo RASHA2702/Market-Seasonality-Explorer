@@ -399,7 +399,7 @@ to a merchant through the order or payment they belong to (a join: no new column
 accounts are shown to the merchant (payable, receivable, service fees, GST and network fee) and the gateway's own margin (spread,
 exchange gain or loss) is kept out; a line none of the eight named types explains is shown as `Other`. The reviewer's ledger check
 also reports whether every entry that touches one of those accounts belongs to a merchant (`merchantsAddUp` and
-`unattributedEntries`); the console shows it in 4e. **Known limits:** a payment in crypto settled in stablecoins (M8) was posted
+`unattributedEntries`); the console shows it as a tile (4e, below). **Known limits:** a payment in crypto settled in stablecoins (M8) was posted
 as one entry with no payable leg, so it showed its fee, GST and network fee but no settlement rows (4c, below, split it into due
 and sent); the fee kept from a customer's refund of a payment in crypto is shown as `Other`; a statement reads a merchant's whole
 history, which wants a stored balance before real volumes.
@@ -417,8 +417,8 @@ and 028, guards OR003 to OR008); the sweep sends a payment on its first run at o
 waiting payment is not stuck: the payout alert counts from the later of the approval and the day the merchant falls due. A
 merchant's balance gains `nextSettlementAt`. Payments paid out in rupees are not scheduled (assumption 4). **Known limits:** the
 sweep reads every waiting payment on each run (it wants a "due by" filter at volume); the cut-off is in UTC with no holiday
-calendar; a waiting card or UPI order cannot be refunded or disputed (assumption 5; A16); a late card or UPI order has no alert
-until 4e; `nextSettlementAt` is read apart from the books.
+calendar; a waiting card or UPI order cannot be refunded or disputed (assumption 5; A16); a late card or UPI order is reported by an
+alert (4e, below); `nextSettlementAt` is read apart from the books.
 
 **Built (fourth part, 4d, steps 1 to 4, 2026-12-18 to 2026-12-20): what merchants owe.** Step 1: the ₹50,000 limit on what a
 merchant may owe is judged on the books (refunds and card disputes, less what was won back or repaid) plus refunds still waiting
@@ -459,8 +459,30 @@ payments paid out in rupees (M9) are not set off, because they are sold and paid
 rather than sent in a stablecoin; a debt in a currency the payment was not made in is left for one that is; a settlement taken
 whole keeps the quoted network fee though nothing was sent, which is the accountant's to confirm (D8); two settlements cannot take
 the same debt only because they take the same lock, which holds across instances in PostgreSQL; the list of merchants that owe
-reads each owing merchant's whole history to find since when (as a statement does), which wants a stored balance at volume; and
-the console shows the list in 4e.
+reads each owing merchant's whole history to find since when (as a statement does), which wants a stored balance at volume.
+
+**Built (fifth part, 4e, 2026-12-21): the console, an alert for a late order and the reconciliation line.** Step 1:
+`OrderPayoutAlertChecks` reports a card or UPI order whose crypto was bought and whose merchant fell due to be paid
+`Gateway:Alerts:StuckPaymentAfterMinutes` (30) ago or more and has not been paid, as URGENT (key `order:stuck:{orderId}:payout`):
+the gateway's sweep sends within seconds, so the custody partner or the database is down, or the merchant has no wallet the crypto
+can go to. An order only waiting for its due time is never reported, however long: the wait is counted from the
+time the merchant fell due, so a merchant on a daily schedule is not reported for the days its payment was meant to wait, and an
+order with no due time (bought before schedules existed) is counted from its last change. The text names a short
+order ID, the merchant and the time, never an amount or a customer; at most 200 orders are named, the longest wait first. The
+email's summary (`AlertKeys`) names the new kind and the merchants that owe with nothing to take it from, and the wording of a
+length of time (`AlertText.Length`) is shared with the card payments' checks. Nothing in the database changed. Step 2: the
+console lists the merchants that owe (`GET /v1/review/merchants/owing`, in the order the server gives: the one that has owed
+longest first, never sorted by the page) with a tile that counts them and says how many have owed too long, marked by the
+alert's own rule (nothing waiting, and owed `MerchantOwesAfterDays` or more, on the server's clock; the setting reaches the page
+as `alerts.merchantOwesAfterDays` in the status), and a "Merchants' books" tile that says whether the merchants' figures add up
+to the ledger (`merchantsAddUp`) and how many entries belong to no merchant. The reconciliation line now names the newest day
+checked clean: it named the first clean run in the list, which is the run made last, so a day checked again after a newer one
+was named instead of the newest. **Known limits:** an order whose crypto has not been bought yet (paid for, but the sweep cannot
+buy it) has no alert of its own; the check reads every order waiting to be paid out on each pass (it wants a "due by" filter at
+volume, as the sweep does); a reviewer cannot record a repayment or write a debt off from the console (D8).
+
+**M4 is built.** **Next:** M5, netbanking and bank transfer (the last two payment methods), then M6 (merchant onboarding and
+dashboard) and M7 (the startup readiness pack).
 
 ### M8: customers pay in stablecoins (started 2026-12-01)
 

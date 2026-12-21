@@ -135,7 +135,10 @@ that owe (in PostgreSQL one grouped query over the receivable account, joined to
 merchant's history is read), `MerchantBooks.OwedSince` works out from a merchant's entries when its present debt began, and
 `MerchantAccountService.ListOwingAsync` puts them together with `NextSettlementDueAsync`, the one that has owed longest first. The
 reviewer's `GET /v1/review/merchants/owing` and `MerchantDebtAlertChecks` read it; the alert only reads the merchants with no payment
-waiting, and so does not read the others' histories. Nothing is stored beside the ledger.
+waiting, and so does not read the others' histories. Nothing is stored beside the ledger. The console reads the same list and marks a
+merchant with the alert's own rule (nothing waiting, and owed `MerchantOwesAfterDays` or more) on the server's clock; the setting
+reaches the page in the status response (`alerts.merchantOwesAfterDays`). The reviewer's ledger check (`merchantsAddUp`,
+`unattributedEntries`) is shown beside the ledger's own balance.
 
 ## Ledger postings for that order
 
@@ -521,6 +524,13 @@ The schema enforces in the database what the domain enforces in code:
   owed the gateway money for `MerchantOwesAfterDays` (7) while none of its payments is waiting to be paid out, longest first. A
   merchant paid as soon as it sells always owes something for a moment before its next settlement takes it, so only a debt that
   stays is reported. The text names the merchant and the whole days, never an amount.
+- **Orders whose merchant has not been paid.** `OrderPayoutAlertChecks` (on `IOrderStore`) lists the orders waiting with their crypto
+  bought (`CryptoPurchased`), reads each again, since the sweep may have sent it since the list was made, and reports one urgently
+  once its merchant fell due `StuckPaymentAfterMinutes` ago or more. The wait is counted from the order's `SettlementDueAt` (its
+  last event, the purchase, for an order with none), so the days a payout schedule makes a payment wait are not a stuck payment. At most 200 are named, the
+  longest wait first, by short order ID and merchant. It reads every waiting order on each pass, which wants a "due by" filter at
+  volume, as the sweep does; an order whose crypto has not been bought has no check of its own. `AlertText.Length` words a length
+  of time for this check and for the card payments' checks.
 - **When to email.** `AlertService` compares the problems with the last email in `ops.alert_log`: new keys mean an
   email; open problems are emailed again after `RemindAfterHours`; an empty list after problems means one "all
   clear". A failed send records nothing, so the next check tries again. The check holds a lock (the order lock, on an

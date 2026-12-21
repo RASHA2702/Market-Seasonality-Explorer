@@ -171,8 +171,8 @@ public sealed partial class ReviewConsoleTests(GatewayApiFactory factory) : ICla
         Assert.Contains("class=\"tile\" href=\"#disputes\"", page, StringComparison.Ordinal);
         Assert.Contains("Card disputes going</span>", page, StringComparison.Ordinal);
         // Asked for with the rest and shown after them, in the order the answers come back.
-        Assert.Contains("api('/v1/review/system'),\n      api('/v1/review/disputes'), api('/v1/review/disputes/ended'), api('/v1/review/refunds/pending'),\n    ]);", flat, StringComparison.Ordinal);
-        Assert.Contains("ledger, system, disputes, endedDisputes, pendingRefunds] = await Promise.all([", flat, StringComparison.Ordinal);
+        Assert.Contains("api('/v1/review/system'),\n      api('/v1/review/disputes'), api('/v1/review/disputes/ended'), api('/v1/review/refunds/pending'),\n      api('/v1/review/merchants/owing'),\n    ]);", flat, StringComparison.Ordinal);
+        Assert.Contains("ledger, system, disputes, endedDisputes, pendingRefunds, owing] = await Promise.all([", flat, StringComparison.Ordinal);
         Assert.Contains("renderSystem(system);\n    renderDisputes(disputes, endedDisputes, system.alerts);\n    renderPendingRefunds(pendingRefunds, system.alerts);", flat, StringComparison.Ordinal);
         // The list keeps the order the server gave (nearest deadline first); the page never sorts it.
         Assert.Contains("fill('dispute-list', ongoing, (dispute) => h('article',", page, StringComparison.Ordinal);
@@ -205,7 +205,7 @@ public sealed partial class ReviewConsoleTests(GatewayApiFactory factory) : ICla
         Assert.Contains("const noAddress = (delivery) => delivery.lastError === 'NO_WEBHOOK_CONFIGURED';", page, StringComparison.Ordinal);
         Assert.Contains("noAddress(delivery) ? ['', 'Not sent']", page, StringComparison.Ordinal);
         // Forgotten at sign-out like the rest.
-        Assert.Contains("'frozen-list', 'dispute-list', 'ended-dispute-list', 'refund-list', 'reconciliation-list',", page, StringComparison.Ordinal);
+        Assert.Contains("'frozen-list', 'dispute-list', 'ended-dispute-list', 'refund-list', 'owing-list', 'reconciliation-list',", page, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -367,6 +367,93 @@ public sealed partial class ReviewConsoleTests(GatewayApiFactory factory) : ICla
         Assert.Contains("byId('refund-list').replaceChildren(refunds.length\n      ? table(", page.Replace("\r\n", "\n", StringComparison.Ordinal), StringComparison.Ordinal);
         Assert.Contains("'No refunds are waiting for the card network.'", page, StringComparison.Ordinal);
         Assert.Contains("The gateway sends them again by itself, so nothing here needs a decision<span id=\"refund-mark-note\"></span>.</p>", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ConsolePage_ListsTheMerchantsThatOwe_AsTheServerOrdersThem_MarkingTheOnesWithNothingWaitingThatHaveOwedTheDaysTheAlertSettingsGive()
+    {
+        using var browser = factory.CreateClient();
+
+        var page = await browser.GetStringAsync(new Uri("/review", UriKind.Relative));
+        var flat = page.Replace("\r\n", "\n", StringComparison.Ordinal);
+
+        foreach (var id in new[] { "owing", "count-owing", "hint-owing", "owing-list", "owing-mark-note" })
+        {
+            Assert.Contains($"id=\"{id}\"", page, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("class=\"tile\" href=\"#owing\"", page, StringComparison.Ordinal);
+        Assert.Contains("Merchants that owe</span>", page, StringComparison.Ordinal);
+        Assert.Contains("<h2>Merchants that owe the gateway</h2>", page, StringComparison.Ordinal);
+        // Read with the rest and shown after the refunds, with the settings and the server's clock that the alert goes by.
+        Assert.Contains("api('/v1/review/merchants/owing')", page, StringComparison.Ordinal);
+        Assert.Contains("renderPendingRefunds(pendingRefunds, system.alerts);\n    renderOwing(owing, system.alerts, system.checkedAt);", flat, StringComparison.Ordinal);
+        // The list keeps the order the server gave (the longest debt first); the page never sorts it.
+        var shown = page[page.IndexOf("function renderOwing", StringComparison.Ordinal)..page.IndexOf("const aboutNames", StringComparison.Ordinal)];
+        Assert.DoesNotContain(".sort(", shown, StringComparison.Ordinal);
+        Assert.Contains("fill('owing-list', merchants, (merchant) => h('article',", shown, StringComparison.Ordinal);
+        // Marked as the alert reports it: nothing waiting, and owed the settings' days or more, counted on the server's clock. The number
+        // is the server's, not the page's, and the lead says what it is.
+        Assert.Contains("function renderOwing(merchants, alerts, checkedAt) {\n    const markDays = alerts.merchantOwesAfterDays;", flat, StringComparison.Ordinal);
+        Assert.Contains("byId('owing-mark-note').textContent = markDays + (markDays === 1 ? ' day' : ' days') + ' or more';", shown, StringComparison.Ordinal);
+        Assert.Contains("const now = new Date(checkedAt);", shown, StringComparison.Ordinal);
+        Assert.Contains("const owedFor = (merchant) => now - new Date(merchant.owingSince);", shown, StringComparison.Ordinal);
+        Assert.Contains("const overdue = (merchant) => merchant.nothingWaiting && owedFor(merchant) >= markDays * 86400000;", shown, StringComparison.Ordinal);
+        Assert.Contains("const tooLong = merchants.filter(overdue).length;", shown, StringComparison.Ordinal);
+        Assert.Contains("setTile('count-owing', 'hint-owing', String(merchants.length), '', tooLong ? tooLong + ' owed too long' : '', tooLong > 0);", shown, StringComparison.Ordinal);
+        Assert.Contains("class: 'item' + (overdue(merchant) ? ' overdue' : '')", shown, StringComparison.Ordinal);
+        Assert.Contains("h('span', { class: 'badge' + (overdue(merchant) ? ' warn' : ''), text: 'Nothing waiting to take it from' })", shown, StringComparison.Ordinal);
+        Assert.Contains("h('span', { class: 'badge ok', text: 'A payment is waiting' })", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("owedTooLongDays", page, StringComparison.Ordinal);
+        // What it owes in each currency, and since when, and when its next payment falls due.
+        Assert.Contains("merchant.debts.map((debt) => h('span', { class: 'amount', text: money(debt.owes.amount, debt.owes.asset) }))", shown, StringComparison.Ordinal);
+        Assert.Contains("['Owed since', merchant.debts.map((debt) => h('div', { text: money(debt.owes.amount, debt.owes.asset) + ', since ' + when(debt.since) }))]", shown, StringComparison.Ordinal);
+        Assert.Contains("['Next payment falls due', merchant.nextSettlementAt ? when(merchant.nextSettlementAt) : 'None is waiting']", shown, StringComparison.Ordinal);
+        Assert.Contains("['Owed for', days(merchant) < 1 ? 'Under a day' : days(merchant) + (days(merchant) === 1 ? ' day' : ' days')]", shown, StringComparison.Ordinal);
+        // Whole days, rounded down: a debt of a day and a half has been owed for one day, never two.
+        Assert.Contains("const days = (merchant) => Math.floor(owedFor(merchant) / 86400000);", shown, StringComparison.Ordinal);
+        Assert.Contains("merchant.merchant === merchant.clientId ? merchant.clientId : merchant.merchant + ' (' + merchant.clientId + ')'", shown, StringComparison.Ordinal);
+        Assert.Contains("'No merchant owes the gateway anything.'", shown, StringComparison.Ordinal);
+        // Nothing here records a repayment or writes a debt off, and the lead says why.
+        Assert.DoesNotContain("api('/v1/review/merchants/owing', 'POST'", page, StringComparison.Ordinal);
+        Assert.Contains("You cannot record a repayment or write a debt off yet, so a debt stays until a settlement takes it.</p>", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ConsolePage_ShowsWhetherTheMerchantsBooksAddUpToTheLedger_AndHowManyEntriesBelongToNoMerchant()
+    {
+        using var browser = factory.CreateClient();
+
+        var page = await browser.GetStringAsync(new Uri("/review", UriKind.Relative));
+
+        foreach (var id in new[] { "ledger-state", "merchants-books-state", "hint-merchants-books" })
+        {
+            Assert.Contains($"id=\"{id}\"", page, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("Merchants’ books</span>", page, StringComparison.Ordinal);
+        Assert.Contains("books.textContent = balances.merchantsAddUp ? 'Add up' : 'Do not add up';", page, StringComparison.Ordinal);
+        Assert.Contains("books.className = 'count ' + (balances.merchantsAddUp ? 'good' : 'bad');", page, StringComparison.Ordinal);
+        Assert.Contains("const unattributed = balances.unattributedEntries.length;", page, StringComparison.Ordinal);
+        Assert.Contains("byId('hint-merchants-books').textContent = unattributed ? unattributed + (unattributed === 1 ? ' entry belongs' : ' entries belong') + ' to no merchant' : '';", page, StringComparison.Ordinal);
+        // The ledger's own balance is still shown as it was, next to it.
+        Assert.Contains("state.textContent = balances.balancedPerAsset ? 'Balanced' : 'Out of balance';", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ConsolePage_NamesTheNewestDayCheckedInReconciliation_NotTheRunMadeLast()
+    {
+        using var browser = factory.CreateClient();
+
+        var page = await browser.GetStringAsync(new Uri("/review", UriKind.Relative));
+        var flat = page.Replace("\r\n", "\n", StringComparison.Ordinal);
+
+        // Runs arrive newest first, so the first clean one would be the one made last, and an older day checked again after a newer one
+        // would be named instead of the newest. The day is what is compared.
+        Assert.Contains("const newestClean = [...latest.values()].filter((run) => run.clean)\n      .reduce((newest, run) => (newest === null || run.day > newest.day ? run : newest), null);", flat, StringComparison.Ordinal);
+        Assert.Contains("\n      newestClean ? 'No differences. The newest day checked is ' + newestClean.day + ' (' + newestClean.provider + ').' : 'No reconciliation runs yet.');", flat, StringComparison.Ordinal);
+        Assert.DoesNotContain("find((run) => run.clean)", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("The latest clean run checked", page, StringComparison.Ordinal);
     }
 
     [Fact]
