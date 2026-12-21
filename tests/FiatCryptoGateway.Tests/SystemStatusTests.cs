@@ -144,6 +144,11 @@ public sealed class SystemStatusTests
         Assert.Equal("1 held payment", AlertKeys.Describe(["held:a:due"]));
         Assert.Equal("1 failed notification, 1 backup problem", AlertKeys.Describe(["backup:failed:20261126T090000", "webhook:x"]));
         Assert.Equal("1 card dispute needing attention", AlertKeys.Describe(["dispute:a:due"]));
+        Assert.Equal("1 order whose merchant has not been paid on time", AlertKeys.Describe(["order:stuck:a:payout"]));
+        Assert.Equal("2 merchants that owe the gateway with nothing to take it from", AlertKeys.Describe(["merchant:client-a:owes", "merchant:client-b:owes"]));
+        Assert.Equal(
+            "1 stuck payment, 2 orders whose merchant has not been paid on time, 1 refund waiting for the card network, 1 merchant that owes the gateway with nothing to take it from, 1 backup problem",
+            AlertKeys.Describe(["backup:stale", "merchant:client-a:owes", "refund:pending:c", "order:stuck:a:payout", "payment:uncaptured:b", "order:stuck:d:payout"]));
         Assert.Equal(
             "1 failed notification, 2 card disputes needing attention, 1 refund waiting for the card network, 1 backup problem",
             AlertKeys.Describe(["backup:stale", "refund:pending:c", "dispute:a:due", "dispute:b:late", "webhook:x"]));

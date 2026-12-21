@@ -67,10 +67,4 @@ public sealed class CardPaymentAlertChecks(
 
         return problems;
     }
-
-    /// <summary>"under a minute", "45 minutes" or "30 hours": whole units, hours from two hours on.</summary>
-    private static string Length(TimeSpan span) =>
-        span < TimeSpan.FromMinutes(1) ? "under a minute"
-        : span < TimeSpan.FromHours(2) ? Count((int)Math.Floor(span.TotalMinutes), "minute")
-        : Count((int)Math.Floor(span.TotalHours), "hour");
 }
