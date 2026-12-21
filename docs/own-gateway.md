@@ -484,6 +484,68 @@ volume, as the sweep does); a reviewer cannot record a repayment or write a debt
 **M4 is built.** **Next:** M5, netbanking and bank transfer (the last two payment methods), then M6 (merchant onboarding and
 dashboard) and M7 (the startup readiness pack).
 
+### M5: netbanking and bank transfer (started 2026-12-21)
+
+**WORKING ASSUMPTIONS** (the plan of 2026-12-21), for the lawyer, the accountant and the partner bank to confirm or replace.
+Every figure is a setting, and none is a statement of what the law or the banks require. All of it stays in the sandbox: there is
+no real bank, a "bank" is a name on a test list, and a customer's approval at it is a button on the checkout.
+
+**Where it starts.** Two payment methods, card and UPI, each a rail behind the one processor. The processor, the risk rules,
+refunds, the books and the settlement do not care which method a customer used.
+
+**Netbanking (built, 5a).**
+
+1. **Built like UPI.** The customer picks a bank on our checkout. The rail starts the payment and asks the customer to approve it at
+   their own bank (`BANK_APPROVAL`); the bank's answer authorises or declines it; the processor captures it as for any method.
+2. **We keep only the bank's name.** All that is kept of a netbanking payment is the bank's name, as the instrument's label: no brand,
+   no last digits, no issuing country, and never a bank login, which is typed only at the customer's own bank. The database refuses a
+   netbanking payment that has a brand or last digits, and any name that looks like a card number.
+3. **Four test banks, and only those.** The checkout lists exactly the rail's own banks: `sandbox-bank` approves; `sandbox-bank-low`
+   (the customer approves, the bank declines: `INSUFFICIENT_FUNDS`); `sandbox-bank-silent` never answers (the payment times out);
+   `sandbox-bank-offline` cannot be reached (`RAIL_UNAVAILABLE`). Any other code is refused (`TEST_BANK_ONLY`), exactly as written and
+   never repeated back. The "bank's page" is two buttons on the checkout, Approve and Decline, with nothing to type, and it says it
+   is a sandbox stand-in.
+4. **Risk.** A bank's name is shared by all its customers, so the rules that count the tries or the declines of one card or address
+   do not apply to a bank (`MaxTriesPerInstrument`, and holding a payment after earlier declines of the same instrument). The cap on
+   one payment, the merchant's daily limit and its velocity limit apply as to every method.
+5. **Refunds and disputes.** A merchant's refund of a netbanking payment goes back through the bank, as a UPI refund does. Disputes
+   stay card-only: a netbanking payment is refused as `DISPUTE_NOT_SUPPORTED`.
+6. **Database.** Migration 031 allows the new method and kind of approval, and adds two rules: a netbanking payment has no brand or
+   last digits, and only a netbanking payment waits for a bank's approval. Attempts already stored are unchanged.
+
+**Bank transfer (planned, 5b to 5e; nothing below is built yet).**
+
+7. **Instructions, not a login.** The checkout shows where to send the money: the beneficiary (a placeholder name), a **virtual
+   account number made for this one payment attempt**, its IFSC and bank, the exact amount, the deadline, and the networks that may
+   be used (IMPS, NEFT, RTGS).
+8. **The virtual account is the payment reference.** A credit is matched to a payment by the account it was sent to, never by a
+   remark the customer types. It is accepted only when its account exists, its attempt is still waiting, the amount is exact and the
+   order can still be paid. Anything else is returned to the sender, with a reason (unknown reference, wrong amount, late or closed,
+   already paid, order closed); nothing is guessed.
+9. **The window.** A transfer attempt waits longer than the 10 minutes of a card or UPI attempt, but never past the order's payment
+   deadline (15 minutes by default). Whether a real NEFT credit can arrive inside it is for the partner bank (A17): a late credit is
+   returned.
+10. **Credits arrive by a feed** that the processor's sweep polls, read at least once and acknowledged, each credit handled once by
+    its id.
+11. **Books.** A matched credit is booked as money received, as for any method. An unmatched credit is held in its own liability
+    account until it is returned; both appear in the daily report and the reconciliation.
+12. **The sandbox bank** limits each network as placeholders (IMPS up to ₹5,00,000, RTGS from ₹2,00,000, NEFT any amount) and delays
+    credits; a sandbox endpoint and checkout buttons stand in for the customer's bank app.
+13. **Refunds** of a transfer go back to the sending account through the rail; disputes stay card-only.
+
+**Slices.** 5a netbanking end to end (built). 5b the core of bank transfer with its PostgreSQL storage: virtual accounts, the credit
+feed, matching, returns and the books (migration 032). 5c bank transfer on the checkout, the sandbox transfer endpoint and refunds
+of transfers. 5d the console section, alerts and reconciliation. 5e docs, a real run with pictures and the summary. The storage is
+part of 5b rather than a slice of its own, so that the in-memory and the PostgreSQL modes never differ between two commits.
+
+**Built (first part, 5a, 2026-12-21): netbanking.** `PaymentMethod.Netbanking` and `ChallengeKind.BankApproval` join the domain; the
+rail is `INetbankingRail` (`SandboxNetbankingRail`, `sandbox-netbanking-network`), whose `Banks` the checkout lists, so the page and
+the rail cannot disagree; the processor is unchanged, as it never reads what a challenge means. `PaymentInstrument.IdentifiesCustomer`
+says whether an instrument is one customer's (a card or a UPI address) and the risk rules count tries and declines only for those.
+The checkout has a "Pay with netbanking" form (a bank list and one button), a step "Approve the payment at your bank" that updates by
+itself, and the test banks in the sandbox help. **Known limits:** no real bank is reached; a real bank page means sending the
+customer to the bank and receiving its signed return, which is for the partner bank (A17); the sandbox's four banks are a test list.
+
 ### M8: customers pay in stablecoins (started 2026-12-01)
 
 **WORKING ASSUMPTIONS**, for the lawyer and the accountant to confirm or replace. Everything below is simulated: there is no

@@ -1,15 +1,19 @@
 namespace FiatCryptoGateway.Domain.Payments;
 
-/// <summary>How a customer pays. Netbanking and bank transfer join these later.</summary>
+/// <summary>How a customer pays. Bank transfer joins these later.</summary>
 public enum PaymentMethod
 {
     Card,
     Upi,
+
+    /// <summary>The customer approves the payment at their own bank, which holds the account it comes from.</summary>
+    Netbanking,
 }
 
 /// <summary>
 /// What is kept about the way a customer paid. Never a card number or security code: a card is described by its brand,
-/// last four digits and the country of the bank that issued it, a UPI payment by its address. The label and last digits
+/// last four digits and the country of the bank that issued it, a UPI payment by its address, a netbanking payment by the name of
+/// the bank. No bank login is ever asked for or kept: the customer signs in at their own bank. The label and last digits
 /// are checked here, so no code path can store something that looks like a full card number in a payment attempt.
 /// </summary>
 public sealed record PaymentInstrument
@@ -48,7 +52,13 @@ public sealed record PaymentInstrument
 
     public PaymentMethod Method { get; }
 
-    /// <summary>Shown to the customer and reviewers, for example <c>Visa ····1111</c> or <c>success@sandbox</c>.</summary>
+    /// <summary>
+    /// Whether the label tells this customer's card or UPI address from every other customer's. The name of a bank, for netbanking,
+    /// does not: all its customers share it, so a limit on tries by it, or a count of declines by it, would fall on all of them at once.
+    /// </summary>
+    public bool IdentifiesCustomer => Method is PaymentMethod.Card or PaymentMethod.Upi;
+
+    /// <summary>Shown to the customer and reviewers, for example <c>Visa ····1111</c>, <c>success@sandbox</c> or <c>Sandbox Bank</c>.</summary>
     public string Label { get; }
 
     public string? Brand { get; }

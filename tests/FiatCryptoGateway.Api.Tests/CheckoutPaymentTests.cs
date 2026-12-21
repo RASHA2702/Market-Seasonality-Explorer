@@ -8,6 +8,7 @@ using FiatCryptoGateway.Api.Checkout;
 using FiatCryptoGateway.Api.Contracts;
 using FiatCryptoGateway.Application.Payments;
 using FiatCryptoGateway.Domain.Payments;
+using FiatCryptoGateway.Sandbox;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -21,7 +22,7 @@ public sealed partial class CheckoutPaymentTests(GatewayApiFactory factory) : IC
     private static readonly CancellationToken None = CancellationToken.None;
 
     [Fact]
-    public async Task ThePage_OffersUpiAndCardForms_ThatNeverCarryAValue()
+    public async Task ThePage_OffersUpiCardAndNetbankingForms_ThatNeverCarryAValue()
     {
         using var host = Host();
         using var merchant = Merchant(host);
@@ -33,13 +34,23 @@ public sealed partial class CheckoutPaymentTests(GatewayApiFactory factory) : IC
 
         Assert.Contains("Pay with UPI", page, StringComparison.Ordinal);
         Assert.Contains("Pay with a card", page, StringComparison.Ordinal);
+        Assert.Contains("Pay with netbanking", page, StringComparison.Ordinal);
         foreach (var attribute in new[] { "autocomplete=\"cc-number\"", "autocomplete=\"cc-exp\"", "autocomplete=\"cc-csc\"", "autocomplete=\"cc-name\"", "name=\"upi_address\"" })
         {
             Assert.Contains(attribute, page, StringComparison.Ordinal);
         }
 
-        Assert.DoesNotContain("Netbanking", page, StringComparison.Ordinal); // only the methods that have a network behind them
-        Assert.DoesNotContain("Bank transfer", page, StringComparison.Ordinal);
+        // Netbanking is a choice from the rail's own list of banks: the customer types nothing, and signs in at their bank.
+        Assert.Matches(@"<select id=""bank"" name=""bank"" required>", page);
+        foreach (var bank in SandboxTestInstruments.Banks)
+        {
+            Assert.Contains($"<option value=\"{bank.Code}\">{bank.Name}</option>", page, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("We never see your bank login.", page, StringComparison.Ordinal);
+        Assert.Contains("<input type=\"hidden\" name=\"method\" value=\"netbanking\">", page, StringComparison.Ordinal);
+        Assert.Contains("<option value=\"\" selected disabled>Choose your bank</option>", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("Bank transfer", page, StringComparison.Ordinal); // only the methods that have a network behind them
         Assert.DoesNotMatch(@"<input[^>]*type=""(text|password)""[^>]*\svalue=", page); // nothing typed is ever put back
         Assert.Matches(@"<input id=""card-code""[^>]*type=""password""", page); // the security code is masked as it is typed
         var policy = response.Headers.GetValues("Content-Security-Policy").Single();
@@ -238,6 +249,144 @@ public sealed partial class CheckoutPaymentTests(GatewayApiFactory factory) : IC
         Assert.Equal(order.CheckoutUrl, approved.Headers.Location);
         Assert.Contains("Payment received", await browser.GetStringAsync(Path(order)), StringComparison.Ordinal);
         Assert.Null((await browser.GetFromJsonAsync<CheckoutStatusResponse>(new Uri(Path(order) + "/status", UriKind.Relative)))!.Attempt);
+    }
+
+    [Fact]
+    public async Task NetbankingPayment_ShowsTheBanksStep_ThenPaysWhenTheCustomerApprovesThere()
+    {
+        using var host = Host();
+        using var merchant = Merchant(host);
+        var order = await ApiFlows.CreateOrderAsync(merchant);
+        using var browser = Browser(host);
+
+        using var started = await PostFormAsync(browser, order, "pay", new() { ["method"] = "netbanking", ["bank"] = "sandbox-bank" });
+        var page = await browser.GetStringAsync(Path(order));
+
+        Assert.Equal(order.CheckoutUrl, started.Headers.Location);
+        Assert.Contains("Approve the payment at your bank", page, StringComparison.Ordinal);
+        Assert.Contains("Approve the payment of ₹10,000.00 at Sandbox Bank", page, StringComparison.Ordinal);
+        Assert.Contains("<button type=\"submit\" name=\"approve\" value=\"yes\">Approve at the bank (sandbox)</button>", page, StringComparison.Ordinal); // sandbox: stands in for the bank's own page
+        Assert.Contains("<button type=\"submit\" name=\"approve\" value=\"no\" class=\"secondary\">Decline at the bank (sandbox)</button>", page, StringComparison.Ordinal);
+        Assert.Contains("<summary>Pay another way</summary>", page, StringComparison.Ordinal); // a customer may still change their mind
+        Assert.Contains("never enter real bank details", page, StringComparison.Ordinal);
+        // The stand-in for the bank has two buttons and nothing to type: no bank login can be entered on this page.
+        Assert.DoesNotMatch(@"<form[^>]*/authenticate[^>]*>(?:(?!</form>)[\s\S])*type=""(text|password)""", page);
+        var status = await browser.GetFromJsonAsync<CheckoutStatusResponse>(new Uri(Path(order) + "/status", UriKind.Relative));
+        Assert.Equal(("AwaitingPayment", "AwaitingAuthentication"), (status!.Status, status.Attempt));
+
+        using var approved = await PostFormAsync(browser, order, "authenticate", new() { ["attempt"] = AttemptIn(page), ["approve"] = "yes" });
+
+        Assert.Equal(order.CheckoutUrl, approved.Headers.Location);
+        Assert.Contains("Payment received", await browser.GetStringAsync(Path(order)), StringComparison.Ordinal);
+        Assert.Null((await browser.GetFromJsonAsync<CheckoutStatusResponse>(new Uri(Path(order) + "/status", UriKind.Relative)))!.Attempt);
+        var taken = Assert.Single(await Attempts(host).ListForOrderAsync(order.OrderId, None));
+        Assert.Equal((PaymentMethod.Netbanking, "Sandbox Bank"), (taken.Method, taken.Instrument.Label));
+    }
+
+    [Theory]
+    [InlineData("sandbox-bank-low", "yes", "There was not enough money available")]
+    [InlineData("sandbox-bank", "no", "You declined the request, so nothing was charged")]
+    [InlineData("sandbox-bank-silent", "yes", "The request timed out, so we could not confirm a charge")]
+    public async Task NetbankingPayments_ThatEndBadly_SayWhy(string bank, string answer, string words)
+    {
+        using var host = Host();
+        using var merchant = Merchant(host);
+        var order = await ApiFlows.CreateOrderAsync(merchant);
+        using var browser = Browser(host);
+        using var started = await PostFormAsync(browser, order, "pay", new() { ["method"] = "netbanking", ["bank"] = bank });
+        var attemptId = AttemptIn(await browser.GetStringAsync(Path(order)));
+
+        using var answered = await PostFormAsync(browser, order, "authenticate", new() { ["attempt"] = attemptId, ["approve"] = answer });
+        var page = await browser.GetStringAsync(Path(order));
+
+        Assert.Contains(words, page, StringComparison.Ordinal);
+        Assert.Contains("Pay with netbanking", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("Approve the payment at your bank", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ABankThatIsOffline_IsNeverReportedAsNothingCharged()
+    {
+        using var host = Host();
+        using var merchant = Merchant(host);
+        var order = await ApiFlows.CreateOrderAsync(merchant);
+        using var browser = Browser(host);
+
+        using var response = await PostFormAsync(browser, order, "pay", new() { ["method"] = "netbanking", ["bank"] = "sandbox-bank-offline" });
+        var page = await browser.GetStringAsync(Path(order));
+
+        Assert.Contains("we could not confirm a charge. If you were debited, it will be reversed by your bank.", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("nothing was charged", page, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Pay with netbanking", page, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("hdfc", "TEST_BANK_ONLY", "only the listed test banks work")]
+    [InlineData("4111111111111111", "TEST_BANK_ONLY", "only the listed test banks work")]
+    [InlineData("", "INVALID_BANK", "Choose your bank from the list")]
+    public async Task ABankNotInTheList_IsRefused_WithoutRepeatingIt_AndNothingIsKept(string bank, string code, string words)
+    {
+        using var host = Host();
+        using var merchant = Merchant(host);
+        var order = await ApiFlows.CreateOrderAsync(merchant);
+        using var browser = Browser(host);
+
+        using var refused = await PostFormAsync(browser, order, "pay", new() { ["method"] = "netbanking", ["bank"] = bank });
+        var page = await browser.GetStringAsync(refused.Headers.Location!.PathAndQuery);
+
+        Assert.EndsWith($"?problem={code}", refused.Headers.Location.ToString(), StringComparison.Ordinal);
+        Assert.Contains(words, page, StringComparison.Ordinal);
+        if (bank.Length > 0)
+        {
+            Assert.DoesNotContain(bank, string.Join('\n', refused.Headers.Location.ToString(), SandboxHelp().Replace(page, string.Empty)), StringComparison.Ordinal);
+        }
+
+        Assert.Empty(await Attempts(host).ListForOrderAsync(order.OrderId, None));
+    }
+
+    [Fact]
+    public async Task AnOverlongBank_IsRefusedAtTheDoor()
+    {
+        using var host = Host();
+        using var merchant = Merchant(host);
+        var order = await ApiFlows.CreateOrderAsync(merchant);
+        using var browser = Browser(host);
+
+        using var refused = await PostFormAsync(browser, order, "pay", new() { ["method"] = "netbanking", ["bank"] = new string('b', 41) });
+
+        Assert.EndsWith("?problem=INVALID_BANK", refused.Headers.Location!.ToString(), StringComparison.Ordinal);
+        Assert.Empty(await Attempts(host).ListForOrderAsync(order.OrderId, None));
+    }
+
+    [Fact]
+    public async Task TheSandboxHelp_ListsTheTestBanks_AndWhatEachDoes()
+    {
+        using var host = Host();
+        using var merchant = Merchant(host);
+        var order = await ApiFlows.CreateOrderAsync(merchant);
+        using var browser = Browser(host);
+
+        var help = SandboxHelp().Match(await browser.GetStringAsync(Path(order))).Value;
+
+        foreach (var bank in SandboxTestInstruments.Banks)
+        {
+            Assert.Contains($"<code>{bank.Name}</code>", help, StringComparison.Ordinal);
+            Assert.Contains(bank.Meaning.Replace("'", "&#x27;", StringComparison.Ordinal), help, StringComparison.Ordinal);
+        }
+    }
+
+    [Theory]
+    [InlineData(PaymentAttemptStatus.AwaitingAuthentication, ChallengeKind.BankApproval, CheckoutAttemptStep.ApproveAtBank)]
+    [InlineData(PaymentAttemptStatus.AwaitingAuthentication, ChallengeKind.UpiApproval, CheckoutAttemptStep.ApproveInUpiApp)]
+    [InlineData(PaymentAttemptStatus.AwaitingAuthentication, ChallengeKind.Otp, CheckoutAttemptStep.EnterCode)]
+    public void TheStepThePageShows_FollowsTheKindOfApprovalTheAttemptWaitsFor(PaymentAttemptStatus status, ChallengeKind kind, CheckoutAttemptStep step)
+    {
+        var now = new DateTimeOffset(2026, 11, 25, 6, 0, 0, TimeSpan.Zero);
+        var view = new PaymentAttemptView(
+            Guid.NewGuid(), Guid.NewGuid(), PaymentMethod.Netbanking, status, "Sandbox Bank", kind, 1, null, now.AddMinutes(5));
+
+        Assert.Equal(step, CheckoutEndpoints.AttemptModel(view, now)!.Step);
+        Assert.Equal(CheckoutAttemptStep.Ended, CheckoutEndpoints.AttemptModel(view, now.AddMinutes(5))!.Step); // out of time ends it, whatever it waited for
     }
 
     [Theory]
@@ -453,6 +602,7 @@ public sealed partial class CheckoutPaymentTests(GatewayApiFactory factory) : IC
         var refusals = new[]
         {
             "INVALID_CARD_NUMBER", "TEST_CARDS_ONLY", "INVALID_EXPIRY", "INVALID_SECURITY_CODE", "INVALID_INSTRUMENT", "INVALID_UPI_ADDRESS", "TEST_UPI_ONLY",
+            "INVALID_BANK", "TEST_BANK_ONLY",
             "WRONG_CODE", "PAYMENT_METHOD_UNAVAILABLE", "ORDER_NOT_PAYABLE", "ORDER_ALREADY_PAID", "PAYMENT_IN_PROGRESS", "TOO_MANY_ATTEMPTS",
         };
         Assert.All(refusals, code => Assert.Contains(code, CustomerMessages.RefusalCodesWithMessages));

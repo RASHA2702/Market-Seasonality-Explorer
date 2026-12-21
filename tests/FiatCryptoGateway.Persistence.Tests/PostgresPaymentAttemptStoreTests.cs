@@ -50,6 +50,7 @@ public sealed class PostgresPaymentAttemptStoreTests(PostgresFixture fixture)
     [InlineData(PaymentMethod.Card, "GB")]
     [InlineData(PaymentMethod.Card, null)]
     [InlineData(PaymentMethod.Upi, null)]
+    [InlineData(PaymentMethod.Netbanking, null)]
     public async Task TheIssuingCountry_IsKeptAsTheCardNetworkGaveIt(PaymentMethod method, string? country)
     {
         await using var services = fixture.BuildServices(TimeProvider.System);
@@ -62,6 +63,39 @@ public sealed class PostgresPaymentAttemptStoreTests(PostgresFixture fixture)
         var found = (await store.FindAsync(attempt.AttemptId, None))!;
 
         Assert.Equal((method, country, DeclineCodes.CardCountryNotAccepted), (found.Method, found.Instrument.IssuerCountry, found.DeclineCode));
+    }
+
+    [Fact]
+    public async Task ANetbankingAttempt_WaitingForTheCustomersBank_IsKeptAsGiven_WithNothingButTheBanksName()
+    {
+        await using var services = fixture.BuildServices(TimeProvider.System);
+        var store = services.GetRequiredService<IPaymentAttemptStore>();
+        var order = await OrderAsync(services);
+        var attempt = NewAttempt(order, Start, PaymentMethod.Netbanking);
+        await store.AddAsync(attempt, None);
+        attempt.RequireAuthentication("nb_1", ChallengeKind.BankApproval, 1, Start.AddSeconds(1));
+        await store.SaveAsync(attempt, None);
+
+        var waiting = (await store.FindAsync(attempt.AttemptId, None))!;
+
+        Assert.Equal((PaymentMethod.Netbanking, PaymentAttemptStatus.AwaitingAuthentication, "nb_1"), (waiting.Method, waiting.Status, waiting.RailReference));
+        Assert.Equal(new AuthenticationChallenge(ChallengeKind.BankApproval, 1, 0), waiting.Challenge);
+        Assert.Equal(new PaymentInstrument(PaymentMethod.Netbanking, "Sandbox Bank"), waiting.Instrument);
+        Assert.Equal((null, null, null), (waiting.Instrument.Brand, waiting.Instrument.Last4, waiting.Instrument.IssuerCountry));
+        Assert.Equal(attempt.Events, waiting.Events);
+
+        // The customer approves at the bank, and the payment goes on as any other.
+        attempt.Authorize("nb_1", Start.AddSeconds(2));
+        attempt.Capture(Unique("gp_pay"), Start.AddSeconds(3));
+        attempt.MarkRecordedOnOrder(Start.AddSeconds(4));
+        await store.SaveAsync(attempt, None);
+
+        var paid = (await store.FindAsync(attempt.AttemptId, None))!;
+
+        Assert.Equal((PaymentAttemptStatus.Captured, PaymentMethod.Netbanking), (paid.Status, paid.Method));
+        Assert.Equal(
+            [PaymentAttemptStatus.Started, PaymentAttemptStatus.AwaitingAuthentication, PaymentAttemptStatus.Authorized, PaymentAttemptStatus.Captured],
+            paid.Events.Select(entry => entry.To));
     }
 
     [Fact]
@@ -429,6 +463,52 @@ public sealed class PostgresPaymentAttemptStoreTests(PostgresFixture fixture)
         Assert.Equal(PostgresErrorCodes.CheckViolation, failure.SqlState);
     }
 
+    [Theory]
+    [InlineData("NETBANKING", "Sandbox Bank", "Visa", null, null, null, "ck_payment_attempt_netbanking_is_a_bank_name")]
+    [InlineData("NETBANKING", "Sandbox Bank", null, "1111", null, null, "ck_payment_attempt_netbanking_is_a_bank_name")]
+    [InlineData("NETBANKING", "Sandbox Bank", null, null, "IN", null, "ck_payment_attempt_issuer_country_on_cards")]
+    [InlineData("NETBANKING", "Bank 4111 1111 1111 1111", null, null, null, null, "payment_attempt_instrument_label_check")]
+    [InlineData("UPI", "success@sandbox", null, null, null, "BANK_APPROVAL", "ck_payment_attempt_bank_approval_is_netbanking")]
+    [InlineData("CARD", "Visa ····1111", "Visa", "1111", "IN", "BANK_APPROVAL", "ck_payment_attempt_bank_approval_is_netbanking")]
+    [InlineData("NETBANKING", "Sandbox Bank", null, null, null, "SMS_LINK", "payment_attempt_challenge_kind_check")]
+    [InlineData("WALLET", "Sandbox Wallet", null, null, null, null, "payment_attempt_method_check")]
+    public async Task TheDatabase_RefusesAPaymentThatItsMethodDoesNotAllow_EvenIfTheCodeSlips(
+        string method, string label, string? brand, string? last4, string? issuerCountry, string? challenge, string rule)
+    {
+        await using var services = fixture.BuildServices(TimeProvider.System);
+        var order = await OrderAsync(services);
+        await using var connection = await services.GetRequiredService<NpgsqlDataSource>().OpenConnectionAsync();
+        await using var command = new NpgsqlCommand(
+            """
+            INSERT INTO gateway.payment_attempt (
+                attempt_id, order_id, client_id, method, amount_asset_key, amount, status, instrument_label, instrument_brand, instrument_last4,
+                instrument_issuer_country, rail_reference, challenge_kind, challenge_max_tries, challenge_tries_used,
+                created_at, updated_at, expires_at, row_version)
+            VALUES (@id, @order, @client, @method, 'INR', 10000, @status, @label, @brand, @last4,
+                @country, @rail, @challenge, @max, @used,
+                now(), now(), now() + interval '10 minutes', 1)
+            """,
+            connection);
+        command.Parameters.AddWithValue("id", Guid.NewGuid());
+        command.Parameters.AddWithValue("order", order.OrderId);
+        command.Parameters.AddWithValue("client", order.ClientId);
+        command.Parameters.AddWithValue("method", method);
+        command.Parameters.AddWithValue("status", challenge is null ? "STARTED" : "AWAITING_AUTHENTICATION");
+        command.Parameters.AddWithValue("label", label);
+        command.Parameters.AddWithValue("brand", (object?)brand ?? DBNull.Value);
+        command.Parameters.AddWithValue("last4", (object?)last4 ?? DBNull.Value);
+        command.Parameters.AddWithValue("country", (object?)issuerCountry ?? DBNull.Value);
+        command.Parameters.AddWithValue("rail", challenge is null ? DBNull.Value : "rail_1");
+        command.Parameters.AddWithValue("challenge", (object?)challenge ?? DBNull.Value);
+        command.Parameters.AddWithValue("max", challenge is null ? DBNull.Value : 1);
+        command.Parameters.AddWithValue("used", challenge is null ? DBNull.Value : 0);
+
+        var failure = await Assert.ThrowsAsync<PostgresException>(() => command.ExecuteNonQueryAsync());
+
+        // Each row breaks exactly one rule, and the database says which: not just that something was wrong.
+        Assert.Equal((PostgresErrorCodes.CheckViolation, rule), (failure.SqlState, failure.ConstraintName));
+    }
+
     /// <summary>Identifiers are unique in the database for good, and tests share one, so each test makes its own.</summary>
     private static string Unique(string prefix) => $"{prefix}_{Guid.NewGuid():N}";
 
@@ -547,9 +627,12 @@ public sealed class PostgresPaymentAttemptStoreTests(PostgresFixture fixture)
             order.OrderId,
             order.ClientId,
             order.Quote.SourceAmount,
-            method == PaymentMethod.Card
-                ? new PaymentInstrument(PaymentMethod.Card, "Visa ····1111", "Visa", "1111", issuerCountry)
-                : new PaymentInstrument(PaymentMethod.Upi, "success@sandbox"),
+            method switch
+            {
+                PaymentMethod.Card => new PaymentInstrument(PaymentMethod.Card, "Visa ····1111", "Visa", "1111", issuerCountry),
+                PaymentMethod.Netbanking => new PaymentInstrument(PaymentMethod.Netbanking, "Sandbox Bank"),
+                _ => new PaymentInstrument(PaymentMethod.Upi, "success@sandbox"),
+            },
             at,
             Window);
 

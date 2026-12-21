@@ -22,14 +22,16 @@ public sealed class PaymentRiskEvaluator(IPaymentAttemptStore attempts, IOptions
         var policy = options.Value.ToPolicy();
         var amount = order.Quote.SourceAmount;
 
-        var instrumentActivity = await attempts.GetInstrumentActivityAsync(
-            instrument.Method, instrument.Label, now - policy.InstrumentWindow, cancellationToken);
+        // Only a card or a UPI address is counted by its own tries: the name of a bank is shared by all its customers.
+        var instrumentTries = instrument.IdentifiesCustomer
+            ? (await attempts.GetInstrumentActivityAsync(instrument.Method, instrument.Label, now - policy.InstrumentWindow, cancellationToken)).Tries
+            : 0;
         var merchantActivity = await attempts.GetMerchantActivityAsync(
             order.ClientId, amount.Asset.Id, now - policy.MerchantWindow, now - MerchantDay, cancellationToken);
 
         return PaymentRiskRules.Evaluate(
             policy,
             new RiskFacts(
-                order.ClientId, amount, instrument.Method, instrument.IssuerCountry, instrumentActivity.Tries, merchantActivity.Tries, merchantActivity.Volume));
+                order.ClientId, amount, instrument.Method, instrument.IssuerCountry, instrumentTries, merchantActivity.Tries, merchantActivity.Volume));
     }
 }

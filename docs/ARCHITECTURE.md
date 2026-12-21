@@ -22,7 +22,7 @@
 |---|---|---|
 | `IPriceFeed` | Fixed illustrative prices for 14 fiat currencies and 6 crypto assets | Exchange or FX rate feeds |
 | `IFiatPaymentProvider` | The gateway's own processor (default), or the earlier simulated partner with signed webhooks | The processor stays ours; a partner would be a different provider behind the same port |
-| `IPaymentRail` | A simulated card network and a simulated UPI network, test instruments only | A card network or acquirer; the UPI network through a sponsor bank |
+| `IPaymentRail` | A simulated card network, a simulated UPI network and a simulated netbanking network, test instruments only | A card network or acquirer; the UPI network through a sponsor bank; the customer's own bank, reached through the partner |
 | `IPaymentAttemptStore` | In memory | PostgreSQL |
 | `ILiquidityProvider` | Fills at the sandbox market price | Exchange or OTC desk |
 | `ICustodyProvider` | Format-checks addresses, fakes broadcasts | Custodian or self-custody wallet service |
@@ -224,12 +224,13 @@ for its tests. Only the chosen one is the order flow's provider and the source r
   steps happen: Started, then maybe AwaitingAuthentication, then Authorized, Captured and perhaps Refunded; or an
   end as Declined, AuthenticationFailed, Failed or Expired. A finished attempt never changes. An order has at most one
   captured payment: the code checks, and a unique index in PostgreSQL refuses a second.
-- **Rails.** One `IPaymentRail` per payment method (cards, UPI), each behind the interface a real network adapter will
-  implement. The sandbox rails take test instruments only, refuse any other number even if it passes the checksum,
+- **Rails.** One `IPaymentRail` per payment method (cards, UPI, netbanking), each behind the interface a real network adapter will
+  implement. A netbanking rail (`INetbankingRail`) also publishes the banks it offers, so the checkout lists exactly those; the
+  customer approves at their own bank (`BANK_APPROVAL`), so no bank login ever reaches the gateway. The sandbox rails take test instruments only, refuse any other number even if it passes the checksum,
   and say so without repeating what was typed. The API refuses to start if any rail is not a sandbox rail, if two
   rails serve one method, or if there are none.
 - **What is never kept.** The processor passes what a customer typed to the rail once. An attempt keeps the brand and
-  last four digits (or the UPI address). The type, the code and the database all refuse text that looks like a card
+  last four digits (or the UPI address, or the bank's name). The type, the code and the database all refuse text that looks like a card
   number, nothing typed is logged, and a test looks for it in the logs and the records.
 - **Steps and crashes.** Each step is saved before the next outside call: the attempt is saved when the network
   approves (before the money is taken), again when captured (before the order is told), and marked once the order
@@ -251,7 +252,8 @@ for its tests. Only the chosen one is the order flow's provider and the source r
   books do not have yet shows up as a difference until the sweep records it.
 - **Risk rules.** Before the network is asked, `PaymentRiskRules` judge the payment from settings under `Gateway:Risk`:
   only the allowed currencies (rupees), a cap on one payment, a limit on what the merchant has taken or has in progress
-  over a rolling 24 hours, how often one card or UPI address may be tried (across all merchants, to slow card testing), and
+  over a rolling 24 hours, how often one card or UPI address may be tried (across all merchants, to slow card testing; a bank
+  is not counted, as all its customers share its name), and
   how many tries a merchant's customers get in a short window. A merchant listed in `VerifiedMerchants` (full business
   verification) gets the higher caps; nobody is verified by default. The first rule that fails declines the payment: it is
   saved as a declined attempt with the rule's own code (so a person can see which), the network is never asked, nothing is

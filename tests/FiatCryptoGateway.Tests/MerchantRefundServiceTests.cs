@@ -61,6 +61,21 @@ public sealed class MerchantRefundServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task ANetbankingPayment_IsRefundedBackThroughItsBank_AndNotAPaisaMore()
+    {
+        var order = await _h.CompletedOrderAsync(method: PaymentMethod.Netbanking);
+
+        var first = await Refund(order, 2_500m);
+        var rest = await Refund(order, 7_500m);
+
+        Assert.Equal((MerchantRefundStatus.Succeeded, MerchantRefundStatus.Succeeded), (first.Status, rest.Status));
+        Assert.Equal("REFUND_EXCEEDS_PAYMENT", await RefusedAsync(() => Refund(order, 0.01m)));
+        Assert.Equal(2, _h.NetbankingRail.RefundCalls);
+        Assert.Equal(0, _h.CardRail.RefundCalls + _h.UpiRail.RefundCalls);
+        Assert.Equal(2, await _h.LedgerEntriesAsync(order, EntryKinds.FiatRefunded));
+    }
+
+    [Fact]
     public async Task AnOrderTheMerchantWasNotPaidFor_IsNotRefundedByTheMerchant()
     {
         var unpaid = await _h.CreateOrderAsync();

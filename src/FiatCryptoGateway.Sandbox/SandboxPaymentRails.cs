@@ -31,6 +31,18 @@ public sealed record TestCard(string Number, string Brand, CardScenario Scenario
 
 public sealed record TestUpiAddress(string Address, string Meaning);
 
+/// <summary>What a sandbox test bank does when the customer approves a payment there.</summary>
+public enum BankScenario
+{
+    Approves,
+    InsufficientFunds,
+    NeverAnswers,
+    Offline,
+}
+
+/// <summary>A published test bank for netbanking, and what it does. None is a real bank, and none asks for a login.</summary>
+public sealed record TestBank(string Code, string Name, BankScenario Scenario, string Meaning);
+
 /// <summary>
 /// The only instruments the sandbox accepts. They are the published test numbers payment providers use, so none is a
 /// real card; any other number, even one that passes the card checksum, is refused before it is stored or sent.
@@ -70,10 +82,25 @@ public static class SandboxTestInstruments
         new("unavailable@sandbox", "The UPI network is unavailable"),
     ];
 
+    /// <summary>The banks the sandbox offers for netbanking. They are named so that none can be taken for a real bank.</summary>
+    public static IReadOnlyList<TestBank> Banks { get; } =
+    [
+        new("sandbox-bank", "Sandbox Bank", BankScenario.Approves, "You approve the payment at the bank, and it is paid"),
+        new("sandbox-bank-low", "Sandbox Bank (low balance)", BankScenario.InsufficientFunds, "You approve the payment, and the bank declines: insufficient funds"),
+        new("sandbox-bank-silent", "Sandbox Bank (no answer)", BankScenario.NeverAnswers, "The bank never answers, and the payment times out"),
+        new("sandbox-bank-offline", "Sandbox Bank (offline)", BankScenario.Offline, "The bank's site is offline"),
+    ];
+
     public static bool TryGetCard(string digits, out TestCard card)
     {
         card = Cards.FirstOrDefault(candidate => string.Equals(candidate.Number, digits, StringComparison.Ordinal))!;
         return card is not null;
+    }
+
+    public static bool TryGetBank(string code, out TestBank bank)
+    {
+        bank = Banks.FirstOrDefault(candidate => string.Equals(candidate.Code, code, StringComparison.Ordinal))!;
+        return bank is not null;
     }
 }
 

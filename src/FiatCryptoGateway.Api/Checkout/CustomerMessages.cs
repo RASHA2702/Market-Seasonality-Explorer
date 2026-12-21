@@ -55,6 +55,8 @@ public static class CustomerMessages
         ["INVALID_SECURITY_CODE"] = "The security code is not valid. It has 3 digits, or 4 on American Express.",
         ["INVALID_INSTRUMENT"] = "Those payment details could not be read. Check them and try again.",
         ["INVALID_UPI_ADDRESS"] = "A UPI address looks like name@bank.",
+        ["INVALID_BANK"] = "Choose your bank from the list.",
+        ["TEST_BANK_ONLY"] = "This is a sandbox, so only the listed test banks work. Your choice was not accepted and nothing was kept.",
         ["WRONG_CODE"] = "That code was not right. Check the message from your bank and try again.",
         ["TEST_UPI_ONLY"] = "This is a sandbox, so only the listed test UPI addresses work. Your address was not accepted and nothing was kept.",
         ["PAYMENT_METHOD_UNAVAILABLE"] = "That way of paying is not available.",

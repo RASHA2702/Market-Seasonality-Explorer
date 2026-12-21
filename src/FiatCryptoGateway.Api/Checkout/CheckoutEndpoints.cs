@@ -77,6 +77,7 @@ public static partial class CheckoutEndpoints
             merchant?.CheckoutReturnUrl is { } returnUrl ? WithParameter(returnUrl, "order", order.OrderId) : null,
             safety.Value.Mode == GatewayMode.Sandbox,
             Methods(fiat.Value, rails),
+            Banks(fiat.Value, rails),
             attempt,
             CustomerMessages.IsKnownRefusal(problem) ? problem : null);
         return CheckoutPage.Render(http, model);
@@ -138,7 +139,7 @@ public static partial class CheckoutEndpoints
         return Back(http, links, order.OrderId, problem);
     }
 
-    /// <summary>The customer's answer to their bank's check: a one-time password, or (sandbox only) a stand-in for their UPI app.</summary>
+    /// <summary>The customer's answer to their bank's check: a one-time password, or (sandbox only) a stand-in for their UPI app or their bank's page.</summary>
     private static async Task<IResult> Authenticate(
         string token,
         HttpContext http,
@@ -318,6 +319,15 @@ public static partial class CheckoutEndpoints
 
                 var holder = form["card_name"].ToString().Trim();
                 return new CardInput(number, month, year, securityCode, holder.Length == 0 ? null : holder[..Math.Min(holder.Length, 60)]);
+            case "netbanking":
+                var bank = form["bank"].ToString();
+                if (bank.Length is 0 or > 40)
+                {
+                    problem = "INVALID_BANK";
+                    return null;
+                }
+
+                return new NetbankingInput(bank);
             default:
                 problem = "PAYMENT_METHOD_UNAVAILABLE";
                 return null;
@@ -332,7 +342,7 @@ public static partial class CheckoutEndpoints
             return new OtpResponse(code);
         }
 
-        // In the sandbox there is no phone, so the page's buttons stand in for the customer's UPI app.
+        // In the sandbox there is no phone and no bank site, so the page's buttons stand in for the customer's UPI app or bank.
         return sandbox && form["approve"].ToString() is "yes" or "no" ? new ApprovalResponse(form["approve"].ToString() == "yes") : null;
     }
 
@@ -367,6 +377,7 @@ public static partial class CheckoutEndpoints
             {
                 PaymentAttemptStatus.AwaitingAuthentication when view.Challenge == ChallengeKind.Otp => CheckoutAttemptStep.EnterCode,
                 PaymentAttemptStatus.AwaitingAuthentication when view.Challenge == ChallengeKind.UpiApproval => CheckoutAttemptStep.ApproveInUpiApp,
+                PaymentAttemptStatus.AwaitingAuthentication when view.Challenge == ChallengeKind.BankApproval => CheckoutAttemptStep.ApproveAtBank,
                 PaymentAttemptStatus.Started or PaymentAttemptStatus.AwaitingAuthentication or PaymentAttemptStatus.Authorized => CheckoutAttemptStep.Finishing,
                 PaymentAttemptStatus.Declined or PaymentAttemptStatus.AuthenticationFailed or PaymentAttemptStatus.Failed or PaymentAttemptStatus.Expired =>
                     view.DeclineCode == DeclineCodes.Superseded ? CheckoutAttemptStep.None : CheckoutAttemptStep.Ended,
@@ -384,6 +395,10 @@ public static partial class CheckoutEndpoints
     /// <summary>The ways to pay the page offers: what the processor has a network for. With the earlier partner there are none to type into.</summary>
     private static IReadOnlyList<PaymentMethod> Methods(FiatProviderOptions fiat, PaymentRailSet rails) =>
         fiat.Provider == FiatProviderChoice.Processor ? [.. rails.All.Select(rail => rail.Method).Distinct().Order()] : [];
+
+    /// <summary>The banks the page offers for netbanking: those of the netbanking rail, if the processor has one.</summary>
+    private static IReadOnlyList<NetbankingBank> Banks(FiatProviderOptions fiat, PaymentRailSet rails) =>
+        fiat.Provider == FiatProviderChoice.Processor ? [.. rails.All.OfType<INetbankingRail>().SelectMany(rail => rail.Banks)] : [];
 
     private static string? KnownOrNull(string code) => CustomerMessages.IsKnownRefusal(code) ? code : null;
 

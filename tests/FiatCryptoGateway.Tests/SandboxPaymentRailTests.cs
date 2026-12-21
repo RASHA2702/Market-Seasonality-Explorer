@@ -280,10 +280,10 @@ public sealed class SandboxPaymentRailTests
     [Fact]
     public void EveryRail_IsASandboxRail()
     {
-        IPaymentRail[] rails = [Card(), Upi()];
+        IPaymentRail[] rails = [Card(), Upi(), new SandboxNetbankingRail(_time)];
 
         Assert.All(rails, rail => Assert.True(rail.IsSandbox));
-        Assert.Equal([PaymentMethod.Card, PaymentMethod.Upi], rails.Select(rail => rail.Method));
+        Assert.Equal([PaymentMethod.Card, PaymentMethod.Upi, PaymentMethod.Netbanking], rails.Select(rail => rail.Method));
     }
 
     [Fact]

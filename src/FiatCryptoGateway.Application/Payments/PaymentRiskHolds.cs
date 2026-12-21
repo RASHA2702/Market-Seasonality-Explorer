@@ -28,8 +28,10 @@ public sealed class PaymentRiskHolds(IPaymentAttemptStore attempts, IOptions<Ris
         }
 
         var policy = options.Value.ToPolicy();
-        var declines = await attempts.CountDeclinesAsync(
-            taken.Instrument.Method, taken.Instrument.Label, taken.CreatedAt - policy.InstrumentWindow, taken.CreatedAt, cancellationToken);
+        var declines = taken.Instrument.IdentifiesCustomer
+            ? await attempts.CountDeclinesAsync(
+                taken.Instrument.Method, taken.Instrument.Label, taken.CreatedAt - policy.InstrumentWindow, taken.CreatedAt, cancellationToken)
+            : 0;
         return PaymentRiskRules.HoldReasons(policy, new TakenPaymentFacts(order.ClientId, taken.Amount, declines));
     }
 

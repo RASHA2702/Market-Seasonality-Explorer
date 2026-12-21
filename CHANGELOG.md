@@ -1,5 +1,27 @@
 # Change log
 
+## 2026-12-21 — M5, first part: netbanking
+
+- **A customer can pay by netbanking.** The checkout has a third form, "Pay with netbanking": the customer picks a bank from a list and
+  presses one button. The page then asks them to approve the payment at their own bank and updates by itself once they have. The
+  gateway never sees a bank login: all that is kept of the payment is the bank's name. In the sandbox there are four test banks (one
+  approves, one approves and then declines for insufficient funds, one never answers, one is offline), and the "bank's page" is two
+  buttons, Approve and Decline, with nothing to type, labelled as a sandbox stand-in. Any other bank is refused without being repeated
+  back, and the page lists exactly the banks the rail has.
+- **It is a payment like any other.** The processor, the books, refunds, the settlement schedule, set-off and the alerts handle it
+  unchanged: a merchant's refund of a netbanking payment goes back through the bank. Disputes stay card-only, so a netbanking payment
+  is refused as `DISPUTE_NOT_SUPPORTED`.
+- **Risk.** A bank's name is shared by all its customers, so the rules that count one card's or address's tries and declines
+  (`MaxTriesPerInstrument`, `RISK_AFTER_DECLINES`) do not apply to a bank; the cap on one payment and the merchant's daily and burst limits
+  do.
+- **The database.** Migration 031 allows the new method and the new kind of approval, and adds two rules: a netbanking payment has no
+  card brand and no last digits (an issuing country was already refused for anything but a card), and only a netbanking payment waits for
+  a bank's approval. Payments already stored are unchanged.
+- **Plan.** The rest of M5 (bank transfer, with virtual accounts, matching and returns) is planned in `docs/own-gateway.md` as working
+  assumptions, with its PostgreSQL storage built together with the code that uses it. The partner bank's side is flagged as A17 in the
+  compliance backlog.
+- **Known limits:** no real bank is reached; the four banks are a test list; a real bank page is for the partner bank (A17).
+
 ## 2026-12-21 — M4, fifth part: the console shows who owes, and a late order is reported
 
 - **An order whose merchant has not been paid is reported.** A card or UPI order waits with its crypto bought until its merchant

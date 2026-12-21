@@ -35,6 +35,9 @@ public enum ChallengeKind
 
     /// <summary>The customer approves a UPI collect request in their UPI app.</summary>
     UpiApproval,
+
+    /// <summary>The customer signs in at their own bank and approves the payment there (netbanking).</summary>
+    BankApproval,
 }
 
 public sealed record AttemptEvent(int Sequence, PaymentAttemptStatus? From, PaymentAttemptStatus To, DateTimeOffset OccurredAt, string Reason);

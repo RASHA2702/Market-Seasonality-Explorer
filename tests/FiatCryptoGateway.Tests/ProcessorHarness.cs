@@ -350,6 +350,7 @@ public sealed class ProcessorHarness : IDisposable
         CardNetwork = new SandboxCardRail(Time);
         CardRail = new FlakyRail(CardNetwork);
         UpiRail = new FlakyRail(new SandboxUpiRail(Time));
+        NetbankingRail = new FlakyRail(new SandboxNetbankingRail(Time));
         Locks = new LockWatch(new InMemoryOrderLocks());
         AttemptStore = new FlakyAttemptStore(new InMemoryPaymentAttemptStore());
         var services = new ServiceCollection();
@@ -367,6 +368,7 @@ public sealed class ProcessorHarness : IDisposable
         services.RemoveAll<IPaymentRail>();
         services.AddSingleton<IPaymentRail>(CardRail);
         services.AddSingleton<IPaymentRail>(UpiRail);
+        services.AddSingleton<IPaymentRail>(NetbankingRail);
         services.RemoveAll<SandboxCardRail>();
         services.AddSingleton(CardNetwork); // the network the disputes simulator asks is the one that took the payments
         services.RemoveAll<IOrderLocks>();
@@ -392,6 +394,8 @@ public sealed class ProcessorHarness : IDisposable
     public FlakyRail CardRail { get; }
 
     public FlakyRail UpiRail { get; }
+
+    public FlakyRail NetbankingRail { get; }
 
     public LockWatch Locks { get; }
 
@@ -445,15 +449,18 @@ public sealed class ProcessorHarness : IDisposable
     }
 
     /// <summary>
-    /// An order paid through the processor (by a card needing no code, or by UPI) and completed: the crypto reached the
+    /// An order paid through the processor (by a card needing no code, by UPI or by netbanking) and completed: the crypto reached the
     /// merchant's wallet, or went to what the merchant owed the gateway, so the merchant has been paid for it.
     /// </summary>
     public async Task<PaymentOrder> CompletedOrderAsync(decimal amount = 10_000m, PaymentMethod method = PaymentMethod.Card, string client = Client)
     {
         var order = await CreateOrderAsync(amount, client: client, address: client == Client ? Address : OtherAddress);
-        var paid = method == PaymentMethod.Card
-            ? await StartCardAsync(order, "4111 1111 1111 1111")
-            : await ApproveAsync(order, await StartUpiAsync(order));
+        var paid = method switch
+        {
+            PaymentMethod.Card => await StartCardAsync(order, "4111 1111 1111 1111"),
+            PaymentMethod.Netbanking => await ApproveAsync(order, await StartNetbankingAsync(order)),
+            _ => await ApproveAsync(order, await StartUpiAsync(order)),
+        };
         if (!paid.IsPaid)
         {
             throw new InvalidOperationException($"The test payment was not taken: {paid.Status}.");
@@ -477,6 +484,9 @@ public sealed class ProcessorHarness : IDisposable
 
     public Task<PaymentAttemptView> StartUpiAsync(PaymentOrder order, string address = SandboxTestInstruments.SuccessfulUpiAddress) =>
         Processor.StartAsync(order.OrderId, new UpiInput(address), None);
+
+    public Task<PaymentAttemptView> StartNetbankingAsync(PaymentOrder order, string bank = "sandbox-bank") =>
+        Processor.StartAsync(order.OrderId, new NetbankingInput(bank), None);
 
     public Task<PaymentAttemptView> AnswerAsync(PaymentOrder order, PaymentAttemptView attempt, AuthenticationResponse answer) =>
         Processor.AuthenticateAsync(order.OrderId, attempt.AttemptId, answer, None);

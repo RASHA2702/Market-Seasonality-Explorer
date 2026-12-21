@@ -44,9 +44,9 @@ public sealed record RiskPolicy(
 /// <summary>What the processor measured about one payment that is about to be tried.</summary>
 /// <param name="ClientId">The merchant the order belongs to.</param>
 /// <param name="Amount">What the customer is about to pay.</param>
-/// <param name="Method">How: by card or UPI.</param>
+/// <param name="Method">How: by card, UPI or netbanking.</param>
 /// <param name="CardIssuerCountry">For a card, the country of the bank that issued it, if the card network said.</param>
-/// <param name="InstrumentTries">Earlier tries with this card or UPI address in the instrument window, however they ended.</param>
+/// <param name="InstrumentTries">Earlier tries with this card or UPI address in the instrument window, however they ended; none for a method with no instrument of the customer's own (netbanking).</param>
 /// <param name="MerchantTries">Earlier tries by any customer of this merchant in the merchant window.</param>
 /// <param name="MerchantVolume">What the merchant has taken, or has in progress, in the last 24 hours, in the payment's currency.</param>
 public sealed record RiskFacts(

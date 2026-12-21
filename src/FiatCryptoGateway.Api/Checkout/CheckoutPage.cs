@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text.Encodings.Web;
 using System.Text.Unicode;
 using FiatCryptoGateway.Application.OnRamp;
+using FiatCryptoGateway.Application.Payments;
 using FiatCryptoGateway.Domain.Payments;
 using FiatCryptoGateway.Sandbox;
 
@@ -20,6 +21,9 @@ public enum CheckoutAttemptStep
     /// <summary>A request was sent to the customer's UPI app.</summary>
     ApproveInUpiApp,
 
+    /// <summary>The customer is at their own bank (netbanking), which asks them to approve the payment.</summary>
+    ApproveAtBank,
+
     /// <summary>The bank has approved; the money is being taken.</summary>
     Finishing,
 
@@ -27,7 +31,7 @@ public enum CheckoutAttemptStep
     Ended,
 }
 
-/// <summary>The customer's latest attempt. <c>Label</c> is the brand and last four digits, or the UPI address.</summary>
+/// <summary>The customer's latest attempt. <c>Label</c> is the brand and last four digits, the UPI address, or the name of the bank.</summary>
 public sealed record CheckoutAttemptModel(
     CheckoutAttemptStep Step, Guid AttemptId, string Label, int TriesLeft, string? DeclineCode, string Status);
 
@@ -43,6 +47,7 @@ public sealed record CheckoutPageModel(
     Uri? ReturnUrl,
     bool Sandbox,
     IReadOnlyList<PaymentMethod> Methods,
+    IReadOnlyList<NetbankingBank> Banks,
     CheckoutAttemptModel? Attempt = null,
     string? Problem = null);
 
@@ -141,6 +146,7 @@ public static partial class CheckoutPage
         {
             CheckoutAttemptStep.EnterCode => CodeForm(model, token, attempt) + AnotherWay(ways),
             CheckoutAttemptStep.ApproveInUpiApp => UpiRequest(model, token, attempt) + AnotherWay(ways),
+            CheckoutAttemptStep.ApproveAtBank => BankApproval(model, token, attempt) + AnotherWay(ways),
             CheckoutAttemptStep.Finishing => StatusBox("neutral", ClockIcon, "Finishing your payment", "Your bank has approved it. This takes a moment."),
             _ => ways,
         };
@@ -160,7 +166,8 @@ public static partial class CheckoutPage
     {
         var upi = model.Methods.Contains(PaymentMethod.Upi) ? UpiForm(model, token) : string.Empty;
         var card = model.Methods.Contains(PaymentMethod.Card) ? CardForm(model, token) : string.Empty;
-        return upi + card;
+        var netbanking = model.Methods.Contains(PaymentMethod.Netbanking) && model.Banks.Count > 0 ? NetbankingForm(model, token) : string.Empty;
+        return upi + card + netbanking;
     }
 
     private static string AnotherWay(string ways) =>
@@ -203,6 +210,27 @@ public static partial class CheckoutPage
         </section>
         """;
 
+    // The customer picks a bank and signs in there: no bank login is ever typed into this page.
+    private static string NetbankingForm(CheckoutPageModel model, string token)
+    {
+        var banks = string.Concat(model.Banks.Select(bank => $"""<option value="{Html.Encode(bank.Code)}">{Html.Encode(bank.Name)}</option>"""));
+        return $"""
+            <section class="option">
+              <h2>Pay with netbanking</h2>
+              <form method="post" action="{token}/pay">
+                <input type="hidden" name="method" value="netbanking">
+                <label class="field" for="bank">Your bank</label>
+                <select id="bank" name="bank" required>
+                  <option value="" selected disabled>Choose your bank</option>
+                  {banks}
+                </select>
+                <p class="note">You approve the payment at your bank. We never see your bank login.</p>
+                <button type="submit">Pay {Html.Encode(model.Amount)}</button>
+              </form>
+            </section>
+            """;
+    }
+
     private static string CodeForm(CheckoutPageModel model, string token, CheckoutAttemptModel attempt)
     {
         var tries = attempt.TriesLeft.ToString(CultureInfo.InvariantCulture);
@@ -239,6 +267,25 @@ public static partial class CheckoutPage
             """;
     }
 
+    private static string BankApproval(CheckoutPageModel model, string token, CheckoutAttemptModel attempt)
+    {
+        var text = $"Approve the payment of {model.Amount} at {attempt.Label}. This page updates by itself once you have.";
+        var standIn = model.Sandbox
+            ? $"""
+              <form method="post" action="{token}/authenticate" class="buttons">
+                <input type="hidden" name="attempt" value="{attempt.AttemptId}">
+                <button type="submit" name="approve" value="yes">Approve at the bank (sandbox)</button>
+                <button type="submit" name="approve" value="no" class="secondary">Decline at the bank (sandbox)</button>
+              </form>
+              <p class="note">There is no real bank in the sandbox, so these buttons stand in for your bank's own page. There is nothing to type: never enter real bank details here.</p>
+              """
+            : string.Empty;
+        return $"""
+            {StatusBox("neutral", ClockIcon, "Approve the payment at your bank", Html.Encode(text))}
+            {standIn}
+            """;
+    }
+
     /// <summary>The sandbox's published test instruments, and a shortcut for those who just want to see a payment succeed.</summary>
     private static string SandboxHelp(CheckoutPageModel model, string token)
     {
@@ -251,11 +298,15 @@ public static partial class CheckoutPage
             $"<tr><td><code>{Html.Encode(card.Display)}</code><small>{Html.Encode(card.Brand)}</small></td><td>{Html.Encode(card.Meaning)}</td></tr>"));
         var addresses = string.Concat(SandboxTestInstruments.UpiAddresses.Select(address =>
             $"<tr><td><code>{Html.Encode(address.Address)}</code></td><td>{Html.Encode(address.Meaning)}</td></tr>"));
+        var banks = model.Methods.Contains(PaymentMethod.Netbanking)
+            ? string.Concat(SandboxTestInstruments.Banks.Select(bank =>
+                $"<tr><td><code>{Html.Encode(bank.Name)}</code></td><td>{Html.Encode(bank.Meaning)}</td></tr>"))
+            : string.Empty;
         return $"""
             <details class="sandbox-help">
-              <summary>Sandbox: test cards and UPI addresses</summary>
+              <summary>Sandbox: test cards, UPI addresses and banks</summary>
               <p class="note">Use any expiry date in the future, any 3-digit security code (4 digits for American Express) and the one-time password <code>{SandboxTestInstruments.Otp}</code>. Real cards are refused, and nothing you type is kept.</p>
-              <div class="scroll"><table><thead><tr><th>Card or address</th><th>What happens</th></tr></thead><tbody>{cards}{addresses}</tbody></table></div>
+              <div class="scroll"><table><thead><tr><th>Card, address or bank</th><th>What happens</th></tr></thead><tbody>{cards}{addresses}{banks}</tbody></table></div>
               <form method="post" action="{token}/sandbox-pay"><button type="submit" class="secondary">Skip the form: pay with the test UPI address</button></form>
             </details>
             """;

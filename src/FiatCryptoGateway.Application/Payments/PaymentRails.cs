@@ -37,6 +37,26 @@ public sealed class UpiInput(string address) : PaymentInstrumentInput
     public string Address { get; } = address;
 }
 
+/// <summary>
+/// The bank the customer chose to pay from, by its code in the list the rail publishes. Nothing else: the customer signs in at
+/// their own bank, so no bank login ever passes through the gateway.
+/// </summary>
+public sealed class NetbankingInput(string bankCode) : PaymentInstrumentInput
+{
+    public override PaymentMethod Method => PaymentMethod.Netbanking;
+
+    public string BankCode { get; } = bankCode;
+}
+
+/// <summary>A bank the customer can pay from by netbanking: the short code its rail knows it by, and the name the customer recognises.</summary>
+public sealed record NetbankingBank(string Code, string Name);
+
+/// <summary>A rail for netbanking. The checkout asks it which banks it offers, so the page lists exactly those.</summary>
+public interface INetbankingRail : IPaymentRail
+{
+    IReadOnlyList<NetbankingBank> Banks { get; }
+}
+
 /// <summary>The customer's answer to an authentication step.</summary>
 public abstract class AuthenticationResponse
 {
