@@ -14,11 +14,12 @@ public static class AlertKeys
         ("held", "held payment", "held payments"),
         ("wallet", "wallet waiting for review", "wallets waiting for review"),
         ("payment", "stuck payment", "stuck payments"),
+        ("bank", "bank transfer needing attention", "bank transfers needing attention"),
         ("order", "order whose merchant has not been paid on time", "orders whose merchant has not been paid on time"),
         ("reconciliation","reconciliation day with differences", "reconciliation days with differences"),
         ("webhook", "failed notification", "failed notifications"),
         ("dispute", "card dispute needing attention", "card disputes needing attention"),
-        ("refund", "refund waiting for the card network", "refunds waiting for the card network"),
+        ("refund", "refund waiting for the payment network", "refunds waiting for the payment network"),
         ("merchant", "merchant that owes the gateway with nothing to take it from", "merchants that owe the gateway with nothing to take it from"),
         ("backup", "backup problem", "backup problems"),
     ];

@@ -365,7 +365,7 @@ public sealed partial class ReviewConsoleTests(GatewayApiFactory factory) : ICla
             page.Replace("\r\n", "\n", StringComparison.Ordinal),
             StringComparison.Ordinal);
         Assert.Contains("byId('refund-list').replaceChildren(refunds.length\n      ? table(", page.Replace("\r\n", "\n", StringComparison.Ordinal), StringComparison.Ordinal);
-        Assert.Contains("'No refunds are waiting for the card network.'", page, StringComparison.Ordinal);
+        Assert.Contains("'No refunds are waiting for the payment network.'", page, StringComparison.Ordinal);
         Assert.Contains("The gateway sends them again by itself, so nothing here needs a decision<span id=\"refund-mark-note\"></span>.</p>", page, StringComparison.Ordinal);
     }
 

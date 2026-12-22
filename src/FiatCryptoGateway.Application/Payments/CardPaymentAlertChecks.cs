@@ -14,7 +14,7 @@ namespace FiatCryptoGateway.Application.Payments;
 /// ruled on, is nobody's concern here.
 /// </para>
 /// <para>
-/// A refund the card network has not confirmed <c>RefundPendingAfterMinutes</c> after the merchant asked for it is a warning:
+/// A refund (of any payment method) the payment network has not confirmed <c>RefundPendingAfterMinutes</c> after the merchant asked for it is a warning:
 /// the gateway keeps sending it, but the network may be down or keep refusing it, and the customer is waiting for the money.
 /// </para>
 /// The texts carry no customer detail and no amount: the merchant, short ids and the time only.
@@ -62,7 +62,7 @@ public sealed class CardPaymentAlertChecks(
             }
 
             problems.Add(new($"refund:pending:{refund.RefundId:N}", AlertSeverity.Warning,
-                $"A refund for order {Short(refund.OrderId)} ({refund.ClientId}) has waited {Length(waiting)} for the card network. The gateway keeps sending it again."));
+                $"A refund for order {Short(refund.OrderId)} ({refund.ClientId}) has waited {Length(waiting)} for the payment network. The gateway keeps sending it again."));
         }
 
         return problems;

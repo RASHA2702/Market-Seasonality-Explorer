@@ -254,7 +254,7 @@ public sealed class SystemStatusEndpointTests(GatewayApiFactory factory) : IClas
         {
             var problem = Assert.Single((await GetAsync(reviewer)).Alerts.Open);
             Assert.Equal(
-                ("Warning", $"A refund for order {Short(refund.OrderId)} (client-a) has waited 60 minutes for the card network. The gateway keeps sending it again."),
+                ("Warning", $"A refund for order {Short(refund.OrderId)} (client-a) has waited 60 minutes for the payment network. The gateway keeps sending it again."),
                 (problem.Severity, problem.Text));
         }
     }

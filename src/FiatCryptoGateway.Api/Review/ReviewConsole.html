@@ -166,8 +166,8 @@ ul.plain li:last-child { border-bottom: 0; }
     </section>
 
     <section class="card" id="refunds">
-      <h2>Refunds waiting for the card network</h2>
-      <p class="lead">Refunds merchants asked for that the card network has not yet confirmed, longest first. The gateway sends them again by itself, so nothing here needs a decision<span id="refund-mark-note"></span>.</p>
+      <h2>Refunds waiting for the payment network</h2>
+      <p class="lead">Refunds merchants asked for that the payment network has not yet confirmed, longest first. The gateway sends them again by itself, so nothing here needs a decision<span id="refund-mark-note"></span>.</p>
       <div id="refund-list"></div>
     </section>
 
@@ -637,7 +637,7 @@ ul.plain li:last-child { border-bottom: 0; }
       : h('p', { class: 'empty', text: 'No disputes have ended yet.' }));
   }
 
-  // Refunds merchants asked for that the card network has not confirmed. The gateway sends them again by itself.
+  // Refunds merchants asked for that the payment network has not confirmed. The gateway sends them again by itself.
   const waited = (minutes) => (minutes < 2 ? 'Under 2 minutes' : minutes < 120 ? minutes + ' minutes' : Math.floor(minutes / 60) + ' hours');
 
   // A refund is marked when it has waited the minutes the alert settings give, or more.
@@ -652,7 +652,7 @@ ul.plain li:last-child { border-bottom: 0; }
         whoseDispute(refund), money(refund.amount, refund.currency), when(refund.requestedAt),
         h('span', { class: 'badge' + (isSlow(refund) ? ' warn' : ''), text: waited(refund.waitingMinutes) }),
         h('code', { text: short(refund.orderId) }), h('code', { text: short(refund.refundId) })]))
-      : h('p', { class: 'empty', text: 'No refunds are waiting for the card network.' }));
+      : h('p', { class: 'empty', text: 'No refunds are waiting for the payment network.' }));
   }
 
   // Money that arrived by bank transfer and is not finished with. The gateway handles it by itself, so reviewers only watch.

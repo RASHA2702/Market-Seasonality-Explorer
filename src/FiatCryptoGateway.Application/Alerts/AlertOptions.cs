@@ -30,7 +30,9 @@ public sealed class AlertOptions
     /// A payment the network approved but the gateway could not capture, or one it captured but its order has not recorded,
     /// is reported once it has been stuck this long. The gateway's own sweep keeps trying meanwhile, so this is for a sweep
     /// that cannot finish (the network is down, or the database is). A card dispute left open this long after its deadline is
-    /// reported the same way: the gateway's sweep closes it within seconds, so it is not running.
+    /// reported the same way: the gateway's sweep closes it within seconds, so it is not running. So is money that arrived
+    /// by bank transfer and has not been matched to a payment, or pays one not yet completed, this long after the gateway
+    /// recorded it.
     /// </summary>
     public int StuckPaymentAfterMinutes { get; set; } = 30;
 
@@ -42,9 +44,10 @@ public sealed class AlertOptions
     public int DisputeDeadlineWarnHours { get; set; } = 48;
 
     /// <summary>
-    /// A refund the card network has still not confirmed this long after the merchant asked for it is reported. The gateway
-    /// keeps sending it, so this is for a network that stays unreachable or keeps refusing it. The reviewer console marks the
-    /// same refunds.
+    /// A refund the payment network has still not confirmed this long after the merchant asked for it is reported. The gateway
+    /// keeps sending it, so this is for a network that stays unreachable or keeps refusing it. So is money that arrived by
+    /// bank transfer and is still waiting to be sent back this long after the gateway recorded it. The reviewer console marks
+    /// the same refunds and the same money.
     /// </summary>
     public int RefundPendingAfterMinutes { get; set; } = 60;
 
