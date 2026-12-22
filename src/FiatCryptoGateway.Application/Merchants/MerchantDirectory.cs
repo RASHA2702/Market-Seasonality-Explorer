@@ -5,11 +5,20 @@ using Microsoft.Extensions.Options;
 
 namespace FiatCryptoGateway.Application.Merchants;
 
-/// <summary>
-/// What the gateway needs to know about a merchant to take, judge and settle its payments, wherever the merchant is kept.
-/// <paramref name="Name"/> is the name customers see; <paramref name="CheckoutReturnUrl"/> is where the checkout sends them back to.
-/// </summary>
-public sealed record MerchantProfile(string ClientId, string Name, MerchantTier Tier, MerchantTerms Terms, Uri? CheckoutReturnUrl = null);
+/// <summary>What the gateway needs to know about a merchant to take, judge and settle its payments, wherever the merchant is kept.</summary>
+/// <param name="ClientId">Its ID in the API and the books.</param>
+/// <param name="Name">The name customers see.</param>
+/// <param name="Tier">The limits its payments are judged by.</param>
+/// <param name="Terms">Its own fees and payout schedule.</param>
+/// <param name="CheckoutReturnUrl">Where the checkout sends its customers back to.</param>
+/// <param name="Status">Whether it may take payments. A merchant in the settings always may: it is stopped by taking it out.</param>
+public sealed record MerchantProfile(
+    string ClientId,
+    string Name,
+    MerchantTier Tier,
+    MerchantTerms Terms,
+    Uri? CheckoutReturnUrl = null,
+    MerchantStatus Status = MerchantStatus.Active);
 
 /// <summary>The merchants written in the gateway's settings. They are known when it starts and do not change while it runs.</summary>
 public interface IConfiguredMerchants
@@ -26,7 +35,7 @@ public interface IConfiguredMerchants
 
 /// <summary>
 /// Takes any ID for a merchant on the gateway's standard rules, for a host that does not say who its merchants are (the services on
-/// their own, as in most tests). The API always says: its merchants are the ones in its settings.
+/// their own, as in most tests). The API always says: its merchants are the ones in its settings and the ones it keeps itself.
 /// </summary>
 public sealed class AnyMerchant(IOptions<RiskOptions> risk) : IConfiguredMerchants
 {
@@ -39,17 +48,18 @@ public sealed class AnyMerchant(IOptions<RiskOptions> risk) : IConfiguredMerchan
 }
 
 /// <summary>
-/// Who the gateway's merchants are and how each is treated. Everything that needs to know something about a merchant asks here, so
-/// that it does not matter where the merchant is kept.
+/// Who the gateway's merchants are and how each is treated: the ones in its settings and the ones it keeps itself. Everything that
+/// needs to know something about a merchant asks here, so that it does not matter where the merchant is kept. A change staff make to
+/// a merchant counts from the next question on, on every instance.
 /// </summary>
-public sealed class MerchantDirectory(IConfiguredMerchants configured)
+public sealed class MerchantDirectory(IConfiguredMerchants configured, IMerchantStore kept)
 {
     /// <summary>The merchant, or null when the gateway does not know it: for example one taken out of the settings since.</summary>
-    public Task<MerchantProfile?> FindAsync(string clientId, CancellationToken cancellationToken)
+    public async Task<MerchantProfile?> FindAsync(string clientId, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(clientId);
         cancellationToken.ThrowIfCancellationRequested();
-        return Task.FromResult(configured.Find(clientId));
+        return configured.Find(clientId) ?? (await kept.FindDetailsAsync([clientId], cancellationToken)).Select(Profile).SingleOrDefault();
     }
 
     /// <summary>The merchant's own terms; the gateway's standard rules for a merchant it does not know.</summary>
@@ -64,21 +74,28 @@ public sealed class MerchantDirectory(IConfiguredMerchants configured)
     public async Task<string> NameAsync(string clientId, CancellationToken cancellationToken) =>
         (await FindAsync(clientId, cancellationToken))?.Name ?? clientId;
 
-    /// <summary>The name of each merchant asked for (<see cref="NameAsync"/>), for a list that shows many merchants.</summary>
+    /// <summary>
+    /// The name of each merchant asked for (<see cref="NameAsync"/>), for a list that shows many merchants. The storage is asked once,
+    /// however many there are.
+    /// </summary>
     public async Task<IReadOnlyDictionary<string, string>> NamesAsync(IEnumerable<string> clientIds, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(clientIds);
-        var names = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var clientId in clientIds.Distinct(StringComparer.Ordinal))
+        var names = clientIds.Distinct(StringComparer.Ordinal).ToDictionary(id => id, id => configured.Find(id)?.Name, StringComparer.Ordinal);
+        var notInSettings = names.Where(name => name.Value is null).Select(name => name.Key).ToList();
+        foreach (var merchant in await kept.FindDetailsAsync(notInSettings, cancellationToken))
         {
-            names[clientId] = await NameAsync(clientId, cancellationToken);
+            names[merchant.ClientId] = merchant.Name;
         }
 
-        return names;
+        return names.ToDictionary(name => name.Key, name => name.Value ?? name.Key, StringComparer.Ordinal);
     }
+
+    private static MerchantProfile Profile(MerchantDetails merchant) =>
+        new(merchant.ClientId, merchant.Name, merchant.Tier, new MerchantTerms(merchant.Fees, merchant.Schedule), Status: merchant.Status);
 }
 
-/// <summary>Each merchant's webhook, wherever the merchant is kept.</summary>
+/// <summary>Each merchant's webhook. A merchant the gateway keeps itself has none yet.</summary>
 public sealed class MerchantWebhookTargets(IConfiguredMerchants configured) : IMerchantWebhookTargets
 {
     public Task<MerchantWebhookTarget?> FindAsync(string clientId, CancellationToken cancellationToken)

@@ -87,6 +87,7 @@ public sealed class MerchantFeeTermsServiceTests : IDisposable
         var services = new ServiceCollection();
         services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         services.AddGatewayCore(new ConfigurationBuilder().Build());
+        services.AddInMemoryStores();
         using var provider = services.BuildServiceProvider();
 
         var terms = await provider.GetRequiredService<MerchantDirectory>().TermsAsync("anyone", None);

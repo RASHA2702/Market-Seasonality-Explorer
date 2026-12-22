@@ -3,6 +3,8 @@ using FiatCryptoGateway.Application.Payments;
 using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Domain.Merchants;
 using FiatCryptoGateway.Domain.Pricing;
+using FiatCryptoGateway.Domain.Settlement;
+using FiatCryptoGateway.Sandbox;
 
 namespace FiatCryptoGateway.Tests;
 
@@ -10,27 +12,62 @@ namespace FiatCryptoGateway.Tests;
 public sealed class MerchantDirectoryTests
 {
     private static readonly CancellationToken None = CancellationToken.None;
+    private static readonly DateTimeOffset Now = new(2026, 12, 22, 9, 30, 0, TimeSpan.Zero);
 
     private static readonly MerchantProfile Acme = new(
         "acme", "Acme Books", MerchantTier.Verified, new MerchantTerms(new MerchantFeeTerms(ServiceFeeBasisPoints: 100)), new Uri("https://acme.example/done"));
 
     private static readonly MerchantWebhookTarget AcmeWebhook = new(new Uri("https://acme.example/hook"), new string('s', 32));
 
+    private readonly CountingStore _kept = new();
+
     [Fact]
     public async Task AMerchantInTheSettings_IsFoundAsItIsWrittenThere()
     {
-        var directory = new MerchantDirectory(new Settings());
+        var directory = new MerchantDirectory(new Settings(), _kept);
 
         Assert.Same(Acme, await directory.FindAsync("acme", None));
         Assert.Equal("Acme Books", await directory.NameAsync("acme", None));
         Assert.Equal(MerchantTier.Verified, await directory.TierAsync("acme", None));
         Assert.Equal(100, (await directory.TermsAsync("acme", None)).Fees.ServiceFeeBasisPoints);
+        Assert.Equal(MerchantStatus.Active, Acme.Status);
+        Assert.Equal(0, _kept.Questions); // the settings know, so the storage is not asked
+    }
+
+    [Fact]
+    public async Task AMerchantTheGatewayKeeps_IsFoundAsStaffSetItUp_AndAChangeCountsAtOnce()
+    {
+        var globex = Merchant.Open("globex", "Globex Tea", new MerchantFeeTerms(FixedFee: 2m), new MerchantScheduleTerms(DelayDays: 3), "asha", "Signed.", Now);
+        await _kept.AddAsync(globex, None);
+        var directory = new MerchantDirectory(new Settings(), _kept);
+
+        Assert.Equal(
+            new MerchantProfile(
+                "globex",
+                "Globex Tea",
+                MerchantTier.Standard,
+                new MerchantTerms(new MerchantFeeTerms(FixedFee: 2m), new MerchantScheduleTerms(DelayDays: 3)),
+                CheckoutReturnUrl: null,
+                MerchantStatus.Onboarding),
+            await directory.FindAsync("globex", None));
+        Assert.Null(await directory.FindAsync("GLOBEX", None));
+
+        globex.Activate("asha", "Checked.", Now);
+        globex.SetTier(MerchantTier.Verified, "asha", "Full checks.", Now);
+        globex.Rename("Globex Tea and Coffee", "asha", "New name.", Now);
+        globex.SetTerms(new MerchantFeeTerms(80), MerchantScheduleTerms.None, "asha", "Agreed.", Now);
+        await _kept.SaveAsync(globex, None);
+
+        Assert.Equal(MerchantStatus.Active, (await directory.FindAsync("globex", None))!.Status);
+        Assert.Equal(MerchantTier.Verified, await directory.TierAsync("globex", None));
+        Assert.Equal("Globex Tea and Coffee", await directory.NameAsync("globex", None));
+        Assert.Equal(new MerchantTerms(new MerchantFeeTerms(80), MerchantScheduleTerms.None), await directory.TermsAsync("globex", None));
     }
 
     [Fact]
     public async Task AMerchantTheGatewayDoesNotKnow_HasNoProfile_AndIsOnTheStandardRules()
     {
-        var directory = new MerchantDirectory(new Settings());
+        var directory = new MerchantDirectory(new Settings(), _kept);
 
         Assert.Null(await directory.FindAsync("gone", None));
         Assert.Equal("gone", await directory.NameAsync("gone", None));
@@ -42,7 +79,7 @@ public sealed class MerchantDirectoryTests
     [Fact]
     public async Task ABlankMerchant_IsAMistakeInTheCaller()
     {
-        var directory = new MerchantDirectory(new Settings());
+        var directory = new MerchantDirectory(new Settings(), _kept);
 
         await Assert.ThrowsAsync<ArgumentException>(() => directory.FindAsync(" ", None));
     }
@@ -50,11 +87,25 @@ public sealed class MerchantDirectoryTests
     [Fact]
     public async Task AListOfNames_HasEveryMerchantAskedForOnce_AndTheIdOfOneNotKnown()
     {
-        var names = await new MerchantDirectory(new Settings()).NamesAsync(["acme", "gone", "acme"], None);
+        var names = await new MerchantDirectory(new Settings(), _kept).NamesAsync(["acme", "gone", "acme"], None);
 
         Assert.Equal(2, names.Count);
         Assert.Equal(("Acme Books", "gone"), (names["acme"], names["gone"]));
-        Assert.Empty(await new MerchantDirectory(new Settings()).NamesAsync([], None));
+        Assert.Empty(await new MerchantDirectory(new Settings(), _kept).NamesAsync([], None));
+    }
+
+    [Fact]
+    public async Task TheNamesInAList_ComeFromTheSettingsAndFromTheStorage_WhichIsAskedOnce()
+    {
+        await _kept.AddAsync(Merchant.Open("globex", "Globex Tea", MerchantFeeTerms.None, MerchantScheduleTerms.None, "asha", "Signed.", Now), None);
+        await _kept.AddAsync(Merchant.Open("initech", "Initech", MerchantFeeTerms.None, MerchantScheduleTerms.None, "asha", "Signed.", Now), None);
+
+        var names = await new MerchantDirectory(new Settings(), _kept).NamesAsync(["initech", "gone", "acme", "globex", "initech"], None);
+
+        Assert.Equal(
+            [("acme", "Acme Books"), ("globex", "Globex Tea"), ("gone", "gone"), ("initech", "Initech")],
+            names.OrderBy(name => name.Key, StringComparer.Ordinal).Select(name => (name.Key, name.Value)));
+        Assert.Equal(1, _kept.Questions);
     }
 
     [Fact]
@@ -74,6 +125,32 @@ public sealed class MerchantDirectoryTests
         Assert.Equal(new MerchantProfile("someone", "someone", MerchantTier.Standard, MerchantTerms.Standard), any.Find("someone"));
         Assert.Equal(MerchantTier.Verified, any.Find("acme")!.Tier);
         Assert.Null(any.WebhookTarget("acme"));
+    }
+
+    /// <summary>The in-memory store, counting how often it is asked about merchants.</summary>
+    private sealed class CountingStore : IMerchantStore
+    {
+        private readonly InMemoryMerchantStore _store = new();
+
+        public int Questions { get; private set; }
+
+        public Task<IReadOnlyList<MerchantDetails>> FindDetailsAsync(IReadOnlyCollection<string> clientIds, CancellationToken cancellationToken)
+        {
+            Questions++;
+            return _store.FindDetailsAsync(clientIds, cancellationToken);
+        }
+
+        public Task<Merchant?> FindAsync(string clientId, CancellationToken cancellationToken) => _store.FindAsync(clientId, cancellationToken);
+
+        public Task<IReadOnlyList<MerchantDetails>> ListAsync(CancellationToken cancellationToken) => _store.ListAsync(cancellationToken);
+
+        public Task<bool> AddAsync(Merchant merchant, CancellationToken cancellationToken) => _store.AddAsync(merchant, cancellationToken);
+
+        public Task SaveAsync(Merchant merchant, CancellationToken cancellationToken) => _store.SaveAsync(merchant, cancellationToken);
+
+        public Task<MerchantKeyOwner?> FindKeyAsync(string keySha256, CancellationToken cancellationToken) => _store.FindKeyAsync(keySha256, cancellationToken);
+
+        public Task RecordKeyUseAsync(Guid keyId, DateTimeOffset usedAt, CancellationToken cancellationToken) => _store.RecordKeyUseAsync(keyId, usedAt, cancellationToken);
     }
 
     private sealed class Settings : IConfiguredMerchants

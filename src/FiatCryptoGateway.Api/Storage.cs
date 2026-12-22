@@ -1,5 +1,7 @@
 using FiatCryptoGateway.Api.Auth;
+using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Application.Ports;
+using FiatCryptoGateway.Application.Reviewers;
 using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Persistence.Postgres;
 using FiatCryptoGateway.Sandbox;
@@ -51,17 +53,33 @@ public static class StorageServiceCollectionExtensions
     }
 }
 
-/// <summary>Runs once at startup: migrations, then reference data the database needs.</summary>
+/// <summary>
+/// Runs once at startup: migrations, then reference data the database needs. The gateway does not start when its settings give a
+/// merchant or a reviewer the name of a merchant it keeps itself, so that every name in the books and the histories means one party.
+/// </summary>
 public sealed class StorageInitializationService(
     IStorageInitializer initializer,
     AssetCatalog catalog,
-    IOptions<ApiKeyOptions> apiKeys) : IHostedService
+    IOptions<ApiKeyOptions> apiKeys,
+    IOptions<ReviewerAccessOptions> reviewers,
+    IMerchantStore merchants) : IHostedService
 {
-    public Task StartAsync(CancellationToken cancellationToken) =>
-        initializer.InitializeAsync(
+    public async Task StartAsync(CancellationToken cancellationToken)
+    {
+        await initializer.InitializeAsync(
             catalog.Assets,
             apiKeys.Value.Clients.Select(client => new ApiClientRecord(client.ClientId, client.KeySha256, Enum.Parse<ApiClientRole>(client.Role))),
             cancellationToken);
+
+        // The initializer refuses a merchant in the settings with the name of one that is kept. Reviewers it does not know about.
+        var usernames = reviewers.Value.Reviewers.Select(reviewer => reviewer.Username).ToList();
+        if (await merchants.FindDetailsAsync(usernames, cancellationToken) is [var clash, ..])
+        {
+            throw new InvalidOperationException(
+                $"The settings (Gateway:Review:Reviewers) name a reviewer '{clash.ClientId}', but the gateway keeps a merchant with that ID; " +
+                "give the reviewer another username.");
+        }
+    }
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }

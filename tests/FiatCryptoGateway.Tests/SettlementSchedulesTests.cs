@@ -1,6 +1,7 @@
 using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Application.Settlement;
 using FiatCryptoGateway.Domain.Settlement;
+using FiatCryptoGateway.Sandbox;
 using Microsoft.Extensions.Options;
 
 namespace FiatCryptoGateway.Tests;
@@ -142,5 +143,7 @@ public sealed class SettlementSchedulesTests
     private static SettlementSchedules Schedules(SettlementOptions options, IReadOnlyDictionary<string, MerchantScheduleTerms>? own = null) =>
         new(
             Microsoft.Extensions.Options.Options.Create(options),
-            new MerchantDirectory(new ScheduleTerms((own ?? new Dictionary<string, MerchantScheduleTerms>()).ToDictionary(entry => entry.Key, entry => entry.Value))));
+            new MerchantDirectory(
+                new ScheduleTerms((own ?? new Dictionary<string, MerchantScheduleTerms>()).ToDictionary(entry => entry.Key, entry => entry.Value)),
+                new InMemoryMerchantStore()));
 }

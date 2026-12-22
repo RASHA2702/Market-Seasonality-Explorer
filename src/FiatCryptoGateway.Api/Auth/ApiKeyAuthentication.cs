@@ -223,24 +223,26 @@ public sealed class ApiKeyOptionsValidator(IOptions<ReviewerAccessOptions> revie
 }
 
 /// <summary>
-/// Authenticates a merchant's <c>Authorization: Bearer &lt;key&gt;</c> by comparing the key's SHA-256 with configured
-/// hashes in constant time. Each key maps to one client ID; every resource is scoped to that client.
+/// Authenticates a merchant's <c>Authorization: Bearer &lt;key&gt;</c>: the key's SHA-256 is compared with the hashes in the settings in
+/// constant time, then looked up among the keys the gateway made for its own merchants. Each key maps to one client ID; every
+/// resource is scoped to that client.
 /// </summary>
 public sealed class ApiKeyAuthenticationHandler(
     IOptionsMonitor<AuthenticationSchemeOptions> options,
     ILoggerFactory logger,
     UrlEncoder encoder,
-    IOptions<ApiKeyOptions> keys)
+    IOptions<ApiKeyOptions> keys,
+    MerchantKeySignIn merchantKeys)
     : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
 {
     public const string SchemeName = "ApiKey";
     public const string ClientIdClaim = "client_id";
 
-    protected override Task<AuthenticateResult> HandleAuthenticateAsync()
+    protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
     {
         if (GatewayAuthentication.BearerToken(Request) is not { } key)
         {
-            return Task.FromResult(AuthenticateResult.NoResult());
+            return AuthenticateResult.NoResult();
         }
 
         var presented = SHA256.HashData(Encoding.UTF8.GetBytes(key));
@@ -248,12 +250,20 @@ public sealed class ApiKeyAuthenticationHandler(
         {
             if (CryptographicOperations.FixedTimeEquals(presented, Convert.FromHexString(client.KeySha256)))
             {
-                var identity = new ClaimsIdentity([new Claim(ClientIdClaim, client.ClientId), new Claim(ClaimTypes.Role, client.Role)], SchemeName);
-                return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName)));
+                return SignedIn(client.ClientId, client.Role);
             }
         }
 
-        return Task.FromResult(AuthenticateResult.Fail("Invalid API key."));
+        // Whatever the merchant's status: a suspended one can still read, refund and answer disputes.
+        return await merchantKeys.FindMerchantAsync(key, Context.RequestAborted) is { } clientId
+            ? SignedIn(clientId, ApiPolicies.Merchant)
+            : AuthenticateResult.Fail("Invalid API key.");
+    }
+
+    private static AuthenticateResult SignedIn(string clientId, string role)
+    {
+        var identity = new ClaimsIdentity([new Claim(ClientIdClaim, clientId), new Claim(ClaimTypes.Role, role)], SchemeName);
+        return AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName));
     }
 }
 
