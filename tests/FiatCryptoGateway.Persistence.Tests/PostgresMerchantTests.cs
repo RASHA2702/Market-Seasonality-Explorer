@@ -121,6 +121,37 @@ public sealed class PostgresMerchantTests(PostgresFixture fixture)
         Assert.Single((await store.FindAsync(id, None))!.History);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnIdSomeoneElseIsJustBeingGiven_IsWaitedFor_WhateverItsCapitals(bool given)
+    {
+        await using var services = fixture.BuildServices(new ManualTimeProvider(Start));
+        var id = NewId();
+        await using var other = await GivingOutAsync(id.ToUpperInvariant(), inTheSettings: true);
+
+        var opening = services.GetRequiredService<IMerchantStore>().AddAsync(Open(id), None);
+        await UntilItWaitsOrEndsAsync(opening);
+        await (given ? other.Transaction.CommitAsync(None) : other.Transaction.RollbackAsync(None));
+
+        Assert.Equal(!given, await opening);
+    }
+
+    [Fact]
+    public async Task StartingUp_WaitsForAMerchantJustBeingOpened_AndRefusesSettingsWithItsId()
+    {
+        await using var services = fixture.BuildServices(new ManualTimeProvider(Start));
+        var id = NewId();
+        await using var opening = await GivingOutAsync(id, inTheSettings: false);
+
+        var starting = InitializeAsync(services, new ApiClientRecord(id.ToUpperInvariant(), HashOf(id), ApiClientRole.Merchant));
+        await UntilItWaitsOrEndsAsync(starting);
+        await opening.Transaction.CommitAsync(None);
+
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => starting);
+        Assert.Contains("already keeps a merchant", refusal.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task AStaleCopy_CannotOverwriteANewerChange()
     {
@@ -257,6 +288,46 @@ public sealed class PostgresMerchantTests(PostgresFixture fixture)
         await InitializeAsync(services, new ApiClientRecord(other, HashOf(other), ApiClientRole.Merchant));
         await InitializeAsync(services, new ApiClientRecord(other, HashOf(other + "2"), ApiClientRole.Merchant));
         Assert.Equal(1L, await CountAsync(services, other, "SETTINGS"));
+    }
+
+    /// <summary>Someone else gives out this ID and has not finished.</summary>
+    private async Task<UnfinishedWrite> GivingOutAsync(string id, bool inTheSettings)
+    {
+        var connection = new NpgsqlConnection(fixture.ConnectionString);
+        await connection.OpenAsync(None);
+        var transaction = await connection.BeginTransactionAsync(None);
+        await using var insert = new NpgsqlCommand(
+            "INSERT INTO gateway.api_client (client_id, display_name, key_sha256, role, source) VALUES (@id, @id, @hash, 'MERCHANT', @source)",
+            connection,
+            transaction);
+        insert.Parameters.AddWithValue("id", id);
+        insert.Parameters.AddWithValue("hash", inTheSettings ? HashOf(id) : DBNull.Value);
+        insert.Parameters.AddWithValue("source", inTheSettings ? "SETTINGS" : "GATEWAY");
+        await insert.ExecuteNonQueryAsync(None);
+        return new UnfinishedWrite(connection, transaction);
+    }
+
+    /// <summary>Returns when the work waits for its turn to give out an ID, or when it ended without waiting for one.</summary>
+    private async Task UntilItWaitsOrEndsAsync(Task work)
+    {
+        await using var connection = new NpgsqlConnection(fixture.ConnectionString);
+        await connection.OpenAsync(None);
+        await using var waiting = new NpgsqlCommand(
+            "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE relation = 'gateway.api_client'::regclass AND NOT granted)", connection);
+        for (var look = 0; !work.IsCompleted && !(bool)(await waiting.ExecuteScalarAsync(None))!; look++)
+        {
+            Assert.True(look < 500, "It neither ended nor waited for its turn.");
+            await Task.Delay(20, None);
+        }
+    }
+
+    private sealed record UnfinishedWrite(NpgsqlConnection Connection, NpgsqlTransaction Transaction) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync()
+        {
+            await Transaction.DisposeAsync();
+            await Connection.DisposeAsync();
+        }
     }
 
     private static Task InitializeAsync(ServiceProvider services, params ApiClientRecord[] clients) =>

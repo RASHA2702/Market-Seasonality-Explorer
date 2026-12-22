@@ -14,6 +14,9 @@
 - **Merchants in the settings work as before.** The two kinds never share an ID, and the API does not start when its settings name a
   merchant it already keeps. Everything in the gateway that needs to know something about a merchant now asks one place.
 - **Migration 034** keeps the accounts, their history and the API keys, and refuses what the code refuses.
+- **Corrected afterwards:** when two reviewers opened the same ID at the very same moment, one of them could get a server error instead
+  of being told that the ID is taken, and when two instances first started on a new database at the same moment, one could stop.
+  Nothing was ever kept twice. Whoever gives out an ID now takes turns with everyone else who does.
 - **The nightly backup check covers every table that must not lose a row.** It compared row counts for a fixed list of eight tables that
   had not grown with the gateway, so a copy that lost, say, a merchant's history would have passed. It now asks the database which
   tables may never have a row deleted (32 today), compares them all, and fails when the copy does not protect the same ones.

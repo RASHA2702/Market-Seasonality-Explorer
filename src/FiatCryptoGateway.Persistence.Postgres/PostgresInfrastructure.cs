@@ -192,6 +192,7 @@ public sealed class PostgresStorageInitializer(NpgsqlDataSource dataSource, Post
             }
         }
 
+        await ApiClientIds.TakeTurnAsync(connection, transaction, cancellationToken);
         foreach (var client in clients)
         {
             await using var upsert = new NpgsqlCommand(
@@ -217,6 +218,21 @@ public sealed class PostgresStorageInitializer(NpgsqlDataSource dataSource, Post
         }
 
         await transaction.CommitAsync(cancellationToken);
+    }
+}
+
+/// <summary>
+/// The IDs merchants have in the API and the books, whether they are kept in the settings or by the gateway. Whoever gives one out takes
+/// turns with everyone else who does, until the transaction ends. Otherwise two of them can both find an ID free: the table's unique
+/// rules then stop the second with an error instead of an answer, and no rule stops two IDs that differ only in their capitals.
+/// </summary>
+internal static class ApiClientIds
+{
+    public static async Task TakeTurnAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken cancellationToken)
+    {
+        // Reading, and referring to a merchant that is there, go on meanwhile: only another writer of this table waits.
+        await using var turn = new NpgsqlCommand("LOCK TABLE gateway.api_client IN SHARE ROW EXCLUSIVE MODE", connection, transaction);
+        await turn.ExecuteNonQueryAsync(cancellationToken);
     }
 }
 

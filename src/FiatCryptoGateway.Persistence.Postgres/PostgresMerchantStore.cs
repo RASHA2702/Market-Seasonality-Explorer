@@ -90,12 +90,12 @@ public sealed class PostgresMerchantStore(NpgsqlDataSource dataSource) : IMercha
         ArgumentOutOfRangeException.ThrowIfNotEqual(merchant.Version, 0);
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        await ApiClientIds.TakeTurnAsync(connection, transaction, cancellationToken);
         await using (var claim = new NpgsqlCommand(
             """
             INSERT INTO gateway.api_client (client_id, display_name, role, source)
             SELECT @client, @client, 'MERCHANT', 'GATEWAY'
              WHERE NOT EXISTS (SELECT 1 FROM gateway.api_client WHERE lower(client_id) = @client)
-            ON CONFLICT (client_id) DO NOTHING
             """,
             connection,
             transaction))
