@@ -1,3 +1,4 @@
+using System.Globalization;
 using FiatCryptoGateway.Application.Payments;
 using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Domain.Orders;
@@ -96,6 +97,78 @@ public sealed class PostgresPaymentAttemptStoreTests(PostgresFixture fixture)
         Assert.Equal(
             [PaymentAttemptStatus.Started, PaymentAttemptStatus.AwaitingAuthentication, PaymentAttemptStatus.Authorized, PaymentAttemptStatus.Captured],
             paid.Events.Select(entry => entry.To));
+    }
+
+    [Fact]
+    public async Task ABankTransfer_WaitingForItsMoney_IsKeptAsGiven_AndFoundByItsAccount_AndNoOther()
+    {
+        await using var services = fixture.BuildServices(TimeProvider.System);
+        var store = services.GetRequiredService<IPaymentAttemptStore>();
+        var account = UniqueAccount();
+        var attempt = NewAttempt(await OrderAsync(services), Start, PaymentMethod.BankTransfer);
+        await store.AddAsync(attempt, None);
+        attempt.RequireAuthentication(account, ChallengeKind.BankTransfer, 1, Start.AddSeconds(1));
+        await store.SaveAsync(attempt, None);
+        var other = NewAttempt(await OrderAsync(services), Start, PaymentMethod.BankTransfer);
+        await store.AddAsync(other, None);
+        other.RequireAuthentication(UniqueAccount(), ChallengeKind.BankTransfer, 1, Start.AddSeconds(1));
+        await store.SaveAsync(other, None);
+
+        var found = (await store.FindBankTransferByAccountAsync(account, None))!;
+
+        Assert.Equal((attempt.AttemptId, PaymentMethod.BankTransfer, PaymentAttemptStatus.AwaitingAuthentication, account), (found.AttemptId, found.Method, found.Status, found.RailReference));
+        Assert.Equal(new AuthenticationChallenge(ChallengeKind.BankTransfer, 1, 0), found.Challenge);
+        Assert.Equal(new PaymentInstrument(PaymentMethod.BankTransfer, "Bank transfer"), found.Instrument);
+        Assert.Equal((null, null, null), (found.Instrument.Brand, found.Instrument.Last4, found.Instrument.IssuerCountry));
+        Assert.Equal(attempt.Events, found.Events);
+        Assert.Equal(found.Version, (await store.FindAsync(attempt.AttemptId, None))!.Version);
+        Assert.Null(await store.FindBankTransferByAccountAsync(UniqueAccount(), None));
+        Assert.Null(await store.FindBankTransferByAccountAsync(account[..^1], None));              // an account is matched whole, never by a part of it
+        Assert.Null(await store.FindBankTransferByAccountAsync(account + "0", None));
+        Assert.Null(await store.FindBankTransferByAccountAsync(" " + account, None));
+    }
+
+    [Fact]
+    public async Task AnAccount_BelongsToOneBankTransferOnly_AndReuseIsABugNotALostRace()
+    {
+        await using var services = fixture.BuildServices(TimeProvider.System);
+        var store = services.GetRequiredService<IPaymentAttemptStore>();
+        var account = UniqueAccount();
+        var first = NewAttempt(await OrderAsync(services), Start, PaymentMethod.BankTransfer);
+        var second = NewAttempt(await OrderAsync(services), Start, PaymentMethod.BankTransfer);
+        await store.AddAsync(first, None);
+        await store.AddAsync(second, None);
+        first.RequireAuthentication(account, ChallengeKind.BankTransfer, 1, Start.AddSeconds(1));
+        await store.SaveAsync(first, None);
+        second.RequireAuthentication(account, ChallengeKind.BankTransfer, 1, Start.AddSeconds(1));
+
+        // Not a PaymentAttemptConcurrencyException: callers handle that one as a lost race, and this is not one.
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => store.SaveAsync(second, None));
+
+        Assert.IsType<PostgresException>(failure.InnerException);
+        Assert.Contains("bank account", failure.Message, StringComparison.Ordinal);
+        Assert.Equal(PaymentAttemptStatus.Started, (await store.FindAsync(second.AttemptId, None))!.Status);
+        Assert.Equal(first.AttemptId, (await store.FindBankTransferByAccountAsync(account, None))!.AttemptId);
+    }
+
+    [Fact]
+    public async Task AnAttemptOfAnotherKind_IsNeverFoundAsABankTransfer_EvenWithTheSameReference()
+    {
+        await using var services = fixture.BuildServices(TimeProvider.System);
+        var store = services.GetRequiredService<IPaymentAttemptStore>();
+        var account = UniqueAccount();
+        var upi = NewAttempt(await OrderAsync(services), Start);
+        await store.AddAsync(upi, None);
+        upi.RequireAuthentication(account, ChallengeKind.UpiApproval, 3, Start.AddSeconds(1));
+        await store.SaveAsync(upi, None);
+
+        Assert.Null(await store.FindBankTransferByAccountAsync(account, None));
+
+        var transfer = NewAttempt(await OrderAsync(services), Start, PaymentMethod.BankTransfer);   // the same reference on a UPI attempt does not stand in the way
+        await store.AddAsync(transfer, None);
+        transfer.RequireAuthentication(account, ChallengeKind.BankTransfer, 1, Start.AddSeconds(1));
+        await store.SaveAsync(transfer, None);
+        Assert.Equal(transfer.AttemptId, (await store.FindBankTransferByAccountAsync(account, None))!.AttemptId);
     }
 
     [Fact]
@@ -512,6 +585,9 @@ public sealed class PostgresPaymentAttemptStoreTests(PostgresFixture fixture)
     /// <summary>Identifiers are unique in the database for good, and tests share one, so each test makes its own.</summary>
     private static string Unique(string prefix) => $"{prefix}_{Guid.NewGuid():N}";
 
+    /// <summary>A 16-digit account number no other test uses (the database keeps one account for one bank transfer only).</summary>
+    private static string UniqueAccount() => "92" + Random.Shared.NextInt64(10_000_000_000_000L, 100_000_000_000_000L).ToString(CultureInfo.InvariantCulture);
+
     /// <summary>A name made of letters only, so it can never look like a card number to the database's check.</summary>
     private static string RandomLetters() => string.Concat(Enumerable.Range(0, 12).Select(_ => (char)('a' + Random.Shared.Next(26))));
 
@@ -631,6 +707,7 @@ public sealed class PostgresPaymentAttemptStoreTests(PostgresFixture fixture)
             {
                 PaymentMethod.Card => new PaymentInstrument(PaymentMethod.Card, "Visa ····1111", "Visa", "1111", issuerCountry),
                 PaymentMethod.Netbanking => new PaymentInstrument(PaymentMethod.Netbanking, "Sandbox Bank"),
+                PaymentMethod.BankTransfer => new PaymentInstrument(PaymentMethod.BankTransfer, "Bank transfer"),
                 _ => new PaymentInstrument(PaymentMethod.Upi, "success@sandbox"),
             },
             at,

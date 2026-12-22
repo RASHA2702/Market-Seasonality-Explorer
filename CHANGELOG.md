@@ -1,5 +1,28 @@
 # Change log
 
+## 2026-12-22 — M5, second part, second half, first step: the bank's side of a bank transfer
+
+- **A bank transfer rail has its own port.** Besides taking a payment's account and refunding it like any rail, it says where the customer
+  should send the money (the beneficiary, the account, the IFSC code, the bank, and which of IMPS, NEFT and RTGS can carry that amount),
+  delivers the credits the bank reports (at least once, until the gateway acknowledges each), and sends a credit back whole, at most once
+  however often it is asked. A rail that serves bank transfers without all this is refused at startup, as a rail that is not a sandbox
+  rail already is.
+- **The sandbox has a bank.** It makes a 16-digit account for each payment (the same payment always gets the same account, and no two
+  share one), takes money "sent" to any account, ours or not, as a real bank does, and reports it in the feed until it is acknowledged.
+  Its networks keep to placeholder limits until the partner bank gives the real ones: IMPS up to ₹5,00,000, RTGS from ₹2,00,000, NEFT
+  any amount but credited only at the next half-hour batch, so a NEFT credit is not in the feed before then. Money sent back is answered
+  with the bank's reference and time, once per credit.
+- **A payment is found by its account**, in memory and in PostgreSQL, whole and exactly: never by a part of it, and never an attempt of
+  another kind that happens to share the reference. An account is made for one bank transfer only, and a second use is refused as the
+  mistake it is, not mistaken for a lost race.
+- **The daily report lists money held and money sent back**, on the day the bank received it and the day the bank sent it back. Without
+  these lines reconciliation would flag the books' entries for that money as missing from the report; with them the books and the report
+  agree, and a held credit that was later sent back is held on its first day and returned on its second.
+- **Nothing behaves differently yet.** The sandbox bank is not registered and nothing reads its feed: matching, paying, holding and
+  returning money in the sweep are the next step. Payments already stored are unchanged.
+- **Known limits:** the bank's limits and delays are placeholders (A17); the sandbox bank forgets its accounts and credits when the API
+  restarts, like the other sandbox networks.
+
 ## 2026-12-22 — M5, second part, first half: money a bank reports is kept
 
 - **A credit is the record of money the bank says it received.** It carries the bank's own identifier for it, the account it was sent

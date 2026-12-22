@@ -497,6 +497,9 @@ public sealed class InMemoryPaymentAttemptStore : IPaymentAttemptStore
     public Task<PaymentAttempt?> FindCapturedForOrderAsync(Guid orderId, CancellationToken cancellationToken) =>
         Task.FromResult(Read(() => _attempts.Values.FirstOrDefault(attempt => attempt.OrderId == orderId && attempt.WasCaptured)?.Copy()));
 
+    public Task<PaymentAttempt?> FindBankTransferByAccountAsync(string accountNumber, CancellationToken cancellationToken) =>
+        Task.FromResult(Read(() => _attempts.Values.FirstOrDefault(attempt => IsTransferTo(attempt, accountNumber))?.Copy()));
+
     public Task<IReadOnlyList<PaymentAttempt>> ListCapturedByRailReferenceAsync(PaymentMethod method, string railReference, CancellationToken cancellationToken) =>
         Task.FromResult(List(
             attempt => attempt.Method == method && attempt.WasCaptured && string.Equals(attempt.RailReference, railReference, StringComparison.Ordinal),
@@ -554,19 +557,26 @@ public sealed class InMemoryPaymentAttemptStore : IPaymentAttemptStore
             attempt => attempt.CapturedAt ?? attempt.CreatedAt,
             int.MaxValue));
 
-    /// <summary>What PostgreSQL's unique constraints do: a payment or refund identifier belongs to one attempt only.</summary>
+    /// <summary>
+    /// What PostgreSQL's unique constraints do: a payment or refund identifier belongs to one attempt only, and so does the account
+    /// made for a bank transfer.
+    /// </summary>
     private void RefuseReusedIdentifiers(PaymentAttempt attempt)
     {
         foreach (var other in _attempts.Values)
         {
             if (other.AttemptId != attempt.AttemptId
                 && ((attempt.ProviderPaymentId is not null && other.ProviderPaymentId == attempt.ProviderPaymentId)
-                    || (attempt.RefundId is not null && other.RefundId == attempt.RefundId)))
+                    || (attempt.RefundId is not null && other.RefundId == attempt.RefundId)
+                    || (attempt.RailReference is not null && IsTransferTo(attempt, attempt.RailReference) && IsTransferTo(other, attempt.RailReference))))
             {
-                throw new InvalidOperationException("An attempt, payment or refund identifier was already used by another payment attempt.");
+                throw new InvalidOperationException("An attempt, payment, refund or bank account identifier was already used by another payment attempt.");
             }
         }
     }
+
+    private static bool IsTransferTo(PaymentAttempt attempt, string accountNumber) =>
+        attempt.Method == PaymentMethod.BankTransfer && string.Equals(attempt.RailReference, accountNumber, StringComparison.Ordinal);
 
     private T Read<T>(Func<T> read)
     {

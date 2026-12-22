@@ -168,6 +168,29 @@ public sealed class ProcessorSettingsTests
     }
 
     [Fact]
+    public void ARailForBankTransfers_ThatCannotReadAndReturnTheMoney_IsRefused_ByName()
+    {
+        var result = new PaymentRailGuard([new SandboxCardRail(Time), new DescribedRail("transfer-without-a-feed", PaymentMethod.BankTransfer, isSandbox: true)])
+            .Validate(null, new ProcessorOptions());
+
+        Assert.True(result.Failed);
+        var failure = Assert.Single(result.Failures!);
+        Assert.Contains("transfer-without-a-feed", failure, StringComparison.Ordinal);
+        Assert.Contains("cannot read the money that arrives at the bank", failure, StringComparison.Ordinal);
+        Assert.True(new PaymentRailGuard([new SandboxCardRail(Time), new SandboxBankTransferRail(Time)]).Validate(null, new ProcessorOptions()).Succeeded);
+    }
+
+    [Fact]
+    public void TheRailSet_OffersTheBankTransferRail_AsOneThatReadsAndReturnsTheMoney_OrNone()
+    {
+        var transfers = new SandboxBankTransferRail(Time);
+
+        Assert.Same(transfers, new PaymentRailSet([new SandboxCardRail(Time), transfers]).BankTransfers);
+        Assert.Null(new PaymentRailSet([new SandboxCardRail(Time)]).BankTransfers);
+        Assert.Null(new PaymentRailSet([new DescribedRail("transfer-without-a-feed", PaymentMethod.BankTransfer, isSandbox: true)]).BankTransfers);
+    }
+
+    [Fact]
     public void NoRails_AreRefused()
     {
         var result = new PaymentRailGuard([]).Validate(null, new ProcessorOptions());

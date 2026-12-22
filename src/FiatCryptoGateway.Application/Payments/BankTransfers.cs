@@ -1,3 +1,4 @@
+using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Domain.Ledger;
 using FiatCryptoGateway.Domain.Payments;
 
@@ -65,4 +66,55 @@ public interface IBankCreditStore
 
     /// <summary>Credits sent back within [<paramref name="windowStart"/>, <paramref name="windowEnd"/>), by the bank's clock, for the daily report.</summary>
     Task<IReadOnlyList<BankCredit>> ListReturnedBetweenAsync(DateTimeOffset windowStart, DateTimeOffset windowEnd, CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// Where the customer sends the money for one payment, and how much: the account made for that payment alone, at the gateway's
+/// bank, and the networks that can carry this amount. Nothing of the customer's own is in it.
+/// </summary>
+public sealed record BankTransferInstructions(
+    string BeneficiaryName,
+    string AccountNumber,
+    string Ifsc,
+    string BankName,
+    Money Amount,
+    IReadOnlyList<TransferNetwork> Networks);
+
+/// <summary>
+/// A credit as the bank reports it, before the gateway has decided anything about it: the bank's own identifier, the account it was
+/// sent to, how much, over which network, from whom (as the bank describes the sender, masked, or null) and when, by the bank's clock.
+/// </summary>
+public sealed record IncomingBankCredit(
+    string BankCreditId,
+    string AccountNumber,
+    Money Amount,
+    TransferNetwork Network,
+    string? SenderLabel,
+    DateTimeOffset ReceivedAt);
+
+/// <summary>What the bank says when money is sent back to its sender: its own reference for the return, and when, by its clock.</summary>
+public sealed record BankCreditReturn(string ReturnReference, DateTimeOffset ReturnedAt);
+
+/// <summary>
+/// The rail for bank transfers. Besides taking a payment's account and refunding it like any rail, it is where the gateway reads
+/// the money that arrives at its bank and where it sends money back. The feed delivers a credit at least once, until the gateway
+/// acknowledges it, so the gateway keeps each credit once however often it is delivered. Money is sent back whole and at most once
+/// for a credit: asking again for the same credit gives the same answer.
+/// </summary>
+public interface IBankTransferRail : IPaymentRail
+{
+    /// <summary>Where to send the money for the payment whose account this rail made, for this amount.</summary>
+    BankTransferInstructions InstructionsFor(string accountNumber, Money amount);
+
+    /// <summary>Up to <paramref name="limit"/> credits the bank has reported and the gateway has not acknowledged, the one that arrived first first.</summary>
+    Task<IReadOnlyList<IncomingBankCredit>> PollCreditsAsync(int limit, CancellationToken cancellationToken);
+
+    /// <summary>Tells the bank these credits are safely kept, so it stops delivering them. Acknowledging a credit it does not know, or twice, is harmless.</summary>
+    Task AcknowledgeCreditsAsync(IReadOnlyList<string> bankCreditIds, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Sends the whole credit back to its sender, for a reason (one of <see cref="BankCreditReturnReasons"/>). Asking again for the
+    /// same credit gives the return already made, not a second one.
+    /// </summary>
+    Task<BankCreditReturn> ReturnCreditAsync(string bankCreditId, Money amount, string reason, CancellationToken cancellationToken);
 }

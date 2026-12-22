@@ -57,6 +57,15 @@ public interface INetbankingRail : IPaymentRail
     IReadOnlyList<NetbankingBank> Banks { get; }
 }
 
+/// <summary>
+/// What a customer gives to pay by bank transfer: nothing. The rail makes an account for the one payment, and the customer sends the
+/// money to it from their own bank, so no bank login and no account of the customer's ever passes through the gateway.
+/// </summary>
+public sealed class BankTransferInput : PaymentInstrumentInput
+{
+    public override PaymentMethod Method => PaymentMethod.BankTransfer;
+}
+
 /// <summary>The customer's answer to an authentication step.</summary>
 public abstract class AuthenticationResponse
 {
@@ -187,8 +196,8 @@ public sealed record MerchantActivity(int Tries, decimal Volume);
 /// The processor's own records: every attempt, with its history. Nothing here can hold a card number.
 /// Saving fails in two different ways. <see cref="PaymentAttemptConcurrencyException"/> is a lost race (the attempt
 /// changed since it was loaded, or the order already has a captured payment), which callers expect and handle. An
-/// <see cref="InvalidOperationException"/> means an attempt, payment or refund identifier was already used by another
-/// attempt: a programming error, never retried and never treated as a race.
+/// <see cref="InvalidOperationException"/> means an attempt, payment or refund identifier, or the account made for a bank
+/// transfer, was already used by another attempt: a programming error, never retried and never treated as a race.
 /// </summary>
 public interface IPaymentAttemptStore
 {
@@ -212,6 +221,12 @@ public interface IPaymentAttemptStore
     /// it. Normally one; the caller decides what more than one means.
     /// </summary>
     Task<IReadOnlyList<PaymentAttempt>> ListCapturedByRailReferenceAsync(PaymentMethod method, string railReference, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The bank transfer whose account (the rail's reference for it) is <paramref name="accountNumber"/>, if there is one: how money
+    /// that arrives at the bank is matched to the payment waiting for it. An account is made for one transfer only.
+    /// </summary>
+    Task<PaymentAttempt?> FindBankTransferByAccountAsync(string accountNumber, CancellationToken cancellationToken);
 
     /// <summary>Captured payments not yet recorded on their order, oldest first.</summary>
     Task<IReadOnlyList<PaymentAttempt>> ListCapturedNotRecordedAsync(int limit, CancellationToken cancellationToken);

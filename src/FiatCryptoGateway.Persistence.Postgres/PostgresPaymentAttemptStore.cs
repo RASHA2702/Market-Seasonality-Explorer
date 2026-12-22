@@ -106,12 +106,13 @@ public sealed class PostgresPaymentAttemptStore(NpgsqlDataSource dataSource, Ass
 
     /// <summary>
     /// A second captured payment for an order is a lost race, which callers expect and handle. Any other reused value (an
-    /// attempt, payment or refund identifier) is a programming error: it is refused loudly and never mistaken for a race.
+    /// attempt, payment or refund identifier, or the account made for a bank transfer) is a programming error: it is refused
+    /// loudly and never mistaken for a race.
     /// </summary>
     private static Exception Conflict(PostgresException exception) =>
         exception.ConstraintName == OneCaptureIndex
             ? new PaymentAttemptConcurrencyException("The order already has a captured payment.", exception)
-            : new InvalidOperationException("An attempt, payment or refund identifier was already used by another payment attempt.", exception);
+            : new InvalidOperationException("An attempt, payment, refund or bank account identifier was already used by another payment attempt.", exception);
 
     public async Task<PaymentAttempt?> FindAsync(Guid attemptId, CancellationToken cancellationToken)
     {
@@ -126,6 +127,13 @@ public sealed class PostgresPaymentAttemptStore(NpgsqlDataSource dataSource, Ass
     {
         var found = await QueryAsync(
             "WHERE order_id = @order AND status IN ('CAPTURED', 'REFUNDED')", "attempt_id", 1, command => command.With("order", orderId), cancellationToken);
+        return found.Count == 0 ? null : found[0];
+    }
+
+    public async Task<PaymentAttempt?> FindBankTransferByAccountAsync(string accountNumber, CancellationToken cancellationToken)
+    {
+        var found = await QueryAsync(
+            "WHERE method = 'BANK_TRANSFER' AND rail_reference = @account", "attempt_id", 1, command => command.With("account", accountNumber), cancellationToken);
         return found.Count == 0 ? null : found[0];
     }
 

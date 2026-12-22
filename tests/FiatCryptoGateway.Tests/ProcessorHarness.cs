@@ -143,6 +143,9 @@ public sealed class FlakyAttemptStore(IPaymentAttemptStore inner) : IPaymentAtte
 
     public Task<PaymentAttempt?> FindCapturedForOrderAsync(Guid orderId, CancellationToken cancellationToken) => inner.FindCapturedForOrderAsync(orderId, cancellationToken);
 
+    public Task<PaymentAttempt?> FindBankTransferByAccountAsync(string accountNumber, CancellationToken cancellationToken) =>
+        inner.FindBankTransferByAccountAsync(accountNumber, cancellationToken);
+
     public Task<IReadOnlyList<PaymentAttempt>> ListCapturedByRailReferenceAsync(PaymentMethod method, string railReference, CancellationToken cancellationToken) =>
         inner.ListCapturedByRailReferenceAsync(method, railReference, cancellationToken);
 

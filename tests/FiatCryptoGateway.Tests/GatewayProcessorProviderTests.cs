@@ -149,4 +149,112 @@ public sealed class GatewayProcessorProviderTests : IDisposable
             Day.AddDays(1), new DateTimeOffset(2026, 11, 24, 18, 30, 0, TimeSpan.Zero), new DateTimeOffset(2026, 11, 25, 18, 30, 0, TimeSpan.Zero), None);
         Assert.Empty(nextDay.Lines);
     }
+
+    // ---- money that reached the bank for no payment to apply it to ----
+
+    [Fact]
+    public async Task TheDailyReport_ListsMoneyHeldForWantOfAPayment_OnTheDayItArrived_AndSentBackOnTheDayItWent()
+    {
+        var dayStart = new DateTimeOffset(2026, 11, 23, 18, 30, 0, TimeSpan.Zero); // midnight IST
+        var credits = _h.Services.GetRequiredService<IBankCreditStore>();
+        var unknown = await HeldAsync(credits, "BANK-UNKNOWN-1", "9200123456789012", 10_000m, BankCreditReturnReasons.UnknownReference, null);
+        _h.Time.Advance(TimeSpan.FromMinutes(1));
+        var order = await _h.CreateOrderAsync();
+        var wrong = await HeldAsync(credits, "BANK-WRONG-1", "9200555555555555", 9_000m, BankCreditReturnReasons.WrongAmount, WaitingTransfer(order, "9200555555555555"));
+        _h.Time.Advance(TimeSpan.FromHours(13)); // 06:30 IST on the 25th
+        var returnedAt = _h.Time.GetUtcNow();
+        await ReturnedAsync(credits, unknown, "SBXRET-1");
+        _h.Time.Advance(TimeSpan.FromMinutes(1));
+        await HeldAsync(credits, "BANK-UNKNOWN-3", "9200123456789014", 1_500m, BankCreditReturnReasons.UnknownReference, null);
+
+        var first = await _h.Provider.GetReportAsync(Day, dayStart, dayStart.AddDays(1), None);
+        var second = await _h.Provider.GetReportAsync(Day.AddDays(1), dayStart.AddDays(1), dayStart.AddDays(2), None);
+
+        Assert.Equal(
+            [
+                (EntryKinds.BankCreditHeld, "BANK-UNKNOWN-1", (Guid?)null, Inr(10_000m), Fixtures.Start),
+                (EntryKinds.BankCreditHeld, "BANK-WRONG-1", (Guid?)order.OrderId, Inr(9_000m), Fixtures.Start.AddMinutes(1)),
+            ],
+            first.Lines.Select(line => (line.Kind, line.Reference, line.OrderId, line.Amount, line.OccurredAt)));
+        Assert.Equal(
+            [
+                (EntryKinds.BankCreditReturned, "SBXRET-1", (Guid?)null, Inr(10_000m), returnedAt),
+                (EntryKinds.BankCreditHeld, "BANK-UNKNOWN-3", (Guid?)null, Inr(1_500m), returnedAt.AddMinutes(1)),
+            ],
+            second.Lines.Select(line => (line.Kind, line.Reference, line.OrderId, line.Amount, line.OccurredAt)));
+        Assert.Equal(BankCreditStatus.ToReturn, (await credits.FindAsync(wrong.CreditId, None))!.Status); // still held: nothing about it on the 25th
+    }
+
+    [Fact]
+    public async Task MoneyThatAWaitingPaymentAppliedOrNobodyDecidedYet_IsNotReportedAsHeld()
+    {
+        var dayStart = new DateTimeOffset(2026, 11, 23, 18, 30, 0, TimeSpan.Zero);
+        var credits = _h.Services.GetRequiredService<IBankCreditStore>();
+        var undecided = NewCredit("BANK-NEW-1", "9200123456789012", 10_000m);
+        await credits.AddIfNewAsync(undecided, None);                  // reported by the bank, nothing decided
+        var order = await _h.CreateOrderAsync();
+        var matching = WaitingTransfer(order, "9200777777777777");
+        var matched = NewCredit("BANK-PAID-1", "9200777777777777", order.Quote.SourceAmount.Amount);
+        await credits.AddIfNewAsync(matched, None);
+        matched.Match(matching, _h.Time.GetUtcNow());                  // matched to a payment: it pays, and is reported as that payment's money
+        await credits.SaveAsync(matched, [], None);
+
+        var report = await _h.Provider.GetReportAsync(Day, dayStart, dayStart.AddDays(1), None);
+
+        Assert.Empty(report.Lines);
+    }
+
+    [Fact]
+    public async Task TheBooksAndTheDailyReport_AgreeOnHeldAndReturnedMoney_OnTheirOwnDays()
+    {
+        var credits = _h.Services.GetRequiredService<IBankCreditStore>();
+        var sentBack = await HeldAsync(credits, "BANK-UNKNOWN-1", "9200123456789012", 10_000m, BankCreditReturnReasons.UnknownReference, null);
+        await HeldAsync(credits, "BANK-UNKNOWN-2", "9200123456789013", 2_500m, BankCreditReturnReasons.UnknownReference, null);
+        _h.Time.Advance(TimeSpan.FromHours(13)); // 06:30 IST on the 25th
+        await ReturnedAsync(credits, sentBack, "SBXRET-1");
+        _h.Time.Advance(TimeSpan.FromHours(18)); // 00:30 IST on the 26th: both days have ended
+        var reconciliation = _h.Services.GetRequiredService<ReconciliationService>();
+
+        var firstDay = Assert.Single(await reconciliation.RunAsync(Day, None), entry => entry.Provider == GatewayProcessorProvider.ProviderName);
+        var secondDay = Assert.Single(await reconciliation.RunAsync(Day.AddDays(1), None), entry => entry.Provider == GatewayProcessorProvider.ProviderName);
+
+        Assert.Equal((2, 2, 2), (firstDay.ReportLines, firstDay.LedgerEntries, firstDay.Matched));
+        Assert.Empty(firstDay.Discrepancies);
+        Assert.Equal((1, 1, 1), (secondDay.ReportLines, secondDay.LedgerEntries, secondDay.Matched));
+        Assert.Empty(secondDay.Discrepancies);
+        var books = await _h.Ledger.ListAsync(null, None);
+        Assert.Equal([EntryKinds.BankCreditHeld, EntryKinds.BankCreditHeld, EntryKinds.BankCreditReturned], books.Select(entry => entry.Kind).Order(StringComparer.Ordinal));
+    }
+
+    private async Task<BankCredit> HeldAsync(IBankCreditStore credits, string bankId, string account, decimal rupees, string reason, PaymentAttempt? payment)
+    {
+        var credit = NewCredit(bankId, account, rupees);
+        await credits.AddIfNewAsync(credit, None);
+        var now = _h.Time.GetUtcNow();
+        credit.Hold(reason, payment, now);
+        await credits.SaveAsync(credit, [BankCreditPostings.Held(credit, GatewayProcessorProvider.ProviderName, now)], None);
+        return (await credits.FindAsync(credit.CreditId, None))!;
+    }
+
+    private async Task ReturnedAsync(IBankCreditStore credits, BankCredit held, string returnReference)
+    {
+        var now = _h.Time.GetUtcNow();
+        var credit = (await credits.FindAsync(held.CreditId, None))!;
+        credit.MarkReturned(returnReference, now, now);
+        await credits.SaveAsync(credit, [BankCreditPostings.Returned(credit, GatewayProcessorProvider.ProviderName, now)], None);
+    }
+
+    private BankCredit NewCredit(string bankId, string account, decimal rupees) =>
+        BankCredit.Receive(Guid.NewGuid(), bankId, account, Inr(rupees), TransferNetwork.Imps, "A Sender xxxx1234", _h.Time.GetUtcNow(), _h.Time.GetUtcNow());
+
+    /// <summary>A bank transfer for the order that is waiting for its money at the given account.</summary>
+    private PaymentAttempt WaitingTransfer(PaymentOrder order, string account)
+    {
+        var attempt = PaymentAttempt.Start(
+            Guid.NewGuid(), order.OrderId, order.ClientId, order.Quote.SourceAmount, new PaymentInstrument(PaymentMethod.BankTransfer, "Bank transfer"), _h.Time.GetUtcNow(), TimeSpan.FromMinutes(30));
+        attempt.RequireAuthentication(account, ChallengeKind.BankTransfer, 1, _h.Time.GetUtcNow());
+        return attempt;
+    }
+
+    private static Money Inr(decimal amount) => new(amount, Fixtures.Inr);
 }
