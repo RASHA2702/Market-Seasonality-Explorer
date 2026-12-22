@@ -79,6 +79,36 @@ public sealed class BankTransferAlertTests
             problem.Text);
     }
 
+    /// <summary>
+    /// The alert for an approval that cannot be captured says it is given up after a day. That is never true of a bank transfer, whose
+    /// money has already arrived, so only the money is reported, by its own check: one problem for one payment, however long it lasts.
+    /// </summary>
+    [Fact]
+    public async Task ABankTransferThatCannotBeCaptured_IsReportedOnce_AndNeverAsAnApprovalToBeGivenUp()
+    {
+        using var h = new ProcessorHarness();
+        var order = await h.CreateOrderAsync();
+        var transfer = await h.StartTransferAsync(order);
+        var sent = h.TransferNetwork.Send(await h.AccountOfAsync(transfer), order.Quote.SourceAmount, TransferNetwork.Imps, "A Sender xxxx1234");
+        h.TransferRail.FailCaptures = int.MaxValue;
+        await h.Processor.SweepAsync(None);
+        Assert.Equal(PaymentAttemptStatus.Authorized, (await h.Attempts.FindAsync(transfer.AttemptId, None))!.Status);
+        var credit = (await h.Credits.FindByBankIdAsync(sent.BankCreditId, None))!;
+
+        h.Time.Advance(TimeSpan.FromMinutes(31));
+        Assert.Equal([$"bank:unapplied:{credit.CreditId:N}"], await KeysOfAsync(h, order.OrderId));
+
+        // A day later a card's or a UPI approval would have been given up; this money is still being tried, and still reported.
+        h.Time.Advance(TimeSpan.FromHours(25));
+        await h.Processor.SweepAsync(None);
+        Assert.Equal(PaymentAttemptStatus.Authorized, (await h.Attempts.FindAsync(transfer.AttemptId, None))!.Status);
+        Assert.Equal([$"bank:unapplied:{credit.CreditId:N}"], await KeysOfAsync(h, order.OrderId));
+
+        h.TransferRail.FailCaptures = 0;
+        await h.Processor.SweepAsync(None);
+        Assert.Empty(await KeysOfAsync(h, order.OrderId));
+    }
+
     [Fact]
     public async Task MoneyNotMatchedToAnything_IsUrgent_CountedFromWhenTheGatewayRecordedIt()
     {
@@ -134,6 +164,12 @@ public sealed class BankTransferAlertTests
     }
 
     private static string Short(Guid id) => id.ToString("N", CultureInfo.InvariantCulture)[..8].ToUpperInvariant();
+
+    /// <summary>Everything the alert email and the console say about an order, from every check.</summary>
+    private static async Task<IReadOnlyList<string>> KeysOfAsync(ProcessorHarness h, Guid orderId) =>
+        [.. (await h.Services.GetRequiredService<IAlertSource>().FindAsync(None))
+            .Where(problem => problem.Text.Contains(Short(orderId), StringComparison.Ordinal))
+            .Select(problem => problem.Key)];
 
     private static async Task<IReadOnlyList<AlertProblem>> ProblemsAsync(ProcessorHarness h) =>
         await h.Services.GetServices<IAlertCheck>().OfType<BankTransferAlertChecks>().Single().FindAsync(None);

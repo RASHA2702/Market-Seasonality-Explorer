@@ -13,6 +13,10 @@ namespace FiatCryptoGateway.Application.Payments;
 /// Money not yet matched to a payment, and money for a payment that is not yet completed, is urgent: a customer has paid and nothing
 /// has come of it. Money waiting to go back is a warning, as a refund that waits is: the customer is waiting for their money.
 /// </para>
+/// <para>
+/// A payment is approved by a bank transfer only once its money is matched, and that money stays matched until the payment is
+/// taken, so an approved transfer that cannot be captured is always found here; <see cref="AlertChecks"/> leaves it to this check.
+/// </para>
 /// The texts carry no customer detail and no amount: the merchant, short ids and the time only.
 /// </summary>
 public sealed class BankTransferAlertChecks(IBankCreditStore credits, IOptions<AlertOptions> alerts, TimeProvider time) : IAlertCheck

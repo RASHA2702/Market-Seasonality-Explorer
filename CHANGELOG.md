@@ -1,5 +1,22 @@
 # Change log
 
+## 2026-12-22 — M5, last part: all four payment methods checked together
+
+- **The container check pays by netbanking and bank transfer too.** CI starts the real image behind the HTTPS proxy with PostgreSQL,
+  pays an order by each on the hosted page (a wrong transfer first, which must go back), backs the database up, restores it and
+  compares the payments and transfers in the copy.
+- **The console names every way to pay.** A held payment was described as paid "by card or UPI, or in crypto", and only a card or UPI
+  payment as one that can be refunded at once; both are true of any payment in rupees. A test fails if a method is added and the page
+  does not name it.
+- **One stuck bank transfer is one problem.** The last real run found that a transfer that could not be completed was reported twice,
+  and that one of the two said the gateway gives an approval up after 24 hours. It never gives up money that has already arrived, so
+  that alert now leaves bank transfers to the one that reports their money.
+- **Documents:** milestone M9 is no longer called in progress; the plan's table of directions, the decision on payment methods and the
+  architecture's list of what is not built say what is true now.
+- **Known limits of M5:** no real bank is reached; NEFT's half-hour batches rarely fit the 15 minutes a customer has; RTGS carries
+  ₹2,00,000 and more, above the cap on one payment, so it cannot be used until the caps are raised; the sandbox networks forget when
+  the API restarts.
+
 ## 2026-12-22 — M5, fourth part: bank transfers in the console, alerts and the daily check
 
 - **The console shows bank transfer money** the gateway has not finished with (not matched yet, paying a payment not completed,

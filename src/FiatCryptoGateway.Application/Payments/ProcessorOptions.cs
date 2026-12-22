@@ -60,7 +60,8 @@ public sealed class ProcessorOptions
 
     /// <summary>
     /// Hours after which an approved payment that still cannot be captured is given up and flagged, rather than retried
-    /// for ever. A real network drops an unused approval after about this long.
+    /// for ever. A real network drops an unused approval after about this long. A bank transfer is never given up this way: its
+    /// money has already arrived.
     /// </summary>
     public int AuthorizationLapseHours { get; set; } = 24;
 

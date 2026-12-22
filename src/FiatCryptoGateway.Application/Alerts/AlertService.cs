@@ -6,6 +6,7 @@ using FiatCryptoGateway.Application.Payments;
 using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Application.Reconciliation;
 using FiatCryptoGateway.Application.Settlement;
+using FiatCryptoGateway.Domain.Payments;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -120,10 +121,13 @@ public sealed class AlertChecks(
         }
 
         // The sweep captures approved payments and records captured ones within seconds, and gives an approval up after the
-        // lapse time. Anything past these thresholds means the sweep cannot finish, or that a customer may be debited.
+        // lapse time. Anything past these thresholds means the sweep cannot finish, or that a customer may be debited. An approved
+        // bank transfer is reported by the money that pays it instead (BankTransferAlertChecks): that money has already arrived, so
+        // the gateway never gives it up, and one stuck payment is one problem.
         var lapseHours = processor.Value.AuthorizationLapseHours;
         var stuckBefore = now - TimeSpan.FromMinutes(settings.StuckPaymentAfterMinutes);
-        foreach (var uncaptured in await attempts.ListStuckAuthorizedAsync(stuckBefore, MaximumPerKind, cancellationToken))
+        var stuck = await attempts.ListStuckAuthorizedAsync(stuckBefore, MaximumPerKind, cancellationToken);
+        foreach (var uncaptured in stuck.Where(attempt => attempt.Method != PaymentMethod.BankTransfer))
         {
             problems.Add(new($"payment:uncaptured:{uncaptured.AttemptId:N}", AlertSeverity.Urgent,
                 $"A payment for order {Short(uncaptured.OrderId)} ({uncaptured.ClientId}) was approved {Minutes(now - uncaptured.UpdatedAt)} minutes ago " +

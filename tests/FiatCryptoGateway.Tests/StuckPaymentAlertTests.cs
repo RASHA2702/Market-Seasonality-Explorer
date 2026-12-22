@@ -5,6 +5,7 @@ using FiatCryptoGateway.Application.Payments;
 using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Domain.Ledger;
 using FiatCryptoGateway.Domain.Orders;
+using FiatCryptoGateway.Domain.Payments;
 using FiatCryptoGateway.Sandbox;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -42,6 +43,32 @@ public sealed class StuckPaymentAlertTests
             $"A payment for order {Short(order)} ({ProcessorHarness.Client}) was approved 30 minutes ago and could not be captured. " +
             "The gateway keeps trying, and gives the approval up after 24 hours.",
             problem.Text);
+    }
+
+    /// <summary>Only an approved bank transfer is left to another check, which reports its money (<see cref="BankTransferAlertTests"/>).</summary>
+    [Theory]
+    [InlineData(PaymentMethod.Card)]
+    [InlineData(PaymentMethod.Upi)]
+    [InlineData(PaymentMethod.Netbanking)]
+    public async Task AnApprovalThatCannotBeCaptured_IsReportedOnce_WhicheverOfTheseTheCustomerPaidBy(PaymentMethod method)
+    {
+        using var h = new ProcessorHarness();
+        var order = await h.CreateOrderAsync();
+        h.CardRail.FailCaptures = h.UpiRail.FailCaptures = h.NetbankingRail.FailCaptures = int.MaxValue;
+        var approved = method switch
+        {
+            PaymentMethod.Card => await h.StartCardAsync(order, "4111 1111 1111 1111"),
+            PaymentMethod.Netbanking => await h.ApproveAsync(order, await h.StartNetbankingAsync(order)),
+            _ => await h.ApproveAsync(order, await h.StartUpiAsync(order)),
+        };
+        Assert.Equal(method, (await h.StoredAsync(approved)).Method);
+
+        h.Time.Advance(TimeSpan.FromMinutes(31));
+
+        var problems = await h.Services.GetRequiredService<AlertChecks>().FindAsync(None);
+        Assert.Equal(
+            [$"payment:uncaptured:{approved.AttemptId:N}"],
+            problems.Where(problem => problem.Text.Contains(Short(order), StringComparison.Ordinal)).Select(problem => problem.Key));
     }
 
     [Fact]

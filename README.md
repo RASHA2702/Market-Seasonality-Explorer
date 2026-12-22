@@ -42,7 +42,7 @@ provider setting that looks live (a non-test environment or URL, or a live-looki
 | Containers and HTTPS | The API as a small container image (no shell, non-root, read-only), started with PostgreSQL behind an HTTPS proxy (Caddy) by one command. Caddy gets and renews certificates by itself: a local one for this machine, a public one for a real domain. The reviewer console and review API answer only from private networks (configurable), and per-client sign-in limits use the address the proxy saw, which clients cannot fake. Checked end to end in CI. |
 | Database backups | Every night (and at start), the database is dumped, restored into a scratch database and checked (the ledger balances, nothing is missing), then encrypted to a key you keep off the server. Old local copies are pruned; new ones can be copied off-site. A restore command recovers any backup into a new database, never over the live one. CI backs up, restores and compares on every push. |
 | Email alerts | Every 5 minutes the gateway checks for held payments and new wallets and payout accounts waiting long for review (and again when the 24-hour limit passes), payments stuck between the payment network and their order, payouts of rupees that wait for a person, cannot be sent or never confirm, bank transfer money not finished with in time, reconciliation differences, notifications given up on, and failed or missing backups. Someone is emailed when something new appears, reminded while problems stay open, and told once when all is clear. Emails carry no customer details and link to the console. |
-| Tests and CI | 3,011 .NET tests (184 of them against a real PostgreSQL in Docker), 481 database constraint tests, a check of the whole container stack through the HTTPS proxy, and a secret scan, run on every push. |
+| Tests and CI | 3,015 .NET tests (184 of them against a real PostgreSQL in Docker), 481 database constraint tests, a check of the whole container stack through the HTTPS proxy, and a secret scan, run on every push. |
 
 What it does **not** do yet, and what is needed to get there, is in
 [docs/decisions.md](docs/decisions.md).
@@ -89,7 +89,8 @@ Prerequisites: .NET SDK 10.
      -d '{"quoteId":"<quoteId from above>","customerId":"cust_verified"}'
    ```
 
-   Open the order's `checkoutUrl` in a browser to pay as a customer would, or simulate the payment directly:
+   Open the order's `checkoutUrl` in a browser to pay as a customer would, by UPI, card, netbanking or bank transfer (the page
+   lists the test addresses, cards and banks to use), or simulate the payment directly:
 
    ```bash
    curl -s -X POST http://127.0.0.1:5080/v1/sandbox/orders/<orderId>/pay -H "Authorization: Bearer $key"
@@ -291,7 +292,7 @@ it checks for:
 |---|---|
 | A held payment waiting for a decision | After 18 hours (`ReviewWarnAfterHours`), and again, marked URGENT, when its 24-hour limit passes. |
 | A new settlement wallet waiting for review | After 18 hours. |
-| A payment stuck between the payment network and its order | URGENT, once it has been stuck for 30 minutes (`StuckPaymentAfterMinutes`): approved but not captured, or captured but not recorded on its order. The gateway's own sweep keeps trying meanwhile. |
+| A payment stuck between the payment network and its order | URGENT, once it has been stuck for 30 minutes (`StuckPaymentAfterMinutes`): approved but not captured, or captured but not recorded on its order. The gateway's own sweep keeps trying meanwhile. A bank transfer that is approved but not captured is reported by its money instead, below. |
 | A card or UPI order whose merchant has not been paid | URGENT, once the order's crypto is bought and the merchant fell due to be paid 30 minutes ago (`StuckPaymentAfterMinutes`) but has not been: the gateway's sweep sends within seconds, so the custody partner or the database may be down, or the merchant has no wallet the crypto can go to. An order only waiting for its due time, on a daily payout schedule, is never reported however long that is. The email names a short order ID and the merchant, never the amount or the customer. The gateway keeps trying. |
 | A payment in crypto held for a person | The same as a held payment above: after 18 hours, and URGENT once its 24-hour limit passes. |
 | A payment in crypto the gateway cannot move on | URGENT, once it has been stuck for 30 minutes (`StuckPaymentAfterMinutes`): the customer's crypto was received but cannot be screened, the payment was approved but the merchant has not been paid, or a refund has not gone out. A refund worth no more than what the network charges to send it is a warning instead (nothing is sent until a person decides). |
@@ -472,7 +473,7 @@ at startup:
 | `AuthenticationTries` | 3 | Tries to answer the bank's check |
 | `MaxAttemptsPerOrder` | 10 | Attempts one order may have, however they end |
 | `StuckAfterSeconds` | 120 | How long an approved payment may wait before the background sweep captures it |
-| `AuthorizationLapseHours` | 24 | After this long, an approval that cannot be captured is given up and flagged |
+| `AuthorizationLapseHours` | 24 | After this long, an approval that cannot be captured is given up and flagged (never a bank transfer: its money has already arrived, so the gateway keeps trying) |
 | `SweepBatchSize` | 100 | The most items one sweep handles |
 
 The sweep runs with the other background work (`Gateway:Processing`). It reads the bank's feed of money received for bank

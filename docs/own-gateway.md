@@ -485,7 +485,7 @@ volume, as the sweep does); a reviewer cannot record a repayment or write a debt
 **M4 is built.** **Next:** M5, netbanking and bank transfer (the last two payment methods), then M6 (merchant onboarding and
 dashboard) and M7 (the startup readiness pack).
 
-### M5: netbanking and bank transfer (started 2026-12-21)
+### M5: netbanking and bank transfer (started 2026-12-21, built 2026-12-22)
 
 **WORKING ASSUMPTIONS** (the plan of 2026-12-21), for the lawyer, the accountant and the partner bank to confirm or replace.
 Every figure is a setting, and none is a statement of what the law or the banks require. All of it stays in the sandbox: there is
@@ -571,6 +571,34 @@ warning while money that pays nothing has not gone back (60 minutes). The daily 
 the gateway's record of each credit, return and refund, so money the bank's feed lost is found the next morning. No database
 change. **Known limits:** the console shows this money but cannot act on it; the sandbox bank forgets when the API restarts; what
 statement a real bank gives is for the partner bank (A17).
+
+**Built (last part, 5e, 2026-12-22): M5 checked as a whole.** The container check CI runs on every push now also pays an order by
+netbanking and one by bank transfer on the hosted page, through the HTTPS proxy and PostgreSQL, after a wrong amount that must go
+back, and compares the restored backup with those payments and transfers. The console says a held payment may have been paid by any
+method, and the documents say what is built. In one run on PostgreSQL, a customer paid an order by each of the four methods on a
+phone-sized page and every order completed; part of each was refunded, and the ₹2,000 the merchant then owed came out of the
+settlement of a later bank transfer; a wrong amount and a second transfer went back; a ₹20,000 transfer waited for a reviewer; the
+ledger balanced, the merchant's figures added up to it, and every notification arrived in order and verified. When the day ended,
+every provider's day was clean: the processor's 15 movements, the custody partner's 6 and the 9 on the bank's statement all matched.
+The API was then stopped and started again on the newer build: every order and the balance were as they had been, the reviewer
+approved the waiting transfer and it completed, and new payments were taken. **The run found one fault, now fixed:** a transfer that
+could not be completed was reported twice, and one of the two said the gateway gives an approval up after 24 hours, which is never
+true of money that has already arrived. `AlertChecks` now leaves an approved bank transfer to `BankTransferAlertChecks`, so one stuck
+payment is one problem.
+
+**M5 is built: all four methods work end to end, in the sandbox.** What all of it still leaves open:
+
+- **No real bank is reached.** A real bank's page and its signed return, an account for each payment, a feed of the money that
+  arrives and a daily statement are for the partner bank (A17), as are which banks, what they charge and what they limit.
+- **NEFT rarely fits.** It is paid in half-hour batches and the customer has 15 minutes, so a NEFT transfer usually goes back.
+- **RTGS cannot be used yet.** It carries ₹2,00,000 and more, above the cap on one payment (₹25,000, or ₹1,00,000 for a verified
+  merchant), so the page offers IMPS and NEFT until the caps are raised.
+- **The sandbox networks forget when the API restarts.** A real network would not. The gateway's own records are kept (with
+  PostgreSQL), but in the run a netbanking approval begun before the restart failed, and the customer paid by trying again; money sent
+  to an account made before the restart was matched but could not be taken; and a refund of a transfer paid before it stayed pending.
+  The gateway keeps trying the last two, and each is reported to a person once it has waited too long.
+
+**Next:** M6, merchant onboarding and dashboard, then M7, the startup readiness pack.
 
 ### M8: customers pay in stablecoins (started 2026-12-01)
 

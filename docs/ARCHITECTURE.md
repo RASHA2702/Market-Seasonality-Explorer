@@ -248,8 +248,8 @@ for its tests. Only the chosen one is the order flow's provider and the source r
   has it. A crash at any point leaves a state the background sweep finishes. It ends attempts past their time limit,
   captures approved payments (a network's capture is idempotent), records captured payments on their orders (checking
   first whether the order already has the payment), and gives up an approval that cannot be captured for
-  `AuthorizationLapseHours`, flagging it for a person. A payment captured while the exchange is down is still shown
-  to the customer as paid; the order moves on when its own worker retries.
+  `AuthorizationLapseHours`, flagging it for a person (never a bank transfer, whose money has already arrived). A payment
+  captured while the exchange is down is still shown to the customer as paid; the order moves on when its own worker retries.
 - **Locks.** Starting an attempt, answering the bank's check and capturing hold the order's *payment* lock, a key of
   its own that PostgreSQL shares across instances. Recording a payment takes the order's own lock inside
   `OnRampService`, and refunds are asked for under that lock. The processor never holds both, and the provider's
@@ -539,7 +539,9 @@ The schema enforces in the database what the domain enforces in code:
   captured payment its order has not recorded (each after `StuckPaymentAfterMinutes`), and an approval given up after
   `AuthorizationLapseHours` (for `LapsedApprovalReportDays` after it was given up; the customer may be debited, so a
   person checks the network's own report). The processor's sweep keeps trying meanwhile, so these appear only when it
-  cannot finish. The lapsed look-up has its own partial index (migration 014).
+  cannot finish. The lapsed look-up has its own partial index (migration 014). An approved bank transfer that is not captured is left
+  to `BankTransferAlertChecks`, which reports its money: that money stays matched until the payment is taken, so it is always found
+  there, and one stuck payment is one problem.
 - **Merchants that owe.** `MerchantDebtAlertChecks` (through `MerchantAccountService`, not the stores) warns for a merchant that has
   owed the gateway money for `MerchantOwesAfterDays` (7) while none of its payments is waiting to be paid out, longest first. A
   merchant paid as soon as it sells always owes something for a moment before its next settlement takes it, so only a debt that
