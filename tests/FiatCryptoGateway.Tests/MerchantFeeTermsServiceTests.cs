@@ -112,6 +112,8 @@ public sealed class MerchantFeeTermsServiceTests : IDisposable
 
     private sealed class FeeTerms(IReadOnlyDictionary<string, MerchantFeeTerms> fees) : IConfiguredMerchants
     {
+        public IReadOnlyList<MerchantProfile> All => [];
+
         public MerchantProfile? Find(string clientId) =>
             new(clientId, clientId, MerchantTier.Standard, fees.TryGetValue(clientId, out var terms) ? new MerchantTerms(terms) : MerchantTerms.Standard);
 

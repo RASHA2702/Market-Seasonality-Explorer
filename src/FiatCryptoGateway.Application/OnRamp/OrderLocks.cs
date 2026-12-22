@@ -67,6 +67,10 @@ public static class OrderLockKeys
     public static Guid Merchant(string clientId) =>
         new(SHA256.HashData(Encoding.UTF8.GetBytes($"merchant\n{clientId}")).AsSpan(0, 16));
 
+    /// <summary>One change at a time to how a merchant kept by the gateway is set up, and to its API keys, on every instance.</summary>
+    public static Guid Account(string clientId) =>
+        new(SHA256.HashData(Encoding.UTF8.GetBytes($"account\n{clientId}")).AsSpan(0, 16));
+
     /// <summary>One reconciliation of a provider's day at a time, on every instance.</summary>
     public static Guid Reconciliation(string provider, DateOnly day) =>
         new(SHA256.HashData(Encoding.UTF8.GetBytes($"reconciliation\n{provider}\n{day:yyyy-MM-dd}")).AsSpan(0, 16));

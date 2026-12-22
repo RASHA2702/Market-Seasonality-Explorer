@@ -14,6 +14,8 @@ internal sealed class ScheduleTerms(Dictionary<string, MerchantScheduleTerms> sc
 {
     public void Set(string clientId, MerchantScheduleTerms schedule) => schedules[clientId] = schedule;
 
+    public IReadOnlyList<MerchantProfile> All => [];
+
     public MerchantProfile? Find(string clientId) =>
         new(
             clientId,

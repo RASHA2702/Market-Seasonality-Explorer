@@ -12,7 +12,7 @@ namespace FiatCryptoGateway.Api.Tests;
 /// <summary>The merchants written in the gateway's settings, as the rest of the gateway sees them.</summary>
 public sealed class ConfiguredMerchantsTests
 {
-    private const string Secret = "a-signing-secret-of-32-characters";
+    private static readonly string Secret = new('s', 32);
 
     [Fact]
     public void AMerchantWithNothingButAnId_IsOnTheStandardRules_UnderItsId()

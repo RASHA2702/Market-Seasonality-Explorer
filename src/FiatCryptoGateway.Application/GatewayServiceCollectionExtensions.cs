@@ -48,6 +48,8 @@ public static class GatewayServiceCollectionExtensions
         services.TryAddSingleton<Merchants.IConfiguredMerchants, Merchants.AnyMerchant>();
         services.AddSingleton<Merchants.MerchantDirectory>();
         services.AddSingleton<Ports.IMerchantWebhookTargets, Merchants.MerchantWebhookTargets>();
+        services.AddSingleton<Merchants.MerchantRegistry>();
+        services.AddSingleton<Merchants.MerchantKeySignIn>();
         services.AddSingleton<Merchants.MerchantAccountService>();
         services.AddSingleton<Ports.ICustomerVolumeSource>(provider => provider.GetRequiredService<Ports.IOrderStore>());
         services.AddSingleton<ComplianceScreeningService>();

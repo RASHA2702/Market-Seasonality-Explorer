@@ -625,7 +625,9 @@ Adding or changing a merchant means editing the settings and restarting the gate
    is settled as usual: whether the gateway may hold it back is a question for the lawyer (A4).
 5. **The higher limits are given to one merchant at a time**, by a reviewer, with a reason, and (from 6c) only after the full business
    checks. The settings list still works for the merchants in the settings.
-6. **Fees and the payout schedule are commercial terms.** Staff set them; the merchant reads them.
+6. **Fees, the payout schedule and the merchant's name are set by staff**; the merchant reads them. The name is not the merchant's to
+   change because the holder of a bank account is compared with it: someone who got into a merchant's sign-in could otherwise make
+   it match their own account.
 7. **API keys belong to the merchant.** Only the merchant's own signed-in person can make one. It is shown once and kept only as a
    hash, with its last four characters, a label and when it was last used. Staff never see a key; they can only revoke one. A stolen
    API key cannot make another key or change the webhook, because those need the signed-in person.
@@ -638,11 +640,11 @@ Adding or changing a merchant means editing the settings and restarting the gate
 10. **One reviewer may both invite and approve.** Whether approval needs a second person is for you and the lawyer.
 
 **Slices.** 6a merchants kept by the gateway: the account with its history, API keys, terms and tier, one directory that answers for
-the merchants of the settings and of the storage alike, encrypted secrets, and the reviewer's API (migration 034). 6b the merchant
-signs in: the invitation, a password and an authenticator app, and pages for its API keys, webhook, checkout name and return
-address; the console opens and invites merchants. 6c business verification on test businesses, the reviewer's decision and the
-higher tier. 6d the merchant's dashboard: balance, payments, refunds, disputes and payouts. 6e docs, a real run with pictures and
-the summary.
+the merchants of the settings and of the storage alike, payments only for active merchants, and the reviewer's API (migration 034).
+6b the merchant signs in: the invitation, a password and an authenticator app, and pages for its API keys, webhook and return
+address, with the secrets among them encrypted; the console opens and invites merchants. 6c business verification on test
+businesses, the reviewer's decision and the higher tier. 6d the merchant's dashboard: balance, payments, refunds, disputes and
+payouts. 6e docs, a real run with pictures and the summary.
 
 **For the lawyer** (A7, and question 18 on the verification company): what checks the RBI's rules for payment aggregators and its
 KYC rules ask for on a merchant (which documents, which owners and signatories, whether the address must be visited, lighter checks

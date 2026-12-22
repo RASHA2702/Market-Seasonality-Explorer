@@ -14,6 +14,9 @@ public sealed record MerchantProfile(string ClientId, string Name, MerchantTier 
 /// <summary>The merchants written in the gateway's settings. They are known when it starts and do not change while it runs.</summary>
 public interface IConfiguredMerchants
 {
+    /// <summary>Every merchant in the settings, in the order they are written there.</summary>
+    IReadOnlyList<MerchantProfile> All { get; }
+
     /// <summary>The merchant, or null when the settings have none with this ID (matched exactly).</summary>
     MerchantProfile? Find(string clientId);
 
@@ -27,6 +30,9 @@ public interface IConfiguredMerchants
 /// </summary>
 public sealed class AnyMerchant(IOptions<RiskOptions> risk) : IConfiguredMerchants
 {
+    /// <summary>None can be listed, because any ID is one.</summary>
+    public IReadOnlyList<MerchantProfile> All => [];
+
     public MerchantProfile? Find(string clientId) => new(clientId, clientId, risk.Value.TierOf(clientId), MerchantTerms.Standard);
 
     public MerchantWebhookTarget? WebhookTarget(string clientId) => null;

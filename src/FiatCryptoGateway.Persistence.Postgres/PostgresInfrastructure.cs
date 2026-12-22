@@ -146,7 +146,8 @@ public sealed partial class PostgresMigrator(NpgsqlDataSource dataSource, ILogge
 
 /// <summary>
 /// Startup preparation: applies migrations (when enabled) and makes sure every catalogue asset and
-/// configured API client exists, because quotes, orders and ledger lines reference them.
+/// configured API client exists, because quotes, orders and ledger lines reference them. It never touches a merchant the
+/// gateway keeps itself: settings that name one stop the gateway from starting.
 /// </summary>
 public sealed class PostgresStorageInitializer(NpgsqlDataSource dataSource, PostgresMigrator migrator, bool applyMigrations)
     : IStorageInitializer
@@ -196,16 +197,23 @@ public sealed class PostgresStorageInitializer(NpgsqlDataSource dataSource, Post
             await using var upsert = new NpgsqlCommand(
                 """
                 INSERT INTO gateway.api_client (client_id, display_name, key_sha256, role)
-                VALUES (@client, @client, @hash, @role)
+                SELECT @client, @client, @hash, @role
+                 WHERE NOT EXISTS (SELECT 1 FROM gateway.api_client WHERE source = 'GATEWAY' AND client_id = lower(@client))
                 ON CONFLICT (client_id) DO UPDATE SET key_sha256 = EXCLUDED.key_sha256, role = EXCLUDED.role, revoked_at = NULL
                 """,
                 connection,
                 transaction);
-            await upsert
+            var written = await upsert
                 .With("client", client.ClientId)
                 .With("hash", Convert.ToHexStringLower(Convert.FromHexString(client.KeySha256)))
                 .With("role", DbNames.Of(client.Role))
                 .ExecuteNonQueryAsync(cancellationToken);
+            if (written == 0)
+            {
+                throw new InvalidOperationException(
+                    $"The settings (Gateway:ApiKeys) name merchant '{client.ClientId}', but the gateway already keeps a merchant with that ID; " +
+                    "give the one in the settings another ID, or take it out.");
+            }
         }
 
         await transaction.CommitAsync(cancellationToken);
@@ -236,6 +244,7 @@ public static class PostgresServiceCollectionExtensions
         services.AddSingleton<IReconciliationStore, PostgresReconciliationStore>();
         services.AddSingleton<ISettlementStore, PostgresSettlementStore>();
         services.AddSingleton<IPayoutDestinationStore, PostgresPayoutDestinationStore>();
+        services.AddSingleton<Application.Merchants.IMerchantStore, PostgresMerchantStore>();
         services.AddSingleton<Application.Reviewers.IReviewerAccessStore, PostgresReviewerAccessStore>();
         services.AddSingleton<Application.Alerts.IBackupRunStore, PostgresBackupRunStore>();
         services.AddSingleton<Application.Payments.IPaymentAttemptStore, PostgresPaymentAttemptStore>();

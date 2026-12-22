@@ -78,6 +78,8 @@ public sealed class MerchantDirectoryTests
 
     private sealed class Settings : IConfiguredMerchants
     {
+        public IReadOnlyList<MerchantProfile> All => [Acme];
+
         public MerchantProfile? Find(string clientId) => clientId == Acme.ClientId ? Acme : null;
 
         public MerchantWebhookTarget? WebhookTarget(string clientId) => clientId == Acme.ClientId ? AcmeWebhook : null;
