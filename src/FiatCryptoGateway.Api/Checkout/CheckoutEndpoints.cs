@@ -1,9 +1,9 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
-using FiatCryptoGateway.Api.Auth;
 using FiatCryptoGateway.Application;
 using FiatCryptoGateway.Application.Checkout;
 using FiatCryptoGateway.Application.Configuration;
+using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Application.OnRamp;
 using FiatCryptoGateway.Application.Payments;
 using FiatCryptoGateway.Domain;
@@ -51,7 +51,7 @@ public static partial class CheckoutEndpoints
         CheckoutService checkout,
         PaymentProcessor processor,
         PaymentRailSet rails,
-        IOptions<ApiKeyOptions> merchants,
+        MerchantDirectory merchants,
         IOptions<CheckoutOptions> options,
         IOptions<GatewaySafetyOptions> safety,
         IOptions<FiatProviderOptions> fiat,
@@ -66,13 +66,13 @@ public static partial class CheckoutEndpoints
 
         var now = time.GetUtcNow();
         var status = CustomerView.Status(order, now);
-        var merchant = merchants.Value.Clients.FirstOrDefault(client => client.ClientId == order.ClientId);
+        var merchant = await merchants.FindAsync(order.ClientId, cancellationToken);
         var attempt = status == CustomerPaymentStatus.AwaitingPayment
             ? await AttemptForPageAsync(processor, order.OrderId, now, options.Value.Zone, cancellationToken)
             : null;
         var problem = http.Request.Query["problem"].ToString();
         var model = new CheckoutPageModel(
-            merchant?.DisplayName ?? order.ClientId,
+            merchant?.Name ?? order.ClientId,
             order.OrderId.ToString("N")[..8].ToUpperInvariant(),
             CustomerFormat.Amount(order.Quote.SourceAmount),
             status,

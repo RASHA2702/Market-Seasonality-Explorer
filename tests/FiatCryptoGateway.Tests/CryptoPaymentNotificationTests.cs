@@ -219,7 +219,8 @@ public sealed class CryptoPaymentWebhookDeliveryTests
 
     private sealed class FixedTargets(MerchantWebhookTarget target) : IMerchantWebhookTargets
     {
-        public MerchantWebhookTarget? Find(string clientId) => clientId == Fixtures.ClientId ? target : null;
+        public Task<MerchantWebhookTarget?> FindAsync(string clientId, CancellationToken cancellationToken) =>
+            Task.FromResult(clientId == Fixtures.ClientId ? target : null);
     }
 
     private sealed class RecordingSender : IWebhookSender

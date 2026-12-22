@@ -58,17 +58,14 @@ public sealed class SettlementScheduleSettings
 
 /// <summary>
 /// The payout schedule each merchant is on: the gateway's default with the merchant's own terms laid over it. Settings are
-/// checked when the gateway starts, so a schedule read here is always a valid one.
+/// checked when the gateway starts, and a merchant's own terms before they are kept, so a schedule read here is always a valid one.
 /// </summary>
-public sealed class SettlementSchedules(IOptions<SettlementOptions> options, IMerchantTerms merchants)
+public sealed class SettlementSchedules(IOptions<SettlementOptions> options, MerchantDirectory merchants)
 {
     /// <summary>The schedule of a merchant with none of its own: <c>Gateway:Settlement:Schedule</c> over paying at once.</summary>
     public SettlementSchedule Default => options.Value.Schedule.ToTerms().ApplyTo(SettlementSchedule.Standard);
 
     /// <summary>The schedule this merchant is paid on.</summary>
-    public SettlementSchedule For(string clientId)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(clientId);
-        return merchants.Find(clientId).Schedule.ApplyTo(Default);
-    }
+    public async Task<SettlementSchedule> ForAsync(string clientId, CancellationToken cancellationToken) =>
+        (await merchants.TermsAsync(clientId, cancellationToken)).Schedule.ApplyTo(Default);
 }

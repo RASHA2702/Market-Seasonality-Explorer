@@ -1,12 +1,12 @@
 using System.Security.Claims;
 using FiatCryptoGateway.Api.Auth;
 using FiatCryptoGateway.Api.Contracts;
+using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Application.Payments;
 using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Domain;
 using FiatCryptoGateway.Domain.Payments;
 using FiatCryptoGateway.Sandbox;
-using Microsoft.Extensions.Options;
 
 namespace FiatCryptoGateway.Api.Endpoints;
 
@@ -62,27 +62,26 @@ public static class DisputeEndpoints
 
     /// <summary>The disputes still going, of every merchant: those the merchant may still answer and those the network is deciding, the nearest deadline first.</summary>
     private static async Task<IEnumerable<ReviewDisputeResponse>> ListOngoingForReview(
-        CardDisputeService disputes, IOptions<ApiKeyOptions> merchants, TimeProvider time, CancellationToken cancellationToken)
-    {
-        var now = time.GetUtcNow();
-        return (await disputes.ListOngoingAsync(ReviewOngoingLimit, cancellationToken))
-            .Select(dispute => ReviewDisputeResponse.From(dispute, MerchantNames.Of(merchants.Value, dispute.ClientId), now));
-    }
+        CardDisputeService disputes, MerchantDirectory merchants, TimeProvider time, CancellationToken cancellationToken) =>
+        await ForReviewAsync(await disputes.ListOngoingAsync(ReviewOngoingLimit, cancellationToken), merchants, time.GetUtcNow(), cancellationToken);
 
     /// <summary>The latest disputes that ended (won or lost), of every merchant, the one that ended last first.</summary>
     private static async Task<IEnumerable<ReviewDisputeResponse>> ListEndedForReview(
-        CardDisputeService disputes, IOptions<ApiKeyOptions> merchants, TimeProvider time, CancellationToken cancellationToken)
+        CardDisputeService disputes, MerchantDirectory merchants, TimeProvider time, CancellationToken cancellationToken) =>
+        await ForReviewAsync(await disputes.ListEndedAsync(ReviewEndedLimit, cancellationToken), merchants, time.GetUtcNow(), cancellationToken);
+
+    private static async Task<IEnumerable<ReviewDisputeResponse>> ForReviewAsync(
+        IReadOnlyList<CardDispute> found, MerchantDirectory merchants, DateTimeOffset now, CancellationToken cancellationToken)
     {
-        var now = time.GetUtcNow();
-        return (await disputes.ListEndedAsync(ReviewEndedLimit, cancellationToken))
-            .Select(dispute => ReviewDisputeResponse.From(dispute, MerchantNames.Of(merchants.Value, dispute.ClientId), now));
+        var names = await merchants.NamesAsync(found.Select(dispute => dispute.ClientId), cancellationToken);
+        return found.Select(dispute => ReviewDisputeResponse.From(dispute, names[dispute.ClientId], now));
     }
 
     private static async Task<ReviewDisputeResponse> GetForReview(
-        Guid disputeId, CardDisputeService disputes, IOptions<ApiKeyOptions> merchants, TimeProvider time, CancellationToken cancellationToken)
+        Guid disputeId, CardDisputeService disputes, MerchantDirectory merchants, TimeProvider time, CancellationToken cancellationToken)
     {
         var dispute = await disputes.GetForReviewAsync(disputeId, cancellationToken);
-        return ReviewDisputeResponse.From(dispute, MerchantNames.Of(merchants.Value, dispute.ClientId), time.GetUtcNow());
+        return ReviewDisputeResponse.From(dispute, await merchants.NameAsync(dispute.ClientId, cancellationToken), time.GetUtcNow());
     }
 
     /// <summary>How each notification to the merchant about the dispute went.</summary>

@@ -43,9 +43,11 @@ public static class GatewayServiceCollectionExtensions
         // the whole microsecond, as the database keeps it; a test may register its own clock first.
         services.TryAddSingleton<TimeProvider>(new MicrosecondTimeProvider(TimeProvider.System));
 
-        // Each merchant's own terms. Everyone is on the standard rules unless the host registers something that knows better
-        // (the API reads them from each merchant's client settings).
-        services.TryAddSingleton<Merchants.IMerchantTerms, Merchants.StandardMerchantTerms>();
+        // Who the merchants are. Any ID is a merchant on the standard rules unless the host registers something that knows better
+        // (the API reads them from its settings).
+        services.TryAddSingleton<Merchants.IConfiguredMerchants, Merchants.AnyMerchant>();
+        services.AddSingleton<Merchants.MerchantDirectory>();
+        services.AddSingleton<Ports.IMerchantWebhookTargets, Merchants.MerchantWebhookTargets>();
         services.AddSingleton<Merchants.MerchantAccountService>();
         services.AddSingleton<Ports.ICustomerVolumeSource>(provider => provider.GetRequiredService<Ports.IOrderStore>());
         services.AddSingleton<ComplianceScreeningService>();

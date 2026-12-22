@@ -4,6 +4,7 @@ using FiatCryptoGateway.Api.Contracts;
 using FiatCryptoGateway.Application.Alerts;
 using FiatCryptoGateway.Application.Checkout;
 using FiatCryptoGateway.Application.Configuration;
+using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Application.OnRamp;
 using FiatCryptoGateway.Application.Payments;
 using FiatCryptoGateway.Domain;
@@ -36,21 +37,26 @@ public static class BankTransferEndpoints
 
     /// <summary>The money every merchant's customers sent that the gateway has not finished with, the money that arrived first first.</summary>
     private static async Task<IEnumerable<ReviewBankCreditResponse>> ListUnfinishedForReview(
-        IBankCreditStore credits, IOptions<ApiKeyOptions> merchants, IOptions<AlertOptions> alerts, TimeProvider time, CancellationToken cancellationToken) =>
-        ForReview(await credits.ListUnfinishedAsync(ReviewUnfinishedLimit, cancellationToken), merchants.Value, alerts.Value, time.GetUtcNow());
+        IBankCreditStore credits, MerchantDirectory merchants, IOptions<AlertOptions> alerts, TimeProvider time, CancellationToken cancellationToken) =>
+        await ForReviewAsync(
+            await credits.ListUnfinishedAsync(ReviewUnfinishedLimit, cancellationToken), merchants, alerts.Value, time.GetUtcNow(), cancellationToken);
 
     /// <summary>The latest money the gateway sent back, the money sent back last first.</summary>
     private static async Task<IEnumerable<ReviewBankCreditResponse>> ListReturnedForReview(
-        IBankCreditStore credits, IOptions<ApiKeyOptions> merchants, IOptions<AlertOptions> alerts, TimeProvider time, CancellationToken cancellationToken) =>
-        ForReview(await credits.ListLatestReturnedAsync(ReviewReturnedLimit, cancellationToken), merchants.Value, alerts.Value, time.GetUtcNow());
+        IBankCreditStore credits, MerchantDirectory merchants, IOptions<AlertOptions> alerts, TimeProvider time, CancellationToken cancellationToken) =>
+        await ForReviewAsync(
+            await credits.ListLatestReturnedAsync(ReviewReturnedLimit, cancellationToken), merchants, alerts.Value, time.GetUtcNow(), cancellationToken);
 
-    private static IEnumerable<ReviewBankCreditResponse> ForReview(
-        IReadOnlyList<BankCredit> found, ApiKeyOptions merchants, AlertOptions alerts, DateTimeOffset now) =>
-        found.Select(credit => ReviewBankCreditResponse.From(
+    private static async Task<IEnumerable<ReviewBankCreditResponse>> ForReviewAsync(
+        IReadOnlyList<BankCredit> found, MerchantDirectory merchants, AlertOptions alerts, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var names = await merchants.NamesAsync(found.Select(credit => credit.ClientId).OfType<string>(), cancellationToken);
+        return found.Select(credit => ReviewBankCreditResponse.From(
             credit,
-            credit.ClientId is { } clientId ? MerchantNames.Of(merchants, clientId) : null,
+            credit.ClientId is { } clientId ? names[clientId] : null,
             BankCreditWaits.IsOverdue(credit, now, alerts),
             now));
+    }
 
     /// <summary>
     /// Plays the customer's bank: sends a bank transfer for the order, has the gateway read it at once, and says what became of

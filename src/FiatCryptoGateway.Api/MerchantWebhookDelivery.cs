@@ -1,22 +1,11 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Text;
-using FiatCryptoGateway.Api.Auth;
 using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Application.Webhooks;
 using Microsoft.Extensions.Options;
 
 namespace FiatCryptoGateway.Api;
-
-/// <summary>Each merchant's webhook URL and signing secret, from its API client settings.</summary>
-public sealed class ConfiguredWebhookTargets(IOptions<ApiKeyOptions> keys) : IMerchantWebhookTargets
-{
-    public MerchantWebhookTarget? Find(string clientId)
-    {
-        var client = keys.Value.Clients.FirstOrDefault(candidate => string.Equals(candidate.ClientId, clientId, StringComparison.Ordinal));
-        return client is { WebhookUrl: { } url, WebhookSecret: { Length: > 0 } secret } ? new MerchantWebhookTarget(url, secret) : null;
-    }
-}
 
 /// <summary>
 /// Posts a signed notification. Redirects are not followed (a redirect counts as a failure), cookies are not
@@ -97,7 +86,6 @@ public static class MerchantWebhookDeliveryExtensions
 {
     public static IServiceCollection AddMerchantWebhookDelivery(this IServiceCollection services)
     {
-        services.AddSingleton<IMerchantWebhookTargets, ConfiguredWebhookTargets>();
         services.AddSingleton<IWebhookSender, HttpWebhookSender>();
         services.AddHttpClient(HttpWebhookSender.ClientName, (provider, client) =>
                 client.Timeout = TimeSpan.FromSeconds(provider.GetRequiredService<IOptions<WebhookOptions>>().Value.SendTimeoutSeconds))

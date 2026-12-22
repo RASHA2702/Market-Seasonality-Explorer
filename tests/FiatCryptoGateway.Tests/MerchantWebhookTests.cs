@@ -324,8 +324,8 @@ public sealed class MerchantWebhookDispatcherTests
 
     private sealed class FixedTargets(params (string ClientId, MerchantWebhookTarget Target)[] targets) : IMerchantWebhookTargets
     {
-        public MerchantWebhookTarget? Find(string clientId) =>
-            targets.Where(entry => entry.ClientId == clientId).Select(entry => entry.Target).FirstOrDefault();
+        public Task<MerchantWebhookTarget?> FindAsync(string clientId, CancellationToken cancellationToken) =>
+            Task.FromResult(targets.Where(entry => entry.ClientId == clientId).Select(entry => entry.Target).FirstOrDefault());
     }
 
     private sealed class RecordingSender(ManualTimeProvider time) : IWebhookSender

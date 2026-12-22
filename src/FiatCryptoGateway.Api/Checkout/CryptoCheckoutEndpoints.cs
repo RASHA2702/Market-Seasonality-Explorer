@@ -1,7 +1,7 @@
-using FiatCryptoGateway.Api.Auth;
 using FiatCryptoGateway.Application.Checkout;
 using FiatCryptoGateway.Application.Configuration;
 using FiatCryptoGateway.Application.CryptoPayments;
+using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Domain.CryptoPayments;
@@ -32,7 +32,7 @@ public static class CryptoCheckoutEndpoints
         HttpContext http,
         CryptoCheckoutService checkout,
         ICustodyProvider custody,
-        IOptions<ApiKeyOptions> merchants,
+        MerchantDirectory merchants,
         IOptions<CheckoutOptions> options,
         IOptions<GatewaySafetyOptions> safety,
         TimeProvider time,
@@ -46,13 +46,13 @@ public static class CryptoCheckoutEndpoints
 
         var now = time.GetUtcNow();
         var status = CryptoCustomerView.Status(payment, now);
-        var merchant = merchants.Value.Clients.FirstOrDefault(client => client.ClientId == payment.ClientId);
+        var merchant = await merchants.FindAsync(payment.ClientId, cancellationToken);
         var asset = payment.Quote.PayAmount.Asset;
         var refundReason = status is CryptoCustomerStatus.RefundStarted or CryptoCustomerStatus.Refunded
             ? CryptoCustomerView.RefundReason(payment)
             : CryptoRefundReason.None;
         var model = new CryptoCheckoutPageModel(
-            merchant?.DisplayName ?? payment.ClientId,
+            merchant?.Name ?? payment.ClientId,
             payment.PaymentId.ToString("N")[..8].ToUpperInvariant(),
             CustomerFormat.Amount(payment.Quote.Price),
             status,

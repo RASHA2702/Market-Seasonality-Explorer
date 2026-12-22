@@ -1,3 +1,4 @@
+using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Domain.Compliance;
 using FiatCryptoGateway.Domain.Orders;
 using FiatCryptoGateway.Domain.Payments;
@@ -12,7 +13,7 @@ namespace FiatCryptoGateway.Application.Payments;
 /// are the processor's rules: a payment taken some other way (the earlier simulated partner) has none of these records and is never
 /// held by them.
 /// </summary>
-public sealed class PaymentRiskHolds(IPaymentAttemptStore attempts, IOptions<RiskOptions> options)
+public sealed class PaymentRiskHolds(IPaymentAttemptStore attempts, MerchantDirectory merchants, IOptions<RiskOptions> options)
 {
     /// <summary>Added to the screener's name on a decision these rules changed.</summary>
     public const string Screener = "risk-rules";
@@ -32,7 +33,8 @@ public sealed class PaymentRiskHolds(IPaymentAttemptStore attempts, IOptions<Ris
             ? await attempts.CountDeclinesAsync(
                 taken.Instrument.Method, taken.Instrument.Label, taken.CreatedAt - policy.InstrumentWindow, taken.CreatedAt, cancellationToken)
             : 0;
-        return PaymentRiskRules.HoldReasons(policy, new TakenPaymentFacts(order.ClientId, taken.Amount, declines));
+        var tier = await merchants.TierAsync(order.ClientId, cancellationToken);
+        return PaymentRiskRules.HoldReasons(policy, new TakenPaymentFacts(tier, taken.Amount, declines));
     }
 
     /// <summary>

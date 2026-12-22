@@ -135,7 +135,7 @@ public sealed partial class MerchantWebhookDispatcher(
         {
             // Each message is signed when it is sent, so its timestamp stays within the merchant's tolerance.
             var now = time.GetUtcNow();
-            if (targets.Find(message.ClientId) is not { } target)
+            if (await targets.FindAsync(message.ClientId, cancellationToken) is not { } target)
             {
                 await outbox.MarkDeadAsync(message.MessageId, IOutbox.NoWebhookConfigured, now, cancellationToken);
                 continue;

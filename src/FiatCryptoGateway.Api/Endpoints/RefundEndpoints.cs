@@ -3,6 +3,7 @@ using System.Text.Json;
 using FiatCryptoGateway.Api.Auth;
 using FiatCryptoGateway.Api.Contracts;
 using FiatCryptoGateway.Application;
+using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Application.Payments;
 using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Domain;
@@ -33,11 +34,12 @@ public static class RefundEndpoints
 
     /// <summary>The refunds the network has not yet confirmed, oldest first. The gateway sends them again by itself.</summary>
     private static async Task<IEnumerable<ReviewPendingRefundResponse>> ListPendingForReview(
-        MerchantRefundService refunds, IOptions<ApiKeyOptions> merchants, TimeProvider time, CancellationToken cancellationToken)
+        MerchantRefundService refunds, MerchantDirectory merchants, TimeProvider time, CancellationToken cancellationToken)
     {
         var now = time.GetUtcNow();
-        return (await refunds.ListPendingForReviewAsync(PendingLimit, cancellationToken))
-            .Select(refund => ReviewPendingRefundResponse.From(refund, MerchantNames.Of(merchants.Value, refund.ClientId), now));
+        var pending = await refunds.ListPendingForReviewAsync(PendingLimit, cancellationToken);
+        var names = await merchants.NamesAsync(pending.Select(refund => refund.ClientId), cancellationToken);
+        return pending.Select(refund => ReviewPendingRefundResponse.From(refund, names[refund.ClientId], now));
     }
 
     /// <summary>

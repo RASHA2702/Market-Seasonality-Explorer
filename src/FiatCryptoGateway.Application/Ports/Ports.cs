@@ -232,7 +232,8 @@ public sealed record MerchantWebhookTarget(Uri Url, string Secret);
 /// <summary>Where each merchant receives notifications, and the secret their signatures use.</summary>
 public interface IMerchantWebhookTargets
 {
-    MerchantWebhookTarget? Find(string clientId);
+    /// <summary>Null for a merchant with no webhook, or one the gateway does not know.</summary>
+    Task<MerchantWebhookTarget?> FindAsync(string clientId, CancellationToken cancellationToken);
 }
 
 public sealed record WebhookDeliveryResult(bool Succeeded, string? Error)

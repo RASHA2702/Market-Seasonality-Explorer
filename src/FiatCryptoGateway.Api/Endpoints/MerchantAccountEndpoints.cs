@@ -3,7 +3,6 @@ using FiatCryptoGateway.Api.Auth;
 using FiatCryptoGateway.Api.Contracts;
 using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Application.Settlement;
-using Microsoft.Extensions.Options;
 
 namespace FiatCryptoGateway.Api.Endpoints;
 
@@ -29,15 +28,20 @@ public static class MerchantAccountEndpoints
 
     /// <summary>The merchants that owe the gateway money, the one that has owed longest first.</summary>
     private static async Task<IEnumerable<OwingMerchantResponse>> ListOwingForReview(
-        MerchantAccountService accounts, IOptions<ApiKeyOptions> merchants, CancellationToken cancellationToken) =>
-        (await accounts.ListOwingAsync(nothingWaitingOnly: false, cancellationToken))
-            .Select(view => OwingMerchantResponse.From(view, MerchantNames.Of(merchants.Value, view.ClientId)));
+        MerchantAccountService accounts, MerchantDirectory merchants, CancellationToken cancellationToken)
+    {
+        var owing = await accounts.ListOwingAsync(nothingWaitingOnly: false, cancellationToken);
+        var names = await merchants.NamesAsync(owing.Select(view => view.ClientId), cancellationToken);
+        return owing.Select(view => OwingMerchantResponse.From(view, names[view.ClientId]));
+    }
 
     /// <summary>The schedule the merchant is paid on: its own terms laid over the gateway's, which is what its next payment will use.</summary>
-    private static SettlementScheduleResponse GetSettlementSchedule(ClaimsPrincipal user, SettlementSchedules schedules, IMerchantTerms terms)
+    private static async Task<SettlementScheduleResponse> GetSettlementSchedule(
+        ClaimsPrincipal user, SettlementSchedules schedules, MerchantDirectory merchants, CancellationToken cancellationToken)
     {
         var clientId = user.GetClientId();
-        return SettlementScheduleResponse.From(schedules.For(clientId), terms.Find(clientId).Schedule.IsCustom);
+        var terms = await merchants.TermsAsync(clientId, cancellationToken);
+        return SettlementScheduleResponse.From(await schedules.ForAsync(clientId, cancellationToken), terms.Schedule.IsCustom);
     }
 
     private static async Task<MerchantBalanceResponse> GetBalance(ClaimsPrincipal user, MerchantAccountService accounts, CancellationToken cancellationToken) =>

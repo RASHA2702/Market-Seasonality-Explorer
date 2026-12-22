@@ -536,7 +536,7 @@ public sealed class ProcessorHarness : IDisposable
     /// than card and UPI orders (payments made in crypto, say), next to the refunds and disputes that give a merchant a debt.
     /// </summary>
     public ProcessorHarness(
-        IDictionary<string, string?>? settings = null, IMerchantTerms? terms = null, Action<IServiceCollection, IConfiguration>? configure = null)
+        IDictionary<string, string?>? settings = null, IConfiguredMerchants? terms = null, Action<IServiceCollection, IConfiguration>? configure = null)
     {
         // New settlement wallets are usable at once here; the cooling-off period has its own tests.
         var values = new Dictionary<string, string?> { ["Gateway:Settlement:CoolingOffHours"] = "0" };
@@ -560,7 +560,7 @@ public sealed class ProcessorHarness : IDisposable
         services.AddSingleton(typeof(ILogger<>), typeof(CapturingLogger<>));
         if (terms is not null)
         {
-            services.AddSingleton(terms); // registered first, so the gateway's own default (every merchant on the standard rules) is not used
+            services.AddSingleton(terms); // registered first, so the gateway's own default (any merchant, on the standard rules) is not used
         }
 
         services.AddGatewayCore(configuration);

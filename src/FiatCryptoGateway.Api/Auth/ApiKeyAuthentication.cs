@@ -47,14 +47,14 @@ public sealed class ApiKeyClient
     /// <summary>
     /// This merchant's own fee terms (merchants only). What is left out stays the gateway's rule (<c>Gateway:Pricing</c>). They are
     /// commercial settings the gateway's operator agrees with the merchant; the merchant can read them (<c>GET /v1/pricing</c>) but
-    /// not change them. M6 moves them into the product.
+    /// not change them.
     /// </summary>
     public MerchantFeeSettings? Fees { get; set; }
 
     /// <summary>
     /// This merchant's own payout schedule (merchants only). What is left out stays the gateway's schedule
     /// (<c>Gateway:Settlement:Schedule</c>). Like the fee terms it is a commercial setting the gateway's operator agrees with the
-    /// merchant: the merchant can read it (<c>GET /v1/settlement/schedule</c>) but not change it. M6 moves it into the product.
+    /// merchant: the merchant can read it (<c>GET /v1/settlement/schedule</c>) but not change it.
     /// </summary>
     public SettlementScheduleSettings? SettlementSchedule { get; set; }
 }
@@ -265,7 +265,7 @@ public static class ApiKeyAuthenticationExtensions
         ArgumentNullException.ThrowIfNull(configuration);
         services.AddOptions<ApiKeyOptions>().Bind(configuration.GetSection(ApiKeyOptions.SectionName)).ValidateOnStart();
         services.AddSingleton<IValidateOptions<ApiKeyOptions>, ApiKeyOptionsValidator>();
-        services.AddSingleton<IMerchantTerms, ConfiguredMerchantTerms>();
+        services.AddSingleton<IConfiguredMerchants, ConfiguredMerchants>();
         services.AddAuthentication(GatewayAuthentication.Scheme)
             .AddPolicyScheme(GatewayAuthentication.Scheme, displayName: null, options =>
                 options.ForwardDefaultSelector = context =>

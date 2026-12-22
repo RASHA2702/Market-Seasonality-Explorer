@@ -388,8 +388,9 @@ The fee is the percentage (rounded up) plus the fixed fee, never less than the m
 The fixed and the minimum fee are in rupees, so they apply to payments priced in rupees (card and UPI orders, and payments in
 crypto priced in rupees, converted at the quote's market rate and rounded up); a payment in another currency pays the percentage
 only. The gateway's own rules take the same two figures (`Gateway:Pricing:FixedServiceFee` and `MinimumServiceFee`, 0 to start).
-They are checked when the API starts, are read through the `IMerchantTerms` port (the API fills it from the merchant's settings;
-M6 will fill it from the product), are applied when a quote is made, and are marked on the quote's pricing version
+They are checked when the API starts, are read through the merchant directory (`MerchantDirectory`: today it answers from the
+merchant's settings; M6 adds the merchants the gateway keeps itself), are applied when a quote is made, and are marked on the
+quote's pricing version
 (`sandbox-2/acme`). A merchant reads its terms with `GET /v1/pricing`. Nothing in the database changed.
 
 **Built (second part, 4b, 2026-12-18): a merchant's balance and statement.** `GET /v1/balance` and `GET /v1/statement` show a
@@ -599,6 +600,56 @@ payment is one problem.
   The gateway keeps trying the last two, and each is reported to a person once it has waited too long.
 
 **Next:** M6, merchant onboarding and dashboard, then M7, the startup readiness pack.
+
+### M6: merchant onboarding and dashboard (started 2026-12-22)
+
+**WORKING ASSUMPTIONS** (the plan of 2026-12-22), for the lawyer and for you to confirm or replace. None is a statement of what the
+law requires. All of it stays in the sandbox: the businesses that can be verified are names on a published test list, and no real
+person's or company's papers are ever asked for.
+
+**Where it starts.** A merchant is an entry in the gateway's settings (`Gateway:ApiKeys:Clients`): its ID, the hash of its key, its
+name, return address, webhook, fees and payout schedule. Another setting lists who is verified (`Gateway:Risk:VerifiedMerchants`).
+Adding or changing a merchant means editing the settings and restarting the gateway.
+
+1. **Merchants in settings keep working, unchanged.** New merchants are kept by the gateway itself, in its storage. The two never
+   share an ID: a new merchant cannot take the ID of one in the settings, of an earlier one with payments in the books, or a
+   reviewer's name, and the gateway does not start if its settings name a merchant it already keeps.
+2. **Staff invite; nobody signs up by themselves.** A reviewer opens the account and hands over a one-time link that lasts 7 days. The
+   gateway sends no email to merchants. A merchant that loses its password or phone gets a new link. Open sign-up is a later choice.
+3. **No payments until the merchant is active.** An account goes from onboarding to active once its business is verified and a
+   reviewer agrees, and can be suspended and resumed. Every step is kept with who did it, when and why. Closing an account for good
+   is not built: what must happen to its money and records first is a question for the lawyer.
+4. **Suspended means no new business.** No new quotes, orders or payments in crypto, and a customer who tries to pay an order made
+   earlier is declined before any payment network is asked, so nothing is charged. New wallets, payout accounts, API keys and webhook
+   changes are refused too. The merchant can still read everything, refund its customers and answer disputes, and money already taken
+   is settled as usual: whether the gateway may hold it back is a question for the lawyer (A4).
+5. **The higher limits are given to one merchant at a time**, by a reviewer, with a reason, and (from 6c) only after the full business
+   checks. The settings list still works for the merchants in the settings.
+6. **Fees and the payout schedule are commercial terms.** Staff set them; the merchant reads them.
+7. **API keys belong to the merchant.** Only the merchant's own signed-in person can make one. It is shown once and kept only as a
+   hash, with its last four characters, a label and when it was last used. Staff never see a key; they can only revoke one. A stolen
+   API key cannot make another key or change the webhook, because those need the signed-in person.
+8. **Secrets the gateway must read back** (a webhook's signing secret, a merchant's authenticator secret) are encrypted before they are
+   stored, with a key taken only from an environment variable (`Gateway__Secrets__Key`), so a copy of the database does not reveal
+   them. The key can be replaced without losing what the old one encrypted.
+9. **Business verification is simulated.** A stand-in for a verification company knows a published list of test businesses: clean ones,
+   ones that need a person, and ones it cannot find or that are on a sanctions list. The verification company holds the papers; the
+   gateway keeps its reference, a masked form of the identifiers and the result.
+10. **One reviewer may both invite and approve.** Whether approval needs a second person is for you and the lawyer.
+
+**Slices.** 6a merchants kept by the gateway: the account with its history, API keys, terms and tier, one directory that answers for
+the merchants of the settings and of the storage alike, encrypted secrets, and the reviewer's API (migration 034). 6b the merchant
+signs in: the invitation, a password and an authenticator app, and pages for its API keys, webhook, checkout name and return
+address; the console opens and invites merchants. 6c business verification on test businesses, the reviewer's decision and the
+higher tier. 6d the merchant's dashboard: balance, payments, refunds, disputes and payouts. 6e docs, a real run with pictures and
+the summary.
+
+**For the lawyer** (A7, and question 18 on the verification company): what checks the RBI's rules for payment aggregators and its
+KYC rules ask for on a merchant (which documents, which owners and signatories, whether the address must be visited, lighter checks
+for small merchants, how often to repeat them); how long the records are kept and what the Digital Personal Data Protection Act
+asks of us; whether a suspended merchant's money may be held; whether approving a merchant needs two people. The starting point is
+the RBI's [Master Direction on Regulation of Payment Aggregators of 15 September 2025](https://rbi.org.in/Scripts/BS_ViewMasDirections.aspx?id=12896),
+found by a web search and not checked by us.
 
 ### M8: customers pay in stablecoins (started 2026-12-01)
 

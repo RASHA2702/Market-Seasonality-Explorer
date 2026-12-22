@@ -47,7 +47,7 @@ public sealed partial class OnRampService(
     SettlementService settlement,
     IOrderLocks locks,
     IOptions<PricingOptions> pricing,
-    IMerchantTerms merchants,
+    MerchantDirectory merchants,
     SettlementSchedules schedules,
     IMerchantLedger merchantLedger,
     TimeProvider time,
@@ -69,7 +69,8 @@ public sealed partial class OnRampService(
         }
 
         var amount = new Money(command.SourceAmount, source);
-        var policy = merchants.Find(clientId).Fees.ApplyTo(pricing.Value.ToPolicy(catalog), clientId);
+        var terms = await merchants.TermsAsync(clientId, cancellationToken);
+        var policy = terms.Fees.ApplyTo(pricing.Value.ToPolicy(catalog), clientId);
         var route = await providers.Prices.GetRouteAsync(source.Id, destination.Id, cancellationToken);
         var pivotRoute = source.Id == policy.PivotCurrency.Id
             ? [PriceObservation.Identity(source.Id, time.GetUtcNow())]
@@ -286,7 +287,7 @@ public sealed partial class OnRampService(
 
                 // The merchant's payout schedule applied to the purchase time says when it falls due to be paid. Until then the order
                 // waits in CryptoPurchased, and the books show the money as waiting to settle.
-                order.RecordPurchase(execution, now, schedules.For(order.ClientId).DueAt(now));
+                order.RecordPurchase(execution, now, (await schedules.ForAsync(order.ClientId, cancellationToken)).DueAt(now));
                 return [OnRampPostings.CryptoPurchased(order, execution, providers.Custody.Name, now)];
             }
 
