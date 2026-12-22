@@ -30,8 +30,9 @@ provider setting that looks live (a non-test environment or URL, or a live-looki
 | Merchant refunds | A merchant refunds all or part of a card, UPI, netbanking or bank transfer payment it has been paid for, through the API (`POST /v1/orders/{id}/refunds`), in several parts if it likes, within 180 days, and never more than was taken. The gateway's processor returns the money to the customer at once, and the merchant owes it to the gateway from then on, up to a limit (₹50,000 to start), and it is taken out of the merchant's next settlements in stablecoins (M4, see Merchant balance and statement). Each refund is booked, listed on the processor's daily report and reconciled, and the merchant is notified by webhook. If the payment network cannot be reached, the refund waits and is sent later, never twice. The figures are placeholders for your lawyer and accountant. |
 | Card disputes | When a customer's bank disputes a card payment, the card network takes the disputed amount back at once and tells the gateway, which records the dispute, books what the merchant now owes and tells the merchant by webhook. The merchant has 7 days to answer once, in its own words, or to accept it (`/v1/disputes/{id}/evidence`, `/accept`); the card network then rules. A dispute left unanswered is lost when its deadline passes, and the gateway closes it by itself; one the network rules for the merchant gives the money back, and the books show it. A disputed payment is never also refunded. The reviewer console lists every merchant's disputes and the refunds still waiting for the card network, and an alert email warns when a deadline is near. In the sandbox, the simulated card network opens a dispute and rules on it when asked (`POST /v1/sandbox/orders/{id}/dispute`, `POST /v1/sandbox/disputes/{id}/decide`). The deadline and the rules are placeholders for your lawyer and accountant. |
 | Merchant balance and statement | A merchant reads what the gateway is holding for it and has not yet sent, and what it owes the gateway for refunds and disputes (`GET /v1/balance`), and a statement over any period of up to a year: the balances at the start and at the end, the totals by type and every movement (the fee, the GST, what was due and sent, the network's charge, a refund, a chargeback and its reversal) with the payment each belongs to (`GET /v1/statement`). Nothing is stored beside the ledger: the figures are read from its entries, which are tied to a merchant through their payment, so they cannot disagree with the books, and the reviewer's ledger check (in the API and on the console) also says whether every entry that touches a merchant's accounts belongs to a merchant. What a merchant owes is taken out of its next settlement in stablecoins, whether the customer paid in rupees or in a stablecoin, when that falls due: the crypto worth the debt at the payment's market rate is kept back (never more than the settlement), the rest is sent, and the debt goes down by what was taken; a settlement taken whole is complete with nothing sent. The order or payment shows it (`setOff`) and the statement has two more types, `SettlementSetOff` and `OwedRepaid` (migrations 029 and 030). A reviewer reads the merchants that owe, since when and whether anything waits to take it from (`GET /v1/review/merchants/owing`), and an alert says when one has owed for a week with nothing to take it from. |
-| Payout schedule | A merchant is paid on a schedule instead of the moment its crypto is bought: `Immediate` (as before) or `Daily`, with a cut-off time in UTC and a delay of 0 to 30 days, so with a cut-off of 18:00 and a delay of 1 day a payment bought at 12:00 is paid at 18:00 the next day. The gateway sets one for everyone, and a merchant can be given its own in settings until M6; a merchant reads it (`GET /v1/settlement/schedule`). When a payment falls due is fixed once, when its crypto is bought (a payment in rupees) or when it is approved (a payment in a stablecoin), is shown on it as `settlementDueAt` and never moves; until then it waits, the books show the money as waiting to settle, the balance says when the merchant is next paid (`nextSettlementAt`), and the database refuses to send before the time. Calendar days in UTC, with no bank-holiday calendar. The figures are placeholders for your lawyer (compliance backlog A4). |
+| Payout schedule | A merchant is paid on a schedule instead of the moment its crypto is bought: `Immediate` (as before) or `Daily`, with a cut-off time in UTC and a delay of 0 to 30 days, so with a cut-off of 18:00 and a delay of 1 day a payment bought at 12:00 is paid at 18:00 the next day. The gateway sets one for everyone, and a merchant can be given its own; a merchant reads it (`GET /v1/settlement/schedule`). When a payment falls due is fixed once, when its crypto is bought (a payment in rupees) or when it is approved (a payment in a stablecoin), is shown on it as `settlementDueAt` and never moves; until then it waits, the books show the money as waiting to settle, the balance says when the merchant is next paid (`nextSettlementAt`), and the database refuses to send before the time. Calendar days in UTC, with no bank-holiday calendar. The figures are placeholders for your lawyer (compliance backlog A4). |
 | Hosted checkout | Every order comes with a signed link to a mobile-first page the gateway hosts. The customer sees the merchant, the amount in rupees and the deadline, and pays by UPI, card, netbanking or bank transfer (to an account made for that payment). The details go to the gateway's own processor; the page handles the bank's check (a one-time password, approving a UPI request, or approving at the customer's own bank) and says in plain words why a payment did not go through, with the forms back to try again. Nothing typed is ever put back into a page or an address. Customers see only "waiting for payment", "payment received", "refund started", "refunded" or "expired": compliance holds look like any received payment. The page loads nothing from other sites and cannot be framed. |
+| Merchant accounts | The gateway keeps its own merchants. A reviewer opens an account with a reason; it takes no payments until it is activated, and can be suspended and resumed. Its name, its limits, its fees and its payout schedule are set by staff without a restart, and everything done to it is kept with who did it, when and why. A suspended merchant gets no new business, while its customers' payments already under way go on and it can still refund, answer disputes and read its books. API keys are the merchant's own: staff see the last four characters and can only revoke one. The merchants written in the settings go on working as before. Through the API for now; a merchant's own sign-in, where it makes its keys and sets its webhook, comes next (M6), so an account opened today cannot be used from outside yet. |
 | Settlement wallets | Each merchant registers one wallet per network to be paid into. Every new wallet is screened: a clean one can receive payments only after a 24-hour cooling-off period, so a merchant can disable a wallet it did not add; a risky one, or one whose screening could not finish, waits for a reviewer; a sanctioned one can never be approved. Merchants see only neutral statuses. |
 | Payout destinations | A merchant paid in rupees registers a bank account (account number and IFSC) or a UPI address. The payout partner confirms the account exists and says whose it is; the gateway keeps only the partner's reference and a masked form (`Test Bank XXXX0001`), never the account number. An account in the merchant's own name is usable after a 24-hour cooling-off period; any other name, or a risky holder, waits for a reviewer; a sanctioned holder can never be approved. One destination of each kind is in use at a time, and the merchant is told of every change by webhook. In the sandbox only the published test accounts are accepted (listed in [docs/own-gateway.md](docs/own-gateway.md)). Stored in PostgreSQL (migration 019) and registered through the merchant API (`/v1/payout-destinations`). A reviewer sees the ones waiting in the console, with the name the bank holds beside the merchant's own, and approves or rejects them; one left waiting too long raises an alert. |
 | Reconciliation | Every morning (India time), each provider's settlement report for the previous day (the one that collects rupees, and the custody partner for crypto in both directions) is compared with the books by the provider's own IDs. Movements missing on either side, different amounts and duplicates are recorded for a person to check; the books are never changed automatically. The day before is checked again, so a movement reported a day late clears. |
@@ -42,7 +43,7 @@ provider setting that looks live (a non-test environment or URL, or a live-looki
 | Containers and HTTPS | The API as a small container image (no shell, non-root, read-only), started with PostgreSQL behind an HTTPS proxy (Caddy) by one command. Caddy gets and renews certificates by itself: a local one for this machine, a public one for a real domain. The reviewer console and review API answer only from private networks (configurable), and per-client sign-in limits use the address the proxy saw, which clients cannot fake. Checked end to end in CI. |
 | Database backups | Every night (and at start), the database is dumped, restored into a scratch database and checked (the ledger balances, nothing is missing), then encrypted to a key you keep off the server. Old local copies are pruned; new ones can be copied off-site. A restore command recovers any backup into a new database, never over the live one. CI backs up, restores and compares on every push. |
 | Email alerts | Every 5 minutes the gateway checks for held payments and new wallets and payout accounts waiting long for review (and again when the 24-hour limit passes), payments stuck between the payment network and their order, payouts of rupees that wait for a person, cannot be sent or never confirm, bank transfer money not finished with in time, reconciliation differences, notifications given up on, and failed or missing backups. Someone is emailed when something new appears, reminded while problems stay open, and told once when all is clear. Emails carry no customer details and link to the console. |
-| Tests and CI | 3,130 .NET tests (194 of them against a real PostgreSQL in Docker), 509 database constraint tests, a check of the whole container stack through the HTTPS proxy, and a secret scan, run on every push. |
+| Tests and CI | 3,162 .NET tests (194 of them against a real PostgreSQL in Docker), 509 database constraint tests, a check of the whole container stack through the HTTPS proxy, and a secret scan, run on every push. |
 
 What it does **not** do yet, and what is needed to get there, is in
 [docs/decisions.md](docs/decisions.md).
@@ -244,6 +245,63 @@ page loads nothing from other sites, cannot be framed, and holds no data of its 
 `Gateway__Review__ConsoleEnabled=false` stops serving it. In production, consider making `/review` (and the
 `/v1/review` API) reachable only from your internal network or a VPN.
 
+### Merchant accounts
+
+A merchant is kept in one of two places:
+
+- **By the gateway itself.** A reviewer opens the account through the API. A change counts at once, on every instance, and is kept in
+  the merchant's history with who made it, when and why.
+- **In the settings** (`Gateway__ApiKeys__Clients__...`), as in [Run it locally](#run-it-locally). Such a merchant works as before: it is
+  always active, and is changed by changing the settings and restarting the API. The reviewer's API shows it and refuses to change it
+  (`MERCHANT_KEPT_IN_SETTINGS`).
+
+The two never share an ID. A new account cannot take the ID of a merchant in the settings, of one that ever was a merchant here, or a
+reviewer's username (`MERCHANT_ID_TAKEN`), and the API does not start when its settings name a merchant the gateway already keeps.
+
+A reviewer uses the API with the session token from `POST /v1/review/sign-in` (here in `token`). Opening an account needs an ID (3 to 64
+lowercase letters, digits and hyphens), the name customers will see, and a reason; `fees` and `schedule` are the merchant's own terms,
+and what is left out stays the gateway's rule:
+
+```bash
+curl -s -X POST http://127.0.0.1:5080/v1/review/merchants \
+  -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+  -d '{"clientId":"globex-tea","name":"Globex Tea","fees":{"serviceFeeBasisPoints":80,"fixedFee":"3.00"},"schedule":{"mode":"Daily","cutOffUtc":"12:30","delayDays":1},"reason":"Agreement signed on 20 December."}'
+```
+
+```bash
+curl -s -X POST http://127.0.0.1:5080/v1/review/merchants/globex-tea/activate \
+  -H "Authorization: Bearer $token" -H "Content-Type: application/json" -d '{"reason":"Business checked."}'
+```
+
+What a merchant may do depends on its status:
+
+| Status | Quotes, orders, payments in crypto | Add a wallet, a payout account or a key | Read, refund, answer disputes, withdraw a wallet, an account or a key |
+|---|---|---|---|
+| `Onboarding`: opened, not checked yet | no (`MERCHANT_NOT_ACTIVE`) | yes | yes |
+| `Active` | yes | yes | yes |
+| `Suspended` | no (`MERCHANT_NOT_ACTIVE`) | no (`MERCHANT_SUSPENDED`) | yes |
+
+**When a merchant is suspended**, the checkout page of an order it made earlier says that the merchant cannot take payments and offers no
+way to pay, and a customer's try is refused before any payment network is asked, so nothing is charged and nothing counts against the
+customer's card. The page for a payment in crypto no longer shows the address. What had already begun goes on, and the merchant is paid
+for it: a payment the customer had started, money sent to a payment's own bank account, and crypto sent for a payment made earlier.
+
+**Terms.** `POST /v1/review/merchants/{clientId}/terms` takes both `fees` and `schedule`, which together replace the merchant's own terms;
+an empty one, `{}`, means the gateway's rules. A field the gateway does not know is refused, so that a misspelled one cannot quietly
+change what a merchant pays. New fees count for payments quoted from then on, and a new schedule for payments bought from then on.
+
+**Limits.** `POST .../tier` puts a merchant on the higher limits (`Verified`) or back on the ordinary ones (`Standard`); see
+[Payment risk rules](#payment-risk-rules).
+
+**API keys** belong to the merchant. The gateway keeps a key's SHA-256 and shows staff only its last four characters, who made it, and
+when it was last used. Staff can revoke a key (`POST .../keys/{keyId}/revoke`), and it stops working at once; they cannot make one.
+
+Known limits: an account opened here cannot be used from outside yet, because a merchant makes its keys on its own sign-in, which is the
+next step of M6; its webhook and return address come with it. Nothing checks the merchant's business yet: activating an account is the
+reviewer's own word. Accounts cannot be closed, only suspended, and the list shows every merchant at once. What to check about a
+merchant before it takes payments, and whether a suspended merchant's money may be held, are questions for your lawyer (compliance
+backlog A7 and A4).
+
 ### Payment risk rules
 
 Before the payment network is asked, the gateway checks each payment a customer starts against limits you can change. The
@@ -261,7 +319,8 @@ your lawyer and accountant set the real ones, and none is a statement of what th
 | Tries by one merchant's customers together | `MaxTriesPerMerchant` in `MerchantWindowMinutes` | 60 in 10 minutes |
 | Merchants with full business verification (higher caps) | `VerifiedMerchants`, merchant IDs separated by commas | nobody |
 
-A verified merchant is one you have checked yourself; until merchant onboarding is built, you name it in the setting. The
+A verified merchant is one you have checked yourself. Name one that is kept in the settings in `VerifiedMerchants`; a merchant the
+gateway keeps itself is put on the `Verified` tier by a reviewer instead ([Merchant accounts](#merchant-accounts)). The
 settings are checked at startup (for example, a verified merchant's caps may not be lower than anyone else's). A refused
 payment appears in the order's attempt history with one of these reasons: `CURRENCY_NOT_ACCEPTED`,
 `CARD_COUNTRY_NOT_ACCEPTED`, `AMOUNT_ABOVE_LIMIT`, `MERCHANT_DAILY_LIMIT`, `INSTRUMENT_VELOCITY_LIMIT` or
@@ -498,8 +557,9 @@ with `SandboxPartner`.
 ### Merchant fees
 
 Every merchant is quoted with the gateway's fee rules (`Gateway__Pricing__...`: a 1.5% service fee, 18% GST on the fee, a 0.5%
-spread). A merchant can be given its own terms instead, set beside its other settings until the product lets merchants be
-onboarded (M6). A merchant can read its terms and cannot change them:
+spread). A merchant can be given its own terms instead: by a reviewer for a merchant the gateway keeps itself
+([Merchant accounts](#merchant-accounts)), or beside its other settings, as below. A merchant can read its terms and cannot change
+them:
 
 ```bash
 curl -s http://127.0.0.1:5080/v1/pricing -H "Authorization: Bearer $key"
@@ -606,8 +666,9 @@ reversals are shown in the books is for your accountant (D8).
 ### Payout schedule
 
 A merchant is paid on a schedule. By default it is paid at once, as before: the stablecoins are bought and sent in the same
-moment. A schedule can instead pay once a day. It is set for the gateway, and a merchant can be given its own beside its other
-settings until the product lets merchants be onboarded (M6). A merchant can read its schedule and cannot change it:
+moment. A schedule can instead pay once a day. It is set for the gateway, and a merchant can be given its own: by a reviewer for a
+merchant the gateway keeps itself ([Merchant accounts](#merchant-accounts)), or beside its other settings, as below. A merchant can
+read its schedule and cannot change it:
 
 ```bash
 curl -s http://127.0.0.1:5080/v1/settlement/schedule -H "Authorization: Bearer $key"
@@ -1228,6 +1289,11 @@ storage keeps them with its own retention rules.
 | `POST /v1/review/payout-destinations/{id}/approve`, `/reject`, `/disable` | Reviewer decisions on a payout destination, each with a `reason`. A destination whose holder is sanctioned cannot be approved. |
 | `GET /v1/review/disputes`, `GET /v1/review/disputes/ended`, `GET /v1/review/disputes/{id}` | Reviewers only: every merchant's card disputes still going (nearest deadline first, with the merchant, the hours left and the merchant's answer), the last 50 that ended (the one that ended last first), and one in full with its history. They only watch: nothing changes a dispute. |
 | `GET /v1/review/disputes/{id}/webhooks` | Reviewers only: the merchant notifications about a dispute, with their delivery state. |
+| `GET /v1/review/merchants`, `GET /v1/review/merchants/{clientId}` | Reviewers only: every merchant, the ones staff opened (newest first) and then the ones in the settings, with where it is kept (`keptIn`: `Gateway` or `Settings`), its `status` and its `tier`; one merchant, with its own terms (`ownFees`, `ownSchedule`; null where the gateway's rule applies), the `pricing` and `settlementSchedule` its next payment uses, its API keys by their last four characters, and its history. |
+| `POST /v1/review/merchants` | Reviewers only: open a merchant account (`clientId`, `name`, `reason`, optional `fees` and `schedule`). `201`; it starts as `Onboarding` and takes no payments until it is activated. |
+| `POST /v1/review/merchants/{clientId}/activate`, `/suspend`, `/resume` | Reviewer decisions on whether a merchant may take payments, each with a `reason`. |
+| `POST /v1/review/merchants/{clientId}/name`, `/tier`, `/terms` | Reviewers only, each with a `reason`: the name customers see (`name`), the limits (`tier`: `Standard` or `Verified`), and the merchant's own terms (both `fees` and `schedule`, which replace the ones it has). |
+| `POST /v1/review/merchants/{clientId}/keys/{keyId}/revoke` | Reviewers only, with a `reason`: stop one of the merchant's API keys at once. |
 | `GET /v1/review/merchants/owing` | Reviewers only: the merchants that owe the gateway money, the one that has owed longest first: what each owes in each currency and since when, when its next payment falls due (`nextSettlementAt`, null when none waits) and `nothingWaiting`, which says that nothing can take the debt out of a settlement. Reviewers cannot record a repayment or write a debt off yet. |
 | `GET /v1/review/refunds/pending` | Reviewers only: the refunds merchants asked for that the payment network has not confirmed, longest first, with how long each has waited. |
 | `GET /v1/review/bank-credits`, `GET /v1/review/bank-credits/returned` | Reviewers only: the money that arrived by bank transfer and is not finished with (at most 200, what arrived first first), and what was sent back (at most 50, latest first). |

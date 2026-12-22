@@ -31,6 +31,7 @@ public static class GatewayApiServiceCollectionExtensions
             options.SerializerOptions.NumberHandling = JsonNumberHandling.AllowReadingFromString;
             options.SerializerOptions.Converters.Add(new JsonStringEnumConverter());
         });
+        services.AddSingleton<Endpoints.MerchantReviewView>();
         services.AddOptions<ProcessingOptions>().Bind(configuration.GetSection(ProcessingOptions.SectionName));
         services.AddHostedService<OrderProcessingWorker>();
         services.AddHostedService<PaymentProcessingWorker>();

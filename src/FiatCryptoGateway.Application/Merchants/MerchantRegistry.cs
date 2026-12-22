@@ -175,7 +175,7 @@ public sealed class MerchantRegistry(
 
     private async Task<Merchant> ChangeAsync(string clientId, Action<Merchant, DateTimeOffset> change, CancellationToken cancellationToken)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(clientId);
+        ArgumentNullException.ThrowIfNull(clientId);
         await using (await locks.AcquireAsync(OrderLockKeys.Account(clientId), cancellationToken))
         {
             var merchant = await GetAsync(clientId, cancellationToken);
