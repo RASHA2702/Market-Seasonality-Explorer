@@ -1192,7 +1192,8 @@ database volume. The gateway is still sandbox-only there: it refuses to start in
 
 The `backup` container backs up the database every night at 02:30 India time, and once whenever it starts. Each
 backup is restored into a scratch database and checked (the ledger balances, every journal entry is whole, the
-append-only protections are in place, and no rows are missing) before it is kept. It is then encrypted with
+append-only protections are in place, and no rows are missing from any table whose rows are never deleted) before it is
+kept. It is then encrypted with
 [age](https://age-encryption.org) to your public key, so a copy on this server, or anywhere else, can only be read
 with the private key that you keep elsewhere.
 

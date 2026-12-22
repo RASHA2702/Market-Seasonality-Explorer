@@ -598,8 +598,9 @@ The container setup (`Dockerfile`, `docker-compose.yml`, `deploy/`) puts the API
 - **Backups.** A separate container (PostgreSQL's client tools at the server's version, age, rclone) dumps the
   database nightly and at start. The unencrypted dump exists only in memory (`/tmp` is a tmpfs). It is restored into a
   scratch database and checked before anything is kept: `verify.sql` (balanced ledger, whole journal entries, schema
-  version, append-only triggers present), and, for every append-only table, a row count between the counts taken
-  just before and just after the dump. Only then is it encrypted to the age recipients and saved with a SHA-256
+  version, append-only triggers present), and, for every table whose rows may not be deleted, a row count between the counts
+  taken just before and just after the dump. The database itself says which tables those are, so a new one is never left out,
+  and the copy must protect the same ones. Only then is it encrypted to the age recipients and saved with a SHA-256
   manifest. `gateway-restore` checks the manifest, decrypts, restores into a new database (it refuses the live one
   and any existing one), and runs the same checks. The container is unhealthy after a failed run or 26 hours without
   a success. Backups are point-in-time snapshots; continuous WAL archiving belongs with the managed database.
