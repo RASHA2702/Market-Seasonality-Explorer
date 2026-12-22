@@ -1,6 +1,6 @@
 namespace FiatCryptoGateway.Domain.Payments;
 
-/// <summary>How a customer pays. Bank transfer joins these later.</summary>
+/// <summary>How a customer pays.</summary>
 public enum PaymentMethod
 {
     Card,
@@ -8,6 +8,12 @@ public enum PaymentMethod
 
     /// <summary>The customer approves the payment at their own bank, which holds the account it comes from.</summary>
     Netbanking,
+
+    /// <summary>
+    /// The customer sends the money from their own bank to an account made for this one payment, over IMPS, NEFT or RTGS. Nothing is
+    /// asked of the customer on our page: the payment is taken when the money arrives and matches.
+    /// </summary>
+    BankTransfer,
 }
 
 /// <summary>

@@ -1,5 +1,33 @@
 # Change log
 
+## 2026-12-22 — M5, second part, first half: money a bank reports is kept
+
+- **A credit is the record of money the bank says it received.** It carries the bank's own identifier for it, the account it was sent
+  to, how much, over IMPS, NEFT or RTGS, a masked sender (never a full account number) and the time by the bank's clock. The gateway
+  keeps it once, however many times the bank reports it, and its history is only ever added to: it is first *received*; then it is
+  either *matched* to the bank transfer waiting for it and *applied* once that payment is taken, or *held* for one of five reasons
+  (the account is none of ours, the amount is not the amount asked for, the payment ended first, it was paid already, the order is
+  closed) and *returned* to the sender with the bank's reference. The rules that decide which it is live in one place: money is matched
+  by the account it was sent to, never by a remark, and pays only when the amount is exact, the payment still waits, it came in time and
+  the order can still be paid. Nothing is guessed, and money that does not fit is not made to.
+- **Money that pays nothing is in the books.** A held credit and a returned one are booked in a liability account of their own,
+  `liabilities:unmatched_bank_credits`, against the clearing account at the partner, so the books always say how much of the money in
+  the bank is not yet anyone's.
+- **Two stores, one set of answers.** The sandbox keeps credits in memory and the PostgreSQL store keeps them in the database; the same
+  tests run against both, including the order the lists come back in and that a bank identifier in another case is another credit.
+- **The database holds the rules, whatever the code does** (migration 032). A payment attempt may now be a bank transfer, whose account
+  (9 to 18 digits) is made for that one attempt, with no card brand or last digits, waiting for its money and for nothing else. A credit
+  pays only the bank transfer whose account it was sent to, of the same order and merchant, for exactly the amount asked, while that
+  payment waits, if it came before the payment timed out and before the order's deadline (to the second); one credit pays a payment; a
+  bank transfer is approved only for money matched to it; money that was matched is applied and never left to time out, fail or be
+  replaced, while money merely *held* for a payment keeps neither the right money from paying it nor the payment from timing out; and the
+  payment's row is locked first, so what is decided about it is decided one at a time. Credits and their history are never deleted,
+  truncated or rewritten, and the books of money held and returned belong to the credit.
+- **Nothing behaves differently yet.** No rail issues an account and nothing reads the bank's feed: the rail, the sandbox bank, the
+  matching and the sweep are the next part. Payments already stored are unchanged.
+- **Known limits:** the credit store reads a whole credit's history with it, and the lists the sweep will read have no "due by" filter
+  yet; a real bank's feed, and what it costs, is for the partner bank (A17).
+
 ## 2026-12-21 — M5, first part: netbanking
 
 - **A customer can pay by netbanking.** The checkout has a third form, "Pay with netbanking": the customer picks a bank from a list and

@@ -38,6 +38,9 @@ public enum ChallengeKind
 
     /// <summary>The customer signs in at their own bank and approves the payment there (netbanking).</summary>
     BankApproval,
+
+    /// <summary>The customer sends the money from their own bank to the account made for this payment (bank transfer). It is the money arriving that answers.</summary>
+    BankTransfer,
 }
 
 public sealed record AttemptEvent(int Sequence, PaymentAttemptStatus? From, PaymentAttemptStatus To, DateTimeOffset OccurredAt, string Reason);

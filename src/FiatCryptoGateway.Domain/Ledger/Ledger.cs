@@ -42,6 +42,12 @@ public sealed record LedgerAccount(string Code, AssetId Asset)
     /// </summary>
     public static LedgerAccount PayableToMerchants(AssetId asset) => new(AccountCodes.PayableToMerchants, asset);
 
+    /// <summary>
+    /// Money that reached the gateway's account at the bank for no payment it could be applied to, held until it is sent back to the
+    /// sender: a liability, never revenue. Each line belongs to the bank credit, not to an order.
+    /// </summary>
+    public static LedgerAccount UnmatchedBankCredits(AssetId asset) => new("liabilities:unmatched_bank_credits", asset);
+
     public static LedgerAccount LiquidityPayable(string provider, AssetId asset) => new($"liabilities:liquidity_provider:{provider}", asset);
 
     public static LedgerAccount ServiceFees(AssetId asset) => new(AccountCodes.ServiceFees, asset);
@@ -94,6 +100,15 @@ public static class EntryKinds
     public const string CryptoPurchased = "CRYPTO_PURCHASED";
     public const string CryptoSent = "CRYPTO_SENT";
     public const string FiatRefunded = "FIAT_REFUNDED";
+
+    /// <summary>
+    /// Money arrived at the bank for no payment it could be applied to: the gateway holds it, in its own account, until it is sent
+    /// back to the sender (<see cref="BankCreditReturned"/>).
+    /// </summary>
+    public const string BankCreditHeld = "BANK_CREDIT_HELD";
+
+    /// <summary>Money that was held for want of a payment was sent back to the sender.</summary>
+    public const string BankCreditReturned = "BANK_CREDIT_RETURNED";
 
     /// <summary>A customer's deposit of crypto arrived in custody and was confirmed (a payment made in crypto).</summary>
     public const string CryptoReceived = "CRYPTO_RECEIVED";
