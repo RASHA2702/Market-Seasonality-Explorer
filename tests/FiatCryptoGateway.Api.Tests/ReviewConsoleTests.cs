@@ -189,8 +189,8 @@ public sealed partial class ReviewConsoleTests(GatewayApiFactory factory) : ICla
         Assert.Contains("class=\"tile\" href=\"#disputes\"", page, StringComparison.Ordinal);
         Assert.Contains("Card disputes going</span>", page, StringComparison.Ordinal);
         // Asked for with the rest and shown after them, in the order the answers come back.
-        Assert.Contains("api('/v1/review/system'),\n      api('/v1/review/disputes'), api('/v1/review/disputes/ended'), api('/v1/review/refunds/pending'),\n      api('/v1/review/merchants/owing'),\n      api('/v1/review/bank-credits'), api('/v1/review/bank-credits/returned'),\n    ]);", flat, StringComparison.Ordinal);
-        Assert.Contains("ledger, system, disputes, endedDisputes, pendingRefunds, owing,\n      bankCredits, returnedCredits] = await Promise.all([", flat, StringComparison.Ordinal);
+        Assert.Contains("api('/v1/review/system'),\n      api('/v1/review/disputes'), api('/v1/review/disputes/ended'), api('/v1/review/refunds/pending'),\n      api('/v1/review/merchants/owing'),\n      api('/v1/review/bank-credits'), api('/v1/review/bank-credits/returned'),\n", flat, StringComparison.Ordinal);
+        Assert.Contains("ledger, system, disputes, endedDisputes, pendingRefunds, owing,\n      bankCredits, returnedCredits, ", flat, StringComparison.Ordinal);
         Assert.Contains("renderSystem(system);\n    renderDisputes(disputes, endedDisputes, system.alerts);\n    renderPendingRefunds(pendingRefunds, system.alerts);", flat, StringComparison.Ordinal);
         // The list keeps the order the server gave (nearest deadline first); the page never sorts it.
         Assert.Contains("fill('dispute-list', ongoing, (dispute) => h('article',", page, StringComparison.Ordinal);

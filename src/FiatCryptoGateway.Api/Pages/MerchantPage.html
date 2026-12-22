@@ -9,19 +9,15 @@
 /* __COMMON_STYLE__ */
 main { max-width: 760px; }
 #account h1 { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
-.help { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
 .step { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
 .qr { width: 216px; max-width: 100%; margin: 12px auto; }
 .qr svg { display: block; width: 100%; height: auto; border-radius: 10px; }
 .key { overflow-wrap: anywhere; }
-.actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
 .item .row { justify-content: space-between; }
 .item dl { margin-top: 0; }
 .lead code { white-space: nowrap; }
 .item .confirm { flex-basis: 100%; }
 .confirm p { margin: 0 0 8px; }
-.once { margin: 12px 0; padding: 14px; border: 1px solid var(--ok); border-radius: 12px; background: color-mix(in srgb, var(--ok) 8%, transparent); }
-.secret { display: block; margin: 8px 0; padding: 10px 12px; border-radius: 10px; background: var(--card); border: 1px solid var(--line); overflow-wrap: anywhere; }
 .setting { margin-top: 14px; }
 .setting button { margin-top: 10px; }
 input[readonly] { background: var(--chip); }
@@ -163,7 +159,7 @@ a { color: var(--accent); }
 /* __COMMON_SCRIPT__ */
 (() => {
   'use strict';
-  const { byId, h, when, money, pairs, table, request, Session, show, onSubmit } = Page;
+  const { byId, h, when, pairs, table, standing, priceWords, payoutWords, copyButton, showOnce, request, Session, show, onSubmit } = Page;
   const session = new Session('/v1/account/sign-out', signedOut);
   const api = (path, method, body) => session.api('/v1/account' + path, method, body);
   let invited = null; // what the link holds and the key that came with it, until the sign-in is set
@@ -216,18 +212,6 @@ a { color: var(--accent); }
     const code = svg('svg', { viewBox: '-4 -4 ' + side + ' ' + side, role: 'img', 'aria-label': 'QR code for your authenticator app' });
     code.append(svg('rect', { x: -4, y: -4, width: side, height: side, fill: '#ffffff' }), svg('path', { d: path, fill: '#000000', 'shape-rendering': 'crispEdges' }));
     return code;
-  }
-
-  function copyButton(label, text) {
-    const button = h('button', {
-      type: 'button', class: 'secondary', text: label,
-      onclick: async () => {
-        try { await navigator.clipboard.writeText(text); button.textContent = 'Copied'; }
-        catch { button.textContent = 'Could not copy: select it instead'; }
-        setTimeout(() => { button.textContent = label; }, 2500);
-      },
-    });
-    return button;
   }
 
   // Nothing of the link stays on the page or in its address once it is used, or not wanted.
@@ -339,23 +323,15 @@ a { color: var(--accent); }
     return button;
   }
 
-  // What the gateway has just made is shown this once, so it stays until the merchant says that it is saved.
-  function showOnce(id, title, secret, advice) {
-    const box = h('div', { class: 'once' }, h('strong', { text: title }), h('code', { class: 'secret', text: secret }), h('p', { class: 'help', text: advice }),
-      h('div', { class: 'actions' }, copyButton('Copy', secret), h('button', { type: 'button', class: 'secondary', text: 'I have saved it', onclick: () => box.remove() })));
-    byId(id).replaceChildren(box);
-    box.scrollIntoView({ block: 'nearest' });
-  }
-
   function renderStatus({ name, status }) {
-    const words = { Onboarding: 'Not active yet', Active: 'Active', Suspended: 'Suspended' };
+    const badge = standing(status);
     const notices = {
       Onboarding: 'You can set everything up now, and take payments as soon as our staff have activated your account.',
       Suspended: 'You cannot take new payments, make API keys or set new addresses. Payments you have taken go on as usual, and you can still refund them. Ask our staff if you do not know why.',
     };
     byId('account-name').textContent = name;
-    byId('account-status').replaceChildren(h('span', { class: 'badge ' + (status === 'Active' ? 'ok' : status === 'Suspended' ? 'warn' : 'wait'), text: words[status] ?? status }));
-    byId('status-notice').replaceChildren(h('strong', { text: (words[status] ?? status) + '. ' }), notices[status] ?? '');
+    byId('account-status').replaceChildren(badge);
+    byId('status-notice').replaceChildren(h('strong', { text: badge.textContent + '. ' }), notices[status] ?? '');
     byId('status-notice').hidden = !notices[status];
   }
 
@@ -379,11 +355,12 @@ a { color: var(--accent); }
   onSubmit(byId('key-form'), async () => {
     const made = await api('/keys', 'POST', { label: byId('key-label').value.trim() || null });
     byId('key-label').value = '';
-    showOnce('new-key', 'Your new key', made.apiKey, 'Save it now, because it is not shown again. If you lose it, revoke it and make another.');
+    showOnce(byId('new-key'), 'Your new key', made.apiKey, 'Save it now, because it is not shown again. If you lose it, revoke it and make another.', 'I have saved it');
     await refresh();
   });
 
-  const secretAdvice = 'Put it on your server now, because it is not shown again. If you lose it, make a new one.';
+  const showSecret = (title, secret) => showOnce(
+    byId('new-secret'), title, secret, 'Put it on your server now, because it is not shown again. If you lose it, make a new one.', 'I have saved it');
 
   function renderWebhook(webhook, suspended) {
     byId('webhook-now').replaceChildren(webhook
@@ -391,7 +368,7 @@ a { color: var(--accent); }
         pairs([['They go to', h('code', { text: webhook.url })], ['Last changed', when(webhook.setAt)], ['Secret made', when(webhook.secretSetAt)]]),
         h('div', { class: 'actions' },
           careful('Make a new secret', 'From then on every notification is signed with the new secret, and the old one is of no use. Your server cannot check one until it has the new secret.', async () => {
-            showOnce('new-secret', 'Your new signing secret', (await api('/webhook/secret', 'POST')).secret, secretAdvice);
+            showSecret('Your new signing secret', (await api('/webhook/secret', 'POST')).secret);
           }),
           careful('Stop notifications', 'Your server is not told about anything until you set an address again. The secret goes too, and you will get a new one then.', () => api('/webhook', 'DELETE'))))
       : h('p', { class: 'empty', text: 'None are sent yet.' }));
@@ -402,7 +379,7 @@ a { color: var(--accent); }
   onSubmit(byId('webhook-form'), async () => {
     const set = await api('/webhook', 'PUT', { url: byId('webhook-url').value.trim() });
     byId('webhook-url').value = '';
-    if (set.secret) { showOnce('new-secret', 'Your signing secret', set.secret, secretAdvice); }
+    if (set.secret) { showSecret('Your signing secret', set.secret); }
     await refresh();
   });
 
@@ -422,16 +399,12 @@ a { color: var(--accent); }
   });
 
   function renderDetails(account) {
-    const { serviceFeePercent, fixedFee, minimumFee, gstPercent, currency } = account.pricing;
-    const { mode, cutOffUtc, delayDays } = account.settlementSchedule;
-    const later = delayDays === 1 ? ', one day later' : delayDays > 1 ? ', ' + delayDays + ' days later' : '';
     byId('details-now').replaceChildren(pairs([
       ['Merchant ID', h('code', { text: account.clientId })],
       ['Name', account.name],
       ['Limits', account.tier === 'Verified' ? 'Verified: the higher limits' : 'Standard'],
-      ['Our fee', Number(serviceFeePercent) + '% of each payment' + (Number(fixedFee) > 0 ? ' plus ' + money(fixedFee, currency) : '')
-        + (Number(minimumFee) > 0 ? ', and at least ' + money(minimumFee, currency) : '') + ', with GST of ' + Number(gstPercent) + '% on the fee'],
-      ['You are paid', mode === 'Immediate' ? 'for each payment as soon as it is ready' : 'every day at ' + cutOffUtc + ' UTC, for what was ready by then' + later],
+      ['Our fee', priceWords(account.pricing)],
+      ['You are paid', payoutWords(account.settlementSchedule)],
       ['Opened', when(account.openedAt)],
     ]));
   }

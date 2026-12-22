@@ -63,7 +63,7 @@ public sealed partial class MerchantPageTests(GatewayApiFactory factory) : IClas
 
     [Theory]
     [InlineData("/merchant", "/v1/account", 13)]
-    [InlineData("/review", "", 22)]
+    [InlineData("/review", "", 28)]
     public async Task APage_AsksOnlyForWhatTheApiHas(string path, string prefix, int atLeast)
     {
         using var browser = factory.CreateClient();
@@ -80,6 +80,7 @@ public sealed partial class MerchantPageTests(GatewayApiFactory factory) : IClas
                 var method = call.Groups["how"].Value.EndsWith("Session", StringComparison.Ordinal) ? "POST" : call.Groups["method"].Success ? call.Groups["method"].Value : "GET";
                 return $"{method} {whole}";
             })
+            .Concat(Decision().Matches(page).Select(decision => $"POST {decision.Groups["start"].Value}{{}}{decision.Groups["end"].Value}"))
             .ToList();
 
         Assert.True(calls.Count >= atLeast, $"The test found only {calls.Count} calls in {path}: {string.Join(", ", calls)}");
@@ -143,6 +144,10 @@ public sealed partial class MerchantPageTests(GatewayApiFactory factory) : IClas
     // How the pages ask: api('/keys/' + key.keyId + '/revoke', 'POST'), request('/v1/account/sign-in', 'POST', body), new Session('…').
     [GeneratedRegex(@"(?<![\w.])(?<how>api|request|new Session)\('(?<start>[^']*)'(?: \+ [\w.]+ \+ '(?<end>[^']*)')?(?:, '(?<method>[A-Z]+)')?")]
     private static partial Regex Call();
+
+    // decision('Reject', '/v1/review/settlement-wallets/' + wallet.walletId + '/reject')
+    [GeneratedRegex(@"\bdecision\('[^']*', '(?<start>[^']*)' \+ [\w.]+ \+ '(?<end>[^']*)'")]
+    private static partial Regex Decision();
 
     [GeneratedRegex(@"\{[^}]*\}")]
     private static partial Regex RouteParameter();

@@ -42,6 +42,38 @@ const Page = (() => {
       h('tbody', null, rows.map((row) => h('tr', null, row.map((cell) => h('td', null, cell)))))));
   }
 
+  // A merchant's standing with the gateway, its price and when it is paid, in words that staff and the merchant both read.
+  const standings = { Onboarding: ['Not active yet', 'wait'], Active: ['Active', 'ok'], Suspended: ['Suspended', 'warn'] };
+  const standing = (status) => {
+    const [words, tone] = standings[status] ?? [status, ''];
+    return h('span', { class: 'badge ' + tone, text: words });
+  };
+  const priceWords = ({ serviceFeePercent, fixedFee, minimumFee, gstPercent, currency }) => Number(serviceFeePercent) + '% of each payment'
+    + (Number(fixedFee) > 0 ? ' plus ' + money(fixedFee, currency) : '') + (Number(minimumFee) > 0 ? ', and at least ' + money(minimumFee, currency) : '')
+    + ', with GST of ' + Number(gstPercent) + '% on the fee';
+  const payoutWords = ({ mode, cutOffUtc, delayDays }) => (mode === 'Immediate' ? 'for each payment as soon as it is ready'
+    : 'every day at ' + cutOffUtc + ' UTC, for what was ready by then' + (delayDays === 0 ? '' : delayDays === 1 ? ', one day later' : ', ' + delayDays + ' days later'));
+
+  function copyButton(label, text) {
+    const button = h('button', {
+      type: 'button', class: 'secondary', text: label,
+      onclick: async () => {
+        try { await navigator.clipboard.writeText(text); button.textContent = 'Copied'; }
+        catch { button.textContent = 'Could not copy: select it instead'; }
+        setTimeout(() => { button.textContent = label; }, 2500);
+      },
+    });
+    return button;
+  }
+
+  // What the gateway has just made is shown this once, so it stays until the person says that they are done with it.
+  function showOnce(target, title, secret, advice, done) {
+    const box = h('div', { class: 'once' }, h('strong', { text: title }), h('code', { class: 'secret', text: secret }), h('p', { class: 'help', text: advice }),
+      h('div', { class: 'actions' }, copyButton('Copy', secret), h('button', { type: 'button', class: 'secondary', text: done, onclick: () => box.remove() })));
+    target.replaceChildren(box);
+    box.scrollIntoView({ block: 'nearest' });
+  }
+
   class ApiError extends Error {
     constructor(status, code, message) { super(message); this.status = status; this.code = code; }
   }
@@ -154,5 +186,5 @@ const Page = (() => {
     });
   }
 
-  return { byId, h, when, money, pairs, table, ApiError, request, Session, show, onSubmit };
+  return { byId, h, when, money, pairs, table, standing, priceWords, payoutWords, copyButton, showOnce, ApiError, request, Session, show, onSubmit };
 })();
