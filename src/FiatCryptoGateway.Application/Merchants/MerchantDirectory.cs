@@ -1,5 +1,6 @@
 using FiatCryptoGateway.Application.Payments;
 using FiatCryptoGateway.Application.Ports;
+using FiatCryptoGateway.Application.Secrets;
 using FiatCryptoGateway.Domain;
 using FiatCryptoGateway.Domain.Merchants;
 using Microsoft.Extensions.Options;
@@ -129,15 +130,35 @@ public sealed class MerchantDirectory(IConfiguredMerchants configured, IMerchant
     }
 
     private static MerchantProfile Profile(MerchantDetails merchant) =>
-        new(merchant.ClientId, merchant.Name, merchant.Tier, new MerchantTerms(merchant.Fees, merchant.Schedule), Status: merchant.Status);
+        new(
+            merchant.ClientId,
+            merchant.Name,
+            merchant.Tier,
+            new MerchantTerms(merchant.Fees, merchant.Schedule),
+            merchant.ReturnUrl is { } url ? new Uri(url) : null,
+            merchant.Status);
 }
 
-/// <summary>Each merchant's webhook. A merchant the gateway keeps itself has none yet.</summary>
-public sealed class MerchantWebhookTargets(IConfiguredMerchants configured) : IMerchantWebhookTargets
+/// <summary>
+/// Where each merchant's notifications go: what the settings say for a merchant that is written there, and what the merchant set itself
+/// for one the gateway keeps. Only the settings are trusted to name a place that is not on the internet.
+/// </summary>
+public sealed class MerchantWebhookTargets(
+    IConfiguredMerchants configured, IMerchantStore kept, SecretProtector secrets, IOptions<MerchantSettingsOptions> options) : IMerchantWebhookTargets
 {
-    public Task<MerchantWebhookTarget?> FindAsync(string clientId, CancellationToken cancellationToken)
+    public async Task<MerchantWebhookTarget?> FindAsync(string clientId, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return Task.FromResult(configured.WebhookTarget(clientId));
+        if (configured.Find(clientId) is not null)
+        {
+            return configured.WebhookTarget(clientId);
+        }
+
+        return await kept.FindWebhookAsync(clientId, cancellationToken) is { } webhook
+            ? new MerchantWebhookTarget(
+                new Uri(webhook.Url),
+                secrets.Reveal(webhook.Secret, MerchantSecrets.Webhook(clientId)),
+                OnTheInternetOnly: !options.Value.AllowLocalUrls)
+            : null;
     }
 }

@@ -227,12 +227,16 @@ public interface IOutbox
     Task<IReadOnlyList<OutboxMessageStatus>> ListForAggregateAsync(Guid aggregateId, CancellationToken cancellationToken);
 }
 
-public sealed record MerchantWebhookTarget(Uri Url, string Secret);
+/// <param name="Url">Where the merchant's notifications go.</param>
+/// <param name="Secret">What they are signed with.</param>
+/// <param name="OnTheInternetOnly">Whether to call the address only when it is on the public internet, because the merchant chose it.</param>
+public sealed record MerchantWebhookTarget(Uri Url, string Secret, bool OnTheInternetOnly = false);
 
 /// <summary>Where each merchant receives notifications, and the secret their signatures use.</summary>
 public interface IMerchantWebhookTargets
 {
     /// <summary>Null for a merchant with no webhook, or one the gateway does not know.</summary>
+    /// <exception cref="Secrets.SecretUnreadableException">The merchant has a webhook, and its secret cannot be read.</exception>
     Task<MerchantWebhookTarget?> FindAsync(string clientId, CancellationToken cancellationToken);
 }
 
@@ -245,7 +249,12 @@ public sealed record WebhookDeliveryResult(bool Succeeded, string? Error)
 
 public interface IWebhookSender
 {
-    Task<WebhookDeliveryResult> SendAsync(Uri url, Guid eventId, string body, string signature, CancellationToken cancellationToken);
+    /// <summary>
+    /// Posts one notification. With <paramref name="onTheInternetOnly"/> it is sent only when <paramref name="url"/> leads to an address
+    /// on the public internet at that moment.
+    /// </summary>
+    Task<WebhookDeliveryResult> SendAsync(
+        Uri url, bool onTheInternetOnly, Guid eventId, string body, string signature, CancellationToken cancellationToken);
 }
 
 /// <summary>Append-only journal. There is deliberately no update or delete.</summary>

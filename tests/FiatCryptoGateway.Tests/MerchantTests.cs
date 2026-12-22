@@ -250,7 +250,7 @@ public sealed class MerchantTests
         var merchant = Open();
         var id = Guid.NewGuid();
 
-        var key = merchant.AddKey(id, Hash('a'), "x9Zk", "Website", "acme", Now);
+        var key = merchant.AddKey(id, Hash('a'), "x9Zk", "Website", Now);
 
         Assert.Equal(new MerchantApiKey(id, Hash('a'), "x9Zk", "Website", Now, "acme"), key);
         Assert.True(key.IsActive);
@@ -262,8 +262,8 @@ public sealed class MerchantTests
     public void ARevokedKey_StaysOnRecord_AndRevokingItAgainChangesNothing()
     {
         var merchant = Open();
-        var id = merchant.AddKey(Guid.NewGuid(), Hash('a'), "x9Zk", null, "acme", Now).KeyId;
-        var other = merchant.AddKey(Guid.NewGuid(), Hash('b'), "b7Qp", null, "acme", Now);
+        var id = merchant.AddKey(Guid.NewGuid(), Hash('a'), "x9Zk", null, Now).KeyId;
+        var other = merchant.AddKey(Guid.NewGuid(), Hash('b'), "b7Qp", null, Now);
 
         var revoked = merchant.RevokeKey(id, "asha", "Seen in a public place.", Now.AddHours(1));
         var again = merchant.RevokeKey(id, "acme", null, Now.AddHours(2));
@@ -281,7 +281,7 @@ public sealed class MerchantTests
     public void AReasonGivenForRevokingAKey_IsOneThatCanBeKept_OrTheKeyStaysInUse()
     {
         var merchant = Open();
-        var id = merchant.AddKey(Guid.NewGuid(), Hash('a'), "x9Zk", null, "acme", Now).KeyId;
+        var id = merchant.AddKey(Guid.NewGuid(), Hash('a'), "x9Zk", null, Now).KeyId;
 
         foreach (var reason in new[] { "", "  ", new string('x', Merchant.MaxReasonLength + 1) })
         {
@@ -296,17 +296,17 @@ public sealed class MerchantTests
     public void FiveKeysCanBeInUse_AndARevokedOneMakesRoom()
     {
         var merchant = Open();
-        var first = merchant.AddKey(Guid.NewGuid(), Hash('0'), "0000", null, "acme", Now).KeyId;
+        var first = merchant.AddKey(Guid.NewGuid(), Hash('0'), "0000", null, Now).KeyId;
         foreach (var digit in "1234")
         {
-            merchant.AddKey(Guid.NewGuid(), Hash(digit), "0000", null, "acme", Now);
+            merchant.AddKey(Guid.NewGuid(), Hash(digit), "0000", null, Now);
         }
 
-        Assert.Equal("TOO_MANY_API_KEYS", Refused(() => merchant.AddKey(Guid.NewGuid(), Hash('5'), "0000", null, "acme", Now)));
+        Assert.Equal("TOO_MANY_API_KEYS", Refused(() => merchant.AddKey(Guid.NewGuid(), Hash('5'), "0000", null, Now)));
         Assert.Equal(6, merchant.History.Count);
 
         merchant.RevokeKey(first, "acme", null, Now);
-        merchant.AddKey(Guid.NewGuid(), Hash('5'), "0000", null, "acme", Now);
+        merchant.AddKey(Guid.NewGuid(), Hash('5'), "0000", null, Now);
 
         Assert.Equal((6, 5), (merchant.Keys.Count, merchant.Keys.Count(key => key.IsActive)));
     }
@@ -315,11 +315,11 @@ public sealed class MerchantTests
     public void ASuspendedMerchant_MakesNoKeys_ButOneCanStillBeRevoked()
     {
         var merchant = Open();
-        var key = merchant.AddKey(Guid.NewGuid(), Hash('a'), "x9Zk", null, "acme", Now).KeyId;
+        var key = merchant.AddKey(Guid.NewGuid(), Hash('a'), "x9Zk", null, Now).KeyId;
         merchant.Activate("asha", Why, Now);
         merchant.Suspend("asha", Why, Now);
 
-        Assert.Equal("MERCHANT_SUSPENDED", Refused(() => merchant.AddKey(Guid.NewGuid(), Hash('b'), "b7Qp", null, "acme", Now)));
+        Assert.Equal("MERCHANT_SUSPENDED", Refused(() => merchant.AddKey(Guid.NewGuid(), Hash('b'), "b7Qp", null, Now)));
         Assert.False(merchant.RevokeKey(key, "acme", null, Now).IsActive);
         Assert.Single(merchant.Keys);
     }
@@ -329,13 +329,13 @@ public sealed class MerchantTests
     {
         var merchant = Open();
 
-        Assert.Throws<ArgumentException>(() => merchant.AddKey(Guid.NewGuid(), "gwk_test_the-key-itself", "self", null, "acme", Now));
-        Assert.Throws<ArgumentException>(() => merchant.AddKey(Guid.NewGuid(), Hash('a').ToUpperInvariant(), "x9Zk", null, "acme", Now));
-        Assert.Throws<ArgumentException>(() => merchant.AddKey(Guid.NewGuid(), Hash('a')[1..], "x9Zk", null, "acme", Now));
-        Assert.Throws<ArgumentException>(() => merchant.AddKey(Guid.NewGuid(), Hash('a'), "x9Zk7", null, "acme", Now));
+        Assert.Throws<ArgumentException>(() => merchant.AddKey(Guid.NewGuid(), "gwk_test_the-key-itself", "self", null, Now));
+        Assert.Throws<ArgumentException>(() => merchant.AddKey(Guid.NewGuid(), Hash('a').ToUpperInvariant(), "x9Zk", null, Now));
+        Assert.Throws<ArgumentException>(() => merchant.AddKey(Guid.NewGuid(), Hash('a')[1..], "x9Zk", null, Now));
+        Assert.Throws<ArgumentException>(() => merchant.AddKey(Guid.NewGuid(), Hash('a'), "x9Zk7", null, Now));
         foreach (var label in new[] { "", " ", "two\nlines", "Web\u202Eetis", new string('l', Merchant.MaxLabelLength + 1) })
         {
-            Assert.Equal("INVALID_REQUEST", Refused(() => merchant.AddKey(Guid.NewGuid(), Hash('a'), "x9Zk", label, "acme", Now)));
+            Assert.Equal("INVALID_REQUEST", Refused(() => merchant.AddKey(Guid.NewGuid(), Hash('a'), "x9Zk", label, Now)));
         }
 
         Assert.Empty(merchant.Keys);
@@ -343,17 +343,67 @@ public sealed class MerchantTests
     }
 
     [Fact]
+    public void AWebhook_NeedsASecretTheFirstTime_AndAnyLaterOneIsLeftAside()
+    {
+        var merchant = Open();
+
+        Assert.Throws<ArgumentNullException>(() => merchant.SetWebhook(Guid.NewGuid(), "https://acme.example/hooks", null, Now));
+        Assert.Null(merchant.Webhook);
+        Assert.Single(merchant.History);
+
+        Assert.True(merchant.SetWebhook(Guid.NewGuid(), "https://acme.example/hooks", "first", Now));
+        Assert.True(merchant.SetWebhook(Guid.NewGuid(), "https://acme.example/other", "second", Now.AddDays(1)));
+        Assert.Equal(("first", Now.AddDays(1), Now), (merchant.Webhook!.Secret, merchant.Webhook.SetAt, merchant.Webhook.SecretSetAt));
+    }
+
+    [Fact]
+    public void OnlyWhatAMerchantDoesItself_CanGoWithoutAReason()
+    {
+        var merchant = Open();
+        merchant.SetWebhook(Guid.NewGuid(), "https://acme.example/hooks", "secret", Now);
+        merchant.SetReturnUrl("https://acme.example/thanks", Now);
+        var key = merchant.AddKey(Guid.NewGuid(), Hash('a'), "x9Zk", null, Now).KeyId;
+        merchant.Invite(Guid.NewGuid(), Hash('c'), Now.AddDays(1), "asha", Why, Now); // a link, so that there is something to take back
+
+        // Nobody on the staff has the merchant's name, and it would not help them.
+        foreach (var change in new Action[]
+        {
+            () => merchant.Activate("acme", null, Now),
+            () => merchant.Rename("Another", "acme", null, Now),
+            () => merchant.SetTier(MerchantTier.Verified, "acme", null, Now),
+            () => merchant.SetTerms(new MerchantFeeTerms(0), MerchantScheduleTerms.None, "acme", null, Now),
+            () => merchant.Invite(Guid.NewGuid(), Hash('b'), Now.AddDays(1), "acme", null, Now),
+            () => merchant.RemoveSignIn("acme", null, Now),
+            () => merchant.RevokeKey(key, "asha", null, Now),
+            () => merchant.RemoveWebhook("asha", null, Now),
+            () => merchant.RemoveReturnUrl("asha", null, Now),
+        })
+        {
+            Assert.Equal("REASON_REQUIRED", Refused(change));
+        }
+
+        Assert.Equal(5, merchant.History.Count);
+        merchant.RevokeKey(key, "acme", null, Now);
+        Assert.True(merchant.RemoveWebhook("acme", null, Now));
+        Assert.True(merchant.RemoveReturnUrl("acme", null, Now));
+        Assert.Equal(8, merchant.History.Count);
+    }
+
+    [Fact]
     public void ACopy_DoesNotChangeWithTheOriginal()
     {
         var merchant = Open();
+        merchant.SetWebhook(Guid.NewGuid(), "https://acme.example/hooks", "secret", Now);
         var copy = merchant.Copy();
 
         merchant.Activate("asha", Why, Now);
-        merchant.AddKey(Guid.NewGuid(), Hash('a'), "x9Zk", null, "acme", Now);
+        merchant.AddKey(Guid.NewGuid(), Hash('a'), "x9Zk", null, Now);
+        merchant.RemoveWebhook("acme", null, Now);
 
         Assert.Equal(MerchantStatus.Onboarding, copy.Status);
+        Assert.Equal("https://acme.example/hooks", copy.Webhook!.Url);
         Assert.Empty(copy.Keys);
-        Assert.Single(copy.History);
+        Assert.Equal(2, copy.History.Count);
     }
 
     private static Merchant Open(string? id = "acme") =>

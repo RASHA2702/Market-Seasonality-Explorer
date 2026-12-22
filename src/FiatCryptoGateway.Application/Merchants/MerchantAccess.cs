@@ -20,6 +20,9 @@ public sealed record MerchantSignInOwner(string Name, MerchantSignIn SignIn);
 public static class MerchantSecrets
 {
     public static string Authenticator(string clientId) => $"merchant-authenticator:{clientId}";
+
+    /// <summary>What the merchant's notifications are signed with.</summary>
+    public static string Webhook(string clientId) => $"merchant-webhook:{clientId}";
 }
 
 /// <summary>What someone who opens an invitation needs to set up the merchant's sign-in.</summary>

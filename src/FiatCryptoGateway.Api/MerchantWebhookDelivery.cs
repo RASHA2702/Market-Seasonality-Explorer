@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Application.Webhooks;
@@ -9,15 +10,18 @@ namespace FiatCryptoGateway.Api;
 
 /// <summary>
 /// Posts a signed notification. Redirects are not followed (a redirect counts as a failure), cookies are not
-/// kept, and the client's request logging is removed so merchant URLs stay out of the logs.
+/// kept, and the client's request logging is removed so merchant URLs stay out of the logs. What a merchant chose
+/// itself goes through a client of its own, which connects to the public internet and nowhere else.
 /// </summary>
 public sealed class HttpWebhookSender(IHttpClientFactory clients) : IWebhookSender
 {
     public const string ClientName = "merchant-webhooks";
+    public const string InternetOnlyClientName = "merchant-webhooks-internet-only";
     public const string SignatureHeader = "X-Gateway-Signature";
     public const string EventIdHeader = "X-Gateway-Event-Id";
 
-    public async Task<WebhookDeliveryResult> SendAsync(Uri url, Guid eventId, string body, string signature, CancellationToken cancellationToken)
+    public async Task<WebhookDeliveryResult> SendAsync(
+        Uri url, bool onTheInternetOnly, Guid eventId, string body, string signature, CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, url)
         {
@@ -27,7 +31,8 @@ public sealed class HttpWebhookSender(IHttpClientFactory clients) : IWebhookSend
         request.Headers.Add(EventIdHeader, eventId.ToString());
         try
         {
-            using var response = await clients.CreateClient(ClientName).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            using var client = clients.CreateClient(onTheInternetOnly ? InternetOnlyClientName : ClientName);
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
             return response.IsSuccessStatusCode
                 ? WebhookDeliveryResult.Success
                 : WebhookDeliveryResult.Failed($"HTTP_{(int)response.StatusCode}");
@@ -36,10 +41,64 @@ public sealed class HttpWebhookSender(IHttpClientFactory clients) : IWebhookSend
         {
             return WebhookDeliveryResult.Failed("TIMEOUT");
         }
+        catch (HttpRequestException exception) when (exception.InnerException is AddressNotPublicException)
+        {
+            return WebhookDeliveryResult.Failed("ADDRESS_NOT_PUBLIC");
+        }
         catch (HttpRequestException exception)
         {
             return WebhookDeliveryResult.Failed($"CONNECTION_FAILED:{exception.HttpRequestError}");
         }
+    }
+}
+
+/// <summary>
+/// Connects to a site only at addresses on the public internet. The name is looked up here and the connection goes to the very addresses
+/// that were checked: a check beside the connection could be told one address, and the connection another.
+/// </summary>
+public sealed class InternetOnlyConnection(
+    Func<string, CancellationToken, Task<IPAddress[]>> lookUp, Func<IPAddress, bool> isPublic)
+{
+    public static InternetOnlyConnection Standard { get; } = new(Dns.GetHostAddressesAsync, PublicAddresses.IsPublic);
+
+    public async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        var allowed = (await lookUp(context.DnsEndPoint.Host, cancellationToken)).Where(isPublic).ToArray();
+        if (allowed.Length == 0)
+        {
+            throw new AddressNotPublicException();
+        }
+
+        var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+        try
+        {
+            await socket.ConnectAsync(allowed, context.DnsEndPoint.Port, cancellationToken);
+            return new NetworkStream(socket, ownsSocket: true);
+        }
+        catch
+        {
+            socket.Dispose();
+            throw;
+        }
+    }
+}
+
+public sealed class AddressNotPublicException : IOException
+{
+    public AddressNotPublicException()
+        : this("The site has no address on the public internet.")
+    {
+    }
+
+    public AddressNotPublicException(string message)
+        : base(message)
+    {
+    }
+
+    public AddressNotPublicException(string message, Exception innerException)
+        : base(message, innerException)
+    {
     }
 }
 
@@ -87,16 +146,28 @@ public static class MerchantWebhookDeliveryExtensions
     public static IServiceCollection AddMerchantWebhookDelivery(this IServiceCollection services)
     {
         services.AddSingleton<IWebhookSender, HttpWebhookSender>();
-        services.AddHttpClient(HttpWebhookSender.ClientName, (provider, client) =>
-                client.Timeout = TimeSpan.FromSeconds(provider.GetRequiredService<IOptions<WebhookOptions>>().Value.SendTimeoutSeconds))
-            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-            {
-                AllowAutoRedirect = false,
-                UseCookies = false,
-                AutomaticDecompression = DecompressionMethods.None,
-            })
-            .RemoveAllLoggers();
+        AddClient(services, HttpWebhookSender.ClientName, () => new SocketsHttpHandler());
+
+        // Never through a proxy: the proxy would look the name up again, and connect to whatever it finds.
+        AddClient(services, HttpWebhookSender.InternetOnlyClientName, () => new SocketsHttpHandler
+        {
+            UseProxy = false,
+            ConnectCallback = InternetOnlyConnection.Standard.ConnectAsync,
+        });
         services.AddHostedService<MerchantWebhookWorker>();
         return services;
     }
+
+    private static void AddClient(IServiceCollection services, string name, Func<SocketsHttpHandler> handler) =>
+        services.AddHttpClient(name, (provider, client) =>
+                client.Timeout = TimeSpan.FromSeconds(provider.GetRequiredService<IOptions<WebhookOptions>>().Value.SendTimeoutSeconds))
+            .ConfigurePrimaryHttpMessageHandler(() =>
+            {
+                var primary = handler();
+                primary.AllowAutoRedirect = false;
+                primary.UseCookies = false;
+                primary.AutomaticDecompression = DecompressionMethods.None;
+                return primary;
+            })
+            .RemoveAllLoggers();
 }

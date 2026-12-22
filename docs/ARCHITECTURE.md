@@ -368,8 +368,17 @@ through the transactional outbox pattern. Each notification belongs to one aggre
   internal numbering cannot reveal hidden steps.
 - **Claiming.** A background worker claims due messages with `FOR UPDATE SKIP LOCKED` and a lease (it moves
   `next_attempt_at` forward). Two instances never claim the same message, and a message whose sender died
-  comes back once the lease ends. A batch is sent one message at a time, so startup refuses a lease shorter
-  than `BatchSize x SendTimeoutSeconds`.
+  comes back once the lease ends. A batch is sent side by side, so that an address that is slow to answer
+  does not hold up everyone else's; startup refuses a lease that is not at least 30 seconds longer than
+  `SendTimeoutSeconds`, which leaves time to record a message that timed out.
+- **Where they go.** To the URL in the settings, for a merchant that is written there. A merchant the gateway
+  keeps sets its own, and could name a place that is open to the gateway and to nobody outside, such as its
+  database or the address where a cloud machine finds its credentials. So that URL must be https with the name
+  of a site, and at each connection the gateway looks the name up itself, connects only to an address on the
+  public internet (`PublicAddresses`), and only to the very address it checked. These messages never go through
+  a proxy, which would look the name up again. For trying things out on your own machine,
+  `Gateway:MerchantSettings:AllowLocalUrls` lifts this; startup refuses it when `Gateway:Checkout:BaseUrl`
+  says that the gateway is anywhere else.
 - **Order.** Only the earliest undelivered message of each order or wallet can be claimed, so its notifications
   arrive in order. A message that is given up on no longer holds the order back.
 - **Retries.** Failures (a non-2xx answer, a redirect, a timeout, a connection error) are retried with

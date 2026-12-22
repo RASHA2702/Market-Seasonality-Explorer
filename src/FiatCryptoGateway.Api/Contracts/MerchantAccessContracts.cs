@@ -90,7 +90,10 @@ public sealed record MerchantSignInResponse(
     }
 }
 
-/// <summary>A merchant's own account, as whoever signed in for it sees it. Staff set all of this.</summary>
+/// <summary>
+/// A merchant's own account, as whoever signed in for it sees it. The merchant sets where its notifications go (<c>Webhook</c>) and where
+/// the checkout sends its customers back to (<c>ReturnUrl</c>), each null when there is none. Staff set the rest.
+/// </summary>
 public sealed record OwnMerchantResponse(
     string ClientId,
     string Name,
@@ -98,7 +101,9 @@ public sealed record OwnMerchantResponse(
     string Tier,
     DateTimeOffset OpenedAt,
     PricingResponse Pricing,
-    SettlementScheduleResponse SettlementSchedule);
+    SettlementScheduleResponse SettlementSchedule,
+    MerchantWebhookResponse? Webhook,
+    string? ReturnUrl);
 
 /// <summary>A link that was made and not used, replaced or taken back. After <c>ExpiresAt</c> it does not work.</summary>
 public sealed record ReviewMerchantInvitationResponse(DateTimeOffset CreatedAt, string CreatedBy, DateTimeOffset ExpiresAt)

@@ -10,14 +10,14 @@ namespace FiatCryptoGateway.Persistence.Postgres;
 
 /// <summary>
 /// The merchants the gateway keeps. A change is saved in one transaction: the account's row is locked and its version checked, the
-/// account updated, what it signs in with and its invitation replaced when they are others, new keys inserted and newly revoked ones
-/// marked, and new history rows appended.
+/// account updated, its invitation, what it signs in with and where its notifications go replaced when they are others, new keys inserted
+/// and newly revoked ones marked, and new history rows appended.
 /// </summary>
 public sealed class PostgresMerchantStore(NpgsqlDataSource dataSource) : IMerchantStore
 {
     private const string DetailColumns =
         "client_id, name, status, tier, fee_basis_points, fixed_fee, minimum_fee, schedule_mode, schedule_cut_off, schedule_delay_days, " +
-        "opened_at, row_version";
+        "opened_at, return_url, row_version";
 
     private const string KeyColumns = "key_id, key_sha256, hint, label, created_at, created_by, last_used_at, revoked_at, revoked_by";
 
@@ -39,7 +39,7 @@ public sealed class PostgresMerchantStore(NpgsqlDataSource dataSource) : IMercha
             }
 
             details = ReadDetails(reader);
-            version = reader.GetInt32(11);
+            version = reader.GetInt32(12);
         }
 
         MerchantInvitation? invitation = null;
@@ -64,6 +64,7 @@ public sealed class PostgresMerchantStore(NpgsqlDataSource dataSource) : IMercha
         }
 
         var signIn = (await ReadSignInAsync(connection, clientId, cancellationToken))?.SignIn;
+        var webhook = await ReadWebhookAsync(connection, clientId, cancellationToken);
         var keys = new List<MerchantApiKey>();
         await using (var command = new NpgsqlCommand(
             $"SELECT {KeyColumns} FROM gateway.merchant_api_key WHERE client_id = @client ORDER BY key_number", connection))
@@ -94,7 +95,7 @@ public sealed class PostgresMerchantStore(NpgsqlDataSource dataSource) : IMercha
             }
         }
 
-        return Merchant.Restore(details, invitation, signIn, keys, history, version);
+        return Merchant.Restore(details, invitation, signIn, webhook, keys, history, version);
     }
 
     public async Task<IReadOnlyList<MerchantDetails>> FindDetailsAsync(IReadOnlyCollection<string> clientIds, CancellationToken cancellationToken)
@@ -135,8 +136,10 @@ public sealed class PostgresMerchantStore(NpgsqlDataSource dataSource) : IMercha
             """
             INSERT INTO gateway.merchant (
                 client_id, name, status, tier, fee_basis_points, fixed_fee, minimum_fee, schedule_mode, schedule_cut_off, schedule_delay_days,
-                opened_at, row_version)
-            VALUES (@client, @name, @status, @tier, @basis_points, @fixed_fee, @minimum_fee, @mode, @cut_off, @delay_days, @opened_at, 1)
+                return_url, opened_at, row_version)
+            VALUES (
+                @client, @name, @status, @tier, @basis_points, @fixed_fee, @minimum_fee, @mode, @cut_off, @delay_days,
+                @return_url, @opened_at, 1)
             """,
             connection,
             transaction))
@@ -161,7 +164,7 @@ public sealed class PostgresMerchantStore(NpgsqlDataSource dataSource) : IMercha
             UPDATE gateway.merchant
                SET name = @name, status = @status, tier = @tier, fee_basis_points = @basis_points, fixed_fee = @fixed_fee,
                    minimum_fee = @minimum_fee, schedule_mode = @mode, schedule_cut_off = @cut_off, schedule_delay_days = @delay_days,
-                   row_version = row_version + 1
+                   return_url = @return_url, row_version = row_version + 1
              WHERE client_id = @client AND row_version = @version
             """,
             connection,
@@ -193,16 +196,30 @@ public sealed class PostgresMerchantStore(NpgsqlDataSource dataSource) : IMercha
         return (string?)await command.With("hash", tokenSha256).ExecuteScalarAsync(cancellationToken);
     }
 
+    public async Task<MerchantWebhook?> FindWebhookAsync(string clientId, CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        return await ReadWebhookAsync(connection, clientId, cancellationToken);
+    }
+
     public async Task<IReadOnlyList<KeptSecret>> ListSecretsAsync(CancellationToken cancellationToken)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var command = new NpgsqlCommand(
-            "SELECT client_id, sign_in_id, authenticator_key FROM gateway.merchant_sign_in WHERE ended_at IS NULL ORDER BY client_id COLLATE \"C\"", connection);
+            """
+            SELECT client_id, FALSE AS of_webhook, sign_in_id, authenticator_key FROM gateway.merchant_sign_in WHERE ended_at IS NULL
+            UNION ALL
+            SELECT client_id, TRUE, webhook_id, secret FROM gateway.merchant_webhook WHERE ended_at IS NULL
+            ORDER BY client_id, of_webhook
+            """,
+            connection);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         var secrets = new List<KeptSecret>();
         while (await reader.ReadAsync(cancellationToken))
         {
-            secrets.Add(new KeptSecret(MerchantSecrets.Authenticator(reader.GetString(0)), reader.GetGuid(1), reader.GetString(2)));
+            var clientId = reader.GetString(0);
+            var purpose = reader.GetBoolean(1) ? MerchantSecrets.Webhook(clientId) : MerchantSecrets.Authenticator(clientId);
+            secrets.Add(new KeptSecret(purpose, reader.GetGuid(2), reader.GetString(3)));
         }
 
         return secrets.AsReadOnly();
@@ -212,10 +229,19 @@ public sealed class PostgresMerchantStore(NpgsqlDataSource dataSource) : IMercha
     {
         ArgumentNullException.ThrowIfNull(secret);
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        // The record is a sign-in or a webhook; no two have the same ID.
         await using var command = new NpgsqlCommand(
-            "UPDATE gateway.merchant_sign_in SET authenticator_key = @text WHERE sign_in_id = @record AND authenticator_key = @listed", connection);
+            """
+            WITH sign_in AS (
+                UPDATE gateway.merchant_sign_in SET authenticator_key = @text
+                 WHERE sign_in_id = @record AND authenticator_key = @listed RETURNING 1),
+            webhook AS (
+                UPDATE gateway.merchant_webhook SET secret = @text WHERE webhook_id = @record AND secret = @listed RETURNING 1)
+            SELECT EXISTS (SELECT 1 FROM sign_in UNION ALL SELECT 1 FROM webhook)
+            """,
+            connection);
         command.With("text", text).With("record", secret.RecordId).With("listed", secret.Text);
-        return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
+        return (bool)(await command.ExecuteScalarAsync(cancellationToken))!;
     }
 
     public async Task<MerchantKeyOwner?> FindKeyAsync(string keySha256, CancellationToken cancellationToken)
@@ -274,11 +300,32 @@ public sealed class PostgresMerchantStore(NpgsqlDataSource dataSource) : IMercha
             : null;
     }
 
+    private static async Task<MerchantWebhook?> ReadWebhookAsync(NpgsqlConnection connection, string clientId, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            """
+            SELECT webhook_id, url, secret, set_at, secret_set_at
+              FROM gateway.merchant_webhook WHERE client_id = @client AND ended_at IS NULL
+            """,
+            connection);
+        command.With("client", clientId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken)
+            ? new MerchantWebhook(
+                reader.GetGuid(0),
+                reader.GetString(1),
+                reader.GetString(2),
+                reader.GetFieldValue<DateTimeOffset>(3),
+                reader.GetFieldValue<DateTimeOffset>(4))
+            : null;
+    }
+
     /// <summary>Everything about a merchant besides its account, whose row is already locked.</summary>
     private static async Task WriteRestAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Merchant merchant, CancellationToken cancellationToken)
     {
         await ReplaceInvitationAsync(connection, transaction, merchant, cancellationToken);
         await ReplaceSignInAsync(connection, transaction, merchant, cancellationToken);
+        await ReplaceWebhookAsync(connection, transaction, merchant, cancellationToken);
         await AppendAsync(connection, transaction, merchant, cancellationToken);
     }
 
@@ -351,6 +398,43 @@ public sealed class PostgresMerchantStore(NpgsqlDataSource dataSource) : IMercha
                 .With("password_hash", signIn.PasswordHash)
                 .With("authenticator_key", signIn.AuthenticatorKey)
                 .With("set_at", signIn.SetAt.Utc());
+            await insert.ExecuteNonQueryAsync(cancellationToken);
+        }
+    }
+
+    /// <summary>Ends the webhook in force and wipes it, unless it is the one the merchant still has, and stores what is new.</summary>
+    private static async Task ReplaceWebhookAsync(
+        NpgsqlConnection connection, NpgsqlTransaction transaction, Merchant merchant, CancellationToken cancellationToken)
+    {
+        await using (var end = new NpgsqlCommand(
+            """
+            UPDATE gateway.merchant_webhook SET ended_at = @at, url = NULL, secret = NULL
+             WHERE client_id = @client AND ended_at IS NULL AND webhook_id IS DISTINCT FROM @kept
+            """,
+            connection,
+            transaction))
+        {
+            end.With("client", merchant.ClientId).With("kept", merchant.Webhook?.WebhookId).With("at", merchant.History[^1].OccurredAt.Utc());
+            await end.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        if (merchant.Webhook is { } webhook)
+        {
+            await using var insert = new NpgsqlCommand(
+                """
+                INSERT INTO gateway.merchant_webhook (webhook_id, client_id, url, secret, set_at, secret_set_at)
+                VALUES (@webhook, @client, @url, @secret, @set_at, @secret_set_at)
+                ON CONFLICT (webhook_id) DO NOTHING
+                """,
+                connection,
+                transaction);
+            insert
+                .With("webhook", webhook.WebhookId)
+                .With("client", merchant.ClientId)
+                .With("url", webhook.Url)
+                .With("secret", webhook.Secret)
+                .With("set_at", webhook.SetAt.Utc())
+                .With("secret_set_at", webhook.SecretSetAt.Utc());
             await insert.ExecuteNonQueryAsync(cancellationToken);
         }
     }
@@ -441,7 +525,8 @@ public sealed class PostgresMerchantStore(NpgsqlDataSource dataSource) : IMercha
             .With("minimum_fee", details.Fees.MinimumFee)
             .With("mode", details.Schedule.Mode is { } mode ? DbNames.Of(mode) : null)
             .With("cut_off", details.Schedule.CutOff)
-            .With("delay_days", details.Schedule.DelayDays);
+            .With("delay_days", details.Schedule.DelayDays)
+            .With("return_url", details.ReturnUrl);
 
     private static MerchantDetails ReadDetails(NpgsqlDataReader reader) =>
         new(
@@ -457,7 +542,8 @@ public sealed class PostgresMerchantStore(NpgsqlDataSource dataSource) : IMercha
                 reader.IsDBNull(7) ? null : DbNames.Parse<SettlementMode>(reader.GetString(7)),
                 reader.IsDBNull(8) ? null : reader.GetFieldValue<TimeOnly>(8),
                 reader.IsDBNull(9) ? null : reader.GetInt32(9)),
-            reader.GetFieldValue<DateTimeOffset>(10));
+            reader.GetFieldValue<DateTimeOffset>(10),
+            reader.IsDBNull(11) ? null : reader.GetString(11));
 
     private static MerchantApiKey ReadKey(NpgsqlDataReader reader, int first) =>
         new(

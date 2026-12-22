@@ -306,6 +306,8 @@ public sealed class MerchantRegistryTests
 
         public Task<string?> FindInvitedAsync(string tokenSha256, CancellationToken cancellationToken) => throw new InvalidOperationException();
 
+        public Task<MerchantWebhook?> FindWebhookAsync(string clientId, CancellationToken cancellationToken) => throw new InvalidOperationException();
+
         public Task<IReadOnlyList<KeptSecret>> ListSecretsAsync(CancellationToken cancellationToken) => throw new InvalidOperationException();
 
         public Task<bool> ReplaceSecretAsync(KeptSecret secret, string text, CancellationToken cancellationToken) => throw new InvalidOperationException();

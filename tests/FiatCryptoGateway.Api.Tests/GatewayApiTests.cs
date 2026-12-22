@@ -68,9 +68,9 @@ public sealed class GatewayApiFactory : WebApplicationFactory<Program>
 /// <summary>Captures notifications instead of posting them, and answers each with success.</summary>
 public sealed class RecordingWebhookSender : IWebhookSender
 {
-    private readonly List<(Uri Url, Guid EventId, string Body, string Signature)> _sent = [];
+    private readonly List<(Uri Url, Guid EventId, string Body, string Signature, bool OnTheInternetOnly)> _sent = [];
 
-    public IReadOnlyList<(Uri Url, Guid EventId, string Body, string Signature)> Sent
+    public IReadOnlyList<(Uri Url, Guid EventId, string Body, string Signature, bool OnTheInternetOnly)> Sent
     {
         get
         {
@@ -81,11 +81,12 @@ public sealed class RecordingWebhookSender : IWebhookSender
         }
     }
 
-    public Task<WebhookDeliveryResult> SendAsync(Uri url, Guid eventId, string body, string signature, CancellationToken cancellationToken)
+    public Task<WebhookDeliveryResult> SendAsync(
+        Uri url, bool onTheInternetOnly, Guid eventId, string body, string signature, CancellationToken cancellationToken)
     {
         lock (_sent)
         {
-            _sent.Add((url, eventId, body, signature));
+            _sent.Add((url, eventId, body, signature, onTheInternetOnly));
         }
 
         return Task.FromResult(WebhookDeliveryResult.Success);
@@ -130,7 +131,7 @@ public sealed class GatewayApiTests(GatewayApiFactory factory) : IClassFixture<G
         var sent = sender.Sent;
         Assert.All(sent, delivery =>
         {
-            Assert.Equal(new Uri("https://merchant.example/hooks"), delivery.Url);
+            Assert.Equal((new Uri("https://merchant.example/hooks"), false), (delivery.Url, delivery.OnTheInternetOnly));
             Assert.True(WebhookSignature.Verify(WebhookSecret, delivery.Signature, delivery.Body, now, TimeSpan.FromMinutes(5)));
             foreach (var word in new[] { "Frozen", "FROZEN", "REJECT", "Reject", "STR-91", "REPORT", "Compliance", "fraud" })
             {

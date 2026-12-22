@@ -236,17 +236,17 @@ END $$;
 
 DO $$
 DECLARE
-    acting TEXT := 'INSERT INTO gateway.merchant_action (client_id, sequence, action, actor, reason, occurred_at) VALUES (''merchant-035'', %s, %L, ''asha'', %L, now())';
+    acting TEXT := 'INSERT INTO gateway.merchant_action (client_id, sequence, action, actor, reason, occurred_at) VALUES (''merchant-035'', %s, %L, %L, %L, now())';
 BEGIN
-    PERFORM pg_temp.must_refuse('an invitation without a reason', format(acting, 1, 'INVITED', NULL), 'ck_merchant_action_reason');
-    PERFORM pg_temp.must_refuse('a sign-in removed without a reason', format(acting, 1, 'SIGN_IN_REMOVED', ' '), 'ck_merchant_action_reason');
-    PERFORM pg_temp.must_refuse('an account suspended without a reason', format(acting, 1, 'SUSPENDED', NULL), 'ck_merchant_action_reason');
-    PERFORM pg_temp.must_refuse('something unknown done', format(acting, 1, 'SIGNED_IN', 'Because.'), 'merchant_action_action_check');
-    EXECUTE format(acting, 1, 'INVITED', 'Because.');
-    EXECUTE format(acting, 2, 'SIGN_IN_SET', NULL);
-    EXECUTE format(acting, 3, 'SIGN_IN_REMOVED', 'Because.');
-    EXECUTE format(acting, 4, 'KEY_CREATED', NULL);
-    EXECUTE format(acting, 5, 'KEY_REVOKED', NULL);
+    PERFORM pg_temp.must_refuse('an invitation without a reason', format(acting, 1, 'INVITED', 'asha', NULL), 'ck_merchant_action_reason');
+    PERFORM pg_temp.must_refuse('a sign-in removed without a reason', format(acting, 1, 'SIGN_IN_REMOVED', 'asha', ' '), 'ck_merchant_action_reason');
+    PERFORM pg_temp.must_refuse('an account suspended without a reason', format(acting, 1, 'SUSPENDED', 'asha', NULL), 'ck_merchant_action_reason');
+    PERFORM pg_temp.must_refuse('something unknown done', format(acting, 1, 'SIGNED_IN', 'asha', 'Because.'), 'merchant_action_action_check');
+    EXECUTE format(acting, 1, 'INVITED', 'asha', 'Because.');
+    EXECUTE format(acting, 2, 'SIGN_IN_SET', 'merchant-035', NULL);
+    EXECUTE format(acting, 3, 'SIGN_IN_REMOVED', 'asha', 'Because.');
+    EXECUTE format(acting, 4, 'KEY_CREATED', 'merchant-035', NULL);
+    EXECUTE format(acting, 5, 'KEY_REVOKED', 'merchant-035', NULL);
     RAISE NOTICE 'ok: staff give a reason to invite a merchant or remove its sign-in; the merchant gives none for its own';
 END $$;
 

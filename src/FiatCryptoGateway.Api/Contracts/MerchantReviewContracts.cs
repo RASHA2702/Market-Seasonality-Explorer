@@ -113,8 +113,8 @@ public sealed record MerchantActionResponse(int Sequence, string Action, string 
 /// <summary>
 /// A merchant as a reviewer sees it: its own terms (<c>OwnFees</c>, <c>OwnSchedule</c>), what its next payment is priced and paid out on
 /// once the gateway's rules fill in the rest (<c>Pricing</c>, <c>SettlementSchedule</c>), since when it can sign in and the link it can
-/// set that up with (null when there is none), its API keys and everything done to it, oldest first. A merchant kept in the settings has
-/// no sign-in, no keys and no history here.
+/// set that up with (null when there is none), where its notifications go and its customers return to (null when it has none), its API
+/// keys and everything done to it, oldest first. A merchant kept in the settings has no sign-in, no keys and no history here.
 /// </summary>
 public sealed record ReviewMerchantResponse(
     string ClientId,
@@ -129,5 +129,7 @@ public sealed record ReviewMerchantResponse(
     SettlementScheduleResponse SettlementSchedule,
     DateTimeOffset? SignInSetAt,
     ReviewMerchantInvitationResponse? Invitation,
+    ReviewMerchantWebhookResponse? Webhook,
+    string? ReturnUrl,
     IReadOnlyList<ReviewMerchantKeyResponse> Keys,
     IReadOnlyList<MerchantActionResponse> History);

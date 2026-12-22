@@ -21,7 +21,13 @@ public sealed class InMemoryMerchantStore : IMerchantStore
             return Task.FromResult(
                 _merchants.TryGetValue(clientId, out var stored)
                     ? Merchant.Restore(
-                        stored.Details, stored.Invitation, stored.SignIn, stored.Keys.Select(WithUse), stored.History, stored.Version)
+                        stored.Details,
+                        stored.Invitation,
+                        stored.SignIn,
+                        stored.Webhook,
+                        stored.Keys.Select(WithUse),
+                        stored.History,
+                        stored.Version)
                     : null);
         }
     }
@@ -106,6 +112,14 @@ public sealed class InMemoryMerchantStore : IMerchantStore
         }
     }
 
+    public Task<MerchantWebhook?> FindWebhookAsync(string clientId, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            return Task.FromResult(_merchants.GetValueOrDefault(clientId)?.Webhook);
+        }
+    }
+
     public Task<IReadOnlyList<KeptSecret>> ListSecretsAsync(CancellationToken cancellationToken)
     {
         lock (_gate)
@@ -116,6 +130,11 @@ public sealed class InMemoryMerchantStore : IMerchantStore
                 if (merchant.SignIn is { } signIn)
                 {
                     secrets.Add(new KeptSecret(MerchantSecrets.Authenticator(merchant.ClientId), signIn.SignInId, signIn.AuthenticatorKey));
+                }
+
+                if (merchant.Webhook is { } webhook)
+                {
+                    secrets.Add(new KeptSecret(MerchantSecrets.Webhook(merchant.ClientId), webhook.WebhookId, webhook.Secret));
                 }
             }
 
@@ -128,16 +147,28 @@ public sealed class InMemoryMerchantStore : IMerchantStore
         ArgumentNullException.ThrowIfNull(secret);
         lock (_gate)
         {
-            var merchant = _merchants.Values.FirstOrDefault(
-                merchant => merchant.SignIn?.SignInId == secret.RecordId && merchant.SignIn.AuthenticatorKey == secret.Text);
-            if (merchant is null)
+            foreach (var merchant in _merchants.Values)
             {
-                return Task.FromResult(false);
+                var (signIn, webhook) = (merchant.SignIn, merchant.Webhook);
+                if (signIn?.SignInId == secret.RecordId && signIn.AuthenticatorKey == secret.Text)
+                {
+                    signIn = signIn with { AuthenticatorKey = text };
+                }
+                else if (webhook?.WebhookId == secret.RecordId && webhook.Secret == secret.Text)
+                {
+                    webhook = webhook with { Secret = text };
+                }
+                else
+                {
+                    continue;
+                }
+
+                _merchants[merchant.ClientId] = Merchant.Restore(
+                    merchant.Details, merchant.Invitation, signIn, webhook, merchant.Keys, merchant.History, merchant.Version);
+                return Task.FromResult(true);
             }
 
-            _merchants[merchant.ClientId] = Merchant.Restore(
-                merchant.Details, merchant.Invitation, merchant.SignIn! with { AuthenticatorKey = text }, merchant.Keys, merchant.History, merchant.Version);
-            return Task.FromResult(true);
+            return Task.FromResult(false);
         }
     }
 

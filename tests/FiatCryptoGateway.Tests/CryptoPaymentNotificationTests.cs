@@ -227,7 +227,8 @@ public sealed class CryptoPaymentWebhookDeliveryTests
     {
         public List<(Uri Url, Guid EventId, string Body, string Signature)> Sent { get; } = [];
 
-        public Task<WebhookDeliveryResult> SendAsync(Uri url, Guid eventId, string body, string signature, CancellationToken cancellationToken)
+        public Task<WebhookDeliveryResult> SendAsync(
+            Uri url, bool onTheInternetOnly, Guid eventId, string body, string signature, CancellationToken cancellationToken)
         {
             Sent.Add((url, eventId, body, signature));
             return Task.FromResult(WebhookDeliveryResult.Success);

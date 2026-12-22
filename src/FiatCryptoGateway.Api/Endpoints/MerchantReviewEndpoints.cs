@@ -15,8 +15,8 @@ namespace FiatCryptoGateway.Api.Endpoints;
 
 /// <summary>
 /// Staff open merchants, decide when they may take payments, set their limits, terms and name, and give them the link to set up their
-/// sign-in. Every change needs a reason and is kept in the merchant's history. Merchants in the gateway's settings can be read here and
-/// are changed there.
+/// sign-in. What a merchant sets itself, staff can take away and never set. Every change needs a reason and is kept in the merchant's
+/// history. Merchants in the gateway's settings can be read here and are changed there.
 /// </summary>
 public static class MerchantReviewEndpoints
 {
@@ -43,6 +43,10 @@ public static class MerchantReviewEndpoints
             view.ShowAsync(registry.RemoveSignInAsync(clientId, user.GetClientId(), request?.Reason, ct)));
         review.MapPost("/{clientId}/keys/{keyId:guid}/revoke", (string clientId, Guid keyId, ReasonRequest? request, ClaimsPrincipal user, MerchantRegistry registry, MerchantReviewView view, CancellationToken ct) =>
             view.ShowAsync(registry.RevokeKeyByReviewerAsync(clientId, keyId, user.GetClientId(), request?.Reason, ct)));
+        review.MapPost("/{clientId}/webhook/remove", (string clientId, ReasonRequest? request, ClaimsPrincipal user, MerchantRegistry registry, MerchantReviewView view, CancellationToken ct) =>
+            view.ShowAsync(registry.RemoveWebhookByReviewerAsync(clientId, user.GetClientId(), request?.Reason, ct)));
+        review.MapPost("/{clientId}/return-url/remove", (string clientId, ReasonRequest? request, ClaimsPrincipal user, MerchantRegistry registry, MerchantReviewView view, CancellationToken ct) =>
+            view.ShowAsync(registry.RemoveReturnUrlByReviewerAsync(clientId, user.GetClientId(), request?.Reason, ct)));
         return app;
     }
 
@@ -140,7 +144,7 @@ public sealed class MerchantTermsView(IOptions<PricingOptions> pricing, AssetCat
 }
 
 /// <summary>Shows a merchant to a reviewer.</summary>
-public sealed class MerchantReviewView(MerchantTermsView terms)
+public sealed class MerchantReviewView(MerchantTermsView terms, IConfiguredMerchants configured)
 {
     public const string KeptByTheGateway = "Gateway";
     public const string KeptInTheSettings = "Settings";
@@ -163,6 +167,8 @@ public sealed class MerchantReviewView(MerchantTermsView terms)
             OpenedAt = details.OpenedAt,
             SignInSetAt = merchant.SignIn?.SetAt,
             Invitation = ReviewMerchantInvitationResponse.From(merchant.Invitation),
+            Webhook = ReviewMerchantWebhookResponse.From(merchant.Webhook),
+            ReturnUrl = details.ReturnUrl,
             Keys = [.. merchant.Keys.Select(ReviewMerchantKeyResponse.From)],
             History = [.. merchant.History.Select(MerchantActionResponse.From)],
         };
@@ -186,6 +192,10 @@ public sealed class MerchantReviewView(MerchantTermsView terms)
             terms.Schedule(schedule),
             SignInSetAt: null,
             Invitation: null,
+            configured.WebhookTarget(merchant.ClientId) is { } target
+                ? new ReviewMerchantWebhookResponse(MerchantUrls.SiteOf(target.Url.AbsoluteUri), SetAt: null, SecretSetAt: null)
+                : null,
+            merchant.CheckoutReturnUrl?.AbsoluteUri,
             Keys: [],
             History: []);
     }

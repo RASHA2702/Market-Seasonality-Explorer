@@ -1,5 +1,6 @@
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
+using FiatCryptoGateway.Application.Access;
 using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Domain.Pricing;
 using FiatCryptoGateway.Domain.Settlement;
@@ -61,5 +62,42 @@ internal static class KeptMerchants
     {
         ArgumentNullException.ThrowIfNull(host);
         return host.Services.GetRequiredService<MerchantRegistry>();
+    }
+}
+
+/// <summary>Gives merchants a sign-in, as they would set it up with the link staff make. All of them have the same password.</summary>
+internal static class KeptMerchantSignIns
+{
+    public const string Password = "correct horse battery staple";
+    private static readonly CancellationToken None = CancellationToken.None;
+
+    /// <summary>The secret part of the link, which a browser keeps to itself.</summary>
+    public static string TokenIn(Uri link)
+    {
+        ArgumentNullException.ThrowIfNull(link);
+        return link.Fragment["#invitation=".Length..];
+    }
+
+    /// <summary>Sets up the sign-in and returns the key the merchant's authenticator app holds, and the token it is signed in with now.</summary>
+    public static async Task<(string AuthenticatorKey, string Token)> SetUpAsync(WebApplicationFactory<Program> host, KeptMerchant merchant)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        var access = host.Services.GetRequiredService<MerchantAccessService>();
+        var (_, link) = await access.InviteAsync(merchant.Id, TestReviewer.Username, KeptMerchants.Why, None);
+        var key = (await access.OpenInvitationAsync(TokenIn(link), None)).AuthenticatorKey;
+        var code = Totp.Code(Base32.TryDecode(key), Totp.StepAt(host.Services.GetRequiredService<TimeProvider>().GetUtcNow()));
+        return (key, (await access.AcceptInvitationAsync(TokenIn(link), Password, key, code, None)).Token);
+    }
+
+    /// <summary>The browser of a merchant that has just set up its sign-in.</summary>
+    public static async Task<HttpClient> SignedInAsync(WebApplicationFactory<Program> host, KeptMerchant merchant) =>
+        Browser(host, (await SetUpAsync(host, merchant)).Token);
+
+    public static HttpClient Browser(WebApplicationFactory<Program> host, string token)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        var client = host.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return client;
     }
 }

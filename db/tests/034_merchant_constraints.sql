@@ -212,8 +212,8 @@ BEGIN
         PERFORM pg_temp.must_refuse(kind || ' with a blank reason', format('SELECT pg_temp.new_action(%s, %L, reason => '' '')', n, kind), 'ck_merchant_action_reason');
         PERFORM pg_temp.new_action(n, kind);
     END LOOP;
-    PERFORM pg_temp.new_action(8, 'KEY_CREATED', reason => NULL);
-    PERFORM pg_temp.new_action(9, 'KEY_REVOKED', reason => NULL, detail => repeat('d', 1000));
+    PERFORM pg_temp.new_action(8, 'KEY_CREATED', reason => NULL, actor => 'merchant-034');
+    PERFORM pg_temp.new_action(9, 'KEY_REVOKED', reason => NULL, actor => 'merchant-034', detail => repeat('d', 1000));
     PERFORM pg_temp.new_action(10, 'KEY_REVOKED', reason => repeat('r', 2000));
     RAISE NOTICE 'ok: every change by staff says why; a merchant''s change to its own keys need not';
 

@@ -13,7 +13,7 @@ public sealed class MerchantReviewApiTests(GatewayApiFactory factory) : IClassFi
     private const string Path = "/v1/review/merchants";
 
     private static readonly string[] Changes =
-        ["activate", "suspend", "resume", "name", "tier", "terms", "invitation", "sign-in/remove", $"keys/{Guid.Empty}/revoke"];
+        ["activate", "suspend", "resume", "name", "tier", "terms", "invitation", "sign-in/remove", $"keys/{Guid.Empty}/revoke", "webhook/remove", "return-url/remove"];
 
     [Fact]
     public async Task AReviewerOpensAMerchant_OnItsOwnTerms_AndTheGatewaysRulesFillInTheRest()
@@ -207,6 +207,8 @@ public sealed class MerchantReviewApiTests(GatewayApiFactory factory) : IClassFi
                 (kept.Id, "invitation", new { reason }),
                 (active.Id, "sign-in/remove", new { reason }),
                 (kept.Id, $"keys/{kept.KeyId}/revoke", new { reason }),
+                (kept.Id, "webhook/remove", new { reason }),
+                (kept.Id, "return-url/remove", new { reason }),
             ];
             foreach (var (merchant, change, body) in changes)
             {
@@ -257,6 +259,9 @@ public sealed class MerchantReviewApiTests(GatewayApiFactory factory) : IClassFi
             builder.UseSetting("Gateway:ApiKeys:Clients:0:DisplayName", "Acme Books");
             builder.UseSetting("Gateway:ApiKeys:Clients:0:Fees:FixedFee", "2");
             builder.UseSetting("Gateway:ApiKeys:Clients:0:SettlementSchedule:Mode", "Daily");
+            builder.UseSetting("Gateway:ApiKeys:Clients:0:WebhookUrl", "https://acme.example/hooks/only-we-know");
+            builder.UseSetting("Gateway:ApiKeys:Clients:0:WebhookSecret", new string('s', 32));
+            builder.UseSetting("Gateway:ApiKeys:Clients:0:CheckoutReturnUrl", "https://acme.example/thanks");
             builder.UseSetting("Gateway:Risk:VerifiedMerchants", "client-a");
         });
         using var reviewer = await host.SignInReviewerAsync();
@@ -267,6 +272,8 @@ public sealed class MerchantReviewApiTests(GatewayApiFactory factory) : IClassFi
         Assert.Equal((new MerchantFeesResponse(null, "2.00", null), "2.00"), (shown.OwnFees, shown.Pricing.FixedFee));
         Assert.Equal((new MerchantScheduleResponse("Daily", null, null), "Daily"), (shown.OwnSchedule, shown.SettlementSchedule.Mode));
         Assert.Null(shown.OpenedAt);
+        Assert.Equal((new ReviewMerchantWebhookResponse("https://acme.example", null, null), "https://acme.example/thanks"), (shown.Webhook, shown.ReturnUrl));
+        Assert.Equal((null, null), ((await GetAsync(reviewer, "client-b")).Webhook, (await GetAsync(reviewer, "client-b")).ReturnUrl));
         Assert.Empty(shown.Keys);
         Assert.Empty(shown.History);
         foreach (var change in Changes)

@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using FiatCryptoGateway.Api.Auth;
 using FiatCryptoGateway.Api.Contracts;
@@ -20,7 +19,7 @@ namespace FiatCryptoGateway.Api.Tests;
 public sealed class MerchantAccessApiTests(GatewayApiFactory factory) : IClassFixture<GatewayApiFactory>
 {
     private const string Why = "Agreement signed on 20 December.";
-    private const string Password = "correct horse battery staple";
+    private const string Password = KeptMerchantSignIns.Password;
     private const string SignIn = "/v1/account/sign-in";
     private static readonly Uri Account = new("/v1/account", UriKind.Relative);
 
@@ -38,7 +37,7 @@ public sealed class MerchantAccessApiTests(GatewayApiFactory factory) : IClassFi
         Assert.StartsWith("http://127.0.0.1:5080/merchant#invitation=mci_", invited.Link.AbsoluteUri, StringComparison.Ordinal);
         Assert.Equal(new ReviewMerchantInvitationResponse(now, TestReviewer.Username, now.AddDays(7)), invited.Merchant.Invitation);
         Assert.Null(invited.Merchant.SignInSetAt);
-        var link = TokenIn(invited.Link);
+        var link = KeptMerchantSignIns.TokenIn(invited.Link);
         Assert.DoesNotContain(link, await reviewer.GetStringAsync(new Uri($"/v1/review/merchants/{kept.Id}", UriKind.Relative)), StringComparison.Ordinal);
 
         using var browser = factory.CreateClient();
@@ -284,8 +283,6 @@ public sealed class MerchantAccessApiTests(GatewayApiFactory factory) : IClassFi
         Assert.Equal(1, store.Listed);
     }
 
-    private static string TokenIn(Uri link) => link.Fragment["#invitation=".Length..];
-
     private static Task<HttpResponseMessage> PostAsync(HttpClient client, string path, object body) =>
         client.PostAsJsonAsync(new Uri(path, UriKind.Relative), body);
 
@@ -294,22 +291,13 @@ public sealed class MerchantAccessApiTests(GatewayApiFactory factory) : IClassFi
 
     private string CodeFor(string key) => Totp.Code(Base32.TryDecode(key), Totp.StepAt(factory.Time.GetUtcNow()));
 
-    private HttpClient Client(string token)
-    {
-        var client = factory.CreateClient();
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        return client;
-    }
+    private HttpClient Client(string token) => KeptMerchantSignIns.Browser(factory, token);
 
     /// <summary>A merchant with an API key and a sign-in, and the key its authenticator app holds.</summary>
     private async Task<(KeptMerchant Merchant, string AuthenticatorKey)> SignedUpAsync()
     {
         var kept = await KeptMerchants.OpenAsync(factory);
-        var access = factory.Services.GetRequiredService<MerchantAccessService>();
-        var (_, link) = await access.InviteAsync(kept.Id, TestReviewer.Username, Why, CancellationToken.None);
-        var key = (await access.OpenInvitationAsync(TokenIn(link), CancellationToken.None)).AuthenticatorKey;
-        await access.AcceptInvitationAsync(TokenIn(link), Password, key, CodeFor(key), CancellationToken.None);
-        return (kept, key);
+        return (kept, (await KeptMerchantSignIns.SetUpAsync(factory, kept)).AuthenticatorKey);
     }
 
     private async Task<HttpClient> SignedInAsync(string clientId, string authenticatorKey)

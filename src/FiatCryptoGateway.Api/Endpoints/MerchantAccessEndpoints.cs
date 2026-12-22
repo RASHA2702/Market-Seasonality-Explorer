@@ -9,7 +9,8 @@ namespace FiatCryptoGateway.Api.Endpoints;
 
 /// <summary>
 /// A merchant sets up its sign-in with the link staff made, signs in with its ID, its password and a code from its authenticator app,
-/// and sees its account. Only merchants the gateway keeps itself have a sign-in.
+/// sees its account, and sets what is its own (<see cref="MerchantSettingsEndpoints"/>). Only merchants the gateway keeps itself have a
+/// sign-in.
 /// </summary>
 public static class MerchantAccessEndpoints
 {
@@ -31,6 +32,7 @@ public static class MerchantAccessEndpoints
         var merchant = all.MapGroup(string.Empty).RequireAuthorization(ApiPolicies.MerchantSession);
         merchant.MapPost("/sign-out", SignOut);
         merchant.MapGet("/", Get);
+        merchant.MapMerchantSettings();
         return app;
     }
 
@@ -69,7 +71,8 @@ public static class MerchantAccessEndpoints
     private static async Task<OwnMerchantResponse> Get(
         ClaimsPrincipal user, MerchantRegistry registry, MerchantTermsView terms, CancellationToken cancellationToken)
     {
-        var details = (await registry.GetAsync(user.GetClientId(), cancellationToken)).Details;
+        var merchant = await registry.GetAsync(user.GetClientId(), cancellationToken);
+        var details = merchant.Details;
         return new OwnMerchantResponse(
             details.ClientId,
             details.Name,
@@ -77,6 +80,8 @@ public static class MerchantAccessEndpoints
             details.Tier.ToString(),
             details.OpenedAt,
             terms.Pricing(details.ClientId, details.Fees),
-            terms.Schedule(details.Schedule));
+            terms.Schedule(details.Schedule),
+            MerchantWebhookResponse.From(merchant.Webhook),
+            details.ReturnUrl);
     }
 }

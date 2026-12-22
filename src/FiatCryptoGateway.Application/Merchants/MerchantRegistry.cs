@@ -16,7 +16,7 @@ namespace FiatCryptoGateway.Application.Merchants;
 /// <summary>A key and the merchant it belongs to.</summary>
 public sealed record MerchantKeyOwner(string ClientId, MerchantApiKey Key);
 
-/// <summary>The merchants the gateway keeps itself, with what they sign in with, their API keys and their history.</summary>
+/// <summary>The merchants the gateway keeps itself, with what they sign in with, where their notifications go, their API keys and their history.</summary>
 public interface IMerchantStore : ISecretStore
 {
     /// <summary>The merchant with its keys and its history; null when the gateway keeps none with this ID.</summary>
@@ -48,6 +48,9 @@ public interface IMerchantStore : ISecretStore
     /// none, or when it was used, replaced or taken back.
     /// </summary>
     Task<string?> FindInvitedAsync(string tokenSha256, CancellationToken cancellationToken);
+
+    /// <summary>Where this merchant's notifications go; null when it gets none, or is not kept by the gateway.</summary>
+    Task<MerchantWebhook?> FindWebhookAsync(string clientId, CancellationToken cancellationToken);
 
     /// <summary>The key with this SHA-256 (lowercase hex), revoked or not, and whose it is; null when there is none.</summary>
     Task<MerchantKeyOwner?> FindKeyAsync(string keySha256, CancellationToken cancellationToken);
@@ -96,7 +99,8 @@ public static class MerchantApiKeys
 /// <summary>
 /// Opens and changes the merchants the gateway keeps. Staff (reviewers) open them, decide when they may take payments, and set their
 /// limits and terms; a merchant makes and revokes its own API keys, and staff can revoke one but never make or see one. The same goes for
-/// what a merchant signs in with (<see cref="MerchantAccessService"/>). One change to a merchant runs at a time, on every instance.
+/// what a merchant signs in with (<see cref="MerchantAccessService"/>) and what it sets itself (<see cref="MerchantOwnSettings"/>). One
+/// change to a merchant runs at a time, on every instance.
 /// </summary>
 public sealed class MerchantRegistry(
     IMerchantStore store,
@@ -163,7 +167,7 @@ public sealed class MerchantRegistry(
         var cleanLabel = string.IsNullOrWhiteSpace(label) ? null : label.Trim();
         var merchant = await ChangeAsync(
             clientId,
-            (account, now) => account.AddKey(keyId, MerchantApiKeys.Hash(secret), secret[^4..], cleanLabel, actor: clientId, now),
+            (account, now) => account.AddKey(keyId, MerchantApiKeys.Hash(secret), secret[^4..], cleanLabel, now),
             cancellationToken);
         return (merchant.FindKey(keyId)!, secret);
     }
@@ -173,15 +177,16 @@ public sealed class MerchantRegistry(
         (await ChangeAsync(clientId, (merchant, now) => Known(merchant, keyId).RevokeKey(keyId, clientId, null, now), cancellationToken)).FindKey(keyId)!;
 
     /// <summary>Staff revoke a merchant's key, for example one that was seen where it should not be. A reason is required.</summary>
-    public Task<Merchant> RevokeKeyByReviewerAsync(string clientId, Guid keyId, string reviewer, string? reason, CancellationToken cancellationToken)
-    {
-        if (string.IsNullOrWhiteSpace(reason))
-        {
-            throw new GatewayRuleException("REASON_REQUIRED", "Revoking a merchant's key needs a reason.");
-        }
+    public Task<Merchant> RevokeKeyByReviewerAsync(string clientId, Guid keyId, string reviewer, string? reason, CancellationToken cancellationToken) =>
+        ChangeAsync(clientId, (merchant, now) => Known(merchant, keyId).RevokeKey(keyId, reviewer, reason, now), cancellationToken);
 
-        return ChangeAsync(clientId, (merchant, now) => Known(merchant, keyId).RevokeKey(keyId, reviewer, reason, now), cancellationToken);
-    }
+    /// <summary>Staff stop a merchant's notifications, for example when it was not the merchant who said where they go. A reason is required.</summary>
+    public Task<Merchant> RemoveWebhookByReviewerAsync(string clientId, string reviewer, string? reason, CancellationToken cancellationToken) =>
+        ChangeAsync(clientId, (merchant, now) => merchant.RemoveWebhook(reviewer, reason, now), cancellationToken);
+
+    /// <summary>Staff take the way back to the merchant off its checkout pages, for example when it leads somewhere else. A reason is required.</summary>
+    public Task<Merchant> RemoveReturnUrlByReviewerAsync(string clientId, string reviewer, string? reason, CancellationToken cancellationToken) =>
+        ChangeAsync(clientId, (merchant, now) => merchant.RemoveReturnUrl(reviewer, reason, now), cancellationToken);
 
     /// <summary>Staff stop the merchant signing in, and a link that could still be used. A reason is required.</summary>
     public Task<Merchant> RemoveSignInAsync(string clientId, string reviewer, string? reason, CancellationToken cancellationToken) =>
@@ -195,7 +200,8 @@ public sealed class MerchantRegistry(
         string clientId, string tokenSha256, string passwordHash, string authenticatorKey, CancellationToken cancellationToken) =>
         ChangeAsync(clientId, (merchant, now) => merchant.SetSignIn(tokenSha256, Guid.NewGuid(), passwordHash, authenticatorKey, now), cancellationToken);
 
-    private async Task<Merchant> ChangeAsync(string clientId, Action<Merchant, DateTimeOffset> change, CancellationToken cancellationToken)
+    /// <summary>Makes one change to a merchant while nobody else can, and saves it when the merchant recorded something.</summary>
+    internal async Task<Merchant> ChangeAsync(string clientId, Action<Merchant, DateTimeOffset> change, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(clientId);
         await using (await locks.AcquireAsync(OrderLockKeys.Account(clientId), cancellationToken))

@@ -21,6 +21,7 @@ public sealed class MerchantDirectoryTests
     private static readonly MerchantWebhookTarget AcmeWebhook = new(new Uri("https://acme.example/hook"), new string('s', 32));
 
     private readonly CountingStore _kept = new();
+    private readonly SecretProtector _protector = new(Microsoft.Extensions.Options.Options.Create(new SecretsOptions()), [new TemporarySecretsKey()]);
 
     [Fact]
     public async Task AMerchantInTheSettings_IsFoundAsItIsWrittenThere()
@@ -57,9 +58,11 @@ public sealed class MerchantDirectoryTests
         globex.SetTier(MerchantTier.Verified, "asha", "Full checks.", Now);
         globex.Rename("Globex Tea and Coffee", "asha", "New name.", Now);
         globex.SetTerms(new MerchantFeeTerms(80), MerchantScheduleTerms.None, "asha", "Agreed.", Now);
+        globex.SetReturnUrl("https://globex.example/thanks", Now);
         await _kept.SaveAsync(globex, None);
 
         Assert.Equal(MerchantStatus.Active, (await directory.FindAsync("globex", None))!.Status);
+        Assert.Equal(new Uri("https://globex.example/thanks"), (await directory.FindAsync("globex", None))!.CheckoutReturnUrl);
         Assert.Equal(MerchantTier.Verified, await directory.TierAsync("globex", None));
         Assert.Equal("Globex Tea and Coffee", await directory.NameAsync("globex", None));
         Assert.Equal(new MerchantTerms(new MerchantFeeTerms(80), MerchantScheduleTerms.None), await directory.TermsAsync("globex", None));
@@ -110,13 +113,42 @@ public sealed class MerchantDirectoryTests
     }
 
     [Fact]
-    public async Task AWebhook_IsFoundForTheMerchantThatHasOne()
+    public async Task AWebhookInTheSettings_IsUsedAsItIsWrittenThere()
     {
-        var targets = new MerchantWebhookTargets(new Settings());
+        var targets = Targets();
 
         Assert.Same(AcmeWebhook, await targets.FindAsync("acme", None));
+        Assert.False(AcmeWebhook.OnTheInternetOnly); // whoever writes the settings may name any place
+        Assert.Empty(_kept.Asked);
         Assert.Null(await targets.FindAsync("gone", None));
     }
+
+    [Fact]
+    public async Task AWebhookTheMerchantSet_IsReadFromStorage_AndMustBeOnTheInternet()
+    {
+        var globex = Merchant.Open("globex", "Globex Tea", MerchantFeeTerms.None, MerchantScheduleTerms.None, "asha", "Signed.", Now);
+        await _kept.AddAsync(globex, None);
+        Assert.Null(await Targets().FindAsync("globex", None));
+
+        globex.SetWebhook(Guid.NewGuid(), "https://globex.example/hook", _protector.Protect("the secret", MerchantSecrets.Webhook("globex")), Now);
+        await _kept.SaveAsync(globex, None);
+
+        Assert.Equal(new MerchantWebhookTarget(new Uri("https://globex.example/hook"), "the secret", OnTheInternetOnly: true), await Targets().FindAsync("globex", None));
+        Assert.False((await Targets(allowLocal: true).FindAsync("globex", None))!.OnTheInternetOnly);
+    }
+
+    [Fact]
+    public async Task AWebhookSecretOfAnotherMerchant_OrUnderAKeyThatIsGone_CannotBeUsed()
+    {
+        var globex = Merchant.Open("globex", "Globex Tea", MerchantFeeTerms.None, MerchantScheduleTerms.None, "asha", "Signed.", Now);
+        globex.SetWebhook(Guid.NewGuid(), "https://globex.example/hook", _protector.Protect("the secret", MerchantSecrets.Webhook("initech")), Now);
+        await _kept.AddAsync(globex, None);
+
+        await Assert.ThrowsAsync<SecretUnreadableException>(() => Targets().FindAsync("globex", None));
+    }
+
+    private MerchantWebhookTargets Targets(bool allowLocal = false) =>
+        new(new Settings(), _kept, _protector, Microsoft.Extensions.Options.Options.Create(new MerchantSettingsOptions { AllowLocalUrls = allowLocal }));
 
     [Fact]
     public void WithNobodyToSayWhoTheMerchantsAre_AnyIdIsOne_AndTheVerifiedListStillCounts()
@@ -156,6 +188,12 @@ public sealed class MerchantDirectoryTests
         public Task<MerchantSignInOwner?> FindSignInAsync(string clientId, CancellationToken cancellationToken) => _store.FindSignInAsync(clientId, cancellationToken);
 
         public Task<string?> FindInvitedAsync(string tokenSha256, CancellationToken cancellationToken) => _store.FindInvitedAsync(tokenSha256, cancellationToken);
+
+        public Task<MerchantWebhook?> FindWebhookAsync(string clientId, CancellationToken cancellationToken)
+        {
+            Asked.Add([clientId]);
+            return _store.FindWebhookAsync(clientId, cancellationToken);
+        }
 
         public Task<IReadOnlyList<KeptSecret>> ListSecretsAsync(CancellationToken cancellationToken) => _store.ListSecretsAsync(cancellationToken);
 

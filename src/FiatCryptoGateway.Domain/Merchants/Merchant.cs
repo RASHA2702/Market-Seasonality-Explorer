@@ -31,6 +31,11 @@ public enum MerchantActionKind
     Invited,
     SignInSet,
     SignInRemoved,
+    WebhookSet,
+    WebhookSecretReplaced,
+    WebhookRemoved,
+    ReturnUrlSet,
+    ReturnUrlRemoved,
 }
 
 /// <summary>
@@ -73,6 +78,14 @@ public sealed record MerchantInvitation(Guid InvitationId, string TokenSha256, D
 /// <param name="SetAt">When the merchant set it.</param>
 public sealed record MerchantSignIn(Guid SignInId, string PasswordHash, string AuthenticatorKey, DateTimeOffset SetAt);
 
+/// <summary>Where a merchant's notifications go, and what they are signed with.</summary>
+/// <param name="WebhookId">Another one each time either of them changes.</param>
+/// <param name="Url">See <see cref="MerchantUrls"/>.</param>
+/// <param name="Secret">What they are signed with, encrypted: the gateway has to read it to sign one.</param>
+/// <param name="SetAt">When either of them last changed.</param>
+/// <param name="SecretSetAt">When the secret was made. It stays the same when only the URL changes.</param>
+public sealed record MerchantWebhook(Guid WebhookId, string Url, string Secret, DateTimeOffset SetAt, DateTimeOffset SecretSetAt);
+
 /// <summary>How a merchant kept by the gateway is set up now.</summary>
 /// <param name="ClientId">Its ID in the API and the books. It never changes.</param>
 /// <param name="Name">The name customers see, and the one the holder of its bank account is compared with. Staff set it.</param>
@@ -81,6 +94,7 @@ public sealed record MerchantSignIn(Guid SignInId, string PasswordHash, string A
 /// <param name="Fees">Its own fee terms; what is left out stays the gateway's rule.</param>
 /// <param name="Schedule">Its own payout schedule; what is left out stays the gateway's rule.</param>
 /// <param name="OpenedAt">When staff opened the account.</param>
+/// <param name="ReturnUrl">Where the checkout sends its customers back to, if anywhere. The merchant sets it.</param>
 public sealed record MerchantDetails(
     string ClientId,
     string Name,
@@ -88,12 +102,14 @@ public sealed record MerchantDetails(
     MerchantTier Tier,
     MerchantFeeTerms Fees,
     MerchantScheduleTerms Schedule,
-    DateTimeOffset OpenedAt);
+    DateTimeOffset OpenedAt,
+    string? ReturnUrl = null);
 
 /// <summary>
 /// A merchant kept by the gateway itself (the ones written in its settings are not). Staff open the account, decide when it may take
-/// payments, and set its limits and commercial terms; its API keys are its own. Everything done to it is kept in
-/// <see cref="History"/> with who did it and why, and nothing in the history is ever changed.
+/// payments, and set its limits and commercial terms. Its API keys, where its notifications go and where its customers return to are its
+/// own: staff can take them away and never set them. Everything done to it is kept in <see cref="History"/> with who did it and, for
+/// everything staff do, why. Nothing in the history is ever changed.
 /// </summary>
 public sealed class Merchant
 {
@@ -110,6 +126,7 @@ public sealed class Merchant
         MerchantDetails details,
         MerchantInvitation? invitation,
         MerchantSignIn? signIn,
+        MerchantWebhook? webhook,
         IEnumerable<MerchantApiKey> keys,
         IEnumerable<MerchantAction> history,
         int version)
@@ -117,6 +134,7 @@ public sealed class Merchant
         Details = details;
         Invitation = invitation;
         SignIn = signIn;
+        Webhook = webhook;
         _keys = [.. keys];
         _history = [.. history.OrderBy(action => action.Sequence)];
         Version = version;
@@ -133,6 +151,9 @@ public sealed class Merchant
 
     /// <summary>What it signs in with; null until it has set that up, and after staff removed it.</summary>
     public MerchantSignIn? SignIn { get; private set; }
+
+    /// <summary>Where its notifications go; null when it gets none.</summary>
+    public MerchantWebhook? Webhook { get; private set; }
 
     /// <summary>In the order they were made, the revoked ones too.</summary>
     public IReadOnlyList<MerchantApiKey> Keys => _keys.AsReadOnly();
@@ -166,7 +187,7 @@ public sealed class Merchant
         EnsureName(name);
         EnsureTerms(fees, schedule);
         var details = new MerchantDetails(clientId!, name!, MerchantStatus.Onboarding, MerchantTier.Standard, fees, schedule, now);
-        var merchant = new Merchant(details, invitation: null, signIn: null, [], [], version: 0);
+        var merchant = new Merchant(details, invitation: null, signIn: null, webhook: null, [], [], version: 0);
         merchant.Change(details, MerchantActionKind.Opened, reviewer, reason, $"{name}. {InWords(fees, schedule)}", now);
         return merchant;
     }
@@ -249,7 +270,7 @@ public sealed class Merchant
         }
 
         var replaced = SignIn is { } earlier ? $"In place of the sign-in from {InWords(earlier.SetAt)}" : null;
-        Change(Details, MerchantActionKind.SignInSet, ClientId, null, replaced, now, reasonRequired: false);
+        Change(Details, MerchantActionKind.SignInSet, ClientId, null, replaced, now);
         Invitation = null;
         SignIn = new MerchantSignIn(signInId, passwordHash, authenticatorKey, now);
     }
@@ -269,23 +290,98 @@ public sealed class Merchant
         SignIn = null;
     }
 
+    /// <summary>
+    /// The merchant sets where its notifications go. They stay signed with what they are signed with now; the first time there is nothing
+    /// yet, and <paramref name="newSecret"/> (encrypted) becomes that. False, with nothing recorded, when they go there already.
+    /// </summary>
+    public bool SetWebhook(Guid webhookId, string url, string? newSecret, DateTimeOffset now)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(url);
+        RequireNotSuspended("where its notifications go cannot change");
+        if (Webhook?.Url == url)
+        {
+            return false;
+        }
+
+        var secret = Webhook?.Secret ?? newSecret;
+        ArgumentException.ThrowIfNullOrWhiteSpace(secret, nameof(newSecret));
+        Change(Details, MerchantActionKind.WebhookSet, ClientId, null, MerchantUrls.SiteOf(url), now);
+        Webhook = new MerchantWebhook(webhookId, url, secret, now, Webhook?.SecretSetAt ?? now);
+        return true;
+    }
+
+    /// <summary>
+    /// Replaces what the merchant's notifications are signed with, at once. A suspended merchant can do it too: its refunds and disputes go
+    /// on, and it must be able to stop using a secret that got out.
+    /// </summary>
+    public void ReplaceWebhookSecret(Guid webhookId, string secret, DateTimeOffset now)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(secret);
+        if (Webhook is not { } webhook)
+        {
+            throw new GatewayRuleException("NO_WEBHOOK", "There is nowhere for notifications to go yet. Their secret is made when you set where.");
+        }
+
+        Change(Details, MerchantActionKind.WebhookSecretReplaced, ClientId, null, null, now);
+        Webhook = webhook with { WebhookId = webhookId, Secret = secret, SetAt = now, SecretSetAt = now };
+    }
+
+    /// <summary>Stops the merchant's notifications: the merchant itself, or staff with a reason. False, with nothing recorded, when it gets none.</summary>
+    public bool RemoveWebhook(string actor, string? reason, DateTimeOffset now)
+    {
+        EnsureReason(MerchantActionKind.WebhookRemoved, actor, reason);
+        if (Webhook is not { } webhook)
+        {
+            return false;
+        }
+
+        Change(Details, MerchantActionKind.WebhookRemoved, actor, reason, MerchantUrls.SiteOf(webhook.Url), now);
+        Webhook = null;
+        return true;
+    }
+
+    /// <summary>The merchant sets where the checkout sends its customers back to. False, with nothing recorded, when that is where already.</summary>
+    public bool SetReturnUrl(string url, DateTimeOffset now)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(url);
+        RequireNotSuspended("where its customers return to cannot change");
+        if (Details.ReturnUrl == url)
+        {
+            return false;
+        }
+
+        Change(Details with { ReturnUrl = url }, MerchantActionKind.ReturnUrlSet, ClientId, null, url, now);
+        return true;
+    }
+
+    /// <summary>
+    /// Takes the way back to the merchant off its checkout pages: the merchant itself, or staff with a reason. False, with nothing
+    /// recorded, when there is none.
+    /// </summary>
+    public bool RemoveReturnUrl(string actor, string? reason, DateTimeOffset now)
+    {
+        EnsureReason(MerchantActionKind.ReturnUrlRemoved, actor, reason);
+        if (Details.ReturnUrl is not { } url)
+        {
+            return false;
+        }
+
+        Change(Details with { ReturnUrl = null }, MerchantActionKind.ReturnUrlRemoved, actor, reason, url, now);
+        return true;
+    }
+
     public MerchantApiKey? FindKey(Guid keyId) => _keys.FirstOrDefault(key => key.KeyId == keyId);
 
     /// <summary>Adds a key the merchant has just made. The caller shows the key once and passes only its hash and last characters.</summary>
-    public MerchantApiKey AddKey(Guid keyId, string keySha256, string hint, string? label, string actor, DateTimeOffset now)
+    public MerchantApiKey AddKey(Guid keyId, string keySha256, string hint, string? label, DateTimeOffset now)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(actor);
         EnsureSha256(keySha256, nameof(keySha256));
         if (hint is not { Length: 4 })
         {
             throw new ArgumentException("A key is told apart by its last four characters.", nameof(hint));
         }
 
-        if (Status == MerchantStatus.Suspended)
-        {
-            throw new GatewayRuleException("MERCHANT_SUSPENDED", "The merchant is suspended, so no API key can be made.");
-        }
-
+        RequireNotSuspended("no API key can be made");
         if (label is not null && !MerchantIds.IsReadable(label, MaxLabelLength))
         {
             throw new GatewayRuleException("INVALID_REQUEST", $"A label has 1 to {MaxLabelLength} visible characters, or leave it out.");
@@ -296,19 +392,19 @@ public sealed class Merchant
             throw new GatewayRuleException("TOO_MANY_API_KEYS", $"A merchant can have at most {MaxActiveKeys} API keys in use; revoke one first.");
         }
 
-        var added = new MerchantApiKey(keyId, keySha256, hint, label, now, actor);
+        var added = new MerchantApiKey(keyId, keySha256, hint, label, now, ClientId);
         _keys.Add(added);
-        Change(Details, MerchantActionKind.KeyCreated, actor, null, InWords(added), now, reasonRequired: false);
+        Change(Details, MerchantActionKind.KeyCreated, ClientId, null, InWords(added), now);
         return added;
     }
 
     /// <summary>
-    /// Stops a key working, whatever the merchant's status. A key that is already revoked is returned as it is, with nothing
-    /// recorded, so that a request sent twice does no harm.
+    /// Stops a key working, whatever the merchant's status: the merchant itself, or staff with a reason. A key that is already revoked is
+    /// returned as it is, with nothing recorded, so that a request sent twice does no harm.
     /// </summary>
     public MerchantApiKey RevokeKey(Guid keyId, string actor, string? reason, DateTimeOffset now)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(actor);
+        EnsureReason(MerchantActionKind.KeyRevoked, actor, reason);
         var index = _keys.FindIndex(key => key.KeyId == keyId);
         if (index < 0)
         {
@@ -320,12 +416,12 @@ public sealed class Merchant
             return _keys[index];
         }
 
-        Change(Details, MerchantActionKind.KeyRevoked, actor, reason, InWords(_keys[index]), now, reasonRequired: false);
+        Change(Details, MerchantActionKind.KeyRevoked, actor, reason, InWords(_keys[index]), now);
         return _keys[index] = _keys[index] with { RevokedAt = now, RevokedBy = actor };
     }
 
     /// <summary>An independent copy, for stores that keep merchants in memory.</summary>
-    public Merchant Copy() => new(Details, Invitation, SignIn, _keys, _history, Version);
+    public Merchant Copy() => new(Details, Invitation, SignIn, Webhook, _keys, _history, Version);
 
     /// <summary>What someone is told whose link does not work: the same whether it was used, replaced, taken back, has expired or never was one.</summary>
     public static GatewayRuleException InvitationNotValid() =>
@@ -335,15 +431,16 @@ public sealed class Merchant
         MerchantDetails details,
         MerchantInvitation? invitation,
         MerchantSignIn? signIn,
+        MerchantWebhook? webhook,
         IEnumerable<MerchantApiKey> keys,
         IEnumerable<MerchantAction> history,
         int version) =>
-        new(details, invitation, signIn, keys, history, version);
+        new(details, invitation, signIn, webhook, keys, history, version);
 
     private bool ChangeIfNew(MerchantDetails details, MerchantActionKind kind, string reviewer, string? reason, string? detail, DateTimeOffset now)
     {
-        // The reason is asked for first, so that a request without one is refused whether or not it changes anything.
-        EnsureReason(reason);
+        // Asked for first, so that a request without one is refused whether or not it changes anything.
+        EnsureReason(kind, reviewer, reason);
         if (details == Details)
         {
             return false;
@@ -353,15 +450,9 @@ public sealed class Merchant
         return true;
     }
 
-    private void Change(
-        MerchantDetails details, MerchantActionKind kind, string actor, string? reason, string? detail, DateTimeOffset now, bool reasonRequired = true)
+    private void Change(MerchantDetails details, MerchantActionKind kind, string actor, string? reason, string? detail, DateTimeOffset now)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(actor);
-        if (reasonRequired || reason is not null)
-        {
-            EnsureReason(reason);
-        }
-
+        EnsureReason(kind, actor, reason);
         Details = details;
         _history.Add(new MerchantAction(_history.Count + 1, kind, actor, reason, detail, now));
     }
@@ -374,13 +465,35 @@ public sealed class Merchant
         }
     }
 
-    private static void EnsureReason(string? reason)
+    /// <summary><paramref name="so"/> completes "The merchant is suspended, so ...".</summary>
+    private void RequireNotSuspended(string so)
     {
+        if (Status == MerchantStatus.Suspended)
+        {
+            throw new GatewayRuleException("MERCHANT_SUSPENDED", $"The merchant is suspended, so {so}.");
+        }
+    }
+
+    /// <summary>Staff always say why. A merchant need not, for what it does itself: no reviewer has a merchant's ID.</summary>
+    private void EnsureReason(MerchantActionKind kind, string actor, string? reason)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(actor);
+        if (reason is null && actor == ClientId && IsDoneByMerchants(kind))
+        {
+            return;
+        }
+
         if (string.IsNullOrWhiteSpace(reason) || reason.Length > MaxReasonLength)
         {
             throw new GatewayRuleException("REASON_REQUIRED", $"Every change to a merchant needs a reason (at most {MaxReasonLength} characters).");
         }
     }
+
+    private static bool IsDoneByMerchants(MerchantActionKind kind) => kind is
+        MerchantActionKind.KeyCreated or MerchantActionKind.KeyRevoked or
+        MerchantActionKind.SignInSet or
+        MerchantActionKind.WebhookSet or MerchantActionKind.WebhookSecretReplaced or MerchantActionKind.WebhookRemoved or
+        MerchantActionKind.ReturnUrlSet or MerchantActionKind.ReturnUrlRemoved;
 
     private static void EnsureSha256(string hash, string name)
     {

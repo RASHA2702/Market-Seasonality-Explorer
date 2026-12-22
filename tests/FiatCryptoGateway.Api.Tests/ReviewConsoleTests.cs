@@ -712,7 +712,8 @@ public sealed partial class ReviewConsoleTests(GatewayApiFactory factory) : ICla
     {
         public bool Fail { get; set; } = true;
 
-        public Task<WebhookDeliveryResult> SendAsync(Uri url, Guid eventId, string body, string signature, CancellationToken cancellationToken) =>
+        public Task<WebhookDeliveryResult> SendAsync(
+            Uri url, bool onTheInternetOnly, Guid eventId, string body, string signature, CancellationToken cancellationToken) =>
             Task.FromResult(Fail ? WebhookDeliveryResult.Failed("HTTP_500") : WebhookDeliveryResult.Success);
     }
 }

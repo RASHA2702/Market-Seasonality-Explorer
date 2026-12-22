@@ -1,5 +1,6 @@
 using System.Text.Json;
 using FiatCryptoGateway.Application.Ports;
+using FiatCryptoGateway.Application.Secrets;
 using FiatCryptoGateway.Application.Webhooks;
 using FiatCryptoGateway.Domain.Compliance;
 using FiatCryptoGateway.Domain.Orders;
@@ -177,6 +178,64 @@ public sealed class MerchantWebhookDispatcherTests
     }
 
     [Fact]
+    public async Task AnAddressThatIsSlowToAnswer_DoesNotHoldUpTheOthers()
+    {
+        var harness = new Harness();
+        var slow = Fixtures.Order();
+        var others = Enumerable.Range(0, 3).Select(_ => Fixtures.Order()).ToList();
+        foreach (var order in others.Prepend(slow))
+        {
+            await harness.Orders.AddAsync(order, None);
+        }
+
+        var answer = new TaskCompletionSource<WebhookDeliveryResult>();
+        harness.Sender.Pending.Enqueue(answer.Task);
+        var batch = harness.Dispatcher.DispatchDueAsync(None);
+
+        Assert.False(batch.IsCompleted);
+        Assert.Equal(4, harness.Sender.Sent.Count);
+        foreach (var order in others)
+        {
+            Assert.NotNull(Assert.Single(await harness.Outbox.ListForAggregateAsync(order.OrderId, None)).DeliveredAt);
+        }
+
+        Assert.Null(Assert.Single(await harness.Outbox.ListForAggregateAsync(slow.OrderId, None)).DeliveredAt);
+        answer.SetResult(WebhookDeliveryResult.Success);
+        Assert.Equal(4, await batch);
+        Assert.NotNull(Assert.Single(await harness.Outbox.ListForAggregateAsync(slow.OrderId, None)).DeliveredAt);
+    }
+
+    [Fact]
+    public async Task AWebhookThatCannotBeReadNow_IsTriedAgainLater_AndHoldsUpNobodyElse()
+    {
+        var harness = new Harness(new FixedTargets((Fixtures.ClientId, Target)) { Unreadable = "client-b" });
+        var quoteForB = Domain.Pricing.QuoteCalculator.Calculate(Fixtures.Inputs() with { ClientId = "client-b" });
+        var unreadable = PaymentOrder.Create(Guid.NewGuid(), "client-b", "cust_verified", quoteForB, Fixtures.Address, Fixtures.Start, TimeSpan.FromMinutes(15));
+        var fine = Fixtures.Order();
+        await harness.Orders.AddAsync(unreadable, None);
+        await harness.Orders.AddAsync(fine, None);
+
+        Assert.Equal(2, await harness.Dispatcher.DispatchDueAsync(None));
+
+        Assert.NotNull(Assert.Single(await harness.Outbox.ListForAggregateAsync(fine.OrderId, None)).DeliveredAt);
+        var waiting = Assert.Single(await harness.Outbox.ListForAggregateAsync(unreadable.OrderId, None));
+        Assert.Equal((1, "SecretUnreadableException", (DateTimeOffset?)null), (waiting.Attempts, waiting.LastError, waiting.DeadAt));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheSender_IsToldWhetherTheAddressMustBeOnTheInternet(bool onTheInternetOnly)
+    {
+        var harness = new Harness(new FixedTargets((Fixtures.ClientId, Target with { OnTheInternetOnly = onTheInternetOnly })));
+        await harness.Orders.AddAsync(Fixtures.Order(), None);
+
+        await harness.Dispatcher.DispatchDueAsync(None);
+
+        Assert.Equal(onTheInternetOnly, Assert.Single(harness.Sender.OnTheInternetOnly));
+    }
+
+    [Fact]
     public async Task MerchantWithoutAWebhook_IsRecordedAndNeverRetried()
     {
         var harness = new Harness(new FixedTargets());
@@ -272,13 +331,14 @@ public sealed class MerchantWebhookDispatcherTests
     }
 
     [Fact]
-    public void DefaultSettings_AreValid()
+    public void DefaultSettings_AreValid_AndSoIsTheShortestLease()
     {
         Assert.True(new WebhookOptionsValidator().Validate(null, new WebhookOptions()).Succeeded);
+        Assert.True(new WebhookOptionsValidator().Validate(null, new WebhookOptions { LeaseSeconds = 40, BatchSize = 1_000, SendTimeoutSeconds = 10 }).Succeeded);
     }
 
     [Theory]
-    [InlineData(200, 20, 10)] // a batch of 20 ten-second timeouts outlasts a 200-second lease
+    [InlineData(39, 20, 10)] // a notification that times out after ten seconds leaves less than 30 to record it
     [InlineData(300, 0, 10)]
     [InlineData(300, 20, 0)]
     public void SettingsThatCouldDoubleSend_AreRefused(int leaseSeconds, int batchSize, int timeoutSeconds)
@@ -324,26 +384,38 @@ public sealed class MerchantWebhookDispatcherTests
 
     private sealed class FixedTargets(params (string ClientId, MerchantWebhookTarget Target)[] targets) : IMerchantWebhookTargets
     {
+        /// <summary>A merchant whose webhook is there and cannot be read.</summary>
+        public string? Unreadable { get; init; }
+
         public Task<MerchantWebhookTarget?> FindAsync(string clientId, CancellationToken cancellationToken) =>
-            Task.FromResult(targets.Where(entry => entry.ClientId == clientId).Select(entry => entry.Target).FirstOrDefault());
+            clientId == Unreadable
+                ? throw new SecretUnreadableException("its key is not in the settings")
+                : Task.FromResult(targets.Where(entry => entry.ClientId == clientId).Select(entry => entry.Target).FirstOrDefault());
     }
 
     private sealed class RecordingSender(ManualTimeProvider time) : IWebhookSender
     {
         public List<(Uri Url, Guid EventId, string Body, string Signature, DateTimeOffset SentAt)> Sent { get; } = [];
 
+        public List<bool> OnTheInternetOnly { get; } = [];
+
         public Queue<WebhookDeliveryResult> Results { get; } = new();
+
+        /// <summary>Answers that are still to come, for the first messages sent.</summary>
+        public Queue<Task<WebhookDeliveryResult>> Pending { get; } = new();
 
         public Exception? Throw { get; set; }
 
         /// <summary>How long the merchant's endpoint takes to answer.</summary>
         public TimeSpan ResponseTime { get; set; }
 
-        public Task<WebhookDeliveryResult> SendAsync(Uri url, Guid eventId, string body, string signature, CancellationToken cancellationToken)
+        public Task<WebhookDeliveryResult> SendAsync(
+            Uri url, bool onTheInternetOnly, Guid eventId, string body, string signature, CancellationToken cancellationToken)
         {
             Sent.Add((url, eventId, body, signature, time.GetUtcNow()));
+            OnTheInternetOnly.Add(onTheInternetOnly);
             time.Advance(ResponseTime);
-            return Throw is not null
+            return Pending.TryDequeue(out var pending) ? pending : Throw is not null
                 ? Task.FromException<WebhookDeliveryResult>(Throw)
                 : Task.FromResult(Results.Count > 0 ? Results.Dequeue() : WebhookDeliveryResult.Success);
         }
