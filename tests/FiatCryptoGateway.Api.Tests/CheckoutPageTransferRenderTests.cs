@@ -90,6 +90,7 @@ public sealed class CheckoutPageTransferRenderTests
         Assert.True(page.IndexOf("₹5 &lt;reached", StringComparison.Ordinal) < page.IndexOf("<h2>Pay with UPI</h2>", StringComparison.Ordinal));
         Assert.Contains("data-money-back=\"\"", Render(Model()), StringComparison.Ordinal);
         Assert.Contains("moneyBack.startsWith('held')", page, StringComparison.Ordinal); // a paid page still waits to hear it went back
+        Assert.Contains("(now.moneyBack || '') !== moneyBack", page, StringComparison.Ordinal);
     }
 
     [Theory]

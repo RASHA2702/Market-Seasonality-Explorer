@@ -466,6 +466,7 @@ public static partial class CheckoutPage
         button:disabled { opacity: 0.6; cursor: progress; }
         :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
         .note { margin: 12px 0 0; color: var(--muted); font-size: 13px; }
+        .option .note + button { margin-top: 12px; }
         select { display: block; width: 100%; padding: 12px 14px; margin: 0 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--text); font: inherit; }
         .how { margin: 0 0 4px; font-size: 14px; color: var(--muted); }
         .send { margin: 0 0 8px; font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }

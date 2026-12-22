@@ -82,6 +82,9 @@ public sealed class SandboxBankTransferRail(TimeProvider time) : IBankTransferRa
     public Task<DateTimeOffset> RefundAsync(string railReference, Money amount, string idempotencyKey, CancellationToken cancellationToken) =>
         Task.FromResult(AccountOf(railReference).Money.Refund(idempotencyKey, amount, time.GetUtcNow()));
 
+    /// <summary>The network a customer would use for <paramref name="rupees"/> without choosing one: IMPS, or RTGS above what IMPS carries.</summary>
+    public static TransferNetwork UsualNetworkFor(decimal rupees) => rupees <= ImpsLimit ? TransferNetwork.Imps : TransferNetwork.Rtgs;
+
     public BankTransferInstructions InstructionsFor(string accountNumber, Money amount)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(accountNumber);

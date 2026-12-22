@@ -568,6 +568,11 @@ public sealed class PostgresBankCreditStoreTests(PostgresFixture fixture) : IAsy
             await store.SaveAsync(credit, [BankCreditPostings.Held(credit, Provider, now.AddMinutes(6))], None);
         }
 
+        // Money that did pay the order arrived after all of it, and is not held.
+        var exact = await StoredAsync(services, NewCredit(payment.RailReference!, payment.Amount.Amount, now.AddMinutes(5)));
+        exact.Match(payment, now.AddMinutes(6));
+        await store.SaveAsync(exact, [], None);
+
         var held = (await store.FindLatestHeldForOrderAsync(order.OrderId, None))!;
         Assert.Equal((newest.CreditId, BankCreditStatus.ToReturn, 3m), (held.CreditId, held.Status, held.Amount.Amount));
 

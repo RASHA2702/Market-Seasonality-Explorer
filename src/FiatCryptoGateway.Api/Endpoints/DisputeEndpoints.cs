@@ -133,19 +133,8 @@ public static class DisputeEndpoints
     }
 
     private static CardDisputeReason ParseReason(string? text) =>
-        text is null ? CardDisputeReason.Fraud : ParseName<CardDisputeReason>("reason", text);
+        text is null ? CardDisputeReason.Fraud : EnumNames.Parse<CardDisputeReason>("reason", text);
 
-    private static CardDisputeOutcome ParseOutcome(string? text) => ParseName<CardDisputeOutcome>("outcome", text ?? string.Empty);
+    private static CardDisputeOutcome ParseOutcome(string? text) => EnumNames.Parse<CardDisputeOutcome>("outcome", text ?? string.Empty);
 
-    /// <summary>One of the enumeration's names, in any case and with or without spaces around it, and nothing else.</summary>
-    private static T ParseName<T>(string field, string text)
-        where T : struct, Enum
-    {
-        // By name only: Enum.TryParse would also take numbers and lists of names.
-        var named = Enum.GetValues<T>().Where(value => string.Equals(value.ToString(), text.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
-        return named.Count == 1
-            ? named[0]
-            : throw new GatewayRuleException(
-                "INVALID_REQUEST", $"{field} must be one of {string.Join(", ", Enum.GetNames<T>().Select(name => $"\"{name}\""))}.");
-    }
 }

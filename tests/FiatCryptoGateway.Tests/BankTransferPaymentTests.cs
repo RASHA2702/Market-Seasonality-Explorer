@@ -985,6 +985,7 @@ public sealed class BankTransferPaymentTests
 
         Assert.Null(await h.Processor.FindHeldTransferAsync(order.OrderId, None));
         var sent = h.TransferNetwork.Send(await h.AccountOfAsync(transfer), short1, TransferNetwork.Imps, "A. Sender");
+        h.Time.Advance(TimeSpan.FromSeconds(30)); // noticed later than the bank received it, which is the time shown
         await h.Processor.SweepAsync(None);
         var held = await h.Processor.FindHeldTransferAsync(order.OrderId, None);
         await h.Processor.SweepAsync(None);

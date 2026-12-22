@@ -1,5 +1,22 @@
 # Change log
 
+## 2026-12-22 — M5, third part: bank transfer on the checkout page
+
+- **Customers can pay by bank transfer.** The checkout shows the account made for the payment (beneficiary, account number, IFSC and
+  bank), the exact amount, the time it must arrive by and the networks that may be used, with copy buttons, and updates by itself when
+  the money arrives. While a transfer waits, another way to pay can be chosen, but not a second transfer. A transfer that ran out of
+  time says the money was not received in time and goes back if it arrives late, never that nothing was charged.
+- **Money that pays nothing is said on the page**, with whether it has been sent back and the bank's return reference.
+- **The sandbox's customer bank:** two buttons on the page send the exact amount or a wrong one, and
+  `POST /v1/sandbox/orders/{id}/bank-transfer` sends a transfer for an order (optional `amount` and `network`) and says whether it paid,
+  was sent back or is still on its way.
+- **Refunds of a transfer** go back over the transfer network, by the merchant once it has been paid and by a reviewer while it is held
+  for risk; a transfer cannot be disputed.
+- **For the page,** the processor can say what arrived for an order and was held or returned, and whether a transfer's money is being
+  applied, and it can read the bank at once. Migration 033 indexes the held money by order.
+- **Known limits:** NEFT pays in half-hour batches, so it can arrive after the 15-minute order window and be sent back; the page shows
+  only the latest money that paid nothing; the sandbox bank forgets its accounts when the API restarts; no real bank is reached.
+
 ## 2026-12-22 — M5, second part, second half, second step: the processor takes bank transfers
 
 - **The processor can start a bank transfer.** It asks the bank for an account made for that one payment, and the payment waits for money

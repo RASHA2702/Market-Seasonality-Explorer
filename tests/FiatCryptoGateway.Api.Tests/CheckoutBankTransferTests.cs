@@ -115,6 +115,26 @@ public sealed partial class CheckoutBankTransferTests(GatewayApiFactory factory)
     }
 
     [Fact]
+    public async Task EachNewMoneyThatPaysNothing_ChangesWhatThePageWatches()
+    {
+        var clock = new ManualTimeProvider(Start);
+        using var host = Host(clock);
+        using var merchant = Merchant(host);
+        var order = await ApiFlows.CreateOrderAsync(merchant);
+        using var browser = Browser(host);
+        var attemptId = await StartTransferAsync(browser, order);
+        using var first = await PostFormAsync(browser, order, "sandbox-transfer", new() { ["attempt"] = attemptId, ["send"] = "wrong" });
+        var afterFirst = (await StatusAsync(browser, order)).MoneyBack;
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        using var second = await PostFormAsync(browser, order, "sandbox-transfer", new() { ["attempt"] = attemptId, ["send"] = "wrong" });
+        var afterSecond = (await StatusAsync(browser, order)).MoneyBack;
+
+        Assert.StartsWith("returned:", afterSecond, StringComparison.Ordinal);
+        Assert.NotEqual(afterFirst, afterSecond); // the page reloads and names the newer return
+    }
+
+    [Fact]
     public async Task MoneyHeldButNotYetSentBack_IsShownAsBeingSentBack()
     {
         using var host = Host();

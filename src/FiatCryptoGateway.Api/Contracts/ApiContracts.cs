@@ -25,6 +25,20 @@ public sealed record SimulatePaymentRequest(decimal? Amount, int? LateByMinutes)
 
 public sealed record SimulateConfirmationsRequest(int? Confirmations);
 
+/// <summary>
+/// Sandbox only: the customer's bank sends a bank transfer for an order. <c>Amount</c> is in rupees (the order's amount when left
+/// out); <c>Network</c> is <c>Imps</c>, <c>Neft</c> or <c>Rtgs</c> (when left out, IMPS, or RTGS above what IMPS carries).
+/// </summary>
+public sealed record SimulateBankTransferRequest(decimal? Amount, string? Network);
+
+/// <summary>
+/// The money that was sent and what became of it. <c>Status</c> is <c>Paid</c>, <c>Arrived</c> (the payment is still being
+/// completed), <c>BeingReturned</c>, <c>Returned</c> (with why in <c>ReturnReason</c>) or <c>OnItsWay</c>: the bank credits it
+/// later, at <c>CreditedAt</c>, as NEFT does in batches, and the gateway takes it then.
+/// </summary>
+public sealed record SandboxBankTransferResponse(
+    string AccountNumber, string Amount, string Network, DateTimeOffset CreditedAt, string Status, string? ReturnReason, OrderResponse Order);
+
 public sealed record ReviewActionRequest(string? Reason, string? ReportReference);
 
 public sealed record ErrorDetail(string Code, string Message);

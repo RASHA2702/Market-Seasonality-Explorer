@@ -22,7 +22,7 @@
 |---|---|---|
 | `IPriceFeed` | Fixed illustrative prices for 14 fiat currencies and 6 crypto assets | Exchange or FX rate feeds |
 | `IFiatPaymentProvider` | The gateway's own processor (default), or the earlier simulated partner with signed webhooks | The processor stays ours; a partner would be a different provider behind the same port |
-| `IPaymentRail` | A simulated card network, a simulated UPI network and a simulated netbanking network, test instruments only | A card network or acquirer; the UPI network through a sponsor bank; the customer's own bank, reached through the partner |
+| `IPaymentRail` | A simulated card network, a simulated UPI network, a simulated netbanking network and a simulated bank transfer network, test instruments only | A card network or acquirer; the UPI network through a sponsor bank; the customer's own bank, reached through the partner |
 | `IPaymentAttemptStore` | In memory | PostgreSQL |
 | `ILiquidityProvider` | Fills at the sandbox market price | Exchange or OTC desk |
 | `ICustodyProvider` | Format-checks addresses, fakes broadcasts | Custodian or self-custody wallet service |
@@ -224,7 +224,7 @@ for its tests. Only the chosen one is the order flow's provider and the source r
   steps happen: Started, then maybe AwaitingAuthentication, then Authorized, Captured and perhaps Refunded; or an
   end as Declined, AuthenticationFailed, Failed or Expired. A finished attempt never changes. An order has at most one
   captured payment: the code checks, and a unique index in PostgreSQL refuses a second.
-- **Rails.** One `IPaymentRail` per payment method (cards, UPI, netbanking), each behind the interface a real network adapter will
+- **Rails.** One `IPaymentRail` per payment method (cards, UPI, netbanking, bank transfer), each behind the interface a real network adapter will
   implement. A netbanking rail (`INetbankingRail`) also publishes the banks it offers, so the checkout lists exactly those; the
   customer approves at their own bank (`BANK_APPROVAL`), so no bank login ever reaches the gateway. The sandbox rails take test instruments only, refuse any other number even if it passes the checksum,
   and say so without repeating what was typed. The API refuses to start if any rail is not a sandbox rail, if two
@@ -236,7 +236,10 @@ for its tests. Only the chosen one is the order flow's provider and the source r
   fits nothing is held in `liabilities:unmatched_bank_credits` and sent back. Each step is saved before the next, so a crash leaves a
   state the next sweep finishes. The payment is dated when the bank received the money (`PaymentAttempt.Capture(..., takenAt)`), so
   money that came in time is not made late by the sweep that noticed it. Matched money is never ended, replaced or given up
-  (the processor never lapses a transfer; the database refuses it too: migration 032).
+  (the processor never lapses a transfer; the database refuses it too: migration 032). The checkout asks the processor what a
+  transfer is waiting for, whether its money is being applied, and the latest money for the order that was held or returned
+  (indexed by migration 033). In the sandbox, the page's buttons and `POST /v1/sandbox/orders/{id}/bank-transfer` play the
+  customer's bank and call `TakeBankCreditsAsync`, which reads the feed as a sweep does.
 - **What is never kept.** The processor passes what a customer typed to the rail once. An attempt keeps the brand and
   last four digits (or the UPI address, or the bank's name). The type, the code and the database all refuse text that looks like a card
   number, nothing typed is logged, and a test looks for it in the logs and the records.

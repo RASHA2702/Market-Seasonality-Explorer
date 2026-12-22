@@ -281,8 +281,7 @@ public static partial class CheckoutEndpoints
             else if (await processor.FindBankTransferInstructionsAsync(order.OrderId, attemptId, cancellationToken) is { } to)
             {
                 var amount = form["send"].ToString() == "exact" ? to.Amount : Wrong(to.Amount);
-                var network = amount.Amount <= SandboxBankTransferRail.ImpsLimit ? TransferNetwork.Imps : TransferNetwork.Rtgs;
-                bank.Send(to.AccountNumber, amount, network, "Sandbox test account");
+                bank.Send(to.AccountNumber, amount, SandboxBankTransferRail.UsualNetworkFor(amount.Amount), "Sandbox test account");
                 await processor.TakeBankCreditsAsync(cancellationToken);
             }
         }

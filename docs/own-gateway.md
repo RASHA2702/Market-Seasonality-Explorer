@@ -513,7 +513,7 @@ refunds, the books and the settlement do not care which method a customer used.
 6. **Database.** Migration 031 allows the new method and kind of approval, and adds two rules: a netbanking payment has no brand or
    last digits, and only a netbanking payment waits for a bank's approval. Attempts already stored are unchanged.
 
-**Bank transfer (planned, 5b to 5e; the core, items 7 to 11 without the checkout, is built in 5b; the rest follows).**
+**Bank transfer (planned, 5b to 5e; items 7 to 13 are built in 5b and 5c; the console, alerts and reconciliation follow).**
 
 7. **Instructions, not a login.** The checkout shows where to send the money: the beneficiary (a placeholder name), a **virtual
    account number made for this one payment attempt**, its IFSC and bank, the exact amount, the deadline, and the networks that may
@@ -546,13 +546,20 @@ The checkout has a "Pay with netbanking" form (a bank list and one button), a st
 itself, and the test banks in the sandbox help. **Known limits:** no real bank is reached; a real bank page means sending the
 customer to the bank and receiving its signed return, which is for the partner bank (A17); the sandbox's four banks are a test list.
 
+**Built (third part, 5c, 2026-12-22): bank transfer on the checkout.** The page offers it, shows the account made for the
+payment with copy buttons, warns about NEFT, and says what became of money that paid nothing (sent back or being sent back, with
+the bank's reference). In the sandbox the page's two buttons and `POST /v1/sandbox/orders/{id}/bank-transfer` send the money, and
+the gateway reads the bank at once. Refunds of a transfer go back through its rail, by the merchant or by a reviewer of a payment
+held for risk; disputes stay card-only. Migration 033 indexes held money by order. **Known limits:** the page names only the latest
+money that paid nothing; no real bank is reached.
+
 **Built (second part, 5b, 2026-12-22): the bank transfer core.** Migration 032 and the credit store (5b-1); the rail port
 (`IBankTransferRail`), the sandbox bank (`SandboxBankTransferRail`) and the account lookup (5b-2a); and the processor (5b-2b),
 which starts a transfer with `BankTransferInput`, reads the bank's feed first in every sweep, and takes each credit through
 received, matched or held, applied or returned, one step at a time. The window is `Gateway:Processor:TransferWindowMinutes`
 (30, never past the order's deadline). A payment is dated when the money reached the bank, so money that came in time is honoured
 even when it is noticed later; money that did not is sent back. Matched money is never ended, replaced or given up. **Known
-limits:** the checkout does not offer bank transfer yet (5c); NEFT's half-hour batches rarely fit a 15-minute order window, so a
+limits:** NEFT's half-hour batches rarely fit a 15-minute order window, so a
 NEFT transfer needs the windows raised; the sandbox bank forgets its accounts and credits when the API restarts; the sweep has
 no "due by" filter yet; the bank's limits, delays and feed are placeholders for the partner bank (A17).
 

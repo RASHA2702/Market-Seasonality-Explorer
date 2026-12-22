@@ -368,6 +368,18 @@ public sealed partial class SandboxBankTransferRailTests
         Assert.NotEqual(first.ReturnReference, second.ReturnReference);
     }
 
+    [Theory]
+    [InlineData("1", TransferNetwork.Imps)]
+    [InlineData("500000", TransferNetwork.Imps)]
+    [InlineData("500000.01", TransferNetwork.Rtgs)]
+    [InlineData("5000000", TransferNetwork.Rtgs)]
+    public void TheUsualNetwork_IsImps_AndRtgsAboveWhatImpsCarries(string rupees, TransferNetwork network)
+    {
+        var usual = SandboxBankTransferRail.UsualNetworkFor(decimal.Parse(rupees, System.Globalization.CultureInfo.InvariantCulture));
+
+        Assert.Equal(network, usual);
+    }
+
     [Fact]
     public async Task OnlyAWholeCredit_ThatTheBankKnows_IsSentBack()
     {

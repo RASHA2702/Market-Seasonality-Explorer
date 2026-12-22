@@ -14,7 +14,7 @@ namespace FiatCryptoGateway.Api.Tests;
 public class Faulty<T> : DispatchProxy
     where T : class
 {
-    private readonly ConcurrentDictionary<string, Func<Exception>> _failing = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, Func<object?[], Exception?>> _failing = new(StringComparer.Ordinal);
     private readonly ConcurrentQueue<(string Method, object?[] Arguments)> _calls = new();
 
     internal T? Inner { get; set; }
@@ -26,7 +26,14 @@ public class Faulty<T> : DispatchProxy
     public void Fail(string method, Func<Exception> error)
     {
         ArgumentNullException.ThrowIfNull(error);
-        _failing[method] = error;
+        _failing[method] = _ => error();
+    }
+
+    /// <summary>Calls to <paramref name="method"/> whose arguments <paramref name="when"/> picks throw, until <see cref="Mend"/>.</summary>
+    public void FailWhen(string method, Func<object?[], bool> when)
+    {
+        ArgumentNullException.ThrowIfNull(when);
+        _failing[method] = arguments => when(arguments) ? new InvalidOperationException($"{method} was made to fail by the test.") : null;
     }
 
     public void Mend(string method) => _failing.TryRemove(method, out _);
@@ -41,9 +48,9 @@ public class Faulty<T> : DispatchProxy
     {
         ArgumentNullException.ThrowIfNull(targetMethod);
         _calls.Enqueue((targetMethod.Name, args ?? []));
-        if (_failing.TryGetValue(targetMethod.Name, out var error))
+        if (_failing.TryGetValue(targetMethod.Name, out var failure) && failure(args ?? []) is { } error)
         {
-            throw error();
+            throw error;
         }
 
         try

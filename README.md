@@ -24,13 +24,13 @@ provider setting that looks live (a non-test environment or URL, or a live-looki
 | Ledger | Double entry, balanced per asset, append-only. Every order leaves the customer liability at exactly zero. |
 | Compliance | KYC level with per-payment, rolling 24-hour and rolling 30-day limits per customer; a country allow-list (India only by default) or block-list; sanctions match; wallet screening. Fails closed: a screening outage means human review, never approval. A reviewer queue (with a 24-hour overdue flag) and an append-only log of every decision; money from rejected orders is frozen and reported, and refunded only after an explicit release. |
 | API | API-key auth (only SHA-256 hashes are stored), idempotent order creation, signed and deduplicated webhooks, per-client data isolation. |
-| Payment processor | The gateway collects rupees with its own processor, which takes cards, UPI and netbanking. In the sandbox it talks to three simulated networks that accept **test numbers, addresses and banks only**: any other card number, even a valid one, is refused, and nothing typed is ever stored or logged (an attempt keeps only the brand and last four digits, the UPI address, or the bank's name). Each try to pay is kept as a payment attempt with its full history, an order is charged once, and a background sweep finishes whatever a crash left half done. |
+| Payment processor | The gateway collects rupees with its own processor, which takes cards, UPI, netbanking and bank transfers. In the sandbox it talks to four simulated networks that accept **test numbers, addresses, banks and transfers only**: any other card number, even a valid one, is refused, and nothing typed is ever stored or logged (an attempt keeps only the brand and last four digits, the UPI address, or the bank's name; a bank transfer keeps the account made for it). Each try to pay is kept as a payment attempt with its full history, an order is charged once, and a background sweep finishes whatever a crash left half done. |
 | Risk rules | Before the payment network is asked, a payment is checked against settings: rupees only, a cap on one payment, a daily limit per merchant, and limits on tries with one card or UPI address and by one merchant. A merchant you list as verified gets higher caps. A payment over a limit is declined and recorded with its own reason, and nothing is charged. The numbers are placeholders for your lawyer and accountant. |
-| Merchant refunds | A merchant refunds all or part of a card, UPI or netbanking payment it has been paid for, through the API (`POST /v1/orders/{id}/refunds`), in several parts if it likes, within 180 days, and never more than was taken. The gateway's processor returns the money to the customer at once, and the merchant owes it to the gateway from then on, up to a limit (₹50,000 to start), and it is taken out of the merchant's next card or UPI settlements (M4, see Merchant balance and statement). Each refund is booked, listed on the processor's daily report and reconciled, and the merchant is notified by webhook. If the payment network cannot be reached, the refund waits and is sent later, never twice. The figures are placeholders for your lawyer and accountant. |
+| Merchant refunds | A merchant refunds all or part of a card, UPI, netbanking or bank transfer payment it has been paid for, through the API (`POST /v1/orders/{id}/refunds`), in several parts if it likes, within 180 days, and never more than was taken. The gateway's processor returns the money to the customer at once, and the merchant owes it to the gateway from then on, up to a limit (₹50,000 to start), and it is taken out of the merchant's next card or UPI settlements (M4, see Merchant balance and statement). Each refund is booked, listed on the processor's daily report and reconciled, and the merchant is notified by webhook. If the payment network cannot be reached, the refund waits and is sent later, never twice. The figures are placeholders for your lawyer and accountant. |
 | Card disputes | When a customer's bank disputes a card payment, the card network takes the disputed amount back at once and tells the gateway, which records the dispute, books what the merchant now owes and tells the merchant by webhook. The merchant has 7 days to answer once, in its own words, or to accept it (`/v1/disputes/{id}/evidence`, `/accept`); the card network then rules. A dispute left unanswered is lost when its deadline passes, and the gateway closes it by itself; one the network rules for the merchant gives the money back, and the books show it. A disputed payment is never also refunded. The reviewer console lists every merchant's disputes and the refunds still waiting for the card network, and an alert email warns when a deadline is near. In the sandbox, the simulated card network opens a dispute and rules on it when asked (`POST /v1/sandbox/orders/{id}/dispute`, `POST /v1/sandbox/disputes/{id}/decide`). The deadline and the rules are placeholders for your lawyer and accountant. |
 | Merchant balance and statement | A merchant reads what the gateway is holding for it and has not yet sent, and what it owes the gateway for refunds and disputes (`GET /v1/balance`), and a statement over any period of up to a year: the balances at the start and at the end, the totals by type and every movement (the fee, the GST, what was due and sent, the network's charge, a refund, a chargeback and its reversal) with the payment each belongs to (`GET /v1/statement`). Nothing is stored beside the ledger: the figures are read from its entries, which are tied to a merchant through their payment, so they cannot disagree with the books, and the reviewer's ledger check (in the API; the console shows it later in M4) also says whether every entry that touches a merchant's accounts belongs to a merchant. What a merchant owes is taken out of its next card or UPI settlement, or its next payment made in a stablecoin, when that falls due: the crypto worth the debt at the payment's market rate is kept back (never more than the settlement), the rest is sent, and the debt goes down by what was taken; a settlement taken whole is complete with nothing sent. The order or payment shows it (`setOff`) and the statement has two more types, `SettlementSetOff` and `OwedRepaid` (migrations 029 and 030). A reviewer reads the merchants that owe, since when and whether anything waits to take it from (`GET /v1/review/merchants/owing`), and an alert says when one has owed for a week with nothing to take it from. |
 | Payout schedule | A merchant is paid on a schedule instead of the moment its crypto is bought: `Immediate` (as before) or `Daily`, with a cut-off time in UTC and a delay of 0 to 30 days, so with a cut-off of 18:00 and a delay of 1 day a payment bought at 12:00 is paid at 18:00 the next day. The gateway sets one for everyone, and a merchant can be given its own in settings until M6; a merchant reads it (`GET /v1/settlement/schedule`). When a payment falls due is fixed once, when its crypto is bought (card and UPI) or when it is approved (a payment in a stablecoin), is shown on it as `settlementDueAt` and never moves; until then it waits, the books show the money as waiting to settle, the balance says when the merchant is next paid (`nextSettlementAt`), and the database refuses to send before the time. Calendar days in UTC, with no bank-holiday calendar. The figures are placeholders for your lawyer (compliance backlog A4). |
-| Hosted checkout | Every order comes with a signed link to a mobile-first page the gateway hosts. The customer sees the merchant, the amount in rupees and the deadline, and pays by UPI, card or netbanking. The details go to the gateway's own processor; the page handles the bank's check (a one-time password, approving a UPI request, or approving at the customer's own bank) and says in plain words why a payment did not go through, with the forms back to try again. Nothing typed is ever put back into a page or an address. Customers see only "waiting for payment", "payment received", "refund started", "refunded" or "expired": compliance holds look like any received payment. The page loads nothing from other sites and cannot be framed. |
+| Hosted checkout | Every order comes with a signed link to a mobile-first page the gateway hosts. The customer sees the merchant, the amount in rupees and the deadline, and pays by UPI, card, netbanking or bank transfer (to an account made for that payment). The details go to the gateway's own processor; the page handles the bank's check (a one-time password, approving a UPI request, or approving at the customer's own bank) and says in plain words why a payment did not go through, with the forms back to try again. Nothing typed is ever put back into a page or an address. Customers see only "waiting for payment", "payment received", "refund started", "refunded" or "expired": compliance holds look like any received payment. The page loads nothing from other sites and cannot be framed. |
 | Settlement wallets | Each merchant registers one wallet per network to be paid into. Every new wallet is screened: a clean one can receive payments only after a 24-hour cooling-off period, so a merchant can disable a wallet it did not add; a risky one, or one whose screening could not finish, waits for a reviewer; a sanctioned one can never be approved. Merchants see only neutral statuses. |
 | Payout destinations (in progress) | A merchant paid in rupees registers a bank account (account number and IFSC) or a UPI address. The payout partner confirms the account exists and says whose it is; the gateway keeps only the partner's reference and a masked form (`Test Bank XXXX0001`), never the account number. An account in the merchant's own name is usable after a 24-hour cooling-off period; any other name, or a risky holder, waits for a reviewer; a sanctioned holder can never be approved. One destination of each kind is in use at a time, and the merchant is told of every change by webhook. In the sandbox only the published test accounts are accepted (listed in [docs/own-gateway.md](docs/own-gateway.md)). Stored in PostgreSQL (migration 019) and registered through the merchant API (`/v1/payout-destinations`). A reviewer sees the ones waiting in the console, with the name the bank holds beside the merchant's own, and approves or rejects them; one left waiting too long raises an alert. |
 | Reconciliation | Every morning (India time), each provider's settlement report for the previous day (the one that collects rupees, and the custody partner for crypto in both directions) is compared with the books by the provider's own IDs. Movements missing on either side, different amounts and duplicates are recorded for a person to check; the books are never changed automatically. The day before is checked again, so a movement reported a day late clears. |
@@ -41,7 +41,7 @@ provider setting that looks live (a non-test environment or URL, or a live-looki
 | Containers and HTTPS | The API as a small container image (no shell, non-root, read-only), started with PostgreSQL behind an HTTPS proxy (Caddy) by one command. Caddy gets and renews certificates by itself: a local one for this machine, a public one for a real domain. The reviewer console and review API answer only from private networks (configurable), and per-client sign-in limits use the address the proxy saw, which clients cannot fake. Checked end to end in CI. |
 | Database backups | Every night (and at start), the database is dumped, restored into a scratch database and checked (the ledger balances, nothing is missing), then encrypted to a key you keep off the server. Old local copies are pruned; new ones can be copied off-site. A restore command recovers any backup into a new database, never over the live one. CI backs up, restores and compares on every push. |
 | Email alerts | Every 5 minutes the gateway checks for held payments and new wallets and payout accounts waiting long for review (and again when the 24-hour limit passes), payments stuck between the payment network and their order, payouts of rupees that wait for a person, cannot be sent or never confirm, reconciliation differences, notifications given up on, and failed or missing backups. Someone is emailed when something new appears, reminded while problems stay open, and told once when all is clear. Emails carry no customer details and link to the console. |
-| Tests and CI | 2,905 .NET tests (180 of them against a real PostgreSQL in Docker), 481 database constraint tests, a check of the whole container stack through the HTTPS proxy, and a secret scan, run on every push. |
+| Tests and CI | 2,975 .NET tests (181 of them against a real PostgreSQL in Docker), 481 database constraint tests, a check of the whole container stack through the HTTPS proxy, and a secret scan, run on every push. |
 
 What it does **not** do yet, and what is needed to get there, is in
 [docs/decisions.md](docs/decisions.md).
@@ -251,10 +251,10 @@ your lawyer and accountant set the real ones, and none is a statement of what th
 | Rule | Setting (`Gateway__Risk__...`) | Starts at |
 |---|---|---|
 | Currencies accepted | `AllowedCurrencies` | `INR` |
-| Countries a card may have been issued in (ISO 3166 codes; a card whose country is not known is declined; UPI and netbanking are not checked) | `AllowedCardIssuerCountries` | `IN` |
+| Countries a card may have been issued in (ISO 3166 codes; a card whose country is not known is declined; UPI, netbanking and bank transfers are not checked) | `AllowedCardIssuerCountries` | `IN` |
 | Most for one payment | `MaxPaymentAmount`; `VerifiedMaxPaymentAmount` | 25,000; 100,000 |
 | Most a merchant may take or have in progress in 24 hours | `MerchantDailyLimit`; `VerifiedMerchantDailyLimit` | 100,000; 1,000,000 |
-| Tries with one card or UPI address, across all merchants (not counted for netbanking: a bank is shared by all its customers) | `MaxTriesPerInstrument` in `InstrumentWindowMinutes` | 5 in 60 minutes |
+| Tries with one card or UPI address, across all merchants (not counted for netbanking or bank transfers: a bank is shared by all its customers, and a transfer names no one) | `MaxTriesPerInstrument` in `InstrumentWindowMinutes` | 5 in 60 minutes |
 | Tries by one merchant's customers together | `MaxTriesPerMerchant` in `MerchantWindowMinutes` | 60 in 10 minutes |
 | Merchants with full business verification (higher caps) | `VerifiedMerchants`, merchant IDs separated by commas | nobody |
 
@@ -273,7 +273,7 @@ rules apply to payments taken by the gateway's own processor:
 | A payment taken is held when | Setting (`Gateway__Risk__...`) | Starts at |
 |---|---|---|
 | It is large (`RISK_LARGE_PAYMENT`) | `HoldPaymentsFromAmount`; `VerifiedHoldPaymentsFromAmount` | from 20,000; from 75,000 |
-| Its card or UPI address was declined, or failed the bank's check, several times in the hour before, with any merchant (`RISK_AFTER_DECLINES`; a customer refusing their own UPI request does not count; not applied to netbanking) | `HoldAfterDeclines`, within `InstrumentWindowMinutes` | 2 |
+| Its card or UPI address was declined, or failed the bank's check, several times in the hour before, with any merchant (`RISK_AFTER_DECLINES`; a customer refusing their own UPI request does not count; not applied to netbanking or bank transfers) | `HoldAfterDeclines`, within `InstrumentWindowMinutes` | 2 |
 
 A reviewer approves such a payment (the merchant is then settled), rejects it as any held payment, or, when only these rules
 held it, refunds it to the customer at once without a report (`POST /v1/review/orders/{id}/refund`, or "Refund the customer"
@@ -448,15 +448,15 @@ copy. It may arrive after later notifications for the same order or wallet; `seq
 
 ### Payment processor
 
-The gateway collects rupees with its own payment processor. In the sandbox it uses three simulated networks, one for
-cards, one for UPI and one for netbanking, which accept **test instruments only**: any other card number, even one that
-passes the checksum, is refused, and nothing typed is stored or logged (an attempt keeps only the brand and last four
-digits, the UPI address, or, for netbanking, the bank's name: a bank login is typed only at the customer's own bank, and
-here nothing is typed at all). Every try to pay an order is kept as a payment attempt with its full history, and an
-order can have only one captured payment. Wherever this README says a card or UPI payment or order, a netbanking one is
-the same: it is refunded, settled and booked in the same way. The exceptions are said where they apply: disputes are for
-cards only, and the rules that count tries or declines of one card or address do not apply to a bank, whose name is
-shared by all its customers.
+The gateway collects rupees with its own payment processor. In the sandbox it uses four simulated networks, one for
+cards, one for UPI, one for netbanking and one for bank transfers, which accept **test instruments only**: any other card
+number, even one that passes the checksum, is refused, and nothing typed is stored or logged (an attempt keeps only the
+brand and last four digits, the UPI address, or, for netbanking, the bank's name: a bank login is typed only at the
+customer's own bank, and here nothing is typed at all). Every try to pay an order is kept as a payment attempt with its
+full history, and an order can have only one captured payment. Wherever this README says a card or UPI payment or order,
+a netbanking or bank transfer one is the same: it is refunded, settled and booked in the same way. The exceptions are
+said where they apply: disputes are for cards only, and the rules that count tries or declines of one card or address
+do not apply to a bank, whose name is shared by all its customers, or to a bank transfer, which names no one.
 
 `Gateway:Fiat:Provider` chooses who collects: `Processor` (the default) or `SandboxPartner`, the earlier simulated
 partner that reports payments by webhook (kept for its tests). The settings under `Gateway:Processor` are all checked
@@ -475,10 +475,21 @@ at startup:
 The sweep runs with the other background work (`Gateway:Processing`). It reads the bank's feed of money received for bank
 transfers (keeping each credit once, paying the payment it was sent to, and holding and sending back what fits nothing),
 ends attempts that ran out of time, captures approved payments and records captured payments on their orders. A bank
-transfer is paid by money reaching the bank in time, and is dated when it did, even if the sweep sees it later; the
-checkout does not offer bank transfer yet. In the sandbox, `POST /v1/sandbox/orders/{id}/pay`
-pays an order through the processor with the test UPI address that is always approved. Wrong-amount and late payments
-can only be simulated with `SandboxPartner`.
+transfer is paid by money reaching the bank in time, and is dated when it did, even if the sweep sees it later.
+
+In the sandbox, `POST /v1/sandbox/orders/{id}/pay` pays an order through the processor with the test UPI address that is
+always approved, and `POST /v1/sandbox/orders/{id}/bank-transfer` plays the customer's bank: it sends a transfer for the
+order (to the account of its latest bank transfer payment, making one first if it has none), has the gateway read it at
+once and answers with what became of the money:
+
+```bash
+curl -s -X POST http://127.0.0.1:5080/v1/sandbox/orders/<orderId>/bank-transfer -H "Authorization: Bearer $key"
+```
+
+Its optional `amount` (the order's by default) and `network` (`Imps`, `Neft` or `Rtgs`; IMPS by default, RTGS above
+₹5,00,000) let a wrong amount, a second transfer or late money be tried; NEFT is credited only at the next half hour.
+Each call sends money again, as it would at a bank. A wrong-amount or late card or UPI payment can only be simulated
+with `SandboxPartner`.
 
 ### Merchant fees
 
@@ -667,7 +678,7 @@ curl -s -X POST http://127.0.0.1:5080/v1/orders/<orderId>/refunds \
 ```
 
 A payment can be refunded in several parts, as long as together they come to no more than was taken. The gateway's
-processor returns the money over the network it came by (card or UPI) at once, and the merchant owes it to the gateway from
+processor returns the money over the network it came by at once, and the merchant owes it to the gateway from
 then on, and it is taken out of the merchant's next card or UPI settlement, or out of its next payment made in a stablecoin, whichever falls due first. The answer is the refund, `Succeeded` with the
 time the network returned the money. If the network cannot be reached, the refund is kept as `Pending` and the background
 sweep sends it later; it is always sent under its own identifier, so the customer is never paid twice. The same request
@@ -846,7 +857,7 @@ dispute and a debt that is never repaid are shown in the books and taxed is for 
 
 Every order's `checkoutUrl` is a link to a page the gateway hosts. The merchant sends its customer there (a redirect
 or a link); the customer sees the merchant's name, the amount in rupees (₹1,25,000.00) and how long the price is held,
-and pays by UPI, card or netbanking (bank transfer comes later). The details go to the gateway's own
+and pays by UPI, card, netbanking or bank transfer. The details go to the gateway's own
 [payment processor](#payment-processor), which asks the payment network. If the bank wants a check, the page asks for
 the one-time password, tells the customer to approve the request in their UPI app, or, for netbanking, to approve the
 payment at their own bank; it then shows the result and updates by itself. The customer picks a bank from a list; the
@@ -854,9 +865,17 @@ gateway never sees a bank login. A payment that does not go through is explained
 can try again, and a card number or address that is not accepted is never repeated back. Nothing typed is put into a
 page, an address or a log.
 
+Bank transfer asks for nothing. Choosing it shows the account made for this payment (beneficiary, account number, IFSC
+and bank), the exact amount, the time it must arrive by and the networks that may be used, with buttons to copy them;
+the page updates when the money arrives. While it waits, another way to pay can be chosen, but not a second transfer,
+whose new account would turn away money already sent to the first. Money that pays nothing (a wrong amount, late money,
+a second transfer) is said on the page, with whether it has been sent back and the bank's return reference. A transfer
+that ran out of time says the money was not received in time, and will be sent back if it arrives late.
+
 In the sandbox the page also lists the test instruments below and has a button that pays with the test UPI address. A
 netbanking payment waits for the customer at a stand-in for the bank's own page: two buttons, Approve and Decline, and
-nothing to type.
+nothing to type. A bank transfer has two buttons that stand in for the customer's bank app: one sends the exact amount
+and one a wrong amount, which is then sent back.
 
 **Sandbox test instruments.** Only these are accepted: any other card number, even a valid one, and any other UPI
 address is refused, and nothing is kept. Use any expiry date in the future, any 3-digit security code (4 digits for
@@ -1183,6 +1202,7 @@ storage keeps them with its own retention rules.
 | `POST /v1/sandbox/crypto-payments/{id}/deposit`, `/confirm` | Simulate the customer's transfer (optional `amount`, `from`, `confirmed`) and the blocks that confirm it (optional `blocks`). |
 | `POST /v1/webhooks/sandbox-fiat` | Payment-provider webhook (signature-verified, no API key). |
 | `POST /v1/sandbox/orders/{id}/pay`, `/confirm` | Simulate the customer's payment and on-chain confirmations. |
+| `POST /v1/sandbox/orders/{id}/bank-transfer` | Have the simulated bank send a transfer for the order (optional `amount`, `network`); the answer says whether it paid, was sent back or is still on its way. |
 | `POST /v1/sandbox/orders/{id}/dispute` | Have the simulated card network dispute the order's card payment (optional `amount`, `reason`). |
 | `POST /v1/sandbox/disputes/{id}/decide` | Have the simulated card network rule on a dispute (`outcome`: `Won` for the merchant, only once it has answered, or `Lost`). |
 | `GET /v1/review/queue`, `GET /v1/review/orders/{id}` | Reviewers only: held payments, longest-waiting first, with an overdue flag; full screening reasons and the review log. |
