@@ -76,9 +76,9 @@ Customer ─► hosted checkout (card | UPI | netbanking | bank transfer)
 
 | Direction | The customer pays | The merchant is settled | Status |
 |---|---|---|---|
-| Fiat to crypto | Rupees, by card or UPI | Stablecoins, to the merchant's wallet | Built in the sandbox (M1, M2) |
+| Fiat to crypto | Rupees, by UPI, card, netbanking or bank transfer | Stablecoins, to the merchant's wallet | Built in the sandbox (M1, M2, M5) |
 | Crypto to crypto | Stablecoins, to a deposit address | Stablecoins, to the merchant's wallet | Built in the sandbox (M8) |
-| Crypto to fiat | Stablecoins, to a deposit address | Rupees, to the merchant's bank account or UPI address | Started (M9: the quote, the payment's states and the books, the merchant's bank account, the simulated exchange and payout network, the steps that use them, their storage in PostgreSQL and the merchant API are built; the console, alerts and reconciliation are next; M8 is its first half) |
+| Crypto to fiat | Stablecoins, to a deposit address | Rupees, to the merchant's bank account or UPI address | Built in the sandbox (M9, with M8 as its first half); rupees that cannot be delivered are not returned to the customer yet (A11) |
 
 **What "like Visa and Mastercard" means here** (an assumption; say if you meant something else). Visa and Mastercard are
 card networks: licensed schemes that connect thousands of banks, with rules, fees and settlement between them. A start-up
@@ -88,7 +88,7 @@ over the existing networks. That is what this gateway is, and the two directions
 crypto (a crypto-funded Visa or Mastercard card) is a further option. It needs a licensed card issuer as a partner, so it
 is a question for the lawyer and for partner talks, not the next piece of code.
 
-**What the missing direction needs** (milestones M8 and M9 below):
+**What the second direction needed** (milestones M8 and M9 below, both built in the sandbox):
 
 - A deposit address for each order on the network the customer chooses, watched for the transfer and its confirmations,
   with rules for too little, too much and too late; the paying wallet screened, and the data the Travel Rule asks for; a
@@ -101,7 +101,8 @@ is a question for the lawyer and for partner talks, not the next piece of code.
   ourselves; in the sandbox the simulated partner receives, sells and pays out.
 
 **Recommended order:** the held-payments part of M2, then M8 and M9 (without them only one direction of the goal exists),
-then M3 (refunds and disputes), M4 (balances, fees and the payout schedule, which M9 feeds), M5, M6 and M7.
+then M3 (refunds and disputes), M4 (balances, fees and the payout schedule, which M9 feeds), M5, M6 and M7. It was followed:
+M1 to M5, M8 and M9 are built, in the sandbox (2026-12-22); M6 and M7 remain.
 
 ## Milestones
 
@@ -166,8 +167,8 @@ charged.
 - **Decline reasons.** Each rule has its own code and its own customer wording, which says what to do next without giving
   the limit away. Because the network was never asked, those messages may say nothing was charged. A person sees which rule
   declined a payment in the attempt's history.
-- **Held payments are not built yet.** These caps keep a rupee order far below the compliance amount threshold (5,000 USD),
-  so what holds a payment for review today is the wallet screening and the customer limits, not its size.
+- **Holding risky payments came later** (third slice, below). These caps keep a rupee order far below the compliance
+  amount threshold (5,000 USD), so before that only the wallet screening and the customer limits held a payment for review.
 
 **Built (first slice):** the rules, their settings and the checks at startup, the declines recorded as attempts, the
 merchant lock that makes two payments of one merchant be judged one at a time, the customer wording, and two indexes for the

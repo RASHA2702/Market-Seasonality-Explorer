@@ -77,7 +77,25 @@ public sealed partial class ReviewConsoleTests(GatewayApiFactory factory) : ICla
     }
 
     [Fact]
-    public async Task ConsolePage_OffersARefund_OnlyForACardOrUpiPaymentHeldByTheRiskRulesAlone()
+    public async Task ConsolePage_SaysHowAHeldPaymentMayHaveBeenPaid_NamingEveryMethodACustomerCanPayBy()
+    {
+        using var browser = factory.CreateClient();
+
+        var page = await browser.GetStringAsync(new Uri("/review", UriKind.Relative));
+
+        // A method added to the gateway has no words here, so this fails until the page and this list both name it.
+        var words = new Dictionary<PaymentMethod, string>
+        {
+            [PaymentMethod.Card] = "card", [PaymentMethod.Upi] = "UPI",
+            [PaymentMethod.Netbanking] = "netbanking", [PaymentMethod.BankTransfer] = "bank transfer",
+        };
+        var lead = Regex.Match(page, "<h2>Held payments</h2>\\s*<p class=\"lead\">(?<lead>[^<]*)</p>").Groups["lead"].Value;
+        Assert.All(Enum.GetValues<PaymentMethod>(), method => Assert.Contains(words[method], lead, StringComparison.Ordinal));
+        Assert.Contains("or in crypto", lead, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ConsolePage_OffersARefund_OnlyForAPaymentInRupeesHeldByTheRiskRulesAlone()
     {
         using var browser = factory.CreateClient();
 
@@ -85,7 +103,7 @@ public sealed partial class ReviewConsoleTests(GatewayApiFactory factory) : ICla
 
         Assert.Contains("const heldForRiskAlone = (item) => item.kind === 'order' && item.reasons.length > 0 && item.reasons.every((reason) => reason.startsWith('RISK_'));", page, StringComparison.Ordinal);
         Assert.Contains("heldForRiskAlone(item) ? decision('Refund the customer', item.base + '/refund', { danger: true }) : null", page, StringComparison.Ordinal);
-        Assert.Contains("can instead be refunded to the customer at once", page, StringComparison.Ordinal);
+        Assert.Contains("A payment in rupees held only by the risk rules (reasons starting RISK_) can instead be refunded to the customer at once.", page, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -171,12 +171,16 @@ can be added later.
 (IMPS, NEFT, RTGS).
 - Cards can be charged back, so the card policy in question 11 applies.
 - **PROPOSED**: bank transfers carry a unique payment reference so each transfer is matched to exactly one
-  payment; transfers without a matching reference, or for the wrong amount, are refunded.
+  payment; transfers without a matching reference, or for the wrong amount, are refunded. Built (M5): the reference is an
+  account number made for that one payment, so nothing depends on what the customer types. Money for an account that is
+  none of ours, of the wrong amount, too late or sent a second time goes back to its sender.
 - **PROPOSED** (2026-12-21, milestone M5): netbanking is built like UPI. The customer picks a bank on our checkout and
   approves the payment on that bank's own page, so we never see a bank login and keep only the bank's name. Disputes stay
   card-only; a netbanking payment is refunded back through the bank. In the sandbox only four test banks exist and the "bank's
   page" is two buttons. Built (M5, first part). How a real bank page is reached, and with which bank, is for the partner (A17).
-  Bank transfer follows (M5, later parts), with the working assumptions in [own-gateway.md](own-gateway.md).
+- **Built** (2026-12-22, milestone M5): all four methods work end to end in the sandbox, on the working assumptions in
+  [own-gateway.md](own-gateway.md). How real per-payment accounts work, and how a NEFT transfer fits the 15 minutes a
+  customer has to pay, is for the partner bank (A17).
 
 ### 11. Payment partner, and a chargeback and fraud policy for cards
 **ANSWERED** (2026-11-27): "we should be independent of that and create our very own payment gateway. For now scale

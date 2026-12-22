@@ -7,7 +7,7 @@ using static FiatCryptoGateway.Application.Alerts.AlertText;
 namespace FiatCryptoGateway.Application.OnRamp;
 
 /// <summary>
-/// A card or UPI order whose merchant should have been paid and has not been. An order waits with its crypto bought until its merchant
+/// An order the customer has paid whose merchant should have been paid and has not been. It waits with its crypto bought until its merchant
 /// falls due on the payout schedule (M4, third part), and the gateway's own sweep then sends the crypto within seconds. One still
 /// waiting <c>Gateway:Alerts:StuckPaymentAfterMinutes</c> after that means the sweep cannot finish: the custody partner or the database
 /// is down, or the merchant has no wallet the crypto can go to. It is urgent, as a payment made in crypto stuck the same way is: the
