@@ -63,6 +63,7 @@ public static class CustomerMessages
         ["PAYMENT_METHOD_UNAVAILABLE"] = "That way of paying is not available.",
         ["ORDER_NOT_PAYABLE"] = "This payment can no longer be made. Ask the merchant for a new payment link.",
         ["ORDER_ALREADY_PAID"] = "This order has already been paid.",
+        ["MERCHANT_NOT_ACTIVE"] = "This merchant cannot take payments right now. Please contact the merchant.",
         ["PAYMENT_IN_PROGRESS"] = "Your payment is being completed. This page updates by itself.",
         ["TOO_MANY_ATTEMPTS"] = "There have been too many attempts for this order. Ask the merchant for a new payment link.",
     };

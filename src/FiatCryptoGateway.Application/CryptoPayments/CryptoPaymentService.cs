@@ -72,6 +72,7 @@ public sealed partial class CryptoPaymentService(
             throw new GatewayRuleException("INVALID_REQUEST", "customerId is required (at most 128 characters).");
         }
 
+        var merchant = await merchants.RequireActiveAsync(clientId, cancellationToken);
         var settings = options.Value;
         var inRupees = SettlesInRupees(command.SettleIn);
         var priceCurrency = catalog.Get(AssetId.Parse(command.PriceCurrency));
@@ -87,8 +88,7 @@ public sealed partial class CryptoPaymentService(
         var wallet = inRupees ? null : await SettlementWalletAsync(clientId, payAsset, cancellationToken);
         var payouts = inRupees ? await UsablePayoutDestinationsAsync(clientId, cancellationToken) : null;
 
-        var terms = await merchants.TermsAsync(clientId, cancellationToken);
-        var policy = terms.Fees.ApplyTo(pricing.Value.ToPolicy(catalog), clientId);
+        var policy = merchant.Terms.Fees.ApplyTo(pricing.Value.ToPolicy(catalog), clientId);
         var route = await providers.Prices.GetRouteAsync(priceCurrency.Id, payAsset.Id, cancellationToken);
         var pivotRoute = await providers.Prices.GetRouteAsync(payAsset.Id, policy.PivotCurrency.Id, cancellationToken);
 

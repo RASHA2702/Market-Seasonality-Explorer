@@ -8,6 +8,7 @@ using FiatCryptoGateway.Application.OnRamp;
 using FiatCryptoGateway.Application.Payments;
 using FiatCryptoGateway.Domain;
 using FiatCryptoGateway.Domain.Assets;
+using FiatCryptoGateway.Domain.Merchants;
 using FiatCryptoGateway.Domain.Orders;
 using FiatCryptoGateway.Domain.Payments;
 using FiatCryptoGateway.Sandbox;
@@ -87,6 +88,7 @@ public static partial class CheckoutEndpoints
             CustomerMessages.IsKnownRefusal(problem) ? problem : null)
         {
             MoneyBack = await MoneyBackAsync(processor, rails, fiat.Value, order.OrderId, cancellationToken),
+            TakesPayments = merchant is { Status: MerchantStatus.Active },
         };
         return CheckoutPage.Render(http, model);
     }

@@ -619,10 +619,12 @@ Adding or changing a merchant means editing the settings and restarting the gate
 3. **No payments until the merchant is active.** An account goes from onboarding to active once its business is verified and a
    reviewer agrees, and can be suspended and resumed. Every step is kept with who did it, when and why. Closing an account for good
    is not built: what must happen to its money and records first is a question for the lawyer.
-4. **Suspended means no new business.** No new quotes, orders or payments in crypto, and a customer who tries to pay an order made
-   earlier is declined before any payment network is asked, so nothing is charged. New wallets, payout accounts, API keys and webhook
-   changes are refused too. The merchant can still read everything, refund its customers and answer disputes, and money already taken
-   is settled as usual: whether the gateway may hold it back is a question for the lawyer (A4).
+4. **Suspended means no new business.** No new quotes, orders or payments in crypto. For an order made earlier, the checkout says that
+   the merchant cannot take payments and offers no way to pay, and a try is refused before any payment network is asked. New wallets,
+   payout accounts, API keys and webhook changes are refused too. What had already begun goes on: a payment the customer had started,
+   money sent to a payment's own bank account, and crypto sent for a payment made earlier. The merchant can still read everything,
+   refund its customers, answer disputes and withdraw a wallet, a payout account or a key, and money already taken is settled as usual:
+   whether the gateway may hold it back is a question for the lawyer (A4).
 5. **The higher limits are given to one merchant at a time**, by a reviewer, with a reason, and (from 6c) only after the full business
    checks. The settings list still works for the merchants in the settings.
 6. **Fees, the payout schedule and the merchant's name are set by staff**; the merchant reads them. The name is not the merchant's to

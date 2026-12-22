@@ -606,6 +606,7 @@ public sealed partial class CheckoutPaymentTests(GatewayApiFactory factory) : IC
             "INVALID_CARD_NUMBER", "TEST_CARDS_ONLY", "INVALID_EXPIRY", "INVALID_SECURITY_CODE", "INVALID_INSTRUMENT", "INVALID_UPI_ADDRESS", "TEST_UPI_ONLY",
             "INVALID_BANK", "TEST_BANK_ONLY",
             "WRONG_CODE", "PAYMENT_METHOD_UNAVAILABLE", "ORDER_NOT_PAYABLE", "ORDER_ALREADY_PAID", "PAYMENT_IN_PROGRESS", "TOO_MANY_ATTEMPTS",
+            "MERCHANT_NOT_ACTIVE",
         };
         Assert.All(refusals, code => Assert.Contains(code, CustomerMessages.RefusalCodesWithMessages));
         Assert.All(codes.Select(CustomerMessages.ForDecline).Concat(refusals.Select(CustomerMessages.ForRefusal)), text => Assert.False(string.IsNullOrWhiteSpace(text)));

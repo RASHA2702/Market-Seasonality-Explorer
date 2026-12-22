@@ -1,5 +1,6 @@
 using FiatCryptoGateway.Application.Payments;
 using FiatCryptoGateway.Application.Ports;
+using FiatCryptoGateway.Domain;
 using FiatCryptoGateway.Domain.Merchants;
 using Microsoft.Extensions.Options;
 
@@ -60,6 +61,42 @@ public sealed class MerchantDirectory(IConfiguredMerchants configured, IMerchant
         ArgumentException.ThrowIfNullOrWhiteSpace(clientId);
         cancellationToken.ThrowIfCancellationRequested();
         return configured.Find(clientId) ?? (await kept.FindDetailsAsync([clientId], cancellationToken)).Select(Profile).SingleOrDefault();
+    }
+
+    /// <summary>
+    /// The merchant, when it may do new business: be quoted a price, create an order or a payment in crypto, or have a customer start
+    /// to pay. Refused while its account is being set up, once it is suspended, and when the gateway does not know it.
+    /// </summary>
+    public async Task<MerchantProfile> RequireActiveAsync(string clientId, CancellationToken cancellationToken)
+    {
+        var merchant = await FindAsync(clientId, cancellationToken);
+        return merchant is { Status: MerchantStatus.Active }
+            ? merchant
+            : throw new GatewayRuleException(
+                "MERCHANT_NOT_ACTIVE",
+                merchant?.Status switch
+                {
+                    MerchantStatus.Onboarding => "This merchant account is still being set up, so it cannot take payments yet.",
+                    MerchantStatus.Suspended => "This merchant account is suspended, so it cannot take new payments.",
+                    _ => "The gateway has no merchant with this ID, so it cannot take payments.",
+                });
+    }
+
+    /// <summary>
+    /// Refuses a suspended merchant, or one the gateway does not know, a change to where it is paid. A merchant still being set up may
+    /// make it, to be ready when it starts. <paramref name="change"/> completes "it cannot ...".
+    /// </summary>
+    public async Task RequireNotSuspendedAsync(string clientId, string change, CancellationToken cancellationToken)
+    {
+        if (await FindAsync(clientId, cancellationToken) is not { } merchant)
+        {
+            throw new GatewayRuleException("MERCHANT_NOT_ACTIVE", $"The gateway has no merchant with this ID, so it cannot {change}.");
+        }
+
+        if (merchant.Status == MerchantStatus.Suspended)
+        {
+            throw new GatewayRuleException("MERCHANT_SUSPENDED", $"This merchant account is suspended, so it cannot {change}.");
+        }
     }
 
     /// <summary>The merchant's own terms; the gateway's standard rules for a merchant it does not know.</summary>

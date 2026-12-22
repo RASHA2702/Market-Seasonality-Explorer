@@ -26,7 +26,11 @@ public sealed record CryptoCheckoutPageModel(
     int RequiredConfirmations,
     CryptoRefundReason RefundReason = CryptoRefundReason.None,
     string? Returned = null,
-    string? FeeKept = null);
+    string? FeeKept = null)
+{
+    /// <summary>Whether the merchant takes payments now. When it does not, the customer is not shown where to send crypto.</summary>
+    public bool TakesPayments { get; init; } = true;
+}
 
 /// <summary>
 /// The page for a payment made in crypto. It is built like the card and UPI page (<see cref="Render"/>): one document, nothing
@@ -49,8 +53,14 @@ public static partial class CheckoutPage
         var merchant = Html.Encode(model.MerchantName);
         var token = Html.Encode(model.Token);
         var sandboxBanner = model.Sandbox ? """<p class="sandbox" role="note">Sandbox: no real money moves.</p>""" : string.Empty;
+        var payable = model.Status == CryptoCustomerStatus.AwaitingPayment && model.TakesPayments;
         var content = model.Status switch
         {
+            CryptoCustomerStatus.AwaitingPayment when !model.TakesPayments => StatusBox(
+                "neutral",
+                ClockIcon,
+                CannotPayNow,
+                $"{merchant} cannot take payments at the moment, so do not send crypto for this one. If you already sent it, this page shows when it arrives. Please contact {merchant}."),
             CryptoCustomerStatus.AwaitingPayment => SendSection(model, token),
             CryptoCustomerStatus.Confirming => Confirming(model, token),
             CryptoCustomerStatus.PaymentReceived => StatusBox("ok", CheckIcon, "Payment received", $"Thank you. {merchant} has been told about your payment."),
@@ -64,7 +74,7 @@ public static partial class CheckoutPage
             _ => throw new ArgumentOutOfRangeException(nameof(model), model.Status, "Unknown customer status."),
         };
         var returnLink = model.ReturnUrl is { } url
-            ? $"""<a class="return" href="{Html.Encode(url.ToString())}">{(model.Status == CryptoCustomerStatus.AwaitingPayment ? "Cancel and return to " : "Back to ")}{merchant}</a>"""
+            ? $"""<a class="return" href="{Html.Encode(url.ToString())}">{(payable ? "Cancel and return to " : "Back to ")}{merchant}</a>"""
             : string.Empty;
         var live = model.Status is CryptoCustomerStatus.AwaitingPayment or CryptoCustomerStatus.Confirming or CryptoCustomerStatus.RefundStarted
             ? """<p class="note" aria-live="polite">This page updates by itself.</p>"""

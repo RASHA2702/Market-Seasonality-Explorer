@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Application.OnRamp;
 using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Domain;
@@ -90,6 +91,7 @@ public sealed partial class SettlementService(
     IWalletScreening screening,
     OnRampProviders providers,
     AssetCatalog catalog,
+    MerchantDirectory merchants,
     IOrderLocks locks,
     IOptions<SettlementOptions> options,
     TimeProvider time,
@@ -108,7 +110,8 @@ public sealed partial class SettlementService(
 
     /// <summary>
     /// Registers a wallet after checking its format and screening it. A clean wallet becomes usable after the
-    /// cooling-off period; anything else waits for a reviewer. Registering the same wallet again returns it.
+    /// cooling-off period; anything else waits for a reviewer. Registering the same wallet again returns it. A suspended merchant
+    /// cannot register one.
     /// </summary>
     public async Task<(SettlementWallet Wallet, bool Created)> RegisterAsync(
         string clientId,
@@ -118,6 +121,7 @@ public sealed partial class SettlementService(
         CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(clientId);
+        await merchants.RequireNotSuspendedAsync(clientId, "register a settlement wallet", cancellationToken);
         var normalisedNetwork = network?.Trim().ToLowerInvariant();
         if (string.IsNullOrEmpty(normalisedNetwork) || !Networks.Contains(normalisedNetwork, StringComparer.Ordinal))
         {

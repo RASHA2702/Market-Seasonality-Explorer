@@ -5,6 +5,7 @@ using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Domain.CryptoPayments;
+using FiatCryptoGateway.Domain.Merchants;
 using FiatCryptoGateway.Sandbox;
 using Microsoft.Extensions.Options;
 
@@ -69,7 +70,10 @@ public static class CryptoCheckoutEndpoints
             custody.RequiredConfirmations(asset),
             refundReason,
             payment.Refund is { } refund ? $"{refund.Amount.ToFixedString()} {asset.Id.Code}" : null,
-            payment.Refund is { FeeKept.IsPositive: true } kept ? $"{kept.FeeKept.ToFixedString()} {kept.FeeKept.Asset.Id.Code}" : null);
+            payment.Refund is { FeeKept.IsPositive: true } kept ? $"{kept.FeeKept.ToFixedString()} {kept.FeeKept.Asset.Id.Code}" : null)
+        {
+            TakesPayments = merchant is { Status: MerchantStatus.Active },
+        };
         return CheckoutPage.RenderCrypto(http, model);
     }
 

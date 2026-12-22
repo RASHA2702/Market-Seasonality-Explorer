@@ -75,6 +75,9 @@ public sealed record CheckoutPageModel(
 {
     /// <summary>Money that reached us for this order and pays nothing, if any did.</summary>
     public CheckoutMoneyBack? MoneyBack { get; init; }
+
+    /// <summary>Whether the merchant takes payments now. When it does not, the customer can finish a payment already started, and start nothing new.</summary>
+    public bool TakesPayments { get; init; } = true;
 }
 
 /// <summary>
@@ -84,6 +87,11 @@ public sealed record CheckoutPageModel(
 /// </summary>
 public static partial class CheckoutPage
 {
+    /// <summary>What refuses a payment to a merchant that is stopped, or still being set up.</summary>
+    private const string MerchantNotActive = "MERCHANT_NOT_ACTIVE";
+
+    private const string CannotPayNow = "This payment cannot be made right now";
+
     // Escapes markup characters (< > & " ') but leaves other text as it is, so ₹ and names in Indian scripts stay readable.
     private static readonly HtmlEncoder Html = HtmlEncoder.Create(UnicodeRanges.All);
 
@@ -143,10 +151,11 @@ public static partial class CheckoutPage
             CustomerPaymentStatus.Refunded => StatusBox("ok", CheckIcon, "Payment refunded", "Your payment has been returned to the account you paid from."),
             _ => throw new ArgumentOutOfRangeException(nameof(model), model.Status, "Unknown customer status."),
         };
+        var payable = model.Status == CustomerPaymentStatus.AwaitingPayment && CanGoOn(model);
         var returnLink = model.ReturnUrl is { } url
-            ? $"""<a class="return" href="{Html.Encode(url.ToString())}">{(model.Status == CustomerPaymentStatus.AwaitingPayment ? "Cancel and return to " : "Back to ")}{merchant}</a>"""
+            ? $"""<a class="return" href="{Html.Encode(url.ToString())}">{(payable ? "Cancel and return to " : "Back to ")}{merchant}</a>"""
             : string.Empty;
-        var live = model.Status is CustomerPaymentStatus.AwaitingPayment or CustomerPaymentStatus.RefundStarted
+        var live = payable || model.Status == CustomerPaymentStatus.RefundStarted
             ? """<p class="note" aria-live="polite">This page updates by itself.</p>"""
             : string.Empty;
         var moneyBack = model.MoneyBack is { } back ? $"""<p class="notice" role="status">{Html.Encode(back.Message)}</p>""" : string.Empty;
@@ -165,8 +174,20 @@ public static partial class CheckoutPage
             """;
     }
 
+    /// <summary>Whether the customer can still do something: start to pay, or finish the payment under way.</summary>
+    private static bool CanGoOn(CheckoutPageModel model) =>
+        model.TakesPayments || model.Attempt is { Step: not (CheckoutAttemptStep.None or CheckoutAttemptStep.Ended) };
+
     private static string PaymentSection(CheckoutPageModel model, string token)
     {
+        if (!CanGoOn(model))
+        {
+            // The box says what the refusal of a try would, so that is not said twice.
+            var merchant = Html.Encode(model.MerchantName);
+            return (model.Problem == MerchantNotActive ? string.Empty : Notice(model))
+                + StatusBox("neutral", ClockIcon, CannotPayNow, $"{merchant} cannot take payments at the moment. Please contact {merchant}.");
+        }
+
         var attempt = model.Attempt;
         var deadline = $"""<p class="deadline">Pay within <strong id="countdown">{Countdown(model.SecondsRemaining)}</strong>, by {Html.Encode(model.Deadline)}</p>""";
         var ways = WaysToPay(model, token);
@@ -201,8 +222,14 @@ public static partial class CheckoutPage
         return text is null ? string.Empty : $"""<p class="notice" role="alert">{Html.Encode(text)}</p>""";
     }
 
+    /// <summary>A form for each way to pay; nothing when the merchant takes no new payment.</summary>
     private static string WaysToPay(CheckoutPageModel model, string token, bool offerTransfer = true)
     {
+        if (!model.TakesPayments)
+        {
+            return string.Empty;
+        }
+
         var upi = model.Methods.Contains(PaymentMethod.Upi) ? UpiForm(model, token) : string.Empty;
         var card = model.Methods.Contains(PaymentMethod.Card) ? CardForm(model, token) : string.Empty;
         var netbanking = model.Methods.Contains(PaymentMethod.Netbanking) && model.Banks.Count > 0 ? NetbankingForm(model, token) : string.Empty;
@@ -212,6 +239,11 @@ public static partial class CheckoutPage
 
     private static string AnotherWay(string ways, string? warning = null)
     {
+        if (ways.Length == 0)
+        {
+            return string.Empty;
+        }
+
         var note = warning is null ? string.Empty : $"""<p class="note">{Html.Encode(warning)}</p>""";
         return $"""<details class="other"><summary>Pay another way</summary>{note}{ways}</details>""";
     }
@@ -399,12 +431,15 @@ public static partial class CheckoutPage
             ? string.Concat(SandboxTestInstruments.Banks.Select(bank =>
                 $"<tr><td><code class=\"wrap\">{Html.Encode(bank.Name)}</code></td><td>{Html.Encode(bank.Meaning)}</td></tr>"))
             : string.Empty;
+        var shortcut = model.TakesPayments
+            ? $"""<form method="post" action="{token}/sandbox-pay"><button type="submit" class="secondary">Skip the form: pay with the test UPI address</button></form>"""
+            : string.Empty;
         return $"""
             <details class="sandbox-help">
               <summary>Sandbox: test cards, UPI addresses and banks</summary>
               <p class="note">Use any expiry date in the future, any 3-digit security code (4 digits for American Express) and the one-time password <code>{SandboxTestInstruments.Otp}</code>. Real cards are refused, and nothing you type is kept.</p>
               <div class="scroll"><table><thead><tr><th>Card, address or bank</th><th>What happens</th></tr></thead><tbody>{cards}{addresses}{banks}</tbody></table></div>
-              <form method="post" action="{token}/sandbox-pay"><button type="submit" class="secondary">Skip the form: pay with the test UPI address</button></form>
+              {shortcut}
             </details>
             """;
     }

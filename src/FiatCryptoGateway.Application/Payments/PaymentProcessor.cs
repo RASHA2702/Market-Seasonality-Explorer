@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Application.OnRamp;
 using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Domain;
@@ -73,6 +74,7 @@ public sealed partial class PaymentProcessor(
     OnRampService onRamp,
     PaymentRailSet rails,
     PaymentRiskEvaluator risk,
+    MerchantDirectory merchants,
     IOrderLocks locks,
     IOptions<ProcessorOptions> options,
     TimeProvider time,
@@ -108,6 +110,9 @@ public sealed partial class PaymentProcessor(
             {
                 throw new GatewayRuleException("ORDER_NOT_PAYABLE", "This order can no longer be paid.");
             }
+
+            // A merchant stopped since it made the order takes no new payment. One the customer had already started goes on.
+            await merchants.RequireActiveAsync(order.ClientId, cancellationToken);
 
             var existing = await attempts.ListForOrderAsync(orderId, cancellationToken);
             if (existing.Any(other => other.WasCaptured))
