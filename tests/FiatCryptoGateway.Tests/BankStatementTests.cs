@@ -39,9 +39,12 @@ public sealed class BankStatementTests : IDisposable
         await _h.Services.GetRequiredService<GatewayProcessorProvider>().RefundAsync(held, held.Quote.SourceAmount, None);
         _h.Time.Advance(TimeSpan.FromMinutes(31));
         await _h.Processor.SweepAsync(None);        // the NEFT money has arrived, and goes back
-        // A card payment refunded is not money of the bank's.
+        // Money refunded by card or UPI is not the bank's: neither a merchant's refund nor the whole refund of a held payment.
         var card = await _h.CompletedOrderAsync();
         await _h.Refunds.RefundAsync(Client, card.OrderId, new RefundCommand(100m, "INR", "Returned."), None);
+        var heldUpi = await _h.CreateOrderAsync(20_000m);
+        await _h.ApproveAsync(heldUpi, await _h.StartUpiAsync(heldUpi));
+        await _h.Services.GetRequiredService<GatewayProcessorProvider>().RefundAsync(heldUpi, heldUpi.Quote.SourceAmount, None);
 
         var run = await RunAsync();
 
@@ -149,6 +152,19 @@ public sealed class BankStatementTests : IDisposable
 
         Assert.Equal(before.BankCreditId, Assert.Single((await RunAsync(Day, advance: false)).Discrepancies).Reference);
         Assert.Equal(at.BankCreditId, Assert.Single((await RunAsync(Day.AddDays(1), advance: false)).Discrepancies).Reference);
+    }
+
+    [Fact]
+    public async Task MoneyRecordedAfterMidnight_IsStillThatDaysByTheBanksClock()
+    {
+        _h.Time.Advance(new DateTimeOffset(2026, 11, 24, 18, 29, 59, TimeSpan.Zero) - _h.Time.GetUtcNow());
+        Send("123456789012", 3m);                  // the 24th in India, by a second
+        _h.Time.Advance(TimeSpan.FromMinutes(1));
+        await _h.Processor.SweepAsync(None);       // recorded on the 25th, and sent back then
+
+        var run = await RunAsync();
+
+        Assert.Equal((1, 1, 1, true), (run.ReportLines, run.LedgerEntries, run.Matched, run.Clean));
     }
 
     [Fact]

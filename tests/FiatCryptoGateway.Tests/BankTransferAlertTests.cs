@@ -114,6 +114,9 @@ public sealed class BankTransferAlertTests
         h.Time.Advance(TimeSpan.FromDays(30));
 
         Assert.Empty(await ProblemsAsync(h));
+        // Nor is it overdue by the rule itself, which the reviewer's list asks too.
+        var sentBack = Assert.Single(await h.Credits.ListLatestReturnedAsync(10, None));
+        Assert.False(BankCreditWaits.IsOverdue(sentBack, h.Time.GetUtcNow(), new AlertOptions()));
     }
 
     [Fact]

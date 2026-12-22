@@ -38,6 +38,8 @@ public sealed class ReconcilerTests
     [Fact]
     public void EachKindOfDifference_IsReportedWithWhatEachSideShows()
     {
+        var onlyInTheBooks = Entry(EntryKinds.FiatRefunded, "rfd_missing_in_report", 600m);
+        var wrongInTheBooks = Entry(EntryKinds.FiatReceived, "pay_amount", 1_999m);
         var result = Compare(
             [
                 Line(EntryKinds.FiatReceived, "pay_missing_in_books", 1_000m),
@@ -48,15 +50,20 @@ public sealed class ReconcilerTests
                 Line(EntryKinds.FiatReceived, "pay_ok", 5_000m),
             ],
             [
-                Entry(EntryKinds.FiatReceived, "pay_amount", 1_999m),
+                wrongInTheBooks,
                 Entry(EntryKinds.FiatReceived, "pay_twice_in_report", 3_000m),
                 Entry(EntryKinds.FiatReceived, "pay_twice_in_books", 4_000m),
                 Entry(EntryKinds.FiatReceived, "pay_twice_in_books", 4_000m),
                 Entry(EntryKinds.FiatReceived, "pay_ok", 5_000m),
-                Entry(EntryKinds.FiatRefunded, "rfd_missing_in_report", 600m),
+                onlyInTheBooks,
             ]);
 
         Assert.Equal(1, result.Matched);
+        // A difference names the order the books have it under.
+        Assert.Equal(
+            (onlyInTheBooks.OrderId, wrongInTheBooks.OrderId),
+            (result.Discrepancies.Single(d => d.Type == DiscrepancyType.MissingInReport).OrderId,
+                result.Discrepancies.Single(d => d.Type == DiscrepancyType.AmountMismatch).OrderId));
         Assert.Equal(
             [
                 (DiscrepancyType.MissingInLedger, "pay_missing_in_books", (decimal?)1_000m, (decimal?)null),

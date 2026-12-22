@@ -445,7 +445,8 @@ check, and changed under a per-merchant lock on every instance.
   `form-action 'none'`: no form ever submits by itself, so a typed password can never end up in an address bar or
   a server log. Everything from the API is written into the page as text, never as HTML, so a merchant name, label
   or error message cannot add markup or script.
-- **What it shows.** Held and frozen payments, wallets under review, the latest reconciliation run per provider and
+- **What it shows.** Held and frozen payments, wallets under review, money that arrived by bank transfer and is not
+  finished with (and what was sent back last, both read only), the latest reconciliation run per provider and
   day with its differences, notifications given up on in the last 7 days (listed newest first from a partial index
   on `dead_at`), whether the ledger balances, and `GET /v1/review/system`: backups, open problems and alert emails
   (see Alerts). `Gateway:Review:ConsoleEnabled=false` turns the page off; the API is unaffected.
@@ -548,6 +549,11 @@ The schema enforces in the database what the domain enforces in code:
   longest wait first, by short order ID and merchant. It reads every waiting order on each pass, which wants a "due by" filter at
   volume, as the sweep does; an order whose crypto has not been bought has no check of its own. `AlertText.Length` words a length
   of time for this check and for the card payments' checks.
+- **Bank transfer money.** `BankTransferAlertChecks` (on `IBankCreditStore`) looks at up to 200 credits the gateway has not finished
+  with, what arrived first first, and reports one that has waited past its step's time (`BankCreditWaits`, counted from when the
+  gateway recorded it): urgently while it is not yet matched or held, or pays a payment not yet completed, for
+  `StuckPaymentAfterMinutes`; as a warning while it waits to go back for `RefundPendingAfterMinutes`. The text names the merchant
+  and short IDs only, never the sender or the amount.
 - **When to email.** `AlertService` compares the problems with the last email in `ops.alert_log`: new keys mean an
   email; open problems are emailed again after `RemindAfterHours`; an empty list after problems means one "all
   clear". A failed send records nothing, so the next check tries again. The check holds a lock (the order lock, on an

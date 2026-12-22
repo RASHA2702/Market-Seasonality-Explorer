@@ -1,5 +1,18 @@
 # Change log
 
+## 2026-12-22 — M5, fourth part: bank transfers in the console, alerts and the daily check
+
+- **The console shows bank transfer money** the gateway has not finished with (not matched yet, paying a payment not completed,
+  or waiting to go back) and the money sent back last, with the bank's references. Reviewers can read it, not act on it.
+- **Alerts report it when it waits too long:** urgently for a customer's money not matched, or its payment not completed, after 30
+  minutes; as a warning for money not sent back after 60.
+- **The bank's statement is checked every morning** against the gateway's record of each credit, return and refund of a transfer,
+  so money the gateway never heard of shows as a difference. The sandbox bank publishes the statement; NEFT money is not on it
+  before its batch has run.
+- **Wording:** a refund that waits is described as waiting for the payment network, not the card network.
+- **Known limits:** the sandbox bank forgets when the API restarts, so earlier transfers then show as missing from its statement;
+  no real bank is reached.
+
 ## 2026-12-22 — M5, third part: bank transfer on the checkout page
 
 - **Customers can pay by bank transfer.** The checkout shows the account made for the payment (beneficiary, account number, IFSC and

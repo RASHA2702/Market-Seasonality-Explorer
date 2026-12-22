@@ -102,6 +102,12 @@ public sealed class BankCreditReviewApiTests(GatewayApiFactory factory) : IClass
         Assert.Equal((Start.AddMinutes(2), 0), (returned[0].ReturnedAt, returned[0].WaitingMinutes));
         Assert.All(returned, credit => Assert.StartsWith("SBXRET-", credit.ReturnReference, StringComparison.Ordinal));
         Assert.Empty(await ListAsync(reviewer, "/v1/review/bank-credits"));
+
+        // Sent back, the money waits no more, however long ago it was.
+        clock.Advance(TimeSpan.FromMinutes(90));
+        using var again = await host.SignInReviewerAsync();
+        var later = await ListAsync(again, "/v1/review/bank-credits/returned");
+        Assert.Equal([(0, false), (0, false)], later.Select(credit => (credit.WaitingMinutes, credit.Overdue)));
     }
 
     [Theory]
@@ -140,6 +146,22 @@ public sealed class BankCreditReviewApiTests(GatewayApiFactory factory) : IClass
         Assert.Equal(200, waiting.Length);
         Assert.Equal("BANK-0", waiting[0].BankReference);
         Assert.Equal("BANK-199", waiting[^1].BankReference);
+
+        // The money sent back is cut shorter still: the latest 50 of it.
+        for (var index = 0; index <= BankTransferEndpoints.ReviewReturnedLimit; index++)
+        {
+            var sent = BankCredit.Receive(Guid.NewGuid(), $"SENT-{index}", "1234567890123456", new Money(1m, Rupees), TransferNetwork.Imps, null, Start, Start);
+            await credits.AddIfNewAsync(sent, None);
+            sent.Hold(BankCreditReturnReasons.UnknownReference, null, Start);
+            await credits.SaveAsync(sent, [], None);
+            sent.MarkReturned($"RET-{index}", Start.AddSeconds(index), Start.AddSeconds(index));
+            await credits.SaveAsync(sent, [], None);
+        }
+
+        var returned = await ListAsync(reviewer, "/v1/review/bank-credits/returned");
+
+        Assert.Equal(50, returned.Length);
+        Assert.Equal(("RET-50", "RET-1"), (returned[0].ReturnReference, returned[^1].ReturnReference));
     }
 
     // --------------------------------------------------------------------------------------------------------------------
