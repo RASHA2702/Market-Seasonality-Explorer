@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Checks backups end to end on a running stack (docker compose --profile gateway up -d --build --wait) whose
 # BACKUP_AGE_RECIPIENTS holds the public half of the key in BACKUP_TEST_KEY (a throwaway key file). With
-# SMOKE_MERCHANT_KEY set, it first creates two paid orders, so the backup holds ledger entries and payment attempts:
-# one paid through the sandbox API, one paid the way a customer does on the hosted page (a typed test card and the
-# bank's one-time password), through the HTTPS proxy and the real database.
+# SMOKE_MERCHANT_KEY set, it first creates four paid orders, so the backup holds ledger entries, payment attempts and
+# bank transfer money: one paid through the sandbox API, and three paid the way a customer does on the hosted page,
+# through the HTTPS proxy and the real database: by card (a typed test card and the bank's one-time password), by
+# netbanking (approved at the bank) and by bank transfer (a wrong amount, which is sent back, then the right one).
 # CI runs it after deploy/smoke-test.sh.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -47,29 +48,66 @@ if [[ -n "${SMOKE_MERCHANT_KEY:-}" ]]; then
   finish_order "$order"
   passed "created, paid and completed order $order"
 
-  # A customer pays the second order on the hosted page: a typed test card, then the bank's one-time password.
+  # The other orders are paid on the hosted page, as a customer pays them.
   page() { curl --silent --show-error --cacert "$work/root.crt" "$@"; }
-  created="$(new_order customer)"
-  order="$(sed -n 's/.*"orderId":"\([^"]*\)".*/\1/p' <<<"$created")"
-  checkout="$(sed -n 's/.*"checkoutUrl":"\([^"]*\)".*/\1/p' <<<"$created")"
-  [[ "$checkout" == https://localhost/checkout/* ]] || failed "the order's checkout link is $checkout"
+  # Creates an order and sets $order and $checkout, the link to its page.
+  open_order() {
+    local created
+    created="$(new_order "$1")"
+    order="$(sed -n 's/.*"orderId":"\([^"]*\)".*/\1/p' <<<"$created")"
+    checkout="$(sed -n 's/.*"checkoutUrl":"\([^"]*\)".*/\1/p' <<<"$created")"
+    [[ "$checkout" == https://localhost/checkout/* ]] || failed "the order's checkout link is $checkout"
+  }
+  # Sends a form of the page (its path, then its fields); the page answers every form with a redirect back to itself.
+  submit() {
+    local path="$1" field location form=()
+    shift
+    for field in "$@"; do form+=(--data-urlencode "$field"); done
+    location="$(page --output /dev/null --write-out '%{redirect_url}' -X POST "$checkout/$path" "${form[@]}")"
+    [[ "$location" == "$checkout" ]] || failed "the page answered $path ($1) with: $location"
+  }
+  # Sets $html to the page as it is now, and $attempt to the payment it asks the customer to answer.
+  see_attempt() {
+    html="$(page "$checkout")"
+    attempt="$(sed -n 's/.*name="attempt" value="\([0-9a-f-]*\)".*/\1/p' <<<"$html" | head -n 1)"
+    [[ -n "$attempt" ]] || failed "the page has no attempt to answer"
+  }
+  received() { grep -q 'Payment received' <<<"$(page "$checkout")" || failed "the checkout page does not show the payment as received"; }
+
+  open_order card
   grep -q 'name="card_number"' <<<"$(page "$checkout")" || failed "the checkout page has no card form"
   expiry="12/$(printf '%02d' $(( ($(date +%Y) + 2) % 100 )))"
-  location="$(page --output /dev/null --write-out '%{redirect_url}' -X POST "$checkout/pay" \
-    --data-urlencode method=card --data-urlencode 'card_number=4242 4242 4242 4242' --data-urlencode "card_expiry=$expiry" --data-urlencode card_code=737)"
-  [[ "$location" == "$checkout" ]] || failed "paying by card was answered with: $location"
-  html="$(page "$checkout")"
+  submit pay method=card 'card_number=4242 4242 4242 4242' "card_expiry=$expiry" card_code=737
+  see_attempt
   grep -q 'Enter the code from your bank' <<<"$html" || failed "the checkout page did not ask for the one-time password"
   # The page may name the card by its last four digits, and the sandbox help lists the published test numbers; nothing else.
   shown="$(python3 -c 'import re, sys; print(re.sub(r"<details class=\"sandbox-help\">.*?</details>", "", sys.stdin.read(), flags=re.S))' <<<"$html")"
   ! grep -qE '4242 ?4242' <<<"$shown" || failed "the page shows more of the card number than its last four digits"
-  attempt="$(sed -n 's/.*name="attempt" value="\([0-9a-f-]*\)".*/\1/p' <<<"$html" | head -n 1)"
-  [[ -n "$attempt" ]] || failed "the page has no attempt to answer"
-  location="$(page --output /dev/null --write-out '%{redirect_url}' -X POST "$checkout/authenticate" --data-urlencode "attempt=$attempt" --data-urlencode code=123456)"
-  [[ "$location" == "$checkout" ]] || failed "the one-time password was answered with: $location"
-  grep -q 'Payment received' <<<"$(page "$checkout")" || failed "the checkout page does not show the payment as received"
+  submit authenticate "attempt=$attempt" code=123456
+  received
   finish_order "$order"
   passed "a customer paid order $order on the hosted page with a typed card and a one-time password, through the proxy"
+
+  open_order netbanking
+  submit pay method=netbanking bank=sandbox-bank
+  see_attempt
+  grep -q 'Approve at the bank' <<<"$html" || failed "the checkout page did not send the customer to their bank"
+  submit authenticate "attempt=$attempt" approve=yes
+  received
+  finish_order "$order"
+  passed "a customer paid order $order by netbanking, approved at the bank"
+
+  open_order transfer
+  submit pay method=bank_transfer
+  see_attempt
+  grep -q 'Account number' <<<"$html" || failed "the checkout page did not show the account to send the money to"
+  submit sandbox-transfer "attempt=$attempt" send=wrong
+  see_attempt
+  grep -q 'SBXRET-' <<<"$html" || failed "the checkout page does not say the wrong amount was sent back"
+  submit sandbox-transfer "attempt=$attempt" send=exact
+  received
+  finish_order "$order"
+  passed "a customer paid order $order by bank transfer; a wrong amount sent first went back"
 fi
 
 [[ "$(docker inspect --format '{{.State.Health.Status}}' "$("${compose[@]}" ps -q backup)")" == healthy ]] || failed "the backup container is not healthy"
@@ -88,15 +126,20 @@ passed "the backup file is encrypted"
 
 restore "$newest" "$key_file" gateway_restore_test > "$work/restore.log" || { cat "$work/restore.log"; failed "restoring with the right key failed"; }
 grep -q 'restore check passed' "$work/restore.log" || { cat "$work/restore.log"; failed "the restored database was not checked"; }
-for table in ledger.journal_entry ledger.journal_line gateway.order_event gateway.payment_order gateway.payment_attempt gateway.payment_attempt_event; do
+for table in ledger.journal_entry ledger.journal_line gateway.order_event gateway.payment_order gateway.payment_attempt gateway.payment_attempt_event \
+  gateway.bank_credit gateway.bank_credit_event; do
   live="$(sql "$db" "SELECT count(*) FROM $table")"
   copy="$(sql gateway_restore_test "SELECT count(*) FROM $table")"
   [[ "$copy" == "$live" ]] || failed "$table: $copy rows restored, $live in the live database"
 done
 if [[ -n "${SMOKE_MERCHANT_KEY:-}" ]]; then
   [[ "$(sql gateway_restore_test 'SELECT count(*) FROM ledger.journal_entry')" -gt 0 ]] || failed "the restored ledger is empty"
-  # The test order was paid through the gateway's own processor, so its payment attempt and history must be in the copy.
-  [[ "$(sql gateway_restore_test 'SELECT count(*) FROM gateway.payment_attempt')" -gt 0 ]] || failed "the restored payment attempts are empty"
+  # The test orders were paid through the gateway's own processor, so their payment attempts and history must be in the copy, by
+  # every method, with the two bank transfers: the one that paid and the one that went back.
+  methods="$(sql gateway_restore_test "SELECT string_agg(DISTINCT method, ' ' ORDER BY method) FROM gateway.payment_attempt WHERE status = 'CAPTURED'")"
+  [[ "$methods" == *BANK_TRANSFER*CARD*NETBANKING* ]] || failed "the restored payments are by: $methods"
+  credits="$(sql gateway_restore_test "SELECT string_agg(status, ' ' ORDER BY status) FROM gateway.bank_credit")"
+  [[ "$credits" == *APPLIED*RETURNED* ]] || failed "the restored bank transfers are: $credits"
 fi
 sql postgres 'DROP DATABASE gateway_restore_test' >/dev/null
 passed "restored with the private key into a new database that matches the live one"
