@@ -35,6 +35,7 @@ public sealed partial class CheckoutPaymentTests(GatewayApiFactory factory) : IC
         Assert.Contains("Pay with UPI", page, StringComparison.Ordinal);
         Assert.Contains("Pay with a card", page, StringComparison.Ordinal);
         Assert.Contains("Pay with netbanking", page, StringComparison.Ordinal);
+        Assert.Contains("Pay by bank transfer", page, StringComparison.Ordinal);
         foreach (var attribute in new[] { "autocomplete=\"cc-number\"", "autocomplete=\"cc-exp\"", "autocomplete=\"cc-csc\"", "autocomplete=\"cc-name\"", "name=\"upi_address\"" })
         {
             Assert.Contains(attribute, page, StringComparison.Ordinal);
@@ -50,7 +51,8 @@ public sealed partial class CheckoutPaymentTests(GatewayApiFactory factory) : IC
         Assert.Contains("We never see your bank login.", page, StringComparison.Ordinal);
         Assert.Contains("<input type=\"hidden\" name=\"method\" value=\"netbanking\">", page, StringComparison.Ordinal);
         Assert.Contains("<option value=\"\" selected disabled>Choose your bank</option>", page, StringComparison.Ordinal);
-        Assert.DoesNotContain("Bank transfer", page, StringComparison.Ordinal); // only the methods that have a network behind them
+        // Bank transfer asks for nothing: the account to send to is made when it is chosen.
+        Assert.Contains("<input type=\"hidden\" name=\"method\" value=\"bank_transfer\">", page, StringComparison.Ordinal);
         Assert.DoesNotMatch(@"<input[^>]*type=""(text|password)""[^>]*\svalue=", page); // nothing typed is ever put back
         Assert.Matches(@"<input id=""card-code""[^>]*type=""password""", page); // the security code is masked as it is typed
         var policy = response.Headers.GetValues("Content-Security-Policy").Single();

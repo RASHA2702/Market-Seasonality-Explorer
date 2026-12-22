@@ -7,6 +7,7 @@ using FiatCryptoGateway.Application.Configuration;
 using FiatCryptoGateway.Application.OnRamp;
 using FiatCryptoGateway.Application.Payments;
 using FiatCryptoGateway.Domain;
+using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Domain.Orders;
 using FiatCryptoGateway.Domain.Payments;
 using FiatCryptoGateway.Sandbox;
@@ -15,8 +16,11 @@ using Microsoft.Extensions.Options;
 
 namespace FiatCryptoGateway.Api.Checkout;
 
-/// <summary>What the page polls: the order's customer-facing status and the latest attempt's, so it reloads when either changes.</summary>
-public sealed record CheckoutStatusResponse(string Status, long SecondsRemaining, string? Attempt = null);
+/// <summary>
+/// What the page polls: the order's customer-facing status, the latest attempt's, and whether money that pays nothing has something
+/// new to say (<see cref="CheckoutMoneyBack.Mark"/>), so it reloads when any of them changes.
+/// </summary>
+public sealed record CheckoutStatusResponse(string Status, long SecondsRemaining, string? Attempt = null, string? MoneyBack = null);
 
 /// <summary>
 /// The pages customers pay on. The signed link is the only credential: no merchant key, no login and no cookie, so
@@ -37,6 +41,7 @@ public static partial class CheckoutEndpoints
         app.MapPost("/checkout/{token}/pay", Pay);
         app.MapPost("/checkout/{token}/authenticate", Authenticate);
         app.MapPost("/checkout/{token}/sandbox-pay", PayInSandbox);
+        app.MapPost("/checkout/{token}/sandbox-transfer", SendInSandbox);
         return app;
     }
 
@@ -63,7 +68,7 @@ public static partial class CheckoutEndpoints
         var status = CustomerView.Status(order, now);
         var merchant = merchants.Value.Clients.FirstOrDefault(client => client.ClientId == order.ClientId);
         var attempt = status == CustomerPaymentStatus.AwaitingPayment
-            ? AttemptModel(await processor.LatestAttemptAsync(order.OrderId, cancellationToken), now)
+            ? await AttemptForPageAsync(processor, order.OrderId, now, options.Value.Zone, cancellationToken)
             : null;
         var problem = http.Request.Query["problem"].ToString();
         var model = new CheckoutPageModel(
@@ -79,7 +84,10 @@ public static partial class CheckoutEndpoints
             Methods(fiat.Value, rails),
             Banks(fiat.Value, rails),
             attempt,
-            CustomerMessages.IsKnownRefusal(problem) ? problem : null);
+            CustomerMessages.IsKnownRefusal(problem) ? problem : null)
+        {
+            MoneyBack = await MoneyBackAsync(processor, rails, fiat.Value, order.OrderId, cancellationToken),
+        };
         return CheckoutPage.Render(http, model);
     }
 
@@ -88,6 +96,9 @@ public static partial class CheckoutEndpoints
         HttpContext http,
         CheckoutService checkout,
         PaymentProcessor processor,
+        PaymentRailSet rails,
+        IOptions<CheckoutOptions> options,
+        IOptions<FiatProviderOptions> fiat,
         TimeProvider time,
         CancellationToken cancellationToken)
     {
@@ -101,9 +112,10 @@ public static partial class CheckoutEndpoints
         var now = time.GetUtcNow();
         var status = CustomerView.Status(order, now);
         var attempt = status == CustomerPaymentStatus.AwaitingPayment
-            ? AttemptModel(await processor.LatestAttemptAsync(order.OrderId, cancellationToken), now)?.Status
+            ? (await AttemptForPageAsync(processor, order.OrderId, now, options.Value.Zone, cancellationToken))?.Status
             : null;
-        return Results.Ok(new CheckoutStatusResponse(status.ToString(), SecondsRemaining(order, now), attempt));
+        var moneyBack = await MoneyBackAsync(processor, rails, fiat.Value, order.OrderId, cancellationToken);
+        return Results.Ok(new CheckoutStatusResponse(status.ToString(), SecondsRemaining(order, now), attempt, moneyBack?.Mark));
     }
 
     /// <summary>
@@ -230,6 +242,113 @@ public static partial class CheckoutEndpoints
         return Back(http, links, order.OrderId, problem);
     }
 
+    /// <summary>
+    /// Sandbox only: stands in for the customer's bank app, sending money to the account of the payment's waiting bank transfer (the
+    /// exact amount, or a wrong one, to see it sent back), and reads the bank at once, so the page shows what the money did.
+    /// </summary>
+    private static async Task<IResult> SendInSandbox(
+        string token,
+        HttpContext http,
+        CheckoutService checkout,
+        CheckoutLinks links,
+        PaymentProcessor processor,
+        PaymentRailSet rails,
+        IOptions<FiatProviderOptions> fiat,
+        IOptions<GatewaySafetyOptions> safety,
+        TimeProvider time,
+        CancellationToken cancellationToken)
+    {
+        var order = await checkout.FindOrderAsync(token, cancellationToken);
+        if (order is null)
+        {
+            return CheckoutPage.NotFound(http);
+        }
+
+        string? problem = null;
+        if (safety.Value.Mode != GatewayMode.Sandbox
+            || fiat.Value.Provider != FiatProviderChoice.Processor
+            || rails.BankTransfers is not SandboxBankTransferRail bank)
+        {
+            problem = "PAYMENT_METHOD_UNAVAILABLE";
+        }
+        else if (CustomerView.Status(order, time.GetUtcNow()) == CustomerPaymentStatus.AwaitingPayment)
+        {
+            var form = await ReadFormAsync(http, cancellationToken);
+            if (form is null || !Guid.TryParse(form["attempt"].ToString(), out var attemptId) || form["send"].ToString() is not ("exact" or "wrong"))
+            {
+                problem = "INVALID_INSTRUMENT";
+            }
+            else if (await processor.FindBankTransferInstructionsAsync(order.OrderId, attemptId, cancellationToken) is { } to)
+            {
+                var amount = form["send"].ToString() == "exact" ? to.Amount : Wrong(to.Amount);
+                var network = amount.Amount <= SandboxBankTransferRail.ImpsLimit ? TransferNetwork.Imps : TransferNetwork.Rtgs;
+                bank.Send(to.AccountNumber, amount, network, "Sandbox test account");
+                await processor.TakeBankCreditsAsync(cancellationToken);
+            }
+        }
+
+        return Back(http, links, order.OrderId, problem);
+
+        // A rupee less than what is due (or more, when a rupee is all that is due), which the gateway sends back.
+        static Money Wrong(Money due) => new(due.Amount > 1m ? due.Amount - 1m : due.Amount + 1m, due.Asset);
+    }
+
+    /// <summary>
+    /// The latest attempt as the page shows it. A bank transfer also says where to send the money while it waits for it, or that the
+    /// money has arrived.
+    /// </summary>
+    private static async Task<CheckoutAttemptModel?> AttemptForPageAsync(
+        PaymentProcessor processor, Guid orderId, DateTimeOffset now, TimeZoneInfo zone, CancellationToken cancellationToken)
+    {
+        var view = await processor.LatestAttemptAsync(orderId, cancellationToken);
+        if (view is not { Method: PaymentMethod.BankTransfer, Status: PaymentAttemptStatus.AwaitingAuthentication })
+        {
+            return AttemptModel(view, now);
+        }
+
+        if (await processor.HasTransferArrivedAsync(view.AttemptId, cancellationToken))
+        {
+            return AttemptModel(view, now, moneyArrived: true);
+        }
+
+        var model = AttemptModel(view, now)!;
+        if (model.Step != CheckoutAttemptStep.SendTransfer)
+        {
+            return model;
+        }
+
+        return await processor.FindBankTransferInstructionsAsync(orderId, view.AttemptId, cancellationToken) is { } to
+            ? model with
+            {
+                Transfer = new CheckoutTransfer(
+                    to.BeneficiaryName,
+                    to.AccountNumber,
+                    to.Ifsc,
+                    to.BankName,
+                    CustomerFormat.Amount(to.Amount),
+                    to.Amount.ToFixedString(),
+                    CustomerFormat.TimeOfDay(view.ExpiresAt, zone),
+                    [.. to.Networks.Select(network => network.ToString().ToUpperInvariant())]),
+            }
+            : model with { Step = CheckoutAttemptStep.Finishing, Status = "Arrived" }; // the money came between the two look-ups
+    }
+
+    /// <summary>What to tell the customer about money that reached us for the order and pays nothing, if any did.</summary>
+    private static async Task<CheckoutMoneyBack?> MoneyBackAsync(
+        PaymentProcessor processor, PaymentRailSet rails, FiatProviderOptions fiat, Guid orderId, CancellationToken cancellationToken)
+    {
+        if (fiat.Provider != FiatProviderChoice.Processor || rails.BankTransfers is null)
+        {
+            return null;
+        }
+
+        return await processor.FindHeldTransferAsync(orderId, cancellationToken) is { } held
+            ? new CheckoutMoneyBack(
+                CustomerMessages.ForMoneyBack(held, CustomerFormat.Amount(held.Amount)),
+                string.Create(CultureInfo.InvariantCulture, $"{(held.ReturnedAt is null ? "held" : "returned")}:{held.ReceivedAt.UtcTicks}"))
+            : null;
+    }
+
     private static async Task<string?> StartAsync(HttpContext http, Guid orderId, PaymentProcessor processor, CancellationToken cancellationToken)
     {
         var form = await ReadFormAsync(http, cancellationToken);
@@ -328,6 +447,8 @@ public static partial class CheckoutEndpoints
                 }
 
                 return new NetbankingInput(bank);
+            case "bank_transfer":
+                return new BankTransferInput(); // nothing to type: the account to send to is made for this payment
             default:
                 problem = "PAYMENT_METHOD_UNAVAILABLE";
                 return null;
@@ -362,19 +483,24 @@ public static partial class CheckoutEndpoints
         return true;
     }
 
-    /// <summary>The latest attempt, in the terms the page needs. Out of time counts as ended, even before the sweep ends it.</summary>
-    internal static CheckoutAttemptModel? AttemptModel(PaymentAttemptView? view, DateTimeOffset now)
+    /// <summary>
+    /// The latest attempt, in the terms the page needs. Out of time counts as ended, even before the sweep ends it, but not once a bank
+    /// transfer's money has arrived (<paramref name="moneyArrived"/>): then the payment is being completed.
+    /// </summary>
+    internal static CheckoutAttemptModel? AttemptModel(PaymentAttemptView? view, DateTimeOffset now, bool moneyArrived = false)
     {
         if (view is null)
         {
             return null;
         }
 
-        var outOfTime = view.Status is PaymentAttemptStatus.Started or PaymentAttemptStatus.AwaitingAuthentication && now >= view.ExpiresAt;
+        var outOfTime = !moneyArrived && view.Status is PaymentAttemptStatus.Started or PaymentAttemptStatus.AwaitingAuthentication && now >= view.ExpiresAt;
         var step = outOfTime
             ? CheckoutAttemptStep.Ended
             : view.Status switch
             {
+                PaymentAttemptStatus.AwaitingAuthentication when moneyArrived => CheckoutAttemptStep.Finishing,
+                PaymentAttemptStatus.AwaitingAuthentication when view.Challenge == ChallengeKind.BankTransfer => CheckoutAttemptStep.SendTransfer,
                 PaymentAttemptStatus.AwaitingAuthentication when view.Challenge == ChallengeKind.Otp => CheckoutAttemptStep.EnterCode,
                 PaymentAttemptStatus.AwaitingAuthentication when view.Challenge == ChallengeKind.UpiApproval => CheckoutAttemptStep.ApproveInUpiApp,
                 PaymentAttemptStatus.AwaitingAuthentication when view.Challenge == ChallengeKind.BankApproval => CheckoutAttemptStep.ApproveAtBank,
@@ -389,7 +515,10 @@ public static partial class CheckoutEndpoints
             view.InstrumentLabel,
             view.TriesLeft ?? 0,
             outOfTime ? DeclineCodes.TimedOut : view.DeclineCode,
-            outOfTime ? PaymentAttemptStatus.Expired.ToString() : view.Status.ToString());
+            outOfTime ? PaymentAttemptStatus.Expired.ToString() : moneyArrived ? "Arrived" : view.Status.ToString())
+        {
+            Method = view.Method,
+        };
     }
 
     /// <summary>The ways to pay the page offers: what the processor has a network for. With the earlier partner there are none to type into.</summary>

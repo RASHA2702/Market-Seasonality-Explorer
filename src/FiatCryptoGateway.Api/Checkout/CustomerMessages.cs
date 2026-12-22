@@ -1,3 +1,4 @@
+using FiatCryptoGateway.Application.Payments;
 using FiatCryptoGateway.Domain.Payments;
 
 namespace FiatCryptoGateway.Api.Checkout;
@@ -74,6 +75,35 @@ public static class CustomerMessages
 
     /// <summary>Why an attempt ended. An unknown code gets the general message and never claims anything about charges.</summary>
     public static string ForDecline(string? code) => code is not null && Declines.TryGetValue(code, out var text) ? text : Fallback;
+
+    /// <summary>
+    /// Why a bank transfer ended. Running out of time means no money had reached us: money that arrives later is sent back, so the
+    /// customer who did send it is told that, and never that nothing was charged.
+    /// </summary>
+    public static string ForTransferDecline(string? code) =>
+        code == DeclineCodes.TimedOut
+            ? "We did not receive your bank transfer in time. If you have sent it and it arrives late, it will be sent back to you."
+            : ForDecline(code);
+
+    /// <summary>
+    /// What a customer is told about money that reached us for their order and pays nothing: how much (<paramref name="amount"/>,
+    /// already formatted), why, and whether it has gone back yet, with the reference of the return once it has.
+    /// </summary>
+    public static string ForMoneyBack(HeldTransfer held, string amount)
+    {
+        ArgumentNullException.ThrowIfNull(held);
+        var why = held.Reason switch
+        {
+            BankCreditReturnReasons.WrongAmount => $"{amount} reached us, which is not the amount due",
+            BankCreditReturnReasons.AlreadyPaid => $"{amount} reached us after this order was already paid",
+            BankCreditReturnReasons.LateOrClosed => $"{amount} reached us too late, or after that way of paying was closed",
+            BankCreditReturnReasons.OrderClosed => $"{amount} reached us after this order had closed",
+            _ => $"{amount} reached us and could not be used to pay",
+        };
+        return held.ReturnedAt is null
+            ? $"{why}, so it is being sent back to you."
+            : $"{why}, so it has been sent back to you. Return reference: {held.ReturnReference}.";
+    }
 
     /// <summary>Why the form was refused. Takes the code from the address bar, so an unknown code gets the general message.</summary>
     public static string ForRefusal(string? code) => code is not null && Refusals.TryGetValue(code, out var text) ? text : Fallback;

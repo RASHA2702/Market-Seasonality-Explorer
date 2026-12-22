@@ -24,7 +24,10 @@ public enum CheckoutAttemptStep
     /// <summary>The customer is at their own bank (netbanking), which asks them to approve the payment.</summary>
     ApproveAtBank,
 
-    /// <summary>The bank has approved; the money is being taken.</summary>
+    /// <summary>The customer sends the money from their own bank to the account made for this payment (bank transfer).</summary>
+    SendTransfer,
+
+    /// <summary>The bank has approved, or the money has arrived; the payment is being completed.</summary>
     Finishing,
 
     /// <summary>The last attempt did not succeed: the customer chooses again, and is told why.</summary>
@@ -33,7 +36,26 @@ public enum CheckoutAttemptStep
 
 /// <summary>The customer's latest attempt. <c>Label</c> is the brand and last four digits, the UPI address, or the name of the bank.</summary>
 public sealed record CheckoutAttemptModel(
-    CheckoutAttemptStep Step, Guid AttemptId, string Label, int TriesLeft, string? DeclineCode, string Status);
+    CheckoutAttemptStep Step, Guid AttemptId, string Label, int TriesLeft, string? DeclineCode, string Status)
+{
+    public PaymentMethod? Method { get; init; }
+
+    /// <summary>Where to send the money, while a bank transfer waits for it.</summary>
+    public CheckoutTransfer? Transfer { get; init; }
+}
+
+/// <summary>
+/// Where the money of a bank transfer goes, ready to show: <c>Amount</c> as the customer reads it, <c>AmountToCopy</c> as their
+/// bank's form takes it, and <c>By</c> the time it must reach us.
+/// </summary>
+public sealed record CheckoutTransfer(
+    string Beneficiary, string AccountNumber, string Ifsc, string BankName, string Amount, string AmountToCopy, string By, IReadOnlyList<string> Networks);
+
+/// <summary>
+/// What the page tells the customer about money that reached us and pays nothing. <c>Mark</c> changes when there is something new to
+/// say, so the page that watches it reloads; a mark starting "held" means the money has not gone back yet.
+/// </summary>
+public sealed record CheckoutMoneyBack(string Message, string Mark);
 
 /// <summary>What the checkout page shows. Every text here is HTML-encoded when rendered.</summary>
 public sealed record CheckoutPageModel(
@@ -49,7 +71,11 @@ public sealed record CheckoutPageModel(
     IReadOnlyList<PaymentMethod> Methods,
     IReadOnlyList<NetbankingBank> Banks,
     CheckoutAttemptModel? Attempt = null,
-    string? Problem = null);
+    string? Problem = null)
+{
+    /// <summary>Money that reached us for this order and pays nothing, if any did.</summary>
+    public CheckoutMoneyBack? MoneyBack { get; init; }
+}
 
 /// <summary>
 /// Renders the hosted checkout page as one self-contained document: no third-party scripts, fonts or images, so the
@@ -123,13 +149,15 @@ public static partial class CheckoutPage
         var live = model.Status is CustomerPaymentStatus.AwaitingPayment or CustomerPaymentStatus.RefundStarted
             ? """<p class="note" aria-live="polite">This page updates by itself.</p>"""
             : string.Empty;
+        var moneyBack = model.MoneyBack is { } back ? $"""<p class="notice" role="status">{Html.Encode(back.Message)}</p>""" : string.Empty;
         return $"""
-            <main data-status="{model.Status}" data-attempt="{Html.Encode(model.Attempt?.Status ?? string.Empty)}" data-status-url="{token}/status" data-seconds-left="{model.SecondsRemaining.ToString(CultureInfo.InvariantCulture)}">
+            <main data-status="{model.Status}" data-attempt="{Html.Encode(model.Attempt?.Status ?? string.Empty)}" data-money-back="{Html.Encode(model.MoneyBack?.Mark ?? string.Empty)}" data-status-url="{token}/status" data-seconds-left="{model.SecondsRemaining.ToString(CultureInfo.InvariantCulture)}">
               {sandboxBanner}
               <p class="eyebrow">Payment to</p>
               <h1>{merchant}</h1>
               <p class="amount">{Html.Encode(model.Amount)}</p>
               <p class="meta">Reference {Html.Encode(model.Reference)}</p>
+              {moneyBack}
               {content}
               {returnLink}
               {live}
@@ -147,7 +175,16 @@ public static partial class CheckoutPage
             CheckoutAttemptStep.EnterCode => CodeForm(model, token, attempt) + AnotherWay(ways),
             CheckoutAttemptStep.ApproveInUpiApp => UpiRequest(model, token, attempt) + AnotherWay(ways),
             CheckoutAttemptStep.ApproveAtBank => BankApproval(model, token, attempt) + AnotherWay(ways),
-            CheckoutAttemptStep.Finishing => StatusBox("neutral", ClockIcon, "Finishing your payment", "Your bank has approved it. This takes a moment."),
+            // Choosing bank transfer again would make a new account and turn away money sent to this one, so it is not offered here.
+            CheckoutAttemptStep.SendTransfer when attempt.Transfer is { } transfer => TransferDetails(model, token, attempt, transfer)
+                + AnotherWay(WaysToPay(model, token, offerTransfer: false), "If you have already sent the money, do not pay again: this page updates by itself when it arrives."),
+            CheckoutAttemptStep.Finishing => StatusBox(
+                "neutral",
+                ClockIcon,
+                "Finishing your payment",
+                attempt is { Method: PaymentMethod.BankTransfer, Status: "Arrived" or "Authorized" }
+                    ? "Your money has reached us. This takes a moment."
+                    : "Your bank has approved it. This takes a moment."),
             _ => ways,
         };
         return deadline + Notice(model) + body + SandboxHelp(model, token);
@@ -158,20 +195,80 @@ public static partial class CheckoutPage
     {
         var text = model.Problem is { } problem
             ? CustomerMessages.ForRefusal(problem)
-            : model.Attempt is { Step: CheckoutAttemptStep.Ended } ended ? CustomerMessages.ForDecline(ended.DeclineCode) : null;
+            : model.Attempt is { Step: CheckoutAttemptStep.Ended } ended
+                ? ended.Method == PaymentMethod.BankTransfer ? CustomerMessages.ForTransferDecline(ended.DeclineCode) : CustomerMessages.ForDecline(ended.DeclineCode)
+                : null;
         return text is null ? string.Empty : $"""<p class="notice" role="alert">{Html.Encode(text)}</p>""";
     }
 
-    private static string WaysToPay(CheckoutPageModel model, string token)
+    private static string WaysToPay(CheckoutPageModel model, string token, bool offerTransfer = true)
     {
         var upi = model.Methods.Contains(PaymentMethod.Upi) ? UpiForm(model, token) : string.Empty;
         var card = model.Methods.Contains(PaymentMethod.Card) ? CardForm(model, token) : string.Empty;
         var netbanking = model.Methods.Contains(PaymentMethod.Netbanking) && model.Banks.Count > 0 ? NetbankingForm(model, token) : string.Empty;
-        return upi + card + netbanking;
+        var transfer = offerTransfer && model.Methods.Contains(PaymentMethod.BankTransfer) ? TransferForm(model, token) : string.Empty;
+        return upi + card + netbanking + transfer;
     }
 
-    private static string AnotherWay(string ways) =>
-        $"""<details class="other"><summary>Pay another way</summary>{ways}</details>""";
+    private static string AnotherWay(string ways, string? warning = null)
+    {
+        var note = warning is null ? string.Empty : $"""<p class="note">{Html.Encode(warning)}</p>""";
+        return $"""<details class="other"><summary>Pay another way</summary>{note}{ways}</details>""";
+    }
+
+    // Nothing to type: the account to send the money to is made for this payment when the customer asks for it.
+    private static string TransferForm(CheckoutPageModel model, string token) => $"""
+        <section class="option">
+          <h2>Pay by bank transfer</h2>
+          <form method="post" action="{token}/pay">
+            <input type="hidden" name="method" value="bank_transfer">
+            <p class="note">Send {Html.Encode(model.Amount)} from your bank's app or net banking to an account made for this payment.</p>
+            <button type="submit">Get account details</button>
+          </form>
+        </section>
+        """;
+
+    private static string TransferDetails(CheckoutPageModel model, string token, CheckoutAttemptModel attempt, CheckoutTransfer to)
+    {
+        var amount = Html.Encode(to.Amount);
+        var networks = to.Networks.Count < 2
+            ? string.Concat(to.Networks)
+            : $"{string.Join(", ", to.Networks.SkipLast(1))} or {to.Networks[^1]}";
+        var batches = to.Networks.Contains("NEFT") ? " NEFT is paid in half-hourly batches, so it can arrive too late." : string.Empty;
+        var standIn = model.Sandbox
+            ? $"""
+              <form method="post" action="{token}/sandbox-transfer" class="buttons">
+                <input type="hidden" name="attempt" value="{attempt.AttemptId}">
+                <button type="submit" name="send" value="exact">Send {amount} (sandbox)</button>
+                <button type="submit" name="send" value="wrong" class="secondary">Send a wrong amount (sandbox)</button>
+              </form>
+              <p class="note">There is no real bank in the sandbox, so these buttons stand in for your bank's app. Never send real money to this account.</p>
+              """
+            : string.Empty;
+        return $"""
+            <section class="option">
+              <h2>Send {amount} by bank transfer</h2>
+              <dl class="details">
+                <dt>Beneficiary name</dt><dd>{Html.Encode(to.Beneficiary)}</dd>
+                <dt>Account number</dt><dd><code>{Html.Encode(to.AccountNumber)}</code>{CopyButton(to.AccountNumber, "account number")}</dd>
+                <dt>IFSC</dt><dd><code>{Html.Encode(to.Ifsc)}</code>{CopyButton(to.Ifsc, "IFSC")}</dd>
+                <dt>Bank</dt><dd>{Html.Encode(to.BankName)}</dd>
+                <dt>Amount</dt><dd>{amount}{CopyButton(to.AmountToCopy, "amount")}</dd>
+              </dl>
+              <ul class="warnings">
+                <li>This account is for this payment only.</li>
+                <li>Send exactly {amount}. A different amount is sent back to you.</li>
+                <li>It must reach us by {Html.Encode(to.By)}. Money that arrives later is sent back to you.</li>
+                <li>Send it by {Html.Encode(networks)}.{batches}</li>
+              </ul>
+              <p class="note">This page updates by itself once your money arrives.</p>
+            </section>
+            {standIn}
+            """;
+    }
+
+    private static string CopyButton(string value, string what) =>
+        $"""<button type="button" class="secondary copy" data-copy="{Html.Encode(value)}" aria-label="Copy {what}">Copy</button>""";
 
     // No field ever carries a value: what was typed is never put back into a page.
     private static string UpiForm(CheckoutPageModel model, string token) => $"""
@@ -376,6 +473,10 @@ public static partial class CheckoutPage
         button.copy { width: auto; margin: 0 0 12px; padding: 8px 12px; font-size: 14px; font-weight: 600; }
         .warnings { margin: 4px 0 0; padding: 0 0 0 20px; color: var(--muted); font-size: 14px; }
         .warnings li { margin: 0 0 6px; }
+        dl.details { margin: 0 0 8px; }
+        dl.details dt { color: var(--muted); font-size: 13px; }
+        dl.details dd { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin: 0 0 10px; font-weight: 600; overflow-wrap: anywhere; }
+        dl.details button.copy { margin: 0; padding: 4px 10px; }
         .status { display: flex; gap: 12px; align-items: flex-start; padding: 16px; border-radius: 12px; }
         .status.ok { background: color-mix(in srgb, var(--ok) 12%, transparent); color: var(--ok); }
         .status.neutral { background: color-mix(in srgb, var(--muted) 14%, transparent); color: var(--muted); }
@@ -391,19 +492,20 @@ public static partial class CheckoutPage
           const main = document.querySelector('main');
           const status = main.dataset.status;
           const attempt = main.dataset.attempt || '';
+          const moneyBack = main.dataset.moneyBack || '';
           let left = Number(main.dataset.secondsLeft || 0);
           const countdown = document.getElementById('countdown');
           if (countdown) {
             const show = () => { countdown.textContent = Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0'); };
             const timer = setInterval(() => { left = Math.max(0, left - 1); show(); if (left === 0) { clearInterval(timer); location.reload(); } }, 1000);
           }
-          if (status === 'AwaitingPayment' || status === 'Confirming' || status === 'RefundStarted') {
+          if (status === 'AwaitingPayment' || status === 'Confirming' || status === 'RefundStarted' || moneyBack.startsWith('held')) {
             setInterval(async () => {
               try {
                 const response = await fetch(main.dataset.statusUrl, { cache: 'no-store', headers: { Accept: 'application/json' } });
                 if (response.ok) {
                   const now = await response.json();
-                  if (now.status !== status || (now.attempt || '') !== attempt) { location.reload(); }
+                  if (now.status !== status || (now.attempt || '') !== attempt || (now.moneyBack || '') !== moneyBack) { location.reload(); }
                 }
               } catch { /* try again on the next tick */ }
             }, 5000);
