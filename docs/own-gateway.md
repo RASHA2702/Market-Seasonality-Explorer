@@ -102,7 +102,7 @@ is a question for the lawyer and for partner talks, not the next piece of code.
 
 **Recommended order:** the held-payments part of M2, then M8 and M9 (without them only one direction of the goal exists),
 then M3 (refunds and disputes), M4 (balances, fees and the payout schedule, which M9 feeds), M5, M6 and M7. It was followed:
-M1 to M5, M8 and M9 are built, in the sandbox (2026-12-22); M6 and M7 remain.
+M1 to M5, M8 and M9 are built, in the sandbox (2026-12-22); M6 is under way, and M7 remains.
 
 ## Milestones
 
@@ -162,8 +162,9 @@ charged.
 | Daily limit per merchant | What the merchant has taken or has in progress over a rolling 24 hours, with this payment, may not pass the limit. | ₹100,000 (`MerchantDailyLimit`); ₹1,000,000 for a verified merchant (`VerifiedMerchantDailyLimit`) |
 | Velocity | One card or UPI address may be tried only so often, across all merchants (card testing), and so may one merchant's customers together. | 5 tries in 60 minutes (`MaxTriesPerInstrument`, `InstrumentWindowMinutes`); 60 tries in 10 minutes (`MaxTriesPerMerchant`, `MerchantWindowMinutes`) |
 
-- **Verified merchants.** The higher tier is for merchants that have passed full business verification (KYB). Until onboarding
-  is built (M6) you name them in `VerifiedMerchants`; nobody is verified by default.
+- **Verified merchants.** The higher tier is for merchants that have passed full business verification (KYB). A reviewer puts a
+  merchant the gateway keeps itself on it, with a reason (M6); one kept in the settings is named in `VerifiedMerchants`. Nobody is
+  verified by default, and until the verification itself is built (6c) both are a person's word.
 - **Decline reasons.** Each rule has its own code and its own customer wording, which says what to do next without giving
   the limit away. Because the network was never asked, those messages may say nothing was charged. A person sees which rule
   declined a payment in the attempt's history.
@@ -353,9 +354,9 @@ simulated stablecoin transfer to the merchant's wallet is sent.
 spread). Every payment settles the moment its crypto is bought, as one transfer. No merchant has a balance: the books know what a
 payment owes its merchant only for the seconds before the transfer. What merchants owe for refunds and disputes only grows.
 
-1. **Terms live with the merchant's other settings** (`Gateway:ApiKeys:Clients:N:Fees` and `...:SettlementSchedule`) until M6
-   moves them into the product. A merchant can read its own terms and cannot change them. A merchant with none gets the global
-   rules.
+1. **Terms live with the merchant's other settings** (`Gateway:ApiKeys:Clients:N:Fees` and `...:SettlementSchedule`), and, for a
+   merchant the gateway keeps itself (M6), in its account, where a reviewer sets them. A merchant can read its own terms and cannot
+   change them. A merchant with none gets the global rules.
 2. **Fee terms.** A merchant's percentage replaces the global one. An optional fixed fee and an optional minimum fee are in
    rupees; the minimum is a floor on the percentage fee plus the fixed fee. GST stays at the global rate and is charged on the
    whole fee. Fixed and minimum fees apply to payments priced in rupees (the only currency cards and UPI take here); a payment
@@ -388,10 +389,9 @@ The fee is the percentage (rounded up) plus the fixed fee, never less than the m
 The fixed and the minimum fee are in rupees, so they apply to payments priced in rupees (card and UPI orders, and payments in
 crypto priced in rupees, converted at the quote's market rate and rounded up); a payment in another currency pays the percentage
 only. The gateway's own rules take the same two figures (`Gateway:Pricing:FixedServiceFee` and `MinimumServiceFee`, 0 to start).
-They are checked when the API starts, are read through the merchant directory (`MerchantDirectory`: today it answers from the
-merchant's settings; M6 adds the merchants the gateway keeps itself), are applied when a quote is made, and are marked on the
-quote's pricing version
-(`sandbox-2/acme`). A merchant reads its terms with `GET /v1/pricing`. Nothing in the database changed.
+They are checked when the API starts, are read through the merchant directory (`MerchantDirectory`, which answers from the
+merchant's settings and, since M6, from the accounts the gateway keeps itself), are applied when a quote is made, and are marked on
+the quote's pricing version (`sandbox-2/acme`). A merchant reads its terms with `GET /v1/pricing`. Nothing in the database changed.
 
 **Built (second part, 4b, 2026-12-18): a merchant's balance and statement.** `GET /v1/balance` and `GET /v1/statement` show a
 merchant what the gateway is holding for it (`waitingToSettle`, the payable account) and what it owes the gateway
@@ -647,6 +647,21 @@ the merchants of the settings and of the storage alike, payments only for active
 address, with the secrets among them encrypted; the console opens and invites merchants. 6c business verification on test
 businesses, the reviewer's decision and the higher tier. 6d the merchant's dashboard: balance, payments, refunds, disputes and
 payouts. 6e docs, a real run with pictures and the summary.
+
+**Built (first part, 6a, 2026-12-22): merchants kept by the gateway.** A reviewer opens a merchant's account through the API
+(`/v1/review/merchants`), activates, suspends and resumes it, and sets its name, its limits, its fees and its payout schedule,
+each time with a reason. Nothing is edited in the settings and nothing restarts: a change counts from the next request, on every
+instance. Everything done to an account stays in its history. Migration 034 keeps the account, the history and the API keys, and
+the database refuses what the code refuses. Every part of the gateway asks one place about a merchant (`MerchantDirectory`), so
+a merchant in the settings and one kept here are treated alike. Only an active merchant takes payments: the check is made for a
+quote, an order, a payment in crypto, and each time a customer starts to pay. The code that makes, shows and revokes API keys is
+built and tested, and the API accepts such a key; the merchant's own page for them comes in 6b. The nightly backup check now
+asks the database which tables must never lose a row, instead of keeping a list of eight: it compares 32, the merchants' among
+them. **Known limits:** an account opened here cannot be used from outside until 6b, because only the merchant can make a key;
+it has no webhook and no return address until then. Activating an account is the reviewer's own word until 6c. A merchant in the
+settings cannot be suspended, only taken out of them, after which its customers cannot pay. A checkout page left open does not
+notice that a merchant was resumed until it is loaded again. Accounts cannot be closed, the list shows every merchant at once,
+and the console has no page for merchants yet.
 
 **For the lawyer** (A7, and question 18 on the verification company): what checks the RBI's rules for payment aggregators and its
 KYC rules ask for on a merchant (which documents, which owners and signatories, whether the address must be visited, lighter checks

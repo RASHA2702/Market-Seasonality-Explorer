@@ -61,24 +61,31 @@ public sealed class PostgresMerchantTests(PostgresFixture fixture)
     }
 
     [Fact]
-    public async Task AMerchantWithNoTermsOfItsOwn_HasNoneWhenReadBack_AndTermsCanBeTakenAwayAgain()
+    public async Task EveryPartOfTheNameAndTheTerms_IsSavedWhenItChanges_AndTermsCanBeTakenAwayAgain()
     {
         await using var services = fixture.BuildServices(new ManualTimeProvider(Start));
         var registry = services.GetRequiredService<MerchantRegistry>();
         var id = NewId();
         await registry.OpenAsync(id, "Plain", MerchantFeeTerms.None, MerchantScheduleTerms.None, "asha", Why, None);
-        Assert.Equal((MerchantFeeTerms.None, MerchantScheduleTerms.None), await TermsAsync());
+        Assert.Equal(("Plain", MerchantFeeTerms.None, MerchantScheduleTerms.None), await SetUpAsync());
 
-        await registry.SetTermsAsync(id, new MerchantFeeTerms(FixedFee: 0m), new MerchantScheduleTerms(CutOff: TimeOnly.MinValue), "asha", Why, None);
-        Assert.Equal((new MerchantFeeTerms(FixedFee: 0m), new MerchantScheduleTerms(CutOff: TimeOnly.MinValue)), await TermsAsync());
+        await registry.RenameAsync(id, "Plain and Simple", "asha", Why, None);
+        foreach (var (fees, schedule) in new[]
+        {
+            (new MerchantFeeTerms(FixedFee: 0m), new MerchantScheduleTerms(CutOff: TimeOnly.MinValue)),
+            (new MerchantFeeTerms(75, 1m, 2m), new MerchantScheduleTerms(SettlementMode.Daily, new TimeOnly(9, 0), 2)),
+            (new MerchantFeeTerms(80, 3m, 4m), new MerchantScheduleTerms(SettlementMode.Immediate, new TimeOnly(9, 30), 3)),
+            (MerchantFeeTerms.None, MerchantScheduleTerms.None),
+        })
+        {
+            await registry.SetTermsAsync(id, fees, schedule, "asha", Why, None);
+            Assert.Equal(("Plain and Simple", fees, schedule), await SetUpAsync());
+        }
 
-        await registry.SetTermsAsync(id, MerchantFeeTerms.None, MerchantScheduleTerms.None, "asha", Why, None);
-        Assert.Equal((MerchantFeeTerms.None, MerchantScheduleTerms.None), await TermsAsync());
-
-        async Task<(MerchantFeeTerms, MerchantScheduleTerms)> TermsAsync()
+        async Task<(string, MerchantFeeTerms, MerchantScheduleTerms)> SetUpAsync()
         {
             var details = (await registry.GetAsync(id, None)).Details;
-            return (details.Fees, details.Schedule);
+            return (details.Name, details.Fees, details.Schedule);
         }
     }
 
@@ -120,8 +127,8 @@ public sealed class PostgresMerchantTests(PostgresFixture fixture)
         await using var services = fixture.BuildServices(new ManualTimeProvider(Start));
         var store = services.GetRequiredService<IMerchantStore>();
         var id = NewId();
-        await store.AddAsync(Open(id), None);
-        var first = (await store.FindAsync(id, None))!;
+        var first = Open(id);
+        await store.AddAsync(first, None); // which can be changed and saved without reading it back
         var second = (await store.FindAsync(id, None))!;
         first.Activate("asha", Why, Start);
         second.Rename("Another", "asha", Why, Start);
@@ -209,14 +216,18 @@ public sealed class PostgresMerchantTests(PostgresFixture fixture)
         await using var services = fixture.BuildServices(new ManualTimeProvider(Start));
         var store = services.GetRequiredService<IMerchantStore>();
         string[] ids = [NewId(), NewId(), NewId()];
+        var twins = NewId(); // two opened at one moment, the later ID first
+        string[] together = [twins + "-b", twins + "-a"];
         await store.AddAsync(Open(ids[0], at: Start.AddHours(1)), None);
         await store.AddAsync(Open(ids[1], at: Start.AddHours(3)), None);
         await store.AddAsync(Open(ids[2], at: Start.AddHours(2)), None);
+        await store.AddAsync(Open(together[0], at: Start.AddHours(4)), None);
+        await store.AddAsync(Open(together[1], at: Start.AddHours(4)), None);
 
-        var listed = (await store.ListAsync(None)).Where(merchant => ids.Contains(merchant.ClientId)).ToList(); // every test shares one database
+        var listed = (await store.ListAsync(None)).Where(merchant => ids.Concat(together).Contains(merchant.ClientId)).ToList(); // every test shares one database
 
-        Assert.Equal([ids[1], ids[2], ids[0]], listed.Select(merchant => merchant.ClientId));
-        Assert.Equal((await store.FindAsync(ids[1], None))!.Details, listed[0]);
+        Assert.Equal([together[1], together[0], ids[1], ids[2], ids[0]], listed.Select(merchant => merchant.ClientId));
+        Assert.Equal((await store.FindAsync(ids[1], None))!.Details, listed[2]);
         var found = await store.FindDetailsAsync([ids[2], "nobody-at-all", ids[0]], None);
         Assert.Equal(new[] { ids[0], ids[2] }.Order(StringComparer.Ordinal), found.Select(merchant => merchant.ClientId));
         Assert.Empty(await store.FindDetailsAsync([], None));

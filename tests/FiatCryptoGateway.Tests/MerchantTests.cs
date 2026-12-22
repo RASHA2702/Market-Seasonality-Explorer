@@ -71,7 +71,8 @@ public sealed class MerchantTests
     [Theory]
     [InlineData("Acme Books")]
     [InlineData("आचार्य पुस्तकालय")]
-    [InlineData("ന്‍മ ബുക്സ്")] // written with a joiner
+    [InlineData("ന്\u200Dമ ബുക്സ്")] // written with one of the two joiners
+    [InlineData("ಸಾಫ್ಟ್\u200Cವೇರ್")] // written with the other
     [InlineData("Café & Co. #1 (Pune)")]
     [InlineData("🙂")]
     public void AName_IsAnythingAPersonCanRead(string name)
@@ -88,16 +89,21 @@ public sealed class MerchantTests
     [InlineData("Acme\nBooks")]
     [InlineData("Acme\u202Eskoob")] // turns the rest of the text around
     [InlineData("Acme\u200BBooks")] // a space nobody can see
-    [InlineData("Acme\u2028Books")]
+    [InlineData("Acme\u2028Books")] // a new line
+    [InlineData("Acme\u2029Books")] // a new paragraph
     [InlineData("Acme\uE000")]
     [InlineData("Acme\uFFFD")]
+    [InlineData("Acme\u0378")] // no such character
     public void ANameThatHidesSomething_IsRefused(string? name)
     {
         Assert.False(MerchantIds.IsValidName(name));
         Assert.Equal(
             "INVALID_MERCHANT_NAME",
-            Assert.Throws<GatewayRuleException>(
-                () => Merchant.Open("acme", name, MerchantFeeTerms.None, MerchantScheduleTerms.None, "asha", Why, Now)).Code);
+            Refused(() => Merchant.Open("acme", name, MerchantFeeTerms.None, MerchantScheduleTerms.None, "asha", Why, Now)));
+        var merchant = Open();
+        Assert.Equal("INVALID_MERCHANT_NAME", Refused(() => merchant.Rename(name, "asha", Why, Now)));
+        Assert.Equal("Acme", merchant.Details.Name);
+        Assert.Single(merchant.History);
     }
 
     [Fact]
@@ -272,6 +278,21 @@ public sealed class MerchantTests
     }
 
     [Fact]
+    public void AReasonGivenForRevokingAKey_IsOneThatCanBeKept_OrTheKeyStaysInUse()
+    {
+        var merchant = Open();
+        var id = merchant.AddKey(Guid.NewGuid(), Hash('a'), "x9Zk", null, "acme", Now).KeyId;
+
+        foreach (var reason in new[] { "", "  ", new string('x', Merchant.MaxReasonLength + 1) })
+        {
+            Assert.Equal("REASON_REQUIRED", Refused(() => merchant.RevokeKey(id, "asha", reason, Now)));
+        }
+
+        Assert.True(Assert.Single(merchant.Keys).IsActive);
+        Assert.Equal(2, merchant.History.Count);
+    }
+
+    [Fact]
     public void FiveKeysCanBeInUse_AndARevokedOneMakesRoom()
     {
         var merchant = Open();
@@ -310,6 +331,7 @@ public sealed class MerchantTests
 
         Assert.Throws<ArgumentException>(() => merchant.AddKey(Guid.NewGuid(), "gwk_test_the-key-itself", "self", null, "acme", Now));
         Assert.Throws<ArgumentException>(() => merchant.AddKey(Guid.NewGuid(), Hash('a').ToUpperInvariant(), "x9Zk", null, "acme", Now));
+        Assert.Throws<ArgumentException>(() => merchant.AddKey(Guid.NewGuid(), Hash('a')[1..], "x9Zk", null, "acme", Now));
         Assert.Throws<ArgumentException>(() => merchant.AddKey(Guid.NewGuid(), Hash('a'), "x9Zk7", null, "acme", Now));
         foreach (var label in new[] { "", " ", "two\nlines", "Web\u202Eetis", new string('l', Merchant.MaxLabelLength + 1) })
         {

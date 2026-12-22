@@ -1,5 +1,27 @@
 # Change log
 
+## 2026-12-22 — M6, first part: merchants the gateway keeps itself
+
+- **A merchant can be added without editing settings or restarting.** A reviewer opens its account through the API
+  (`/v1/review/merchants`). The account takes no payments until a reviewer activates it, and can be suspended and resumed. The
+  reviewer also sets its name, its limits, its fees and its payout schedule. Every change needs a reason, counts from the next request
+  on, on every instance, and is kept in the merchant's history with who made it and when.
+- **Only an active merchant takes payments.** While a merchant is suspended it gets no new quotes, orders or payments in crypto, and the
+  checkout page of an order it made earlier says that it cannot take payments and offers no way to pay. What had already begun goes
+  on and is settled as usual, and the merchant can still read everything, refund its customers and answer disputes.
+- **API keys of its own.** The gateway can make, recognise and revoke a merchant's API keys (`gwk_test_...`). It keeps a key's hash and
+  last four characters, never the key; staff can revoke one and cannot make or see one. The merchant's own page for them comes next.
+- **Merchants in the settings work as before.** The two kinds never share an ID, and the API does not start when its settings name a
+  merchant it already keeps. Everything in the gateway that needs to know something about a merchant now asks one place.
+- **Migration 034** keeps the accounts, their history and the API keys, and refuses what the code refuses.
+- **The nightly backup check covers every table that must not lose a row.** It compared row counts for a fixed list of eight tables that
+  had not grown with the gateway, so a copy that lost, say, a merchant's history would have passed. It now asks the database which
+  tables may never have a row deleted (32 today), compares them all, and fails when the copy does not protect the same ones.
+- **Known limits:** an account opened here cannot be used from outside yet, because only the merchant can make an API key, on a sign-in
+  that is the next part; its webhook and return address come with it. Nothing checks the merchant's business yet: activating an
+  account is the reviewer's own word. Accounts cannot be closed, the list shows every merchant at once, and the console has no page
+  for merchants.
+
 ## 2026-12-22 — M5, last part: all four payment methods checked together
 
 - **The container check pays by netbanking and bank transfer too.** CI starts the real image behind the HTTPS proxy with PostgreSQL,

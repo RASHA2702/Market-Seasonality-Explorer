@@ -260,6 +260,13 @@ BEGIN
     PERFORM pg_temp.must_refuse('two keys with one ID', $q$SELECT pg_temp.new_key(1, hash => repeat('9', 64))$q$, 'merchant_api_key_pkey');
     RAISE NOTICE 'ok: a key belongs to one merchant';
 
+    PERFORM pg_temp.must_refuse(
+        'a key numbered by hand',
+        $q$INSERT INTO gateway.merchant_api_key (key_id, key_number, client_id, key_sha256, hint, created_at, created_by)
+           VALUES ('d0000000-0000-0000-0000-000000000099', 1, 'merchant-034', repeat('8', 64), 'x9Zk', '2026-12-22T00:00:00Z', 'merchant-034')$q$,
+        '428C9 cannot insert a non-DEFAULT value into column "key_number"');
+    RAISE NOTICE 'ok: keys are numbered in the order they are made';
+
     FOREACH other_column IN ARRAY ARRAY[
         'key_id = gen_random_uuid()', 'key_number = DEFAULT', 'client_id = ''long-034''', 'key_sha256 = repeat(''9'', 64)', 'hint = ''9999''',
         'label = NULL', 'label = ''Another''', 'created_at = created_at - interval ''1 day''', 'created_by = ''asha'''] LOOP

@@ -28,13 +28,14 @@ public sealed class MerchantRegistryTests
         var registry = Registry();
         await registry.OpenAsync(" acme ", " Acme Books ", new MerchantFeeTerms(100), MerchantScheduleTerms.None, "asha", Why, None);
         _time.Advance(TimeSpan.FromHours(1));
+        await registry.OpenAsync("initech", "Initech", MerchantFeeTerms.None, MerchantScheduleTerms.None, "ravi", Why, None);
         await registry.OpenAsync("globex", "Globex", MerchantFeeTerms.None, MerchantScheduleTerms.None, "ravi", Why, None);
 
         var acme = await registry.GetAsync("acme", None);
 
         Assert.Equal(("Acme Books", MerchantStatus.Onboarding, 100, Start), (acme.Details.Name, acme.Status, acme.Details.Fees.ServiceFeeBasisPoints, acme.Details.OpenedAt));
         Assert.Equal(1, acme.Version);
-        Assert.Equal(["globex", "acme"], (await registry.ListAsync(None)).Select(merchant => merchant.ClientId));
+        Assert.Equal(["globex", "initech", "acme"], (await registry.ListAsync(None)).Select(merchant => merchant.ClientId)); // two at one moment: by ID
     }
 
     [Theory]
@@ -153,9 +154,13 @@ public sealed class MerchantRegistryTests
         await registry.OpenAsync("globex", "Globex", MerchantFeeTerms.None, MerchantScheduleTerms.None, "asha", Why, None);
         var (key, _) = await registry.CreateKeyAsync("acme", null, None);
 
-        Assert.Equal(
-            "REASON_REQUIRED",
-            (await Assert.ThrowsAsync<GatewayRuleException>(() => registry.RevokeKeyByReviewerAsync("acme", key.KeyId, "asha", " ", None))).Code);
+        foreach (var missing in new[] { null, "", " " })
+        {
+            Assert.Equal(
+                "REASON_REQUIRED",
+                (await Assert.ThrowsAsync<GatewayRuleException>(() => registry.RevokeKeyByReviewerAsync("acme", key.KeyId, "asha", missing, None))).Code);
+        }
+
         Assert.Equal(
             "API_KEY_NOT_FOUND", (await Assert.ThrowsAsync<ResourceNotFoundException>(() => registry.RevokeKeyAsync("globex", key.KeyId, None))).Code);
         Assert.Equal(
@@ -216,13 +221,22 @@ public sealed class MerchantRegistryTests
         await _store.RecordKeyUseAsync(key.KeyId, Start.AddHours(1), None);
         Assert.Equal(Start.AddMinutes(1), await LastUseAsync());
 
-        async Task<DateTimeOffset?> LastUseAsync() => (await _store.FindKeyAsync(MerchantApiKeys.Hash(secret), None))!.Key.LastUsedAt;
+        async Task<DateTimeOffset?> LastUseAsync()
+        {
+            var found = (await _store.FindKeyAsync(MerchantApiKeys.Hash(secret), None))!.Key;
+            Assert.Equal(found, (await _store.FindAsync("acme", None))!.FindKey(key.KeyId)); // and the merchant's own list of keys agrees
+            return found.LastUsedAt;
+        }
     }
 
     [Fact]
     public async Task AStaleCopy_CannotOverwriteANewerChange_AndACopyIsNotTheStoredOne()
     {
-        await Registry().OpenAsync("acme", "Acme", MerchantFeeTerms.None, MerchantScheduleTerms.None, "asha", Why, None);
+        var opened = Merchant.Open("acme", "Acme", MerchantFeeTerms.None, MerchantScheduleTerms.None, "asha", Why, Start);
+        Assert.True(await _store.AddAsync(opened, None));
+        Assert.Equal(1, opened.Version);
+        opened.Activate("asha", Why, Start);
+        Assert.Equal(MerchantStatus.Onboarding, (await _store.FindAsync("acme", None))!.Status); // it was kept as it was then
         var first = (await _store.FindAsync("acme", None))!;
         var second = (await _store.FindAsync("acme", None))!;
         first.Activate("asha", Why, Start);

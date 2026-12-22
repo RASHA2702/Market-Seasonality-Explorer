@@ -31,7 +31,7 @@ public sealed class MerchantDirectoryTests
         Assert.Equal(MerchantTier.Verified, await directory.TierAsync("acme", None));
         Assert.Equal(100, (await directory.TermsAsync("acme", None)).Fees.ServiceFeeBasisPoints);
         Assert.Equal(MerchantStatus.Active, Acme.Status);
-        Assert.Equal(0, _kept.Questions); // the settings know, so the storage is not asked
+        Assert.Empty(_kept.Asked); // the settings know, so the storage is not asked
     }
 
     [Fact]
@@ -105,7 +105,7 @@ public sealed class MerchantDirectoryTests
         Assert.Equal(
             [("acme", "Acme Books"), ("globex", "Globex Tea"), ("gone", "gone"), ("initech", "Initech")],
             names.OrderBy(name => name.Key, StringComparer.Ordinal).Select(name => (name.Key, name.Value)));
-        Assert.Equal(1, _kept.Questions);
+        Assert.Equal(["initech", "gone", "globex"], Assert.Single(_kept.Asked)); // and not about the one in the settings
     }
 
     [Fact]
@@ -127,16 +127,16 @@ public sealed class MerchantDirectoryTests
         Assert.Null(any.WebhookTarget("acme"));
     }
 
-    /// <summary>The in-memory store, counting how often it is asked about merchants.</summary>
+    /// <summary>The in-memory store, noting which merchants it is asked about, one entry for each question.</summary>
     private sealed class CountingStore : IMerchantStore
     {
         private readonly InMemoryMerchantStore _store = new();
 
-        public int Questions { get; private set; }
+        public List<IReadOnlyCollection<string>> Asked { get; } = [];
 
         public Task<IReadOnlyList<MerchantDetails>> FindDetailsAsync(IReadOnlyCollection<string> clientIds, CancellationToken cancellationToken)
         {
-            Questions++;
+            Asked.Add(clientIds);
             return _store.FindDetailsAsync(clientIds, cancellationToken);
         }
 

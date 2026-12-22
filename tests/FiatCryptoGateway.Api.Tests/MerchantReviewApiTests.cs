@@ -121,6 +121,7 @@ public sealed class MerchantReviewApiTests(GatewayApiFactory factory) : IClassFi
              ("TermsChanged", "Fees: minimum fee ₹25.50. Payouts: daily, 1 day after the cut-off."),
              ("TermsChanged", "Fees: the gateway's. Payouts: the gateway's schedule.")],
             standard.History.Skip(3).Select(action => (action.Action, action.Detail)));
+        Assert.All(standard.History.Skip(3), action => Assert.Equal((TestReviewer.Username, Why), (action.Actor, action.Reason)));
     }
 
     [Theory]
@@ -187,20 +188,35 @@ public sealed class MerchantReviewApiTests(GatewayApiFactory factory) : IClassFi
     {
         using var reviewer = await factory.SignInReviewerAsync();
         var kept = await KeptMerchants.OpenAsync(factory);
+        var active = await KeptMerchants.ActiveAsync(factory);
+        var suspended = await KeptMerchants.ActiveAsync(factory);
+        await KeptMerchants.SuspendAsync(factory, suspended);
 
-        (string Change, object Body)[] withoutReason =
-        [
-            ("activate", new { }), ("name", new { name = "Another" }), ("tier", new { tier = "Verified" }), ($"keys/{kept.KeyId}/revoke", new { reason = " " }),
-        ];
-        foreach (var (change, body) in withoutReason)
+        foreach (var reason in new[] { null, " " })
         {
-            Assert.Equal((change, "REASON_REQUIRED"), (change, await RefusalAsync(reviewer, kept.Id, change, body)));
+            (string Merchant, string Change, object Body)[] changes =
+            [
+                (kept.Id, "activate", new { reason }),
+                (active.Id, "suspend", new { reason }),
+                (suspended.Id, "resume", new { reason }),
+                (kept.Id, "name", new { name = "Another", reason }),
+                (kept.Id, "tier", new { tier = "Verified", reason }),
+                (kept.Id, "terms", new { fees = new { fixedFee = 1 }, schedule = new { }, reason }),
+                (kept.Id, $"keys/{kept.KeyId}/revoke", new { reason }),
+            ];
+            foreach (var (merchant, change, body) in changes)
+            {
+                Assert.Equal((change, "REASON_REQUIRED"), (change, await RefusalAsync(reviewer, merchant, change, body)));
+            }
         }
 
         Assert.Equal("INVALID_REQUEST", await RefusalAsync(reviewer, kept.Id, "tier", new { tier = "Gold", reason = Why }));
         Assert.Equal("INVALID_REQUEST", await RefusalAsync(reviewer, kept.Id, "tier", new { reason = Why }));
         Assert.Equal("INVALID_MERCHANT_NAME", await RefusalAsync(reviewer, kept.Id, "name", new { reason = Why }));
+        Assert.Equal("INVALID_REQUEST", await RefusalAsync(reviewer, kept.Id, "name", new { name = "Another", reason = Why, tier = "Verified" })); // one thing at a time
+        Assert.Equal("INVALID_REQUEST", await RefusalAsync(reviewer, kept.Id, "tier", new { tier = "Verified", reason = Why, name = "Another" }));
         Assert.Equal(["Opened", "KeyCreated"], (await GetAsync(reviewer, kept.Id)).History.Select(action => action.Action));
+        Assert.Equal(("Active", "Suspended"), ((await GetAsync(reviewer, active.Id)).Status, (await GetAsync(reviewer, suspended.Id)).Status));
     }
 
     [Fact]

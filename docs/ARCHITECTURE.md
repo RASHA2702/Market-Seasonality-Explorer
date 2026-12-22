@@ -81,8 +81,9 @@ none), on top of the fee so the merchant pays the fee plus the GST, rounded up t
 spread. The quote shows the fee and the GST as separate figures, and the figures always add up:
 paid = fee + GST + converted. Quotes made before this change carry no GST.
 
-A merchant can be given its own fee terms (`Gateway:ApiKeys:Clients:N:Fees`): a percentage in place of the gateway's, a fixed fee
-and a minimum fee in rupees, each replacing only its own part of the gateway's rules. The fee is then the percentage, rounded
+A merchant can be given its own fee terms (by a reviewer, or in `Gateway:ApiKeys:Clients:N:Fees` for a merchant kept in the
+settings): a percentage in place of the gateway's, a fixed fee and a minimum fee in rupees, each replacing only its own part of the
+gateway's rules. The fee is then the percentage, rounded
 up, plus the fixed fee, and never less than the minimum; GST is charged on that whole fee. The terms reach the quote through the
 merchant directory (`MerchantDirectory`), are applied once, when the quote is made, and are marked on the quote's pricing version
 (`sandbox-2/acme`), so every payment can be traced to the rules that priced it. The fixed and the minimum fee are in rupees: a
@@ -265,8 +266,9 @@ for its tests. Only the chosen one is the order flow's provider and the source r
   only the allowed currencies (rupees), a cap on one payment, a limit on what the merchant has taken or has in progress
   over a rolling 24 hours, how often one card or UPI address may be tried (across all merchants, to slow card testing; a bank
   is not counted, as all its customers share its name), and
-  how many tries a merchant's customers get in a short window. A merchant listed in `VerifiedMerchants` (full business
-  verification) gets the higher caps; nobody is verified by default. The first rule that fails declines the payment: it is
+  how many tries a merchant's customers get in a short window. A merchant on the `Verified` tier (full business verification: put
+  there by a reviewer, or named in `VerifiedMerchants` when it is kept in the settings) gets the higher caps; nobody is verified by
+  default. The first rule that fails declines the payment: it is
   saved as a declined attempt with the rule's own code (so a person can see which), the network is never asked, nothing is
   charged, and a waiting attempt of the same order is left alone. A merchant's payments are judged and saved one at a time
   under a merchant lock, taken inside the order's payment lock and let go before the network is asked, so two payments
@@ -456,6 +458,31 @@ check, and changed under a per-merchant lock on every instance.
   the page itself never scrolls sideways. A tile is highlighted when its count is above zero, when it shows a bad
   state, or when its renderer says so explicitly (the backup tile shows an age as text, not a count).
 
+## Merchants
+
+A merchant is kept in one of two places: the gateway's settings (`Gateway:ApiKeys:Clients`, read when it starts), or the gateway's
+own storage, where a reviewer opens and changes its account while the gateway runs.
+
+- **One place to ask.** Whatever needs to know something about a merchant (its name, limits, terms, return address, or whether it may
+  take payments) asks `MerchantDirectory`, which answers for both kinds. Nothing about an account is cached, so a change by staff
+  counts from the next question on, on every instance. A merchant in the settings always counts as active.
+- **The account.** `Merchant` (in the domain, with no I/O) holds how the merchant is set up, its API keys and its history, and is
+  loaded and saved as a unit with a version check. `MerchantRegistry` makes one change to a merchant at a time, under a per-merchant
+  lock. An account starts onboarding, on the standard limits. It is activated once, and can then be suspended and resumed. Setting
+  something to what it already is records nothing.
+- **What a status stops.** An account that is not active is refused where new business starts: a quote, an order, a payment in crypto,
+  and a customer's try to pay an order made earlier (`RequireActiveAsync`, before the risk rules, so a refused try counts against
+  no card). A suspended one is also refused a new wallet, payout account or API key (`RequireNotSuspendedAsync`). Everything else goes
+  on: what was taken is settled, and the merchant can still read, refund and withdraw.
+- **API keys.** A key is `gwk_test_` and 256 random bits, shown once, to the merchant that made it. The gateway keeps its SHA-256, its
+  last four characters, a label, who made it and when it was last used (to the minute). Only text with a key's exact form is looked up.
+  A merchant has at most five keys in use; a revoked one stays on record and stops working with the next request. Staff can revoke a
+  key; they cannot make or see one.
+- **IDs.** One table (`gateway.api_client`) holds the ID of every merchant there ever was, with who keeps it (`source`, which never
+  changes). An ID is never given twice, nor to a reviewer's username or a name the gateway uses for itself, so a name in the books, a
+  history or a log means one party. The API does not start when its settings name a merchant it already keeps, or a reviewer who has
+  a merchant's ID.
+
 ## Reviewer sign-in
 
 Each reviewer is a person with their own account; there are no reviewer API keys (an API client with the `Reviewer`
@@ -525,6 +552,9 @@ The schema enforces in the database what the domain enforces in code:
   holder is blocked can never be approved, and a reviewer's decision always has a reason. The masked form the gateway shows
   cannot hold more than four digits in a row, so a whole account number cannot be stored by mistake (the payout partner holds the
   details);
+- a merchant's account (migration 034) starts onboarding on the standard limits, moves one status at a time and one version at a
+  time, and is never deleted; its history is append-only, and every entry in it but one about a key has a reason; an API key can only
+  be used and then revoked once, its last use never moves back, and a revoked key never changes again;
 - a journal entry belongs to an order or to a crypto payment: the foreign key to orders was replaced by a check at commit
   that the entry's subject exists in either table, so an entry for neither is refused (and its payment's change with it).
 
@@ -608,9 +638,11 @@ The container setup (`Dockerfile`, `docker-compose.yml`, `deploy/`) puts the API
 ## Deliberately not built yet
 
 - Any real provider adapter, real KYC, real prices.
-- An admin UI for merchants and their keys (milestone M6 in [own-gateway.md](own-gateway.md)), and for reviewer accounts
-  (all configured through settings for now): reviewers changing their own password or authenticator, recovery codes, and a
-  reviewer's role limits (for example who may release frozen money).
+- A console page for merchants (reviewers manage them through the API for now), and a merchant's own sign-in, where it makes its API
+  keys and sets its webhook: the next steps of milestone M6 in [own-gateway.md](own-gateway.md).
+- Closing a merchant's account for good. It can only be suspended.
+- An admin UI for reviewer accounts (configured through settings for now): reviewers changing their own password or authenticator,
+  recovery codes, and a reviewer's role limits (for example who may release frozen money).
 - Travel Rule data exchange.
 - Settling an order paid in rupees to the merchant's bank account: an order pays stablecoins to the merchant's wallet, and only
   a payment made in a stablecoin can be paid out in rupees (M9).
@@ -618,4 +650,4 @@ The container setup (`Dockerfile`, `docker-compose.yml`, `deploy/`) puts the API
   [compliance-backlog.md](compliance-backlog.md)).
 - Proof that a merchant controls a registered wallet (for example by signing a message), if the partner or the law requires it.
 - Reconciling provider payouts to the company's bank account.
-- Merchants registering their own webhook URLs (needs the private-address protection above).
+- Merchants registering their own webhook URLs (needs the private-address protection above; the next step of M6).
