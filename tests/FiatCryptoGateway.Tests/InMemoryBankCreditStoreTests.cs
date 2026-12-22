@@ -246,6 +246,11 @@ public sealed class InMemoryBankCreditStoreTests
         await _store.SaveAsync(arrivedNextDay, [], None);
         await _store.SaveAsync(paid, [], None);
 
+        // Received on the day it arrived by the bank's clock, whatever became of it, the earliest first.
+        Assert.Equal(["BANK-C", "BANK-D", "BANK-A"], (await _store.ListReceivedBetweenAsync(day, end, None)).Select(credit => credit.BankCreditId));
+        Assert.Equal(["BANK-B"], (await _store.ListReceivedBetweenAsync(end, end.AddDays(1), None)).Select(credit => credit.BankCreditId));
+        Assert.Empty(await _store.ListReceivedBetweenAsync(day.AddDays(-1), day, None));
+
         // Held on the day the money arrived by the bank's clock: not the day the gateway got round to deciding it, and not money that paid a payment.
         Assert.Equal([arrivedLate.CreditId], Ids(await _store.ListHeldBetweenAsync(day, end, None)));
         Assert.Equal([arrivedNextDay.CreditId], Ids(await _store.ListHeldBetweenAsync(end, end.AddDays(1), None)));

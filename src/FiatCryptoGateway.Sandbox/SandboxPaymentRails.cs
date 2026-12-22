@@ -378,6 +378,17 @@ internal sealed class SandboxMoneyMoved
         }
     }
 
+    /// <summary>Each refund it gave, for the network's statement.</summary>
+    public IReadOnlyList<(string Key, DateTimeOffset At, Money Amount)> Refunds()
+    {
+        lock (_gate)
+        {
+            return _captured is { } captured
+                ? [.. _refunds.Select(refund => (refund.Key, refund.Value.At, new Money(refund.Value.Amount, captured.Amount.Asset)))]
+                : [];
+        }
+    }
+
     public CardDisputeNotice Dispute(string railReference, Money? amount, CardDisputeReason reason, DateTimeOffset now)
     {
         lock (_gate)

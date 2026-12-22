@@ -61,6 +61,7 @@ public static class SandboxServiceCollectionExtensions
         services.AddSingleton<IPayoutNetwork>(provider => provider.GetRequiredService<SandboxPayoutNetwork>());
         services.AddSingleton<ISettlementReportSource, SandboxExchangeReport>();      // both reconciled with the books, like the custodian
         services.AddSingleton<ISettlementReportSource, SandboxPayoutReport>();
+        services.AddSingleton<ISettlementReportSource, BankStatementSource>();        // the bank's statement, checked against the transfers recorded
 
         services.AddSingleton<SandboxFiatWebhookHandler>();
         return services;

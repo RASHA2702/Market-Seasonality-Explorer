@@ -85,11 +85,39 @@ public static class Reconciler
         ArgumentNullException.ThrowIfNull(report);
         ArgumentNullException.ThrowIfNull(ledger);
 
-        var entries = ledger
-            .Where(entry => entry.External is { } external && string.Equals(external.Provider, report.Provider, StringComparison.Ordinal))
-            .ToList();
-        var booked = entries.ToLookup(entry => (entry.Kind, entry.External!.Id));
-        var reported = report.Lines.ToLookup(line => (line.Kind, line.Reference));
+        List<SettlementLine> entries =
+        [
+            .. ledger
+                .Where(entry => entry.External is { } external && string.Equals(external.Provider, report.Provider, StringComparison.Ordinal))
+                .Select(entry => new SettlementLine(entry.Kind, entry.External!.Id, entry.OrderId, entry.External.Amount, entry.External.OccurredAt)),
+        ];
+        return Matching(report, entries, windowStart, windowEnd);
+    }
+
+    /// <summary>
+    /// The same comparison, with the gateway's own records of the provider's movements (<see cref="Ports.ISettlementRecordsSource"/>)
+    /// where the books' entries would be: a movement only the provider has is missing in the ledger, one only the records have is
+    /// missing in the report.
+    /// </summary>
+    public static ReconciliationResult CompareRecords(
+        SettlementReport report,
+        IReadOnlyList<SettlementLine> records,
+        DateTimeOffset windowStart,
+        DateTimeOffset windowEnd)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+        ArgumentNullException.ThrowIfNull(records);
+        return Matching(report, records, windowStart, windowEnd);
+    }
+
+    private static ReconciliationResult Matching(
+        SettlementReport report,
+        IReadOnlyList<SettlementLine> entries,
+        DateTimeOffset windowStart,
+        DateTimeOffset windowEnd)
+    {
+        var booked = entries.ToLookup(entry => (entry.Kind, Id: entry.Reference));
+        var reported = report.Lines.ToLookup(line => (line.Kind, Id: line.Reference));
         var discrepancies = new List<Discrepancy>();
         var matched = 0;
 
@@ -108,12 +136,12 @@ public static class Reconciler
             else if (bookings.Count > 1)
             {
                 discrepancies.Add(new(
-                    DiscrepancyType.DuplicateInLedger, line.Kind, line.Reference, bookings[0].OrderId ?? line.OrderId, line.Amount, bookings[0].External!.Amount));
+                    DiscrepancyType.DuplicateInLedger, line.Kind, line.Reference, bookings[0].OrderId ?? line.OrderId, line.Amount, bookings[0].Amount));
             }
-            else if (!SameAmount(line.Amount, bookings[0].External!.Amount))
+            else if (!SameAmount(line.Amount, bookings[0].Amount))
             {
                 discrepancies.Add(new(
-                    DiscrepancyType.AmountMismatch, line.Kind, line.Reference, bookings[0].OrderId ?? line.OrderId, line.Amount, bookings[0].External!.Amount));
+                    DiscrepancyType.AmountMismatch, line.Kind, line.Reference, bookings[0].OrderId ?? line.OrderId, line.Amount, bookings[0].Amount));
             }
             else
             {
@@ -123,7 +151,7 @@ public static class Reconciler
 
         foreach (var bookings in booked.Where(group => !reported.Contains(group.Key)))
         {
-            var sameDay = bookings.Where(entry => InWindow(entry.External!.OccurredAt, windowStart, windowEnd)).ToList();
+            var sameDay = bookings.Where(entry => InWindow(entry.OccurredAt, windowStart, windowEnd)).ToList();
             if (sameDay.Count == 0)
             {
                 continue;
@@ -131,11 +159,11 @@ public static class Reconciler
 
             var entry = sameDay[0];
             var type = bookings.Skip(1).Any() ? DiscrepancyType.DuplicateInLedger : DiscrepancyType.MissingInReport;
-            discrepancies.Add(new(type, entry.Kind, entry.External!.Id, entry.OrderId, null, entry.External.Amount));
+            discrepancies.Add(new(type, entry.Kind, entry.Reference, entry.OrderId, null, entry.Amount));
         }
 
         return new ReconciliationResult(
-            entries.Count(entry => InWindow(entry.External!.OccurredAt, windowStart, windowEnd)),
+            entries.Count(entry => InWindow(entry.OccurredAt, windowStart, windowEnd)),
             matched,
             [.. discrepancies.OrderBy(d => d.Type).ThenBy(d => d.Kind, StringComparer.Ordinal).ThenBy(d => d.Reference, StringComparer.Ordinal)]);
     }

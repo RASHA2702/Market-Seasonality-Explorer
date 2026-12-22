@@ -1020,13 +1020,16 @@ and payout network, the test accounts that make a payout fail on purpose, and th
 
 Each morning after 06:00 India time, the API compares every provider's settlement report for the previous
 day (midnight to midnight, India time) with the books, matching movements by the provider's own ID, and
-records the result. There are four providers: whoever collects rupees (the gateway's own processor, which lists the payments it took, the refunds it returned, the chargebacks the card network took back, on the day it opened each dispute, and the money a won dispute gave back, on the day the network ruled; or the earlier
+records the result. There are five providers: whoever collects rupees (the gateway's own processor, which lists the payments it took, the refunds it returned, the chargebacks the card network took back, on the day it opened each dispute, and the money a won dispute gave back, on the day the network ruled; or the earlier
 simulated partner); the custody partner, whose report covers both ways of paying: the crypto it sent to merchants for
 orders paid by card or UPI, and for payments made in crypto every transfer that reached a deposit address it handed out, the
 payouts to merchants and the refunds; the exchange that sells a customer's stablecoin for a merchant paid in rupees (each sale,
 by the exchange's reference, with what it paid in rupees); and the payout network (each payout that went through, by its UTR,
 at the time the network says it went through; one still on its way, or one that failed or came back, moved no money for good
-and is not listed). A transfer to a deposit address that no payment accepted (a second transfer, or another
+and is not listed); and the bank that receives bank transfers, whose statement of the money that arrived, went back or was
+refunded is compared not with the books but with the gateway's record of each transfer (the processor's report ties that record
+to the books). Money the bank has and the gateway never recorded, such as a credit its feed lost, shows as
+`MISSING_IN_LEDGER`, and a transfer the gateway recorded that the statement does not show as `MISSING_IN_REPORT`. A transfer to a deposit address that no payment accepted (a second transfer, or another
 coin) shows as `MISSING_IN_LEDGER`: crypto in custody that the books do not have; so does a payout the network made that the
 gateway has not yet seen go through. (In the sandbox each partner's report is made from what the simulation did, so it forgets
 everything when the gateway restarts.) It checks the day before again, so a movement a provider reports a day late, or one the
@@ -1060,9 +1063,9 @@ curl -s "http://127.0.0.1:5080/v1/review/reconciliation/runs?day=2026-11-24" -H 
 
 Settings are under `Gateway:Reconciliation`: `TimeZone` (default `Asia/Kolkata`), `RunAfterHour` (6),
 `LookbackDays` (2), `CheckIntervalMinutes` (15) and `Enabled`. In the sandbox, the simulated payment provider
-publishes its report from its own records, so a payment made with `/v1/sandbox/orders/{id}/pay` matches. Those
-records are kept in memory: after a restart with PostgreSQL storage, payments from before the restart show as
-`MISSING_IN_REPORT`. A real provider's reports do not forget.
+publishes its report from its own records, so a payment made with `/v1/sandbox/orders/{id}/pay` matches, and so
+does the sandbox bank. Those records are kept in memory: after a restart with PostgreSQL storage, payments and
+transfers from before the restart show as `MISSING_IN_REPORT`. A real provider's reports do not forget.
 
 ## Run it in containers, behind HTTPS
 

@@ -419,12 +419,16 @@ check, and changed under a per-merchant lock on every instance.
   day is its current state. Nothing is corrected automatically.
 - **Several instances.** A run holds a lock per provider and day, and the daily run skips a day already
   reconciled today, so instances do not repeat each other's work.
-- **Sources.** One `ISettlementReportSource` per provider. The sandbox payment provider builds its report from
-  its own records of captures and refunds, independent of the gateway's books. A partner adapter will fetch the
-  partner's report and map its transaction types to the entry kinds.
-- **Not covered yet.** The sandbox exchange and custodian publish no report (in the partner design, the
-  partner's report covers purchases and transfers), and provider payouts to the company's bank account are not
-  modelled.
+- **Sources.** One `ISettlementReportSource` per provider: whoever collects rupees, the custody partner, the
+  exchange, the payout network and the bank that receives bank transfers. Each sandbox partner builds its report from
+  its own records, independent of the gateway's books. A partner adapter will fetch the partner's report and map its
+  transaction types to the entry kinds.
+- **The bank's statement** is the one report not compared with the books. It is an `ISettlementRecordsSource`,
+  compared with the gateway's own record of each transfer (each credit by the bank's id, each return by its reference,
+  each refund of a transfer by the identifier it was asked for with), because the books do not carry the bank's id for
+  money that paid a payment. The processor's report ties those records to the books.
+- **Not covered yet.** Provider payouts to the company's bank account are not modelled, and the card, UPI and
+  netbanking networks publish no statement of their own to check the processor's records against.
 
 ## Reviewer console
 

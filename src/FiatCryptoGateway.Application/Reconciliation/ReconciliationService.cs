@@ -154,9 +154,7 @@ public sealed partial class ReconciliationService(
                 throw new InvalidOperationException($"The {source.Provider} report source returned a report for {report.Provider} on {report.Day}.");
             }
 
-            var references = report.Lines.Select(line => line.Reference).Distinct(StringComparer.Ordinal).ToList();
-            var entries = await ledger.ListForReconciliationAsync(source.Provider, start, end, references, cancellationToken);
-            var result = Reconciler.Compare(report, entries, start, end);
+            var result = await CompareAsync(source, report, start, end, cancellationToken);
             var run = new ReconciliationRun(
                 Guid.NewGuid(), source.Provider, day, start, end, time.GetUtcNow(), report.Lines.Count, result.LedgerEntries, result.Matched, result.Discrepancies);
             await store.SaveAsync(run, cancellationToken);
@@ -172,6 +170,20 @@ public sealed partial class ReconciliationService(
 
             return run;
         }
+    }
+
+    // The bank's statement is checked against the gateway's records of each transfer; every other report against the books.
+    private async Task<ReconciliationResult> CompareAsync(
+        ISettlementReportSource source, SettlementReport report, DateTimeOffset start, DateTimeOffset end, CancellationToken cancellationToken)
+    {
+        if (source is ISettlementRecordsSource own)
+        {
+            return Reconciler.CompareRecords(report, await own.GetRecordsAsync(start, end, cancellationToken), start, end);
+        }
+
+        var references = report.Lines.Select(line => line.Reference).Distinct(StringComparer.Ordinal).ToList();
+        var entries = await ledger.ListForReconciliationAsync(source.Provider, start, end, references, cancellationToken);
+        return Reconciler.Compare(report, entries, start, end);
     }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Reconciled {Provider} for {Day}: {Matched} movements matched, no discrepancies.")]

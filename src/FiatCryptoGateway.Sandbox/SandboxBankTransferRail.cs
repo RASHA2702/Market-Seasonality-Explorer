@@ -1,7 +1,9 @@
 using System.Globalization;
 using FiatCryptoGateway.Application.Payments;
+using FiatCryptoGateway.Application.Reconciliation;
 using FiatCryptoGateway.Domain;
 using FiatCryptoGateway.Domain.Assets;
+using FiatCryptoGateway.Domain.Ledger;
 using FiatCryptoGateway.Domain.Payments;
 
 namespace FiatCryptoGateway.Sandbox;
@@ -188,6 +190,42 @@ public sealed class SandboxBankTransferRail(TimeProvider time) : IBankTransferRa
 
             return Task.FromResult(sent.Returned ??= new BankCreditReturn($"SBXRET-{Guid.NewGuid():N}", time.GetUtcNow()));
         }
+    }
+
+    public Task<IReadOnlyList<SettlementLine>> GetStatementAsync(DateTimeOffset windowStart, DateTimeOffset windowEnd, CancellationToken cancellationToken)
+    {
+        var now = time.GetUtcNow();
+        bool Within(DateTimeOffset at) => at >= windowStart && at < windowEnd;
+        var lines = new List<SettlementLine>();
+        lock (_gate)
+        {
+            foreach (var sent in _credits.Values)
+            {
+                // A NEFT credit is not on the statement before its batch has run.
+                if (sent.Credit.ReceivedAt <= now && Within(sent.Credit.ReceivedAt))
+                {
+                    lines.Add(new SettlementLine(BankStatementKinds.CreditReceived, sent.Credit.BankCreditId, null, sent.Credit.Amount, sent.Credit.ReceivedAt));
+                }
+
+                if (sent.Returned is { } returned && Within(returned.ReturnedAt))
+                {
+                    lines.Add(new SettlementLine(EntryKinds.BankCreditReturned, returned.ReturnReference, null, sent.Credit.Amount, returned.ReturnedAt));
+                }
+            }
+
+            foreach (var account in _accounts.Values)
+            {
+                foreach (var (key, at, amount) in account.Money.Refunds())
+                {
+                    if (Within(at))
+                    {
+                        lines.Add(new SettlementLine(EntryKinds.FiatRefunded, key, null, amount, at));
+                    }
+                }
+            }
+        }
+
+        return Task.FromResult<IReadOnlyList<SettlementLine>>([.. lines.OrderBy(line => line.OccurredAt).ThenBy(line => line.Reference, StringComparer.Ordinal)]);
     }
 
     /// <summary>Whether <paramref name="network"/> can carry <paramref name="rupees"/>.</summary>

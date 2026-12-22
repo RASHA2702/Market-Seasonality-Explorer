@@ -4,6 +4,7 @@ using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Application.OnRamp;
 using FiatCryptoGateway.Application.Payments;
 using FiatCryptoGateway.Application.Ports;
+using FiatCryptoGateway.Application.Reconciliation;
 using FiatCryptoGateway.Application.Settlement;
 using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Domain.Ledger;
@@ -371,6 +372,9 @@ public sealed class FlakyBankCreditStore(IBankCreditStore inner) : IBankCreditSt
         return listed;
     }
 
+    public Task<IReadOnlyList<BankCredit>> ListReceivedBetweenAsync(DateTimeOffset windowStart, DateTimeOffset windowEnd, CancellationToken cancellationToken) =>
+        inner.ListReceivedBetweenAsync(windowStart, windowEnd, cancellationToken);
+
     public Task<IReadOnlyList<BankCredit>> ListHeldBetweenAsync(DateTimeOffset windowStart, DateTimeOffset windowEnd, CancellationToken cancellationToken) =>
         inner.ListHeldBetweenAsync(windowStart, windowEnd, cancellationToken);
 
@@ -440,6 +444,9 @@ public sealed class FlakyTransferRail(SandboxBankTransferRail inner) : IBankTran
         inner.RefundAsync(railReference, amount, idempotencyKey, cancellationToken);
 
     public BankTransferInstructions InstructionsFor(string accountNumber, Money amount) => inner.InstructionsFor(accountNumber, amount);
+
+    public Task<IReadOnlyList<SettlementLine>> GetStatementAsync(DateTimeOffset windowStart, DateTimeOffset windowEnd, CancellationToken cancellationToken) =>
+        inner.GetStatementAsync(windowStart, windowEnd, cancellationToken);
 
     public async Task<IReadOnlyList<IncomingBankCredit>> PollCreditsAsync(int limit, CancellationToken cancellationToken)
     {

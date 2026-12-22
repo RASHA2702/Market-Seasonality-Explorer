@@ -1,3 +1,4 @@
+using FiatCryptoGateway.Application.Reconciliation;
 using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Domain.Ledger;
 using FiatCryptoGateway.Domain.Payments;
@@ -73,6 +74,9 @@ public interface IBankCreditStore
     /// <summary>Up to <paramref name="limit"/> credits that were sent back, the one sent back last first.</summary>
     Task<IReadOnlyList<BankCredit>> ListLatestReturnedAsync(int limit, CancellationToken cancellationToken);
 
+    /// <summary>Every credit whose money arrived within [<paramref name="windowStart"/>, <paramref name="windowEnd"/>), by the bank's clock.</summary>
+    Task<IReadOnlyList<BankCredit>> ListReceivedBetweenAsync(DateTimeOffset windowStart, DateTimeOffset windowEnd, CancellationToken cancellationToken);
+
     /// <summary>
     /// Credits that were held for want of a payment (to be sent back, or sent back since) whose money arrived within
     /// [<paramref name="windowStart"/>, <paramref name="windowEnd"/>), by the bank's clock, for the daily report.
@@ -132,4 +136,13 @@ public interface IBankTransferRail : IPaymentRail
     /// same credit gives the return already made, not a second one.
     /// </summary>
     Task<BankCreditReturn> ReturnCreditAsync(string bankCreditId, Money amount, string reason, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The bank's own statement of [<paramref name="windowStart"/>, <paramref name="windowEnd"/>), which is checked each day against
+    /// the gateway's records (<see cref="BankStatementSource"/>): each credit that arrived (kind
+    /// <see cref="BankStatementKinds.CreditReceived"/>, reference the bank's credit id), each one sent back
+    /// (<see cref="EntryKinds.BankCreditReturned"/>, the return reference) and each refund (<see cref="EntryKinds.FiatRefunded"/>,
+    /// the idempotency key it was asked for with). The bank knows no orders.
+    /// </summary>
+    Task<IReadOnlyList<SettlementLine>> GetStatementAsync(DateTimeOffset windowStart, DateTimeOffset windowEnd, CancellationToken cancellationToken);
 }

@@ -1,5 +1,7 @@
+using FiatCryptoGateway.Application.OnRamp;
 using FiatCryptoGateway.Application.Payments;
 using FiatCryptoGateway.Application.Ports;
+using FiatCryptoGateway.Application.Reconciliation;
 using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Domain.Ledger;
 using FiatCryptoGateway.Domain.Orders;
@@ -178,6 +180,39 @@ public sealed class PostgresBankTransferProcessorTests(PostgresFixture fixture)
         var ended = (await attempts.FindAsync(transfer.AttemptId, None))!;
         Assert.Equal((PaymentAttemptStatus.Expired, DeclineCodes.TimedOut), (ended.Status, ended.DeclineCode));
         Assert.Null(await processor.FindBankTransferInstructionsAsync(order.OrderId, transfer.AttemptId, None)); // nothing waits for money any more
+    }
+
+    [Fact]
+    public async Task TheBanksStatement_IsCheckedAgainstTheRecordsKept_AndADifferenceIsSaved()
+    {
+        var time = new ManualTimeProvider(Far.AddDays(20)); // 14:30 in India, on a day no other test makes money on
+        await using var services = fixture.BuildServices(time, Processor);
+        var order = await PostgresOrders.CreateAsync(services);
+        var transfer = await StartTransferAsync(services, order);
+        var bank = services.GetRequiredService<SandboxBankTransferRail>();
+        var rupees = order.Quote.SourceAmount.Asset;
+        bank.Send(transfer.Account, new Money(order.Quote.SourceAmount.Amount + 1m, rupees), TransferNetwork.Imps, null); // the wrong amount: sent back
+        bank.Send(transfer.Account, order.Quote.SourceAmount, TransferNetwork.Imps, null);
+        time.Advance(TimeSpan.FromMinutes(1));
+        await services.GetRequiredService<PaymentProcessor>().SweepAsync(None);
+        var sent = (await services.GetRequiredService<IOrderStore>().FindAsync(order.OrderId, None))!;
+        await services.GetRequiredService<OnRampService>().RecordConfirmationsAsync(order.ClientId, order.OrderId, sent.Transfer!.TransactionHash, 100, None);
+        await services.GetRequiredService<MerchantRefundService>().RefundAsync(order.ClientId, order.OrderId, new RefundCommand(100m, "INR", "Returned."), None);
+        var lost = bank.Send("000000000001", new Money(7m, rupees), TransferNetwork.Imps, null);
+        await bank.AcknowledgeCreditsAsync([lost.BankCreditId], None); // the feed lost it
+        time.Advance(TimeSpan.FromDays(1));
+
+        var runs = await services.GetRequiredService<ReconciliationService>().RunAsync(new DateOnly(2062, 1, 21), None);
+
+        // Three credits, the return of one and the refund: all but the lost one match what was recorded.
+        var run = Assert.Single(runs, entry => entry.Provider == bank.Name);
+        Assert.Equal((5, 4, 4), (run.ReportLines, run.LedgerEntries, run.Matched));
+        await using var other = fixture.BuildServices(time, Processor);
+        var kept = Assert.Single(await other.GetRequiredService<IReconciliationStore>().ListAsync(run.Day, 10, None), entry => entry.RunId == run.RunId);
+        var difference = Assert.Single(kept.Discrepancies);
+        Assert.Equal(
+            (DiscrepancyType.MissingInLedger, BankStatementKinds.CreditReceived, lost.BankCreditId, (Guid?)null, 7m, (Money?)null),
+            (difference.Type, difference.Kind, difference.Reference, difference.OrderId, difference.ReportAmount!.Amount, difference.LedgerAmount));
     }
 
     private static async Task<StartedTransfer> StartTransferAsync(ServiceProvider services, PaymentOrder order)

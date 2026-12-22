@@ -190,7 +190,7 @@ ul.plain li:last-child { border-bottom: 0; }
 
     <section class="card" id="reconciliation">
       <h2>Reconciliation</h2>
-      <p class="lead">Differences between providers' daily reports and the books, from the latest run of each day. "Not in our books" usually means a customer paid but the order did not move.</p>
+      <p class="lead">Differences between providers' daily reports and the books, from the latest run of each day (the bank’s statement is checked against the record of each bank transfer instead). "Not in our books" usually means a customer paid but the order did not move.</p>
       <form class="inline-form" id="reconcile-form">
         <label for="reconcile-day">Reconcile a finished day</label>
         <input id="reconcile-day" type="date" required>
@@ -739,7 +739,7 @@ ul.plain li:last-child { border-bottom: 0; }
     fill('reconciliation-list', withDifferences, (run) => h('article', { class: 'item' },
       h('div', { class: 'row' }, h('strong', { text: run.day }), h('span', { class: 'muted', text: run.provider }),
         h('span', { class: 'badge warn', text: run.discrepancies.length + (run.discrepancies.length === 1 ? ' difference' : ' differences') })),
-      h('p', { class: 'muted', text: run.matched + ' of ' + run.reportLines + ' reported movements matched; ' + run.ledgerEntries + ' in the books that day. Checked ' + when(run.ranAt) + '.' }),
+      h('p', { class: 'muted', text: run.matched + ' of ' + run.reportLines + ' reported movements matched; ' + run.ledgerEntries + ' recorded by us that day. Checked ' + when(run.ranAt) + '.' }),
       table(['Difference', 'Kind', 'Provider reference', 'Order or payment', 'Report', 'Books'], run.discrepancies.map((d) => [
         differenceNames[d.type] ?? d.type, d.kind, h('code', { text: d.reference }), d.orderId ? h('code', { text: short(d.orderId) }) : '',
         d.reportAmount ? money(d.reportAmount, d.reportAsset) : '–', d.ledgerAmount ? money(d.ledgerAmount, d.ledgerAsset) : '–',

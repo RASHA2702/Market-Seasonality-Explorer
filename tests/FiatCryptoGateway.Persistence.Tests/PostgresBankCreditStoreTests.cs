@@ -562,6 +562,11 @@ public sealed class PostgresBankCreditStoreTests(PostgresFixture fixture) : IAsy
             await store.SaveAsync(credit, [BankCreditPostings.Held(credit, Provider, end.AddHours(1))], None);
         }
 
+        // Received on the day it arrived by the bank's clock, whatever became of it, the earliest first; the day's last instant is in it.
+        Assert.Equal([received.CreditId, arrivedLate.CreditId], Ids(await store.ListReceivedBetweenAsync(day, end, None)));
+        Assert.Equal([arrivedNextDay.CreditId], Ids(await store.ListReceivedBetweenAsync(end, end.AddDays(1), None)));
+        Assert.Empty(await store.ListReceivedBetweenAsync(day.AddDays(-1), day, None));
+
         // Held on the day the money arrived, by the bank's clock, not the day it was decided; and not what was only received.
         Assert.Equal([arrivedLate.CreditId], Ids(await store.ListHeldBetweenAsync(day, end, None)));
         Assert.Equal([arrivedNextDay.CreditId], Ids(await store.ListHeldBetweenAsync(end, end.AddDays(1), None)));

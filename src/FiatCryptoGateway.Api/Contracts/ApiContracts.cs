@@ -425,6 +425,10 @@ public sealed record DiscrepancyResponse(
     }
 }
 
+/// <summary>
+/// One reconciliation run. <c>LedgerEntries</c> counts what the gateway recorded of that provider's movements that day: entries in
+/// the books, or for the bank's statement the records of its transfers.
+/// </summary>
 public sealed record ReconciliationRunResponse(
     Guid RunId,
     string Provider,

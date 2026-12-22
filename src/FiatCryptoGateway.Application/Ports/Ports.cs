@@ -400,6 +400,16 @@ public interface ISettlementReportSource
     Task<SettlementReport> GetReportAsync(DateOnly day, DateTimeOffset windowStart, DateTimeOffset windowEnd, CancellationToken cancellationToken);
 }
 
+/// <summary>
+/// A report checked against the gateway's own records of what the provider did rather than against the books: the bank's
+/// statement, whose references the books do not carry for the money that paid a payment.
+/// </summary>
+public interface ISettlementRecordsSource : ISettlementReportSource
+{
+    /// <summary>What the gateway recorded of the provider's movements within [<paramref name="windowStart"/>, <paramref name="windowEnd"/>).</summary>
+    Task<IReadOnlyList<SettlementLine>> GetRecordsAsync(DateTimeOffset windowStart, DateTimeOffset windowEnd, CancellationToken cancellationToken);
+}
+
 /// <summary>Reconciliation runs. Runs are evidence of what was checked and found, so they are never changed.</summary>
 public interface IReconciliationStore
 {
