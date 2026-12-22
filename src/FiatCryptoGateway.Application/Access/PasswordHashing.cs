@@ -2,10 +2,10 @@ using System.Buffers.Text;
 using System.Globalization;
 using System.Security.Cryptography;
 
-namespace FiatCryptoGateway.Application.Reviewers;
+namespace FiatCryptoGateway.Application.Access;
 
 /// <summary>
-/// Reviewer password hashes: PBKDF2 with HMAC-SHA256, a random 16-byte salt and 600,000 iterations (the OWASP
+/// Password hashes: PBKDF2 with HMAC-SHA256, a random 16-byte salt and 600,000 iterations (the OWASP
 /// recommendation for this algorithm). The text form is <c>pbkdf2-sha256:&lt;iterations&gt;:&lt;salt&gt;:&lt;hash&gt;</c> with
 /// base64url parts, so it needs no quoting in a shell or an environment file. The password itself is never stored.
 /// </summary>

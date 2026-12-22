@@ -72,9 +72,9 @@ public static class ReviewerAccessEndpoints
 
         return Results.Ok(new ReviewerSignInResponse(
             signIn.Token,
-            signIn.Reviewer.ExpiresAt,
+            signIn.Identity.ExpiresAt,
             settings.SessionIdleMinutes,
-            new ReviewerResponse(signIn.Reviewer.Username, signIn.Reviewer.DisplayName),
+            new ReviewerResponse(signIn.Identity.Account, signIn.Identity.DisplayName),
             signIn.PreviousSignInAt,
             signIn.FailedAttemptsSincePrevious));
     }

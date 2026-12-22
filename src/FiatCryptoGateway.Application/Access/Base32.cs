@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace FiatCryptoGateway.Application.Reviewers;
+namespace FiatCryptoGateway.Application.Access;
 
 /// <summary>RFC 4648 base32: the alphabet authenticator apps use for the keys they are given.</summary>
 public static class Base32

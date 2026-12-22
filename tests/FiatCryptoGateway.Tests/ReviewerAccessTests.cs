@@ -1,3 +1,4 @@
+using FiatCryptoGateway.Application.Access;
 using FiatCryptoGateway.Application.Reviewers;
 using FiatCryptoGateway.Sandbox;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -34,11 +35,11 @@ public sealed class ReviewerAccessTests
         Assert.NotNull(signIn);
         Assert.StartsWith(ReviewerAccessService.TokenPrefix, signIn.Token, StringComparison.Ordinal);
         Assert.Equal(47, signIn.Token.Length);
-        Assert.Equal((Username, "Duty reviewer"), (signIn.Reviewer.Username, signIn.Reviewer.DisplayName));
-        Assert.Equal(_time.GetUtcNow().AddHours(12), signIn.Reviewer.ExpiresAt);
+        Assert.Equal((Username, "Duty reviewer"), (signIn.Identity.Account, signIn.Identity.DisplayName));
+        Assert.Equal(_time.GetUtcNow().AddHours(12), signIn.Identity.ExpiresAt);
         Assert.Null(signIn.PreviousSignInAt);
-        Assert.Equal(signIn.Reviewer, await access.AuthenticateAsync(signIn.Token, None));
-        Assert.Equal(ReviewerAccessEventKind.SignedIn, Assert.Single(await Events()).Kind);
+        Assert.Equal(signIn.Identity, await access.AuthenticateAsync(signIn.Token, None));
+        Assert.Equal(AccessEventKind.SignedIn, Assert.Single(await Events()).Kind);
     }
 
     [Fact]
@@ -55,7 +56,7 @@ public sealed class ReviewerAccessTests
 
         // Failures for the real reviewer are counted and logged; a username nobody has leaves no trace.
         Assert.Equal(4, (await _store.GetGuardAsync(Username, None)).FailedAttempts);
-        Assert.All(await Events(), entry => Assert.Equal(ReviewerAccessEventKind.SignInFailed, entry.Kind));
+        Assert.All(await Events(), entry => Assert.Equal(AccessEventKind.SignInFailed, entry.Kind));
         Assert.Empty(await _store.ListEventsAsync("someone-else", 10, None));
     }
 
@@ -91,12 +92,12 @@ public sealed class ReviewerAccessTests
         Assert.NotNull(signIn);
         Assert.Null(signIn.PreviousSignInAt);
         Assert.Equal(6, signIn.FailedAttemptsSincePrevious);
-        Assert.Equal(ReviewerGuard.Fresh with { LastTotpStep = Totp.StepAt(_time.GetUtcNow()) }, await _store.GetGuardAsync(Username, None));
+        Assert.Equal(AccessGuard.Fresh with { LastTotpStep = Totp.StepAt(_time.GetUtcNow()) }, await _store.GetGuardAsync(Username, None));
         Assert.Equal(
             [
-                ReviewerAccessEventKind.SignedIn, ReviewerAccessEventKind.SignInBlocked, ReviewerAccessEventKind.LockedOut,
-                ReviewerAccessEventKind.SignInFailed, ReviewerAccessEventKind.SignInFailed, ReviewerAccessEventKind.SignInFailed,
-                ReviewerAccessEventKind.SignInFailed, ReviewerAccessEventKind.SignInFailed,
+                AccessEventKind.SignedIn, AccessEventKind.SignInBlocked, AccessEventKind.LockedOut,
+                AccessEventKind.SignInFailed, AccessEventKind.SignInFailed, AccessEventKind.SignInFailed,
+                AccessEventKind.SignInFailed, AccessEventKind.SignInFailed,
             ],
             (await Events()).Select(entry => entry.Kind));
 
@@ -164,7 +165,7 @@ public sealed class ReviewerAccessTests
 
         Assert.Null(await access.AuthenticateAsync(token, None));
         Assert.Equal(
-            [ReviewerAccessEventKind.SignedOut, ReviewerAccessEventKind.SignedIn],
+            [AccessEventKind.SignedOut, AccessEventKind.SignedIn],
             (await Events()).Select(entry => entry.Kind));
     }
 
@@ -204,5 +205,5 @@ public sealed class ReviewerAccessTests
 
     private string Code() => Totp.Code(Base32.TryDecode(Secret), Totp.StepAt(_time.GetUtcNow()));
 
-    private Task<IReadOnlyList<ReviewerAccessEvent>> Events() => _store.ListEventsAsync(Username, 100, None);
+    private Task<IReadOnlyList<AccessEvent>> Events() => _store.ListEventsAsync(Username, 100, None);
 }

@@ -3,7 +3,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace FiatCryptoGateway.Application.Reviewers;
+namespace FiatCryptoGateway.Application.Access;
 
 /// <summary>
 /// Time-based one-time codes (RFC 6238) exactly as authenticator apps make them by default: HMAC-SHA1 over the number

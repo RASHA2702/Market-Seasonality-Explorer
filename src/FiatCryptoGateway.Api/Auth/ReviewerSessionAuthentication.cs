@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
+using FiatCryptoGateway.Application.Access;
 using FiatCryptoGateway.Application.Reviewers;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Options;
@@ -39,7 +40,7 @@ public sealed class ReviewerSessionAuthenticationHandler(
 
         var identity = new ClaimsIdentity(
             [
-                new Claim(ApiKeyAuthenticationHandler.ClientIdClaim, reviewer.Username),
+                new Claim(ApiKeyAuthenticationHandler.ClientIdClaim, reviewer.Account),
                 new Claim(ClaimTypes.Role, ApiPolicies.Reviewer),
                 new Claim(ClaimTypes.Name, reviewer.DisplayName),
                 new Claim(SessionClaim, reviewer.SessionId.ToString()),
@@ -64,10 +65,10 @@ public static class GatewayAuthentication
     }
 
     /// <summary>The signed-in reviewer behind a request authorised with the Reviewer policy.</summary>
-    public static ReviewerIdentity GetReviewer(this ClaimsPrincipal user)
+    public static AccessIdentity GetReviewer(this ClaimsPrincipal user)
     {
         ArgumentNullException.ThrowIfNull(user);
-        return new ReviewerIdentity(
+        return new AccessIdentity(
             user.GetClientId(),
             user.FindFirstValue(ClaimTypes.Name) ?? user.GetClientId(),
             Guid.Parse(user.FindFirstValue(ReviewerSessionAuthenticationHandler.SessionClaim)

@@ -1,4 +1,4 @@
-using FiatCryptoGateway.Application.Reviewers;
+using FiatCryptoGateway.Application.Access;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
