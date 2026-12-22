@@ -1,5 +1,31 @@
 # Change log
 
+## 2026-12-22 — M5, second part, second half, second step: the processor takes bank transfers
+
+- **The processor can start a bank transfer.** It asks the bank for an account made for that one payment, and the payment waits for money
+  to arrive in it from the customer's own bank. A transfer has a window of its own, `Gateway:Processor:TransferWindowMinutes` (30 by
+  default, 1 to 1,440), because the money is sent from another bank and takes longer than a card or UPI approval; the order's deadline
+  still caps it. The instructions (account, IFSC, amount) are given only for a transfer that is still waiting for its money.
+- **The sweep reads the bank before it ends anything.** It asks the bank for the credits it reports and keeps each once, and tells the bank
+  which it has kept, so a credit the gateway could not keep is reported again, is logged without its values and counted as a failure, and
+  never holds up the others. Each credit is then taken one step at a time, each step saved before the next: money that fits its payment
+  is matched, the payment is approved and captured, and the credit is applied; money that fits nothing is held and sent back, with the
+  bank's own reference and the books of both steps. A step that fails is tried again by the next sweep, and a credit sent back
+  already is recorded as it was, never sent back twice.
+- **A payment is judged on the bank's clock.** Money that reached the bank in time pays the order even when the sweep sees it after the
+  payment's time was up, and the payment is dated, in its record, its books and the daily report, on the day the money arrived, not the
+  day it was noticed. Money that arrived after the attempt ended, or after the order's deadline, is sent back as late.
+- **Matched money is never left to time out.** While money is matched to a transfer, the transfer cannot be ended by the sweep or replaced
+  by another way to pay (that is refused as a payment in progress), and a transfer whose capture keeps failing is retried on every sweep
+  for ever, not given up after `AuthorizationLapseHours` like a card approval: the stuck-payment alert is what tells a person.
+- **What a customer types cannot pay or end a transfer.** Answering one only reports where it stands.
+- **The sandbox bank is registered**, so the sweep reads it, and a sweep's result and its log line say how many bank credit steps were
+  taken. The checkout does not offer bank transfer yet, and nothing reaches a transfer from outside the processor.
+- **Known limits:** money that reaches the bank in time but is reported after the attempt ended is still honoured, but money the bank
+  reports after the order was closed is sent back; NEFT's half-hour batches rarely fit the 15-minute order window by default, so a NEFT
+  transfer is usually sent back as late unless the windows are raised; the sandbox bank forgets its accounts and credits when the API
+  restarts; the sweep reads every credit still undecided and has no "due by" filter yet; the bank's limits and delays are placeholders (A17).
+
 ## 2026-12-22 — M5, second part, second half, first step: the bank's side of a bank transfer
 
 - **A bank transfer rail has its own port.** Besides taking a payment's account and refunding it like any rail, it says where the customer

@@ -41,7 +41,7 @@ provider setting that looks live (a non-test environment or URL, or a live-looki
 | Containers and HTTPS | The API as a small container image (no shell, non-root, read-only), started with PostgreSQL behind an HTTPS proxy (Caddy) by one command. Caddy gets and renews certificates by itself: a local one for this machine, a public one for a real domain. The reviewer console and review API answer only from private networks (configurable), and per-client sign-in limits use the address the proxy saw, which clients cannot fake. Checked end to end in CI. |
 | Database backups | Every night (and at start), the database is dumped, restored into a scratch database and checked (the ledger balances, nothing is missing), then encrypted to a key you keep off the server. Old local copies are pruned; new ones can be copied off-site. A restore command recovers any backup into a new database, never over the live one. CI backs up, restores and compares on every push. |
 | Email alerts | Every 5 minutes the gateway checks for held payments and new wallets and payout accounts waiting long for review (and again when the 24-hour limit passes), payments stuck between the payment network and their order, payouts of rupees that wait for a person, cannot be sent or never confirm, reconciliation differences, notifications given up on, and failed or missing backups. Someone is emailed when something new appears, reminded while problems stay open, and told once when all is clear. Emails carry no customer details and link to the console. |
-| Tests and CI | 2,836 .NET tests (174 of them against a real PostgreSQL in Docker), 481 database constraint tests, a check of the whole container stack through the HTTPS proxy, and a secret scan, run on every push. |
+| Tests and CI | 2,905 .NET tests (180 of them against a real PostgreSQL in Docker), 481 database constraint tests, a check of the whole container stack through the HTTPS proxy, and a secret scan, run on every push. |
 
 What it does **not** do yet, and what is needed to get there, is in
 [docs/decisions.md](docs/decisions.md).
@@ -465,14 +465,18 @@ at startup:
 | Setting | Default | Meaning |
 |---|---|---|
 | `AttemptWindowMinutes` | 10 | How long a customer has to finish one attempt; never longer than the order's own deadline |
+| `TransferWindowMinutes` | 30 | How long a customer has to send the money for a bank transfer (it is sent from their own bank, so it takes longer); never longer than the order's own deadline |
 | `AuthenticationTries` | 3 | Tries to answer the bank's check |
 | `MaxAttemptsPerOrder` | 10 | Attempts one order may have, however they end |
 | `StuckAfterSeconds` | 120 | How long an approved payment may wait before the background sweep captures it |
 | `AuthorizationLapseHours` | 24 | After this long, an approval that cannot be captured is given up and flagged |
 | `SweepBatchSize` | 100 | The most items one sweep handles |
 
-The sweep runs with the other background work (`Gateway:Processing`). It ends attempts that ran out of time, captures
-approved payments and records captured payments on their orders. In the sandbox, `POST /v1/sandbox/orders/{id}/pay`
+The sweep runs with the other background work (`Gateway:Processing`). It reads the bank's feed of money received for bank
+transfers (keeping each credit once, paying the payment it was sent to, and holding and sending back what fits nothing),
+ends attempts that ran out of time, captures approved payments and records captured payments on their orders. A bank
+transfer is paid by money reaching the bank in time, and is dated when it did, even if the sweep sees it later; the
+checkout does not offer bank transfer yet. In the sandbox, `POST /v1/sandbox/orders/{id}/pay`
 pays an order through the processor with the test UPI address that is always approved. Wrong-amount and late payments
 can only be simulated with `SandboxPartner`.
 

@@ -42,6 +42,13 @@ public sealed class ProcessorOptions
     /// </summary>
     public int AttemptWindowMinutes { get; set; } = 10;
 
+    /// <summary>
+    /// Minutes a customer has to send the money for a bank transfer, from the moment the account is made. It is longer than
+    /// <see cref="AttemptWindowMinutes"/> because the money is sent from the customer's own bank, over IMPS, NEFT or RTGS, and a
+    /// bank's NEFT batches come half an hour apart. Like any attempt it never outlives its order's own payment deadline.
+    /// </summary>
+    public int TransferWindowMinutes { get; set; } = 30;
+
     /// <summary>Tries a customer gets to answer their bank's check before the attempt fails.</summary>
     public int AuthenticationTries { get; set; } = 3;
 
@@ -68,6 +75,7 @@ public sealed class ProcessorOptionsValidator : IValidateOptions<ProcessorOption
         ArgumentNullException.ThrowIfNull(options);
         var failures = new List<string>();
         Check(options.AttemptWindowMinutes, 1, 60, nameof(options.AttemptWindowMinutes), failures);
+        Check(options.TransferWindowMinutes, 1, 1_440, nameof(options.TransferWindowMinutes), failures);
         Check(options.AuthenticationTries, 1, 10, nameof(options.AuthenticationTries), failures);
         Check(options.MaxAttemptsPerOrder, 1, 100, nameof(options.MaxAttemptsPerOrder), failures);
         Check(options.StuckAfterSeconds, 5, 3_600, nameof(options.StuckAfterSeconds), failures);

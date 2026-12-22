@@ -40,6 +40,8 @@ public static class SandboxServiceCollectionExtensions
         services.AddSingleton<IPaymentRail>(provider => provider.GetRequiredService<SandboxCardRail>());
         services.AddSingleton<IPaymentRail, SandboxUpiRail>();
         services.AddSingleton<IPaymentRail, SandboxNetbankingRail>();
+        services.AddSingleton<SandboxBankTransferRail>();
+        services.AddSingleton<IPaymentRail>(provider => provider.GetRequiredService<SandboxBankTransferRail>());
         services.AddSingleton<SandboxDisputeSimulator>();
         services.AddSingleton<SandboxLiquidityProvider>();
         services.AddSingleton<ILiquidityProvider>(provider => provider.GetRequiredService<SandboxLiquidityProvider>());

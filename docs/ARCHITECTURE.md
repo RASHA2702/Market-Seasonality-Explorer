@@ -229,6 +229,14 @@ for its tests. Only the chosen one is the order flow's provider and the source r
   customer approves at their own bank (`BANK_APPROVAL`), so no bank login ever reaches the gateway. The sandbox rails take test instruments only, refuse any other number even if it passes the checksum,
   and say so without repeating what was typed. The API refuses to start if any rail is not a sandbox rail, if two
   rails serve one method, or if there are none.
+- **Bank transfers.** The customer is given an account made for the one attempt and sends the money from their own bank, so nothing
+  they type reaches the gateway. A transfer waits `TransferWindowMinutes` (never past the order's deadline), and the sweep, which
+  reads the bank's feed first, keeps each credit once (`IBankCreditStore`), matches it to the attempt by the account it was sent to
+  and nothing else (`BankCreditMatching.Judge`, in the domain), approves and captures that attempt, and applies the credit; money that
+  fits nothing is held in `liabilities:unmatched_bank_credits` and sent back. Each step is saved before the next, so a crash leaves a
+  state the next sweep finishes. The payment is dated when the bank received the money (`PaymentAttempt.Capture(..., takenAt)`), so
+  money that came in time is not made late by the sweep that noticed it. Matched money is never ended, replaced or given up
+  (the processor never lapses a transfer; the database refuses it too: migration 032).
 - **What is never kept.** The processor passes what a customer typed to the rail once. An attempt keeps the brand and
   last four digits (or the UPI address, or the bank's name). The type, the code and the database all refuse text that looks like a card
   number, nothing typed is logged, and a test looks for it in the logs and the records.

@@ -65,6 +65,7 @@ public sealed class StartupSettingsTests
     [InlineData("Gateway:Settlement:Networks", "polygon,mars")]
     [InlineData("Gateway:Fiat:Provider", "7")]                                                   // a number that is no provider
     [InlineData("Gateway:Processor:AttemptWindowMinutes", "0")]
+    [InlineData("Gateway:Processor:TransferWindowMinutes", "0")]
     [InlineData("Gateway:Processor:AuthenticationTries", "11")]
     [InlineData("Gateway:Processor:MaxAttemptsPerOrder", "0")]
     [InlineData("Gateway:Processor:StuckAfterSeconds", "1")]

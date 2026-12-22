@@ -37,8 +37,11 @@ public sealed class BankCreditTests
     [InlineData("A")]
     [InlineData("bank_credit-1")]
     [InlineData("0123456789012345678901234567890123456789012345678901234567890123")] // 64 characters
-    public void TheBanksIdentifier_MayBeLettersDigitsHyphensAndUnderscores(string bankCreditId) =>
+    public void TheBanksIdentifier_MayBeLettersDigitsHyphensAndUnderscores(string bankCreditId)
+    {
         Assert.Equal(bankCreditId, BankCredit.Receive(Guid.NewGuid(), bankCreditId, Account, Inr(1m), TransferNetwork.Neft, null, ReceivedAt, Now).BankCreditId);
+        Assert.True(BankCredit.IsValidBankCreditId(bankCreditId)); // the check the processor uses before it names a credit in a log is the same rule
+    }
 
     [Theory]
     [InlineData("")]
@@ -47,12 +50,18 @@ public sealed class BankCreditTests
     [InlineData("_starts-with-underscore")]
     [InlineData("-starts-with-hyphen")]
     [InlineData("01234567890123456789012345678901234567890123456789012345678901234")] // 65 characters
-    public void ABankIdentifierOfAnotherShape_IsRefused(string bankCreditId) =>
+    public void ABankIdentifierOfAnotherShape_IsRefused(string bankCreditId)
+    {
         Assert.Throws<ArgumentException>(() => BankCredit.Receive(Guid.NewGuid(), bankCreditId, Account, Inr(1m), TransferNetwork.Imps, null, ReceivedAt, Now));
+        Assert.False(BankCredit.IsValidBankCreditId(bankCreditId));
+    }
 
     [Fact]
-    public void ABankIdentifierThatIsNotThere_IsRefused() =>
+    public void ABankIdentifierThatIsNotThere_IsRefused()
+    {
         Assert.Throws<ArgumentException>(() => BankCredit.Receive(Guid.NewGuid(), null!, Account, Inr(1m), TransferNetwork.Imps, null, ReceivedAt, Now));
+        Assert.False(BankCredit.IsValidBankCreditId(null));
+    }
 
     [Theory]
     [InlineData("abc")]

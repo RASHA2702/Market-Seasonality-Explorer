@@ -45,11 +45,14 @@ public sealed class ProcessorSettingsTests
         Assert.True(new ProcessorOptionsValidator().Validate(null, new ProcessorOptions()).Succeeded);
         Assert.True(new FiatProviderOptionsValidator().Validate(null, new FiatProviderOptions()).Succeeded);
         Assert.Equal(FiatProviderChoice.Processor, new FiatProviderOptions().Provider);
+        Assert.Equal((10, 30), (new ProcessorOptions().AttemptWindowMinutes, new ProcessorOptions().TransferWindowMinutes)); // a transfer is sent from the customer's own bank, so it gets longer
     }
 
     [Theory]
     [InlineData("AttemptWindowMinutes", "0")]
     [InlineData("AttemptWindowMinutes", "61")]
+    [InlineData("TransferWindowMinutes", "0")]
+    [InlineData("TransferWindowMinutes", "1441")]
     [InlineData("AuthenticationTries", "0")]
     [InlineData("AuthenticationTries", "11")]
     [InlineData("MaxAttemptsPerOrder", "0")]
@@ -73,6 +76,8 @@ public sealed class ProcessorSettingsTests
     [Theory]
     [InlineData("AttemptWindowMinutes", "1")]
     [InlineData("AttemptWindowMinutes", "60")]
+    [InlineData("TransferWindowMinutes", "1")]
+    [InlineData("TransferWindowMinutes", "1440")]
     [InlineData("AuthenticationTries", "1")]
     [InlineData("AuthenticationTries", "10")]
     [InlineData("MaxAttemptsPerOrder", "1")]

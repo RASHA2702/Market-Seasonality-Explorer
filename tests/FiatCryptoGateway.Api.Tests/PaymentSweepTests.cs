@@ -5,6 +5,9 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using FiatCryptoGateway.Api.Contracts;
 using FiatCryptoGateway.Application.Payments;
+using FiatCryptoGateway.Domain.Assets;
+using FiatCryptoGateway.Domain.Payments;
+using FiatCryptoGateway.Sandbox;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -182,6 +185,24 @@ public sealed class PaymentSweepTests(GatewayApiFactory factory) : IClassFixture
             await worker.StopAsync(CancellationToken.None);
         }
 
+        Assert.DoesNotContain(logs.Entries, entry => entry.Level >= LogLevel.Error);
+    }
+
+    [Fact]
+    public async Task APassThatOnlyTookStepsOnTheBanksMoney_SaysHowManyAndThatNothingFailed()
+    {
+        var clock = new ManualTimeProvider(Start);
+        using var logs = new CapturedLogs();
+        using var host = Host(clock, logs);
+        var rupees = host.Services.GetRequiredService<AssetCatalog>().Get(AssetId.Fiat("INR"));
+        host.Services.GetRequiredService<SandboxBankTransferRail>().Send("9200999999999999", new Money(300m, rupees), TransferNetwork.Imps, null); // an account that is none of ours
+
+        await Worker(host).RunCycleAsync(CancellationToken.None);
+
+        var swept = Assert.Single(logs.Entries, entry => entry.Message.StartsWith("Payment sweep:", StringComparison.Ordinal));
+        Assert.Equal(
+            "Payment sweep: 0 attempts ended, 0 payments captured, 0 recorded on their orders, 0 approvals given up, 3 bank credit steps taken, 0 failed.",
+            swept.Message); // kept, held, and sent back
         Assert.DoesNotContain(logs.Entries, entry => entry.Level >= LogLevel.Error);
     }
 

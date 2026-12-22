@@ -374,6 +374,12 @@ public sealed partial class BankCredit
         return credit;
     }
 
+    /// <summary>
+    /// Whether <paramref name="value"/> is an identifier the gateway accepts from the bank for a credit (or for the return of one):
+    /// 1 to 64 letters, digits, hyphens or underscores. A value that is not may hold anything, so it is never written to a log.
+    /// </summary>
+    public static bool IsValidBankCreditId(string? value) => value is not null && BankCreditIdPattern().IsMatch(value);
+
     [GeneratedRegex("^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$", RegexOptions.CultureInvariant)]
     private static partial Regex BankCreditIdPattern();
 
