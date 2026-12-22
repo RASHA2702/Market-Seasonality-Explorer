@@ -55,6 +55,12 @@ public interface IBankCreditStore
     /// <summary>The credit that was matched to this payment and whose payment is still being completed, if there is one.</summary>
     Task<BankCredit?> FindMatchedForAttemptAsync(Guid attemptId, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Of the money that arrived for this order and was held to be sent back (or was sent back since), the one that arrived last,
+    /// by the bank's clock. Null if there is none. Money sent to an account that is none of ours names no order, so it is never found.
+    /// </summary>
+    Task<BankCredit?> FindLatestHeldForOrderAsync(Guid orderId, CancellationToken cancellationToken);
+
     /// <summary>Up to <paramref name="limit"/> credits in this status, the one that arrived first first.</summary>
     Task<IReadOnlyList<BankCredit>> ListByStatusAsync(BankCreditStatus status, int limit, CancellationToken cancellationToken);
 

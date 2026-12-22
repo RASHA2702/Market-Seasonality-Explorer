@@ -937,6 +937,135 @@ public sealed class BankTransferPaymentTests
         Assert.Equal(21, new SweepResult(1, 2, 3, 4, 5, 6).Total);
     }
 
+    [Fact]
+    public async Task MatchedMoney_IsNoLongerAwaited_ButHasArrived_UntilItIsApplied()
+    {
+        using var h = new ProcessorHarness();
+        var order = await h.CreateOrderAsync();
+        var transfer = await h.StartTransferAsync(order);
+        h.TransferRail.FailCaptures = 1; // the money is matched and approved, but the capture fails once
+
+        Assert.False(await h.Processor.HasTransferArrivedAsync(transfer.AttemptId, None));
+        h.TransferNetwork.Send(await h.AccountOfAsync(transfer), order.Quote.SourceAmount, TransferNetwork.Imps, null);
+        await h.Processor.SweepAsync(None);
+
+        Assert.True(await h.Processor.HasTransferArrivedAsync(transfer.AttemptId, None));
+        Assert.Null(await h.Processor.FindBankTransferInstructionsAsync(order.OrderId, transfer.AttemptId, None)); // nothing more is to be sent
+
+        await h.Processor.SweepAsync(None);
+
+        Assert.Equal(PaymentAttemptStatus.Captured, (await h.StoredAsync(transfer)).Status);
+        Assert.False(await h.Processor.HasTransferArrivedAsync(transfer.AttemptId, None)); // applied: the payment is done
+    }
+
+    [Fact]
+    public async Task MoneyMatchedToAnAttemptStillAwaitingIt_IsNotAskedForAgain()
+    {
+        using var h = new ProcessorHarness();
+        var order = await h.CreateOrderAsync();
+        var transfer = await h.StartTransferAsync(order);
+        h.AttemptStore.FailNextSaveWhen = attempt => attempt.Status == PaymentAttemptStatus.Authorized; // matched, but the approval is not saved
+
+        h.TransferNetwork.Send(await h.AccountOfAsync(transfer), order.Quote.SourceAmount, TransferNetwork.Imps, null);
+        await h.Processor.SweepAsync(None);
+
+        Assert.Equal(PaymentAttemptStatus.AwaitingAuthentication, (await h.StoredAsync(transfer)).Status);
+        Assert.True(await h.Processor.HasTransferArrivedAsync(transfer.AttemptId, None));
+        Assert.Null(await h.Processor.FindBankTransferInstructionsAsync(order.OrderId, transfer.AttemptId, None));
+    }
+
+    [Fact]
+    public async Task HeldMoney_IsFoundForItsOrder_WithWhyItIsHeld_AndItsReturnOnceMade()
+    {
+        using var h = new ProcessorHarness();
+        var order = await h.CreateOrderAsync();
+        var transfer = await h.StartTransferAsync(order);
+        var short1 = new Money(order.Quote.SourceAmount.Amount - 1, Fixtures.Inr);
+        h.TransferRail.FailReturns = 1;
+
+        Assert.Null(await h.Processor.FindHeldTransferAsync(order.OrderId, None));
+        var sent = h.TransferNetwork.Send(await h.AccountOfAsync(transfer), short1, TransferNetwork.Imps, "A. Sender");
+        await h.Processor.SweepAsync(None);
+        var held = await h.Processor.FindHeldTransferAsync(order.OrderId, None);
+        await h.Processor.SweepAsync(None);
+        var returned = await h.Processor.FindHeldTransferAsync(order.OrderId, None);
+
+        Assert.Equal(new HeldTransfer(short1, BankCreditReturnReasons.WrongAmount, sent.ReceivedAt, null, null), held);
+        Assert.NotNull(returned);
+        Assert.Equal((short1, BankCreditReturnReasons.WrongAmount), (returned.Amount, returned.Reason));
+        Assert.NotNull(returned.ReturnedAt);
+        Assert.False(string.IsNullOrEmpty(returned.ReturnReference));
+    }
+
+    [Fact]
+    public async Task OfSeveralHeldPayments_TheOneThatArrivedLast_IsShown()
+    {
+        using var h = new ProcessorHarness();
+        var order = await h.CreateOrderAsync();
+        var transfer = await h.StartTransferAsync(order);
+        var account = await h.AccountOfAsync(transfer);
+        var due = order.Quote.SourceAmount.Amount;
+
+        h.TransferNetwork.Send(account, new Money(due + 1, Fixtures.Inr), TransferNetwork.Imps, null);
+        await h.Processor.SweepAsync(None);
+        h.Time.Advance(TimeSpan.FromMinutes(1));
+        h.TransferNetwork.Send(account, new Money(due - 2, Fixtures.Inr), TransferNetwork.Imps, null);
+        await h.Processor.SweepAsync(None);
+
+        Assert.Equal(due - 2, (await h.Processor.FindHeldTransferAsync(order.OrderId, None))!.Amount.Amount);
+    }
+
+    [Fact]
+    public async Task HeldMoney_IsOnlyThatOfTheOrder_AndOnlyMoneyThatPaysNothing()
+    {
+        using var h = new ProcessorHarness();
+        var paid = await h.CreateOrderAsync();
+        var other = await h.CreateOrderAsync();
+        var paidTransfer = await h.StartTransferAsync(paid);
+        var otherTransfer = await h.StartTransferAsync(other);
+
+        h.TransferNetwork.Send(await h.AccountOfAsync(paidTransfer), paid.Quote.SourceAmount, TransferNetwork.Imps, null); // pays
+        h.TransferNetwork.Send("9200999999999999", new Money(300m, Fixtures.Inr), TransferNetwork.Imps, null); // no account of ours
+        h.TransferNetwork.Send(await h.AccountOfAsync(otherTransfer), new Money(1m, Fixtures.Inr), TransferNetwork.Imps, null); // held for the other order
+        await h.Processor.SweepAsync(None);
+
+        Assert.Null(await h.Processor.FindHeldTransferAsync(paid.OrderId, None));
+        Assert.Equal(1m, (await h.Processor.FindHeldTransferAsync(other.OrderId, None))!.Amount.Amount);
+    }
+
+    [Fact]
+    public async Task ASecondPaymentOfAPaidOrder_IsFoundAsHeld()
+    {
+        using var h = new ProcessorHarness();
+        var order = await h.CreateOrderAsync();
+        var transfer = await h.StartTransferAsync(order);
+        var account = await h.AccountOfAsync(transfer);
+        h.TransferNetwork.Send(account, order.Quote.SourceAmount, TransferNetwork.Imps, null);
+        await h.Processor.SweepAsync(None);
+
+        h.TransferNetwork.Send(account, order.Quote.SourceAmount, TransferNetwork.Imps, null);
+        await h.Processor.SweepAsync(None);
+
+        Assert.Equal(BankCreditReturnReasons.AlreadyPaid, (await h.Processor.FindHeldTransferAsync(order.OrderId, None))!.Reason);
+    }
+
+    [Fact]
+    public async Task TakingTheBanksCreditsNow_PaysAtOnce_WithoutRunningTheRestOfASweep()
+    {
+        using var h = new ProcessorHarness();
+        var order = await h.CreateOrderAsync();
+        var transfer = await h.StartTransferAsync(order);
+        var stale = await h.StartNetbankingAsync(await h.CreateOrderAsync());
+        h.Time.Advance(TimeSpan.FromMinutes(11)); // past the netbanking attempt's time, within the transfer's
+
+        h.TransferNetwork.Send(await h.AccountOfAsync(transfer), order.Quote.SourceAmount, TransferNetwork.Imps, null);
+        await h.Processor.TakeBankCreditsAsync(None);
+
+        Assert.Equal(PaymentAttemptStatus.Captured, (await h.StoredAsync(transfer)).Status);
+        Assert.Equal(OrderStatus.CryptoSent, await StatusAsync(h, order));
+        Assert.Equal(PaymentAttemptStatus.AwaitingAuthentication, (await h.StoredAsync(stale)).Status); // ending attempts is the sweep's work
+    }
+
     private static async Task<OrderStatus> StatusAsync(ProcessorHarness h, PaymentOrder order) =>
         (await h.Orders.FindAsync(order.OrderId, None))!.Status;
 

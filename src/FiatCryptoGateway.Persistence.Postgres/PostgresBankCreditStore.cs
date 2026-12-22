@@ -166,6 +166,17 @@ public sealed class PostgresBankCreditStore(NpgsqlDataSource dataSource, AssetCa
         return found.Count == 0 ? null : found[0];
     }
 
+    public async Task<BankCredit?> FindLatestHeldForOrderAsync(Guid orderId, CancellationToken cancellationToken)
+    {
+        var found = await QueryAsync(
+            "WHERE order_id = @order AND status IN ('TO_RETURN', 'RETURNED')",
+            "received_at DESC, credit_id DESC",
+            1,
+            command => command.With("order", orderId),
+            cancellationToken);
+        return found.Count == 0 ? null : found[0];
+    }
+
     public Task<IReadOnlyList<BankCredit>> ListByStatusAsync(BankCreditStatus status, int limit, CancellationToken cancellationToken) =>
         QueryAsync("WHERE status = @status", "received_at, credit_id", limit, command => command.With("status", DbNames.Of(status)), cancellationToken);
 

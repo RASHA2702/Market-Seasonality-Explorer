@@ -1,11 +1,19 @@
 using System.Diagnostics.CodeAnalysis;
 using FiatCryptoGateway.Application.OnRamp;
 using FiatCryptoGateway.Domain;
+using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Domain.Ledger;
 using FiatCryptoGateway.Domain.Payments;
 using Microsoft.Extensions.Logging;
 
 namespace FiatCryptoGateway.Application.Payments;
+
+/// <summary>
+/// Money that arrived for an order and pays nothing, for one of <see cref="BankCreditReturnReasons"/>: it is being sent back to its
+/// sender, or was (then with the bank's reference for it). Nothing of the sender is in it.
+/// </summary>
+public sealed record HeldTransfer(
+    Money Amount, string Reason, DateTimeOffset ReceivedAt, DateTimeOffset? ReturnedAt, string? ReturnReference);
 
 /// <summary>
 /// The processor's part in bank transfers. A transfer is paid by money arriving at the gateway's bank, not by anything the customer
@@ -19,7 +27,8 @@ public sealed partial class PaymentProcessor
 
     /// <summary>
     /// Where the customer sends the money for a bank transfer, and how much: the account made for that payment alone, at the gateway's
-    /// bank. Null unless the attempt is a bank transfer of that order that is still waiting for its money.
+    /// bank. Null unless the attempt is a bank transfer of that order that is still waiting for its money: not once money has been
+    /// matched to it, and not after its time.
     /// </summary>
     public async Task<BankTransferInstructions?> FindBankTransferInstructionsAsync(Guid orderId, Guid attemptId, CancellationToken cancellationToken)
     {
@@ -29,13 +38,35 @@ public sealed partial class PaymentProcessor
             || attempt.Method != PaymentMethod.BankTransfer
             || attempt.Status != PaymentAttemptStatus.AwaitingAuthentication
             || attempt.IsExpiredAt(time.GetUtcNow())
-            || rails.BankTransfers is not { } rail)
+            || rails.BankTransfers is not { } rail
+            || await HasTransferArrivedAsync(attempt.AttemptId, cancellationToken))
         {
             return null;
         }
 
         return rail.InstructionsFor(attempt.RailReference!, attempt.Amount);
     }
+
+    /// <summary>Whether money for this bank transfer has reached the bank and been matched to it: the payment is being completed.</summary>
+    public async Task<bool> HasTransferArrivedAsync(Guid attemptId, CancellationToken cancellationToken) =>
+        await credits.FindMatchedForAttemptAsync(attemptId, cancellationToken) is not null;
+
+    /// <summary>
+    /// The latest money that arrived for this order and pays nothing, which its customer is told about: it is being sent back, or was.
+    /// Null if there is none.
+    /// </summary>
+    public async Task<HeldTransfer?> FindHeldTransferAsync(Guid orderId, CancellationToken cancellationToken)
+    {
+        var credit = await credits.FindLatestHeldForOrderAsync(orderId, cancellationToken);
+        return credit is null ? null : new HeldTransfer(credit.Amount, credit.ReturnReason!, credit.ReceivedAt, credit.ReturnedAt, credit.ReturnReference);
+    }
+
+    /// <summary>
+    /// Reads what the bank reports now instead of at the next sweep, and takes each credit as far as it can go, exactly as a sweep
+    /// does (which is safe to run beside one). The sandbox's stand-in for the customer's bank uses it so that the page shows at once
+    /// what the money did.
+    /// </summary>
+    public async Task TakeBankCreditsAsync(CancellationToken cancellationToken) => await SweepCreditsAsync(options.Value.SweepBatchSize, cancellationToken);
 
     /// <summary>
     /// When the customer's money was taken, if that was before the gateway captured it: a bank transfer was paid when its money reached

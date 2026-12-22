@@ -546,6 +546,39 @@ public sealed class PostgresBankCreditStoreTests(PostgresFixture fixture) : IAsy
         Assert.Equal("LG003", (await Assert.ThrowsAsync<PostgresException>(() => delete.ExecuteNonQueryAsync())).SqlState);
     }
 
+    [Fact]
+    public async Task OfTheMoneyHeldForAnOrder_TheOneThatArrivedLast_IsFound_AndNeverAnotherOrdersOrMoneyStillUndecided()
+    {
+        var time = new ManualTimeProvider(Far.AddDays(12));
+        await using var services = fixture.BuildServices(time, Processor);
+        var store = services.GetRequiredService<IBankCreditStore>();
+        var (order, payment) = await WaitingTransferAsync(services, time);
+        var (otherOrder, otherPayment) = await WaitingTransferAsync(services, time);
+        var now = time.GetUtcNow();
+        Assert.Null(await store.FindLatestHeldForOrderAsync(order.OrderId, None));
+
+        // Stored newest first, so an answer that went by the order of storing would show it.
+        var newest = await StoredAsync(services, NewCredit(payment.RailReference!, 3m, now.AddMinutes(3)));
+        var older = await StoredAsync(services, NewCredit(payment.RailReference!, 2m, now.AddMinutes(2)));
+        await StoredAsync(services, NewCredit(payment.RailReference!, 4m, now.AddMinutes(4))); // not yet decided: not held
+        var others = await StoredAsync(services, NewCredit(otherPayment.RailReference!, 5m, now.AddMinutes(5)));
+        foreach (var (credit, to) in new[] { (newest, payment), (older, payment), (others, otherPayment) })
+        {
+            credit.Hold(BankCreditReturnReasons.WrongAmount, to, now.AddMinutes(6));
+            await store.SaveAsync(credit, [BankCreditPostings.Held(credit, Provider, now.AddMinutes(6))], None);
+        }
+
+        var held = (await store.FindLatestHeldForOrderAsync(order.OrderId, None))!;
+        Assert.Equal((newest.CreditId, BankCreditStatus.ToReturn, 3m), (held.CreditId, held.Status, held.Amount.Amount));
+
+        held.MarkReturned($"RET-{Guid.NewGuid():N}", now.AddMinutes(7), now.AddMinutes(7));
+        await store.SaveAsync(held, [BankCreditPostings.Returned(held, Provider, now.AddMinutes(7))], None);
+
+        var sentBack = (await store.FindLatestHeldForOrderAsync(order.OrderId, None))!;
+        Assert.Equal((newest.CreditId, BankCreditStatus.Returned), (sentBack.CreditId, sentBack.Status)); // sent back, it is still the latest
+        Assert.Equal(others.CreditId, (await store.FindLatestHeldForOrderAsync(otherOrder.OrderId, None))!.CreditId);
+    }
+
     // --------------------------------------------------------------------------------------------------------------------
 
     private static string NewAccount() => Random.Shared.NextInt64(1_000_000_000_000_000L, 9_999_999_999_999_999L).ToString(CultureInfo.InvariantCulture);

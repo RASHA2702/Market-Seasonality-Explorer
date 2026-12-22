@@ -295,6 +295,8 @@ public sealed class FlakyRail(IPaymentRail inner) : IPaymentRail
 /// </summary>
 public sealed class FlakyBankCreditStore(IBankCreditStore inner) : IBankCreditStore
 {
+    public Task<BankCredit?> FindLatestHeldForOrderAsync(Guid orderId, CancellationToken cancellationToken) => inner.FindLatestHeldForOrderAsync(orderId, cancellationToken);
+
     /// <summary>How many of the next attempts to keep a credit fail as the database not answering.</summary>
     public int FailAdds { get; set; }
 

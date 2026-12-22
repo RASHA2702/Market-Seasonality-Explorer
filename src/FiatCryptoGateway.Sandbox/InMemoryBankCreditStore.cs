@@ -89,6 +89,12 @@ public sealed class InMemoryBankCreditStore(InMemoryLedgerStore ledger) : IBankC
         }
     }
 
+    public Task<BankCredit?> FindLatestHeldForOrderAsync(Guid orderId, CancellationToken cancellationToken)
+    {
+        var held = List(credit => credit.WasHeld && credit.OrderId == orderId, credit => credit.ReceivedAt, int.MaxValue);
+        return Task.FromResult<BankCredit?>(held.Count == 0 ? null : held[^1]);
+    }
+
     public Task<IReadOnlyList<BankCredit>> ListByStatusAsync(BankCreditStatus status, int limit, CancellationToken cancellationToken) =>
         Task.FromResult(List(credit => credit.Status == status, credit => credit.ReceivedAt, limit));
 
