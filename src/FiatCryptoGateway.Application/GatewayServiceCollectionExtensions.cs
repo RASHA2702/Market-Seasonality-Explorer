@@ -43,6 +43,10 @@ public static class GatewayServiceCollectionExtensions
         // the whole microsecond, as the database keeps it; a test may register its own clock first.
         services.TryAddSingleton<TimeProvider>(new MicrosecondTimeProvider(TimeProvider.System));
 
+        services.AddSingleton<IValidateOptions<Secrets.SecretsOptions>, Secrets.SecretsOptionsValidator>();
+        services.AddOptions<Secrets.SecretsOptions>().Bind(configuration.GetSection(Secrets.SecretsOptions.SectionName)).ValidateOnStart();
+        services.AddSingleton<Secrets.SecretProtector>();
+
         // Who the merchants are. Any ID is a merchant on the standard rules unless the host registers something that knows better
         // (the API reads them from its settings).
         services.TryAddSingleton<Merchants.IConfiguredMerchants, Merchants.AnyMerchant>();

@@ -70,6 +70,8 @@ public static class SandboxServiceCollectionExtensions
     /// <summary>Process-memory storage: fast and dependency-free, lost on restart, single instance only.</summary>
     public static IServiceCollection AddInMemoryStores(this IServiceCollection services)
     {
+        // Nothing kept here outlives the gateway, so the key that encrypts it need not either.
+        services.AddSingleton<Application.Secrets.TemporarySecretsKey>();
         services.AddSingleton<InMemoryLedgerStore>();
         services.AddSingleton<ILedgerStore>(provider => provider.GetRequiredService<InMemoryLedgerStore>());
         services.AddSingleton<InMemoryOutbox>();
