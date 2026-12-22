@@ -24,26 +24,12 @@ public sealed class ReviewerAccount
     public string TotpSecret { get; set; } = string.Empty;
 }
 
-/// <summary>Who may review, and how sign-in and sessions behave. Section <c>Gateway:Review</c>.</summary>
-public sealed class ReviewerAccessOptions
+/// <summary>Who may review, and how their sign-in and sessions behave. Section <c>Gateway:Review</c>.</summary>
+public sealed class ReviewerAccessOptions : AccessOptions
 {
     public const string SectionName = "Gateway:Review";
 
     public IList<ReviewerAccount> Reviewers { get; } = new List<ReviewerAccount>();
-
-    /// <summary>A session ends after this long without a request.</summary>
-    public int SessionIdleMinutes { get; set; } = 30;
-
-    /// <summary>A session ends this long after sign-in, however active.</summary>
-    public int SessionMaxHours { get; set; } = 12;
-
-    /// <summary>Failed sign-ins in a row before sign-in pauses for <see cref="LockoutMinutes"/>.</summary>
-    public int MaxFailedAttempts { get; set; } = 5;
-
-    public int LockoutMinutes { get; set; } = 15;
-
-    /// <summary>Sign-in requests allowed per network address per minute, for all usernames together.</summary>
-    public int SignInAttemptsPerMinute { get; set; } = 10;
 
     public ReviewerAccount? Find(string username) =>
         Reviewers.FirstOrDefault(reviewer => string.Equals(reviewer.Username, username, StringComparison.Ordinal));
@@ -111,26 +97,7 @@ public sealed class ReviewerAccessOptionsValidator : IValidateOptions<ReviewerAc
             failures.Add("Reviewer usernames must be unique.");
         }
 
-        if (options.SessionIdleMinutes is < 1 or > 240)
-        {
-            failures.Add("Review SessionIdleMinutes must be between 1 and 240.");
-        }
-
-        if (options.SessionMaxHours is < 1 or > 24 || options.SessionMaxHours * 60 < options.SessionIdleMinutes)
-        {
-            failures.Add("Review SessionMaxHours must be between 1 and 24, and at least as long as SessionIdleMinutes.");
-        }
-
-        if (options.MaxFailedAttempts is < 1 or > 100 || options.LockoutMinutes is < 1 or > 1440)
-        {
-            failures.Add("Review MaxFailedAttempts must be between 1 and 100, and LockoutMinutes between 1 and 1440.");
-        }
-
-        if (options.SignInAttemptsPerMinute is < 1 or > 1000)
-        {
-            failures.Add("Review SignInAttemptsPerMinute must be between 1 and 1000.");
-        }
-
+        failures.AddRange(options.AccessProblems("Review"));
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
     }
 }

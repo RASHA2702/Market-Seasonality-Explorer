@@ -1,4 +1,5 @@
 using FiatCryptoGateway.Application.Merchants;
+using FiatCryptoGateway.Application.Secrets;
 using FiatCryptoGateway.Domain.Merchants;
 
 namespace FiatCryptoGateway.Sandbox;
@@ -19,7 +20,8 @@ public sealed class InMemoryMerchantStore : IMerchantStore
         {
             return Task.FromResult(
                 _merchants.TryGetValue(clientId, out var stored)
-                    ? Merchant.Restore(stored.Details, stored.Keys.Select(WithUse), stored.History, stored.Version)
+                    ? Merchant.Restore(
+                        stored.Details, stored.Invitation, stored.SignIn, stored.Keys.Select(WithUse), stored.History, stored.Version)
                     : null);
         }
     }
@@ -85,6 +87,58 @@ public sealed class InMemoryMerchantStore : IMerchantStore
         }
 
         return Task.CompletedTask;
+    }
+
+    public Task<MerchantSignInOwner?> FindSignInAsync(string clientId, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            return Task.FromResult(
+                _merchants.GetValueOrDefault(clientId) is { SignIn: { } signIn } merchant ? new MerchantSignInOwner(merchant.Details.Name, signIn) : null);
+        }
+    }
+
+    public Task<string?> FindInvitedAsync(string tokenSha256, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            return Task.FromResult(_merchants.Values.FirstOrDefault(merchant => merchant.Invitation?.TokenSha256 == tokenSha256)?.ClientId);
+        }
+    }
+
+    public Task<IReadOnlyList<KeptSecret>> ListSecretsAsync(CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            var secrets = new List<KeptSecret>();
+            foreach (var merchant in _merchants.Values)
+            {
+                if (merchant.SignIn is { } signIn)
+                {
+                    secrets.Add(new KeptSecret(MerchantSecrets.Authenticator(merchant.ClientId), signIn.SignInId, signIn.AuthenticatorKey));
+                }
+            }
+
+            return Task.FromResult<IReadOnlyList<KeptSecret>>(secrets.AsReadOnly());
+        }
+    }
+
+    public Task<bool> ReplaceSecretAsync(KeptSecret secret, string text, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(secret);
+        lock (_gate)
+        {
+            var merchant = _merchants.Values.FirstOrDefault(
+                merchant => merchant.SignIn?.SignInId == secret.RecordId && merchant.SignIn.AuthenticatorKey == secret.Text);
+            if (merchant is null)
+            {
+                return Task.FromResult(false);
+            }
+
+            _merchants[merchant.ClientId] = Merchant.Restore(
+                merchant.Details, merchant.Invitation, merchant.SignIn! with { AuthenticatorKey = text }, merchant.Keys, merchant.History, merchant.Version);
+            return Task.FromResult(true);
+        }
     }
 
     public Task<MerchantKeyOwner?> FindKeyAsync(string keySha256, CancellationToken cancellationToken)

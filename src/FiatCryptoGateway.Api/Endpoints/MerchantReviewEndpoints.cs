@@ -14,8 +14,9 @@ using Microsoft.Extensions.Options;
 namespace FiatCryptoGateway.Api.Endpoints;
 
 /// <summary>
-/// Staff open merchants, decide when they may take payments, and set their limits, terms and name. Every change needs a reason and is
-/// kept in the merchant's history. Merchants in the gateway's settings can be read here and are changed there.
+/// Staff open merchants, decide when they may take payments, set their limits, terms and name, and give them the link to set up their
+/// sign-in. Every change needs a reason and is kept in the merchant's history. Merchants in the gateway's settings can be read here and
+/// are changed there.
 /// </summary>
 public static class MerchantReviewEndpoints
 {
@@ -37,6 +38,9 @@ public static class MerchantReviewEndpoints
         review.MapPost("/{clientId}/name", Rename);
         review.MapPost("/{clientId}/tier", SetTier);
         review.MapPost("/{clientId}/terms", SetTerms);
+        review.MapPost("/{clientId}/invitation", Invite);
+        review.MapPost("/{clientId}/sign-in/remove", (string clientId, ReasonRequest? request, ClaimsPrincipal user, MerchantRegistry registry, MerchantReviewView view, CancellationToken ct) =>
+            view.ShowAsync(registry.RemoveSignInAsync(clientId, user.GetClientId(), request?.Reason, ct)));
         review.MapPost("/{clientId}/keys/{keyId:guid}/revoke", (string clientId, Guid keyId, ReasonRequest? request, ClaimsPrincipal user, MerchantRegistry registry, MerchantReviewView view, CancellationToken ct) =>
             view.ShowAsync(registry.RevokeKeyByReviewerAsync(clientId, keyId, user.GetClientId(), request?.Reason, ct)));
         return app;
@@ -72,6 +76,21 @@ public static class MerchantReviewEndpoints
         return Results.Json(view.Show(opened), statusCode: StatusCodes.Status201Created);
     }
 
+    /// <summary>A link for the merchant to set up its sign-in with. The answer is the only place it is ever shown.</summary>
+    private static async Task<InviteMerchantResponse> Invite(
+        string clientId,
+        ReasonRequest? request,
+        HttpContext http,
+        ClaimsPrincipal user,
+        MerchantAccessService access,
+        MerchantReviewView view,
+        CancellationToken cancellationToken)
+    {
+        http.Response.Headers.CacheControl = "no-store";
+        var (merchant, link) = await access.InviteAsync(clientId, user.GetClientId(), request?.Reason, cancellationToken);
+        return new InviteMerchantResponse(link, view.Show(merchant));
+    }
+
     private static async Task<ReviewMerchantResponse> Rename(
         string clientId, HttpContext http, ClaimsPrincipal user, MerchantRegistry registry, MerchantReviewView view, CancellationToken cancellationToken)
     {
@@ -104,8 +123,24 @@ public static class MerchantReviewEndpoints
     }
 }
 
-/// <summary>Shows a merchant to a reviewer, with the price and the payout schedule its next payment will use.</summary>
-public sealed class MerchantReviewView(IOptions<PricingOptions> pricing, AssetCatalog catalog, SettlementSchedules schedules)
+/// <summary>The price and the payout schedule a merchant's next payment will use: its own terms, and the gateway's rules for the rest.</summary>
+public sealed class MerchantTermsView(IOptions<PricingOptions> pricing, AssetCatalog catalog, SettlementSchedules schedules)
+{
+    public PricingResponse Pricing(string clientId, MerchantFeeTerms fees)
+    {
+        ArgumentNullException.ThrowIfNull(fees);
+        return PricingResponse.From(fees.ApplyTo(pricing.Value.ToPolicy(catalog), clientId), fees.IsCustom);
+    }
+
+    public SettlementScheduleResponse Schedule(MerchantScheduleTerms schedule)
+    {
+        ArgumentNullException.ThrowIfNull(schedule);
+        return SettlementScheduleResponse.From(schedule.ApplyTo(schedules.Default), schedule.IsCustom);
+    }
+}
+
+/// <summary>Shows a merchant to a reviewer.</summary>
+public sealed class MerchantReviewView(MerchantTermsView terms)
 {
     public const string KeptByTheGateway = "Gateway";
     public const string KeptInTheSettings = "Settings";
@@ -120,37 +155,38 @@ public sealed class MerchantReviewView(IOptions<PricingOptions> pricing, AssetCa
     {
         ArgumentNullException.ThrowIfNull(merchant);
         var details = merchant.Details;
-        return Show(
-            new MerchantProfile(details.ClientId, details.Name, details.Tier, new MerchantTerms(details.Fees, details.Schedule), Status: details.Status),
-            KeptByTheGateway,
-            details.OpenedAt,
-            [.. merchant.Keys.Select(ReviewMerchantKeyResponse.From)],
-            [.. merchant.History.Select(MerchantActionResponse.From)]);
+        var profile = new MerchantProfile(
+            details.ClientId, details.Name, details.Tier, new MerchantTerms(details.Fees, details.Schedule), Status: details.Status);
+        return Show(profile) with
+        {
+            KeptIn = KeptByTheGateway,
+            OpenedAt = details.OpenedAt,
+            SignInSetAt = merchant.SignIn?.SetAt,
+            Invitation = ReviewMerchantInvitationResponse.From(merchant.Invitation),
+            Keys = [.. merchant.Keys.Select(ReviewMerchantKeyResponse.From)],
+            History = [.. merchant.History.Select(MerchantActionResponse.From)],
+        };
     }
 
     /// <summary>A merchant in the settings.</summary>
-    public ReviewMerchantResponse Show(MerchantProfile merchant) => Show(merchant, KeptInTheSettings, null, [], []);
-
-    private ReviewMerchantResponse Show(
-        MerchantProfile merchant,
-        string keptIn,
-        DateTimeOffset? openedAt,
-        IReadOnlyList<ReviewMerchantKeyResponse> keys,
-        IReadOnlyList<MerchantActionResponse> history)
+    public ReviewMerchantResponse Show(MerchantProfile merchant)
     {
+        ArgumentNullException.ThrowIfNull(merchant);
         var (fees, schedule) = (merchant.Terms.Fees, merchant.Terms.Schedule);
         return new ReviewMerchantResponse(
             merchant.ClientId,
             merchant.Name,
-            keptIn,
+            KeptInTheSettings,
             merchant.Status.ToString(),
             merchant.Tier.ToString(),
-            openedAt,
+            OpenedAt: null,
             MerchantFeesResponse.From(fees),
             MerchantScheduleResponse.From(schedule),
-            PricingResponse.From(fees.ApplyTo(pricing.Value.ToPolicy(catalog), merchant.ClientId), fees.IsCustom),
-            SettlementScheduleResponse.From(schedule.ApplyTo(schedules.Default), schedule.IsCustom),
-            keys,
-            history);
+            terms.Pricing(merchant.ClientId, fees),
+            terms.Schedule(schedule),
+            SignInSetAt: null,
+            Invitation: null,
+            Keys: [],
+            History: []);
     }
 }

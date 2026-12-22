@@ -3,6 +3,7 @@ using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Application.OnRamp;
 using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Application.Reviewers;
+using FiatCryptoGateway.Application.Secrets;
 using FiatCryptoGateway.Domain;
 using FiatCryptoGateway.Domain.Merchants;
 using FiatCryptoGateway.Domain.Pricing;
@@ -300,5 +301,13 @@ public sealed class MerchantRegistryTests
         public Task<MerchantKeyOwner?> FindKeyAsync(string keySha256, CancellationToken cancellationToken) => throw new InvalidOperationException();
 
         public Task RecordKeyUseAsync(Guid keyId, DateTimeOffset usedAt, CancellationToken cancellationToken) => throw new InvalidOperationException();
+
+        public Task<MerchantSignInOwner?> FindSignInAsync(string clientId, CancellationToken cancellationToken) => throw new InvalidOperationException();
+
+        public Task<string?> FindInvitedAsync(string tokenSha256, CancellationToken cancellationToken) => throw new InvalidOperationException();
+
+        public Task<IReadOnlyList<KeptSecret>> ListSecretsAsync(CancellationToken cancellationToken) => throw new InvalidOperationException();
+
+        public Task<bool> ReplaceSecretAsync(KeptSecret secret, string text, CancellationToken cancellationToken) => throw new InvalidOperationException();
     }
 }

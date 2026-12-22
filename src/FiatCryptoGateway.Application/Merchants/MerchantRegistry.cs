@@ -4,6 +4,7 @@ using System.Text;
 using FiatCryptoGateway.Application.OnRamp;
 using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Application.Reviewers;
+using FiatCryptoGateway.Application.Secrets;
 using FiatCryptoGateway.Domain;
 using FiatCryptoGateway.Domain.Merchants;
 using FiatCryptoGateway.Domain.Pricing;
@@ -15,8 +16,8 @@ namespace FiatCryptoGateway.Application.Merchants;
 /// <summary>A key and the merchant it belongs to.</summary>
 public sealed record MerchantKeyOwner(string ClientId, MerchantApiKey Key);
 
-/// <summary>The merchants the gateway keeps itself, with their API keys and their history.</summary>
-public interface IMerchantStore
+/// <summary>The merchants the gateway keeps itself, with what they sign in with, their API keys and their history.</summary>
+public interface IMerchantStore : ISecretStore
 {
     /// <summary>The merchant with its keys and its history; null when the gateway keeps none with this ID.</summary>
     Task<Merchant?> FindAsync(string clientId, CancellationToken cancellationToken);
@@ -38,6 +39,15 @@ public interface IMerchantStore
     /// was read. When its keys were last used is not part of a change, and is never put back by one.
     /// </summary>
     Task SaveAsync(Merchant merchant, CancellationToken cancellationToken);
+
+    /// <summary>What this merchant signs in with; null when it has not set that up, or is not kept by the gateway.</summary>
+    Task<MerchantSignInOwner?> FindSignInAsync(string clientId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The ID of the merchant whose latest invitation has this SHA-256 (lowercase hex), whether or not it has expired; null when there is
+    /// none, or when it was used, replaced or taken back.
+    /// </summary>
+    Task<string?> FindInvitedAsync(string tokenSha256, CancellationToken cancellationToken);
 
     /// <summary>The key with this SHA-256 (lowercase hex), revoked or not, and whose it is; null when there is none.</summary>
     Task<MerchantKeyOwner?> FindKeyAsync(string keySha256, CancellationToken cancellationToken);
@@ -85,8 +95,8 @@ public static class MerchantApiKeys
 
 /// <summary>
 /// Opens and changes the merchants the gateway keeps. Staff (reviewers) open them, decide when they may take payments, and set their
-/// limits and terms; a merchant makes and revokes its own API keys, and staff can revoke one but never make or see one. One change
-/// to a merchant runs at a time, on every instance.
+/// limits and terms; a merchant makes and revokes its own API keys, and staff can revoke one but never make or see one. The same goes for
+/// what a merchant signs in with (<see cref="MerchantAccessService"/>). One change to a merchant runs at a time, on every instance.
 /// </summary>
 public sealed class MerchantRegistry(
     IMerchantStore store,
@@ -172,6 +182,18 @@ public sealed class MerchantRegistry(
 
         return ChangeAsync(clientId, (merchant, now) => Known(merchant, keyId).RevokeKey(keyId, reviewer, reason, now), cancellationToken);
     }
+
+    /// <summary>Staff stop the merchant signing in, and a link that could still be used. A reason is required.</summary>
+    public Task<Merchant> RemoveSignInAsync(string clientId, string reviewer, string? reason, CancellationToken cancellationToken) =>
+        ChangeAsync(clientId, (merchant, now) => merchant.RemoveSignIn(reviewer, reason, now), cancellationToken);
+
+    internal Task<Merchant> InviteAsync(
+        string clientId, string tokenSha256, TimeSpan lifetime, string reviewer, string? reason, CancellationToken cancellationToken) =>
+        ChangeAsync(clientId, (merchant, now) => merchant.Invite(Guid.NewGuid(), tokenSha256, now + lifetime, reviewer, reason, now), cancellationToken);
+
+    internal Task<Merchant> SetSignInAsync(
+        string clientId, string tokenSha256, string passwordHash, string authenticatorKey, CancellationToken cancellationToken) =>
+        ChangeAsync(clientId, (merchant, now) => merchant.SetSignIn(tokenSha256, Guid.NewGuid(), passwordHash, authenticatorKey, now), cancellationToken);
 
     private async Task<Merchant> ChangeAsync(string clientId, Action<Merchant, DateTimeOffset> change, CancellationToken cancellationToken)
     {

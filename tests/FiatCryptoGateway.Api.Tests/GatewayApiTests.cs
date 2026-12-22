@@ -60,6 +60,7 @@ public sealed class GatewayApiFactory : WebApplicationFactory<Program>
         builder.UseSetting("Gateway:Webhooks:Enabled", "false"); // tests send notifications by calling the dispatcher
         builder.UseSetting("Gateway:Reconciliation:Enabled", "false"); // tests start runs through the API
         builder.UseSetting("Gateway:Settlement:CoolingOffHours", "0"); // wallets usable at once; one test checks the real period
+        builder.UseSetting("Gateway:MerchantSignIn:SignInAttemptsPerMinute", "1000"); // all tests share one address; one checks the limit
         builder.ConfigureTestServices(services => services.AddSingleton<TimeProvider>(Time));
     }
 }

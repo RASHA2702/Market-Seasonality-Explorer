@@ -76,7 +76,13 @@ public sealed class MerchantFeeSettings
 
 public static class ApiPolicies
 {
+    /// <summary>A merchant's API key.</summary>
     public const string Merchant = nameof(ApiClientRole.Merchant);
+
+    /// <summary>A person who signed in for a merchant (<see cref="MerchantAccessService"/>).</summary>
+    public const string MerchantSession = nameof(MerchantSession);
+
+    /// <summary>A reviewer who signed in.</summary>
     public const string Reviewer = nameof(ApiClientRole.Reviewer);
 }
 
@@ -269,7 +275,7 @@ public sealed class ApiKeyAuthenticationHandler(
 
 public static class ApiKeyAuthenticationExtensions
 {
-    /// <summary>Merchants authenticate with API keys; reviewers with the session they open by signing in.</summary>
+    /// <summary>Merchants' systems authenticate with API keys; people, reviewers and merchants alike, with the session they open by signing in.</summary>
     public static IServiceCollection AddGatewayAuthentication(this IServiceCollection services, IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
@@ -278,14 +284,13 @@ public static class ApiKeyAuthenticationExtensions
         services.AddSingleton<IConfiguredMerchants, ConfiguredMerchants>();
         services.AddAuthentication(GatewayAuthentication.Scheme)
             .AddPolicyScheme(GatewayAuthentication.Scheme, displayName: null, options =>
-                options.ForwardDefaultSelector = context =>
-                    ReviewerAccessService.IsSessionToken(GatewayAuthentication.BearerToken(context.Request))
-                        ? ReviewerSessionAuthenticationHandler.SchemeName
-                        : ApiKeyAuthenticationHandler.SchemeName)
+                options.ForwardDefaultSelector = context => GatewayAuthentication.SchemeFor(context.Request))
             .AddScheme<AuthenticationSchemeOptions, ApiKeyAuthenticationHandler>(ApiKeyAuthenticationHandler.SchemeName, configureOptions: null)
-            .AddScheme<AuthenticationSchemeOptions, ReviewerSessionAuthenticationHandler>(ReviewerSessionAuthenticationHandler.SchemeName, configureOptions: null);
+            .AddScheme<AuthenticationSchemeOptions, ReviewerSessionAuthenticationHandler>(ReviewerSessionAuthenticationHandler.SchemeName, configureOptions: null)
+            .AddScheme<AuthenticationSchemeOptions, MerchantSessionAuthenticationHandler>(MerchantSessionAuthenticationHandler.SchemeName, configureOptions: null);
         services.AddAuthorizationBuilder()
             .AddPolicy(ApiPolicies.Merchant, policy => policy.RequireRole(ApiPolicies.Merchant))
+            .AddPolicy(ApiPolicies.MerchantSession, policy => policy.RequireRole(ApiPolicies.MerchantSession))
             .AddPolicy(ApiPolicies.Reviewer, policy => policy.RequireRole(ApiPolicies.Reviewer));
         return services;
     }

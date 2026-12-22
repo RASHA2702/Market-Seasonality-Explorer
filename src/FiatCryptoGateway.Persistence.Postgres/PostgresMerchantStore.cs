@@ -1,5 +1,6 @@
 using System.Data;
 using FiatCryptoGateway.Application.Merchants;
+using FiatCryptoGateway.Application.Secrets;
 using FiatCryptoGateway.Domain.Merchants;
 using FiatCryptoGateway.Domain.Pricing;
 using FiatCryptoGateway.Domain.Settlement;
@@ -9,7 +10,8 @@ namespace FiatCryptoGateway.Persistence.Postgres;
 
 /// <summary>
 /// The merchants the gateway keeps. A change is saved in one transaction: the account's row is locked and its version checked, the
-/// account updated, new keys inserted and newly revoked ones marked, and new history rows appended.
+/// account updated, what it signs in with and its invitation replaced when they are others, new keys inserted and newly revoked ones
+/// marked, and new history rows appended.
 /// </summary>
 public sealed class PostgresMerchantStore(NpgsqlDataSource dataSource) : IMerchantStore
 {
@@ -40,6 +42,28 @@ public sealed class PostgresMerchantStore(NpgsqlDataSource dataSource) : IMercha
             version = reader.GetInt32(11);
         }
 
+        MerchantInvitation? invitation = null;
+        await using (var command = new NpgsqlCommand(
+            """
+            SELECT invitation_id, token_sha256, created_at, created_by, expires_at
+              FROM gateway.merchant_invitation WHERE client_id = @client AND closed_at IS NULL
+            """,
+            connection))
+        {
+            command.With("client", clientId);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            if (await reader.ReadAsync(cancellationToken))
+            {
+                invitation = new MerchantInvitation(
+                    reader.GetGuid(0),
+                    reader.GetString(1),
+                    reader.GetFieldValue<DateTimeOffset>(2),
+                    reader.GetString(3),
+                    reader.GetFieldValue<DateTimeOffset>(4));
+            }
+        }
+
+        var signIn = (await ReadSignInAsync(connection, clientId, cancellationToken))?.SignIn;
         var keys = new List<MerchantApiKey>();
         await using (var command = new NpgsqlCommand(
             $"SELECT {KeyColumns} FROM gateway.merchant_api_key WHERE client_id = @client ORDER BY key_number", connection))
@@ -70,7 +94,7 @@ public sealed class PostgresMerchantStore(NpgsqlDataSource dataSource) : IMercha
             }
         }
 
-        return Merchant.Restore(details, keys, history, version);
+        return Merchant.Restore(details, invitation, signIn, keys, history, version);
     }
 
     public async Task<IReadOnlyList<MerchantDetails>> FindDetailsAsync(IReadOnlyCollection<string> clientIds, CancellationToken cancellationToken)
@@ -121,7 +145,7 @@ public sealed class PostgresMerchantStore(NpgsqlDataSource dataSource) : IMercha
             await insert.ExecuteNonQueryAsync(cancellationToken);
         }
 
-        await AppendAsync(connection, transaction, merchant, cancellationToken);
+        await WriteRestAsync(connection, transaction, merchant, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         merchant.Version = 1;
         return true;
@@ -150,9 +174,48 @@ public sealed class PostgresMerchantStore(NpgsqlDataSource dataSource) : IMercha
             }
         }
 
-        await AppendAsync(connection, transaction, merchant, cancellationToken);
+        await WriteRestAsync(connection, transaction, merchant, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         merchant.Version++;
+    }
+
+    public async Task<MerchantSignInOwner?> FindSignInAsync(string clientId, CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        return await ReadSignInAsync(connection, clientId, cancellationToken);
+    }
+
+    public async Task<string?> FindInvitedAsync(string tokenSha256, CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(
+            "SELECT client_id FROM gateway.merchant_invitation WHERE token_sha256 = @hash AND closed_at IS NULL", connection);
+        return (string?)await command.With("hash", tokenSha256).ExecuteScalarAsync(cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<KeptSecret>> ListSecretsAsync(CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(
+            "SELECT client_id, sign_in_id, authenticator_key FROM gateway.merchant_sign_in WHERE ended_at IS NULL ORDER BY client_id COLLATE \"C\"", connection);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var secrets = new List<KeptSecret>();
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            secrets.Add(new KeptSecret(MerchantSecrets.Authenticator(reader.GetString(0)), reader.GetGuid(1), reader.GetString(2)));
+        }
+
+        return secrets.AsReadOnly();
+    }
+
+    public async Task<bool> ReplaceSecretAsync(KeptSecret secret, string text, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(secret);
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(
+            "UPDATE gateway.merchant_sign_in SET authenticator_key = @text WHERE sign_in_id = @record AND authenticator_key = @listed", connection);
+        command.With("text", text).With("record", secret.RecordId).With("listed", secret.Text);
+        return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
     }
 
     public async Task<MerchantKeyOwner?> FindKeyAsync(string keySha256, CancellationToken cancellationToken)
@@ -193,7 +256,106 @@ public sealed class PostgresMerchantStore(NpgsqlDataSource dataSource) : IMercha
         return found.AsReadOnly();
     }
 
-    /// <summary>Inserts the keys and history rows that are not stored yet, and marks the keys revoked since. The account's row is already locked.</summary>
+    private static async Task<MerchantSignInOwner?> ReadSignInAsync(NpgsqlConnection connection, string clientId, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            """
+            SELECT merchant.name, sign_in_id, password_hash, authenticator_key, set_at
+              FROM gateway.merchant_sign_in JOIN gateway.merchant USING (client_id)
+             WHERE client_id = @client AND ended_at IS NULL
+            """,
+            connection);
+        command.With("client", clientId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken)
+            ? new MerchantSignInOwner(
+                reader.GetString(0),
+                new MerchantSignIn(reader.GetGuid(1), reader.GetString(2), reader.GetString(3), reader.GetFieldValue<DateTimeOffset>(4)))
+            : null;
+    }
+
+    /// <summary>Everything about a merchant besides its account, whose row is already locked.</summary>
+    private static async Task WriteRestAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Merchant merchant, CancellationToken cancellationToken)
+    {
+        await ReplaceInvitationAsync(connection, transaction, merchant, cancellationToken);
+        await ReplaceSignInAsync(connection, transaction, merchant, cancellationToken);
+        await AppendAsync(connection, transaction, merchant, cancellationToken);
+    }
+
+    /// <summary>Closes the invitation that is open, unless it is the one the merchant still has, and stores that one if it is new.</summary>
+    private static async Task ReplaceInvitationAsync(
+        NpgsqlConnection connection, NpgsqlTransaction transaction, Merchant merchant, CancellationToken cancellationToken)
+    {
+        await using (var close = new NpgsqlCommand(
+            """
+            UPDATE gateway.merchant_invitation SET closed_at = @at
+             WHERE client_id = @client AND closed_at IS NULL AND invitation_id IS DISTINCT FROM @kept
+            """,
+            connection,
+            transaction))
+        {
+            close.With("client", merchant.ClientId).With("kept", merchant.Invitation?.InvitationId).With("at", merchant.History[^1].OccurredAt.Utc());
+            await close.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        if (merchant.Invitation is { } invitation)
+        {
+            await using var insert = new NpgsqlCommand(
+                """
+                INSERT INTO gateway.merchant_invitation (invitation_id, client_id, token_sha256, created_at, created_by, expires_at)
+                VALUES (@invitation, @client, @hash, @created_at, @created_by, @expires_at)
+                ON CONFLICT (invitation_id) DO NOTHING
+                """,
+                connection,
+                transaction);
+            insert
+                .With("invitation", invitation.InvitationId)
+                .With("client", merchant.ClientId)
+                .With("hash", invitation.TokenSha256)
+                .With("created_at", invitation.CreatedAt.Utc())
+                .With("created_by", invitation.CreatedBy)
+                .With("expires_at", invitation.ExpiresAt.Utc());
+            await insert.ExecuteNonQueryAsync(cancellationToken);
+        }
+    }
+
+    /// <summary>Ends what the merchant signed in with and wipes it, unless it still signs in with that, and stores what is new.</summary>
+    private static async Task ReplaceSignInAsync(
+        NpgsqlConnection connection, NpgsqlTransaction transaction, Merchant merchant, CancellationToken cancellationToken)
+    {
+        await using (var end = new NpgsqlCommand(
+            """
+            UPDATE gateway.merchant_sign_in SET ended_at = @at, password_hash = NULL, authenticator_key = NULL
+             WHERE client_id = @client AND ended_at IS NULL AND sign_in_id IS DISTINCT FROM @kept
+            """,
+            connection,
+            transaction))
+        {
+            end.With("client", merchant.ClientId).With("kept", merchant.SignIn?.SignInId).With("at", merchant.History[^1].OccurredAt.Utc());
+            await end.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        if (merchant.SignIn is { } signIn)
+        {
+            await using var insert = new NpgsqlCommand(
+                """
+                INSERT INTO gateway.merchant_sign_in (sign_in_id, client_id, password_hash, authenticator_key, set_at)
+                VALUES (@sign_in, @client, @password_hash, @authenticator_key, @set_at)
+                ON CONFLICT (sign_in_id) DO NOTHING
+                """,
+                connection,
+                transaction);
+            insert
+                .With("sign_in", signIn.SignInId)
+                .With("client", merchant.ClientId)
+                .With("password_hash", signIn.PasswordHash)
+                .With("authenticator_key", signIn.AuthenticatorKey)
+                .With("set_at", signIn.SetAt.Utc());
+            await insert.ExecuteNonQueryAsync(cancellationToken);
+        }
+    }
+
+    /// <summary>Inserts the keys and history rows that are not stored yet, and marks the keys revoked since.</summary>
     private static async Task AppendAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Merchant merchant, CancellationToken cancellationToken)
     {
         var storedKeys = new Dictionary<Guid, bool>();

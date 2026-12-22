@@ -1,3 +1,4 @@
+using System.Globalization;
 using FiatCryptoGateway.Domain.Pricing;
 using FiatCryptoGateway.Domain.Settlement;
 
@@ -27,6 +28,9 @@ public enum MerchantActionKind
     TermsChanged,
     KeyCreated,
     KeyRevoked,
+    Invited,
+    SignInSet,
+    SignInRemoved,
 }
 
 /// <summary>
@@ -52,6 +56,22 @@ public sealed record MerchantApiKey(
 {
     public bool IsActive => RevokedAt is null;
 }
+
+/// <summary>
+/// The link staff made so that a merchant can set up its sign-in. The gateway keeps the SHA-256 (lowercase hex) of what makes the link
+/// work and never the link. It works once, and until <paramref name="ExpiresAt"/>.
+/// </summary>
+public sealed record MerchantInvitation(Guid InvitationId, string TokenSha256, DateTimeOffset CreatedAt, string CreatedBy, DateTimeOffset ExpiresAt)
+{
+    public bool IsOpenAt(DateTimeOffset now) => now < ExpiresAt;
+}
+
+/// <summary>What a merchant signs in with, besides its ID.</summary>
+/// <param name="SignInId">Tells this sign-in apart from the ones it had before.</param>
+/// <param name="PasswordHash">Never the password itself.</param>
+/// <param name="AuthenticatorKey">The key its authenticator app holds, encrypted: the gateway has to read it to check a code.</param>
+/// <param name="SetAt">When the merchant set it.</param>
+public sealed record MerchantSignIn(Guid SignInId, string PasswordHash, string AuthenticatorKey, DateTimeOffset SetAt);
 
 /// <summary>How a merchant kept by the gateway is set up now.</summary>
 /// <param name="ClientId">Its ID in the API and the books. It never changes.</param>
@@ -86,9 +106,17 @@ public sealed class Merchant
     private readonly List<MerchantApiKey> _keys;
     private readonly List<MerchantAction> _history;
 
-    private Merchant(MerchantDetails details, IEnumerable<MerchantApiKey> keys, IEnumerable<MerchantAction> history, int version)
+    private Merchant(
+        MerchantDetails details,
+        MerchantInvitation? invitation,
+        MerchantSignIn? signIn,
+        IEnumerable<MerchantApiKey> keys,
+        IEnumerable<MerchantAction> history,
+        int version)
     {
         Details = details;
+        Invitation = invitation;
+        SignIn = signIn;
         _keys = [.. keys];
         _history = [.. history.OrderBy(action => action.Sequence)];
         Version = version;
@@ -99,6 +127,12 @@ public sealed class Merchant
     public string ClientId => Details.ClientId;
 
     public MerchantStatus Status => Details.Status;
+
+    /// <summary>The latest link to set up its sign-in, if it was not used or taken back. It may have expired.</summary>
+    public MerchantInvitation? Invitation { get; private set; }
+
+    /// <summary>What it signs in with; null until it has set that up, and after staff removed it.</summary>
+    public MerchantSignIn? SignIn { get; private set; }
 
     /// <summary>In the order they were made, the revoked ones too.</summary>
     public IReadOnlyList<MerchantApiKey> Keys => _keys.AsReadOnly();
@@ -132,7 +166,7 @@ public sealed class Merchant
         EnsureName(name);
         EnsureTerms(fees, schedule);
         var details = new MerchantDetails(clientId!, name!, MerchantStatus.Onboarding, MerchantTier.Standard, fees, schedule, now);
-        var merchant = new Merchant(details, [], [], version: 0);
+        var merchant = new Merchant(details, invitation: null, signIn: null, [], [], version: 0);
         merchant.Change(details, MerchantActionKind.Opened, reviewer, reason, $"{name}. {InWords(fees, schedule)}", now);
         return merchant;
     }
@@ -189,17 +223,59 @@ public sealed class Merchant
             Details with { Fees = fees, Schedule = schedule }, MerchantActionKind.TermsChanged, reviewer, reason, InWords(fees, schedule), now);
     }
 
+    /// <summary>
+    /// Staff make a link with which the merchant sets up its sign-in: the first time, or again when it lost its password or its phone. A
+    /// link made before stops working. The sign-in it has goes on working until the new link is used.
+    /// </summary>
+    public void Invite(Guid invitationId, string tokenSha256, DateTimeOffset expiresAt, string reviewer, string? reason, DateTimeOffset now)
+    {
+        EnsureSha256(tokenSha256, nameof(tokenSha256));
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(expiresAt, now);
+        Change(Details, MerchantActionKind.Invited, reviewer, reason, $"Link that works until {InWords(expiresAt)}", now);
+        Invitation = new MerchantInvitation(invitationId, tokenSha256, now, reviewer, expiresAt);
+    }
+
+    /// <summary>
+    /// The merchant sets what it signs in with, using the link staff made. The link is used up, and what it signed in with before stops
+    /// working.
+    /// </summary>
+    public void SetSignIn(string tokenSha256, Guid signInId, string passwordHash, string authenticatorKey, DateTimeOffset now)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(passwordHash);
+        ArgumentException.ThrowIfNullOrWhiteSpace(authenticatorKey);
+        if (Invitation is not { } invitation || invitation.TokenSha256 != tokenSha256 || !invitation.IsOpenAt(now))
+        {
+            throw InvitationNotValid();
+        }
+
+        var replaced = SignIn is { } earlier ? $"In place of the sign-in from {InWords(earlier.SetAt)}" : null;
+        Change(Details, MerchantActionKind.SignInSet, ClientId, null, replaced, now, reasonRequired: false);
+        Invitation = null;
+        SignIn = new MerchantSignIn(signInId, passwordHash, authenticatorKey, now);
+    }
+
+    /// <summary>Staff stop the merchant signing in, and a link that could still be used. Its API keys go on working: they are revoked one by one.</summary>
+    public void RemoveSignIn(string reviewer, string? reason, DateTimeOffset now)
+    {
+        var openLink = Invitation?.IsOpenAt(now) == true;
+        if (SignIn is null && !openLink)
+        {
+            throw new GatewayRuleException("NO_MERCHANT_SIGN_IN", "The merchant has no sign-in to remove, and no link that can still be used.");
+        }
+
+        var removed = SignIn is null ? "The link that was not used yet" : openLink ? "The sign-in, and a link that was not used yet" : "The sign-in";
+        Change(Details, MerchantActionKind.SignInRemoved, reviewer, reason, removed, now);
+        Invitation = null;
+        SignIn = null;
+    }
+
     public MerchantApiKey? FindKey(Guid keyId) => _keys.FirstOrDefault(key => key.KeyId == keyId);
 
     /// <summary>Adds a key the merchant has just made. The caller shows the key once and passes only its hash and last characters.</summary>
     public MerchantApiKey AddKey(Guid keyId, string keySha256, string hint, string? label, string actor, DateTimeOffset now)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(actor);
-        if (keySha256 is not { Length: 64 } || !keySha256.All(char.IsAsciiHexDigitLower))
-        {
-            throw new ArgumentException("A key is kept as the lowercase hex of its SHA-256.", nameof(keySha256));
-        }
-
+        EnsureSha256(keySha256, nameof(keySha256));
         if (hint is not { Length: 4 })
         {
             throw new ArgumentException("A key is told apart by its last four characters.", nameof(hint));
@@ -249,10 +325,20 @@ public sealed class Merchant
     }
 
     /// <summary>An independent copy, for stores that keep merchants in memory.</summary>
-    public Merchant Copy() => new(Details, _keys, _history, Version);
+    public Merchant Copy() => new(Details, Invitation, SignIn, _keys, _history, Version);
 
-    internal static Merchant Restore(MerchantDetails details, IEnumerable<MerchantApiKey> keys, IEnumerable<MerchantAction> history, int version) =>
-        new(details, keys, history, version);
+    /// <summary>What someone is told whose link does not work: the same whether it was used, replaced, taken back, has expired or never was one.</summary>
+    public static GatewayRuleException InvitationNotValid() =>
+        new("INVITATION_NOT_VALID", "This link does not work. It was used already, a newer one was made, or it has expired. Ask for a new link.");
+
+    internal static Merchant Restore(
+        MerchantDetails details,
+        MerchantInvitation? invitation,
+        MerchantSignIn? signIn,
+        IEnumerable<MerchantApiKey> keys,
+        IEnumerable<MerchantAction> history,
+        int version) =>
+        new(details, invitation, signIn, keys, history, version);
 
     private bool ChangeIfNew(MerchantDetails details, MerchantActionKind kind, string reviewer, string? reason, string? detail, DateTimeOffset now)
     {
@@ -296,6 +382,14 @@ public sealed class Merchant
         }
     }
 
+    private static void EnsureSha256(string hash, string name)
+    {
+        if (hash is not { Length: 64 } || !hash.All(char.IsAsciiHexDigitLower))
+        {
+            throw new ArgumentException("It is kept as the lowercase hex of its SHA-256.", name);
+        }
+    }
+
     private static void EnsureName(string? name)
     {
         if (!MerchantIds.IsValidName(name))
@@ -315,6 +409,8 @@ public sealed class Merchant
             throw new GatewayRuleException("INVALID_MERCHANT_TERMS", string.Join(' ', problems));
         }
     }
+
+    private static string InWords(DateTimeOffset at) => at.ToUniversalTime().ToString("d MMM yyyy, HH:mm 'UTC'", CultureInfo.InvariantCulture);
 
     private static string InWords(MerchantApiKey key) => key.Label is null ? $"Key ending {key.Hint}" : $"Key ending {key.Hint} ({key.Label})";
 

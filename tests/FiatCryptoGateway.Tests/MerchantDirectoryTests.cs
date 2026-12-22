@@ -1,6 +1,7 @@
 using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Application.Payments;
 using FiatCryptoGateway.Application.Ports;
+using FiatCryptoGateway.Application.Secrets;
 using FiatCryptoGateway.Domain.Merchants;
 using FiatCryptoGateway.Domain.Pricing;
 using FiatCryptoGateway.Domain.Settlement;
@@ -151,6 +152,15 @@ public sealed class MerchantDirectoryTests
         public Task<MerchantKeyOwner?> FindKeyAsync(string keySha256, CancellationToken cancellationToken) => _store.FindKeyAsync(keySha256, cancellationToken);
 
         public Task RecordKeyUseAsync(Guid keyId, DateTimeOffset usedAt, CancellationToken cancellationToken) => _store.RecordKeyUseAsync(keyId, usedAt, cancellationToken);
+
+        public Task<MerchantSignInOwner?> FindSignInAsync(string clientId, CancellationToken cancellationToken) => _store.FindSignInAsync(clientId, cancellationToken);
+
+        public Task<string?> FindInvitedAsync(string tokenSha256, CancellationToken cancellationToken) => _store.FindInvitedAsync(tokenSha256, cancellationToken);
+
+        public Task<IReadOnlyList<KeptSecret>> ListSecretsAsync(CancellationToken cancellationToken) => _store.ListSecretsAsync(cancellationToken);
+
+        public Task<bool> ReplaceSecretAsync(KeptSecret secret, string text, CancellationToken cancellationToken) =>
+            _store.ReplaceSecretAsync(secret, text, cancellationToken);
     }
 
     private sealed class Settings : IConfiguredMerchants

@@ -43,7 +43,7 @@ public sealed class PostgresReviewerAccessTests(PostgresFixture fixture)
         var results = await Task.WhenAll(Enumerable.Range(0, 3).Select(_ => store.RecordFailureAsync(username, Start, 3, pausedUntil, None)));
 
         Assert.Single(results, startedPause => startedPause);
-        Assert.Equal(new AccessGuard(0, pausedUntil, 0), await store.GetGuardAsync(username, None));
+        Assert.Equal(new AccessGuard(0, pausedUntil, 0, 0), await store.GetGuardAsync(username, None));
         Assert.False(await store.OpenSessionAsync(Session(username, Start.AddMinutes(14)), 1, None));
         await store.RecordBlockedAsync(username, Start.AddMinutes(14), None);
         Assert.True(await store.OpenSessionAsync(Session(username, pausedUntil), 1, None));

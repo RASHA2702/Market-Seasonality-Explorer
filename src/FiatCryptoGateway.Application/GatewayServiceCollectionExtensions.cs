@@ -46,6 +46,8 @@ public static class GatewayServiceCollectionExtensions
         services.AddSingleton<IValidateOptions<Secrets.SecretsOptions>, Secrets.SecretsOptionsValidator>();
         services.AddOptions<Secrets.SecretsOptions>().Bind(configuration.GetSection(Secrets.SecretsOptions.SectionName)).ValidateOnStart();
         services.AddSingleton<Secrets.SecretProtector>();
+        services.AddSingleton<Secrets.ISecretStore>(provider => provider.GetRequiredService<Merchants.IMerchantStore>());
+        services.AddSingleton<Secrets.SecretRenewal>();
 
         // Who the merchants are. Any ID is a merchant on the standard rules unless the host registers something that knows better
         // (the API reads them from its settings).
@@ -55,6 +57,11 @@ public static class GatewayServiceCollectionExtensions
         services.AddSingleton<Merchants.MerchantRegistry>();
         services.AddSingleton<Merchants.MerchantKeySignIn>();
         services.AddSingleton<Merchants.MerchantAccountService>();
+        services.AddSingleton<IValidateOptions<Merchants.MerchantAccessOptions>, Merchants.MerchantAccessOptionsValidator>();
+        services.AddOptions<Merchants.MerchantAccessOptions>()
+            .Bind(configuration.GetSection(Merchants.MerchantAccessOptions.SectionName))
+            .ValidateOnStart();
+        services.AddSingleton<Merchants.MerchantAccessService>();
         services.AddSingleton<Ports.ICustomerVolumeSource>(provider => provider.GetRequiredService<Ports.IOrderStore>());
         services.AddSingleton<ComplianceScreeningService>();
         services.AddSingleton(provider => new OnRampProviders(

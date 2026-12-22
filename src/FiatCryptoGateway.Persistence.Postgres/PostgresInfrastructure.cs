@@ -261,6 +261,7 @@ public static class PostgresServiceCollectionExtensions
         services.AddSingleton<ISettlementStore, PostgresSettlementStore>();
         services.AddSingleton<IPayoutDestinationStore, PostgresPayoutDestinationStore>();
         services.AddSingleton<Application.Merchants.IMerchantStore, PostgresMerchantStore>();
+        services.AddSingleton<Application.Merchants.IMerchantAccessStore, PostgresMerchantAccessStore>();
         services.AddSingleton<Application.Reviewers.IReviewerAccessStore, PostgresReviewerAccessStore>();
         services.AddSingleton<Application.Alerts.IBackupRunStore, PostgresBackupRunStore>();
         services.AddSingleton<Application.Payments.IPaymentAttemptStore, PostgresPaymentAttemptStore>();

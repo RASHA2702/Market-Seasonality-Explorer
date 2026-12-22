@@ -89,6 +89,7 @@ public static class SandboxServiceCollectionExtensions
         services.AddSingleton<ISettlementStore, InMemorySettlementStore>();
         services.AddSingleton<IPayoutDestinationStore, InMemoryPayoutDestinationStore>();
         services.AddSingleton<Application.Merchants.IMerchantStore, InMemoryMerchantStore>();
+        services.AddSingleton<Application.Merchants.IMerchantAccessStore, InMemoryMerchantAccessStore>();
         services.AddSingleton<Application.Reviewers.IReviewerAccessStore, InMemoryReviewerAccessStore>();
         services.AddSingleton<Application.Alerts.IBackupRunStore, InMemoryBackupRunStore>();
         services.AddSingleton<Application.Payments.IPaymentAttemptStore, InMemoryPaymentAttemptStore>();

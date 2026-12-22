@@ -37,7 +37,7 @@ public sealed class ReviewerAccessTests
         Assert.Equal(47, signIn.Token.Length);
         Assert.Equal((Username, "Duty reviewer"), (signIn.Identity.Account, signIn.Identity.DisplayName));
         Assert.Equal(_time.GetUtcNow().AddHours(12), signIn.Identity.ExpiresAt);
-        Assert.Null(signIn.PreviousSignInAt);
+        Assert.Null(signIn.History.PreviousSignInAt);
         Assert.Equal(signIn.Identity, await access.AuthenticateAsync(signIn.Token, None));
         Assert.Equal(AccessEventKind.SignedIn, Assert.Single(await Events()).Kind);
     }
@@ -90,8 +90,8 @@ public sealed class ReviewerAccessTests
         var signIn = await access.SignInAsync(Username, Password, Code(), None);
 
         Assert.NotNull(signIn);
-        Assert.Null(signIn.PreviousSignInAt);
-        Assert.Equal(6, signIn.FailedAttemptsSincePrevious);
+        Assert.Null(signIn.History.PreviousSignInAt);
+        Assert.Equal(6, signIn.History.FailedAttempts);
         Assert.Equal(AccessGuard.Fresh with { LastTotpStep = Totp.StepAt(_time.GetUtcNow()) }, await _store.GetGuardAsync(Username, None));
         Assert.Equal(
             [
@@ -104,7 +104,7 @@ public sealed class ReviewerAccessTests
         var firstSignInAt = _time.GetUtcNow();
         _time.Advance(TimeSpan.FromHours(1));
         var next = await access.SignInAsync(Username, Password, Code(), None);
-        Assert.Equal((firstSignInAt, 0), (next!.PreviousSignInAt, next.FailedAttemptsSincePrevious));
+        Assert.Equal((firstSignInAt, 0), (next!.History.PreviousSignInAt, next.History.FailedAttempts));
     }
 
     [Fact]

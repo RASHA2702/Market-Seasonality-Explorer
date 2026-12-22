@@ -1,4 +1,5 @@
 using FiatCryptoGateway.Application.Access;
+using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Application.Reviewers;
 
 namespace FiatCryptoGateway.Sandbox;
@@ -38,11 +39,30 @@ public abstract class InMemoryAccessStore : IAccessStore
         }
     }
 
+    public Task CountWrongPasswordAsync(string account, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            var guard = _guards.GetValueOrDefault(account, AccessGuard.Fresh);
+            _guards[account] = guard with { WrongPasswords = guard.WrongPasswords + 1 };
+            return Task.CompletedTask;
+        }
+    }
+
     public Task RecordBlockedAsync(string account, DateTimeOffset now, CancellationToken cancellationToken)
     {
         lock (_gate)
         {
             _events.Add(new AccessEvent(account, AccessEventKind.SignInBlocked, now, null));
+            return Task.CompletedTask;
+        }
+    }
+
+    public Task StartAfreshAsync(string account, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            _guards[account] = AccessGuard.Fresh with { WrongPasswords = _guards.GetValueOrDefault(account, AccessGuard.Fresh).WrongPasswords };
             return Task.CompletedTask;
         }
     }
@@ -58,7 +78,7 @@ public abstract class InMemoryAccessStore : IAccessStore
                 return Task.FromResult(false);
             }
 
-            _guards[session.Account] = new AccessGuard(0, null, totpStep);
+            _guards[session.Account] = AccessGuard.Fresh with { LastTotpStep = totpStep };
             _sessions.Add(session.SessionId, session);
             _sessionsByToken.Add(Convert.ToHexString(session.TokenSha256), session.SessionId);
             _events.Add(new AccessEvent(session.Account, AccessEventKind.SignedIn, session.CreatedAt, session.SessionId));
@@ -104,6 +124,20 @@ public abstract class InMemoryAccessStore : IAccessStore
         }
     }
 
+    public Task<AccessHistory> ReadHistoryAsync(string account, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            var newestFirst = Enumerable.Reverse(_events).Where(entry => entry.Account == account).ToList();
+            return Task.FromResult(new AccessHistory(
+                newestFirst.FirstOrDefault(entry => entry.Kind == AccessEventKind.SignedIn)?.OccurredAt,
+                newestFirst
+                    .TakeWhile(entry => entry.Kind != AccessEventKind.SignedIn)
+                    .Count(entry => entry.Kind is AccessEventKind.SignInFailed or AccessEventKind.SignInBlocked),
+                _guards.GetValueOrDefault(account, AccessGuard.Fresh).WrongPasswords));
+        }
+    }
+
     public Task<IReadOnlyList<AccessEvent>> ListEventsAsync(string account, int limit, CancellationToken cancellationToken)
     {
         lock (_gate)
@@ -115,3 +149,5 @@ public abstract class InMemoryAccessStore : IAccessStore
 }
 
 public sealed class InMemoryReviewerAccessStore : InMemoryAccessStore, IReviewerAccessStore;
+
+public sealed class InMemoryMerchantAccessStore : InMemoryAccessStore, IMerchantAccessStore;

@@ -2,6 +2,7 @@ using FiatCryptoGateway.Api.Auth;
 using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Application.Reviewers;
+using FiatCryptoGateway.Application.Secrets;
 using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Persistence.Postgres;
 using FiatCryptoGateway.Sandbox;
@@ -54,15 +55,17 @@ public static class StorageServiceCollectionExtensions
 }
 
 /// <summary>
-/// Runs once at startup: migrations, then reference data the database needs. The gateway does not start when its settings give a
-/// merchant or a reviewer the name of a merchant it keeps itself, so that every name in the books and the histories means one party.
+/// Runs once at startup: migrations, then reference data the database needs, then the secrets kept there are put under the current key.
+/// The gateway does not start when its settings give a merchant or a reviewer the name of a merchant it keeps itself, so that every name
+/// in the books and the histories means one party.
 /// </summary>
 public sealed class StorageInitializationService(
     IStorageInitializer initializer,
     AssetCatalog catalog,
     IOptions<ApiKeyOptions> apiKeys,
     IOptions<ReviewerAccessOptions> reviewers,
-    IMerchantStore merchants) : IHostedService
+    IMerchantStore merchants,
+    SecretRenewal secrets) : IHostedService
 {
     public async Task StartAsync(CancellationToken cancellationToken)
     {
@@ -79,6 +82,8 @@ public sealed class StorageInitializationService(
                 $"The settings (Gateway:Review:Reviewers) name a reviewer '{clash.ClientId}', but the gateway keeps a merchant with that ID; " +
                 "give the reviewer another username.");
         }
+
+        await secrets.RunAsync(cancellationToken);
     }
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;

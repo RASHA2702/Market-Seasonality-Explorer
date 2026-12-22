@@ -17,10 +17,19 @@ public enum AccessEventKind
 /// <summary>One entry in the append-only log of sign-ins.</summary>
 public sealed record AccessEvent(string Account, AccessEventKind Kind, DateTimeOffset OccurredAt, Guid? SessionId);
 
-/// <summary>An account's sign-in state: failures in a row, any pause, and the last authenticator step used.</summary>
-public sealed record AccessGuard(int FailedAttempts, DateTimeOffset? LockedUntil, long LastTotpStep)
+/// <summary>What has happened since an account last signed in.</summary>
+/// <param name="PreviousSignInAt">When that was; null when it never has.</param>
+/// <param name="FailedAttempts">The failures in the log since, the ones refused during a pause included.</param>
+/// <param name="WrongPasswords">The sign-ins with a wrong password that were only counted (<see cref="IAccessStore.CountWrongPasswordAsync"/>).</param>
+public sealed record AccessHistory(DateTimeOffset? PreviousSignInAt, int FailedAttempts, int WrongPasswords);
+
+/// <summary>
+/// An account's sign-in state: failures in a row, any pause, the last authenticator step used, and the wrong passwords since it last
+/// signed in that were only counted.
+/// </summary>
+public sealed record AccessGuard(int FailedAttempts, DateTimeOffset? LockedUntil, long LastTotpStep, int WrongPasswords)
 {
-    public static readonly AccessGuard Fresh = new(0, null, 0);
+    public static readonly AccessGuard Fresh = new(0, null, 0, 0);
 
     public bool IsLockedAt(DateTimeOffset now) => LockedUntil > now;
 }
@@ -48,11 +57,23 @@ public interface IAccessStore
     /// </summary>
     Task<bool> RecordFailureAsync(string account, DateTimeOffset now, int maxFailedAttempts, DateTimeOffset lockedUntil, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Counts a sign-in with a wrong password that leads to no pause. It is not in the log, which is kept for ever and which anyone could
+    /// fill this way. The count starts again when the account signs in.
+    /// </summary>
+    Task CountWrongPasswordAsync(string account, CancellationToken cancellationToken);
+
     /// <summary>Logs an attempt refused because sign-in was paused. It does not lengthen the pause.</summary>
     Task RecordBlockedAsync(string account, DateTimeOffset now, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Marks authenticator step <paramref name="totpStep"/> used, clears the failure count, opens the session and logs
+    /// Forgets the failures, any pause and the codes that were used. Only for an account that has just been given another authenticator
+    /// key, with which none of them has anything to do. The log stays.
+    /// </summary>
+    Task StartAfreshAsync(string account, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Marks authenticator step <paramref name="totpStep"/> used, clears both counts, opens the session and logs
     /// the sign-in, all at once. Returns false, changing nothing, if that step or a later one was already used, or if
     /// sign-in is paused at the session's creation time.
     /// </summary>
@@ -66,6 +87,9 @@ public interface IAccessStore
     /// <summary>Ends an open session at its holder's request and logs it; false if it had already ended.</summary>
     Task<bool> EndSessionAsync(Guid sessionId, DateTimeOffset now, CancellationToken cancellationToken);
 
+    /// <summary>What has happened since the account last signed in, however much that is.</summary>
+    Task<AccessHistory> ReadHistoryAsync(string account, CancellationToken cancellationToken);
+
     /// <summary>The account's sign-in log, newest first.</summary>
     Task<IReadOnlyList<AccessEvent>> ListEventsAsync(string account, int limit, CancellationToken cancellationToken);
 }
@@ -77,24 +101,22 @@ public interface IAccessStore
 /// <param name="AuthenticatorKey">The base32 key their authenticator app holds.</param>
 public sealed record AccessAccount(string Name, string DisplayName, string PasswordHash, string AuthenticatorKey);
 
-/// <summary>How long a session lasts, and when repeated failures pause sign-in.</summary>
-public sealed record AccessRules(int SessionIdleMinutes, int SessionMaxHours, int MaxFailedAttempts, int LockoutMinutes);
-
 /// <summary>Who is behind a session.</summary>
 public sealed record AccessIdentity(string Account, string DisplayName, Guid SessionId, DateTimeOffset ExpiresAt);
 
-/// <summary>A successful sign-in: the session token, and what its holder should know about earlier sign-ins.</summary>
-public sealed record AccessSignIn(string Token, AccessIdentity Identity, DateTimeOffset? PreviousSignInAt, int FailedAttemptsSincePrevious);
+/// <summary>A successful sign-in: the session token, and what happened between the sign-in before it and this one.</summary>
+public sealed record AccessSignIn(string Token, AccessIdentity Identity, AccessHistory History);
 
 /// <summary>
 /// Signs people in with a password and a code from their authenticator app, and recognises their sessions. Reviewers and merchants
 /// sign in the same way; who has an account, and under which rules, is what the derived classes say.
 /// <list type="bullet">
 /// <item>Every failure looks the same to the caller (unknown name, wrong password or code, a reused code, a paused
-/// sign-in), takes about as long, and is logged. After <see cref="AccessRules.MaxFailedAttempts"/> failures in
-/// a row, sign-in pauses for <see cref="AccessRules.LockoutMinutes"/>.</item>
+/// sign-in), takes about as long, and is logged. After <see cref="AccessOptions.MaxFailedAttempts"/> failures in
+/// a row, sign-in pauses for <see cref="AccessOptions.LockoutMinutes"/>. Whether a wrong password is such a failure is up to
+/// <see cref="WrongPasswordsPause"/>.</item>
 /// <item>A session token is 256 random bits; only its SHA-256 is stored. A session ends when its holder signs out,
-/// after <see cref="AccessRules.SessionIdleMinutes"/> without use, after <see cref="AccessRules.SessionMaxHours"/>, or
+/// after <see cref="AccessOptions.SessionIdleMinutes"/> without use, after <see cref="AccessOptions.SessionMaxHours"/>, or
 /// when the account is removed or its password or authenticator key changes.</item>
 /// </list>
 /// </summary>
@@ -106,13 +128,24 @@ public sealed record AccessSignIn(string Token, AccessIdentity Identity, DateTim
 public abstract partial class AccessService(string who, string tokenPrefix, IAccessStore store, TimeProvider time, ILogger logger)
 {
     private const int TokenBytes = 32;
-    private const int HistoryScanned = 100;
     private static readonly TimeSpan TouchInterval = TimeSpan.FromMinutes(1);
 
     // Checked against when the name is unknown, so that takes as long as a real check.
     private static readonly Lazy<string> DecoyHash = new(() => PasswordHashing.Hash(Convert.ToHexString(RandomNumberGenerator.GetBytes(16))));
 
-    protected abstract AccessRules Rules { get; }
+    protected IAccessStore Store { get; } = store;
+
+    protected TimeProvider Time { get; } = time;
+
+    protected ILogger Logger { get; } = logger;
+
+    protected abstract AccessOptions Rules { get; }
+
+    /// <summary>
+    /// Whether wrong passwords lead to a pause. Not where anyone can reach the sign-in and learn the name of an account: by guessing,
+    /// they could keep its owner out. A wrong code after the right password always leads to one.
+    /// </summary>
+    protected virtual bool WrongPasswordsPause => true;
 
     /// <summary>The account that signs in with <paramref name="name"/> (in lowercase); null when nobody does.</summary>
     protected abstract Task<AccessAccount?> FindAccountAsync(string name, CancellationToken cancellationToken);
@@ -120,24 +153,31 @@ public abstract partial class AccessService(string who, string tokenPrefix, IAcc
     /// <summary>Null for any failure, deliberately without saying which part was wrong.</summary>
     public async Task<AccessSignIn?> SignInAsync(string? name, string? password, string? code, CancellationToken cancellationToken)
     {
-        var now = time.GetUtcNow();
+        var now = Time.GetUtcNow();
         var account = string.IsNullOrWhiteSpace(name) ? null : await FindAccountAsync(name.Trim().ToLowerInvariant(), cancellationToken);
         if (account is null)
         {
             PasswordHashing.Verify(password ?? string.Empty, DecoyHash.Value);
 
             // What was typed is not logged: it may be a password entered in the wrong field.
-            LogUnknownAccount(logger, who);
+            LogUnknownAccount(Logger, who);
             return null;
         }
 
-        var guard = await store.GetGuardAsync(account.Name, cancellationToken);
+        var guard = await Store.GetGuardAsync(account.Name, cancellationToken);
         var passwordMatches = PasswordHashing.Verify(password ?? string.Empty, account.PasswordHash);
         var step = Totp.Match(Base32.TryDecode(account.AuthenticatorKey), code, now, guard.LastTotpStep);
+        if (!passwordMatches && !WrongPasswordsPause)
+        {
+            await Store.CountWrongPasswordAsync(account.Name, cancellationToken);
+            LogFailed(Logger, who, account.Name);
+            return null;
+        }
+
         if (guard.IsLockedAt(now))
         {
-            await store.RecordBlockedAsync(account.Name, now, cancellationToken);
-            LogBlocked(logger, who, account.Name);
+            await Store.RecordBlockedAsync(account.Name, now, cancellationToken);
+            LogBlocked(Logger, who, account.Name);
             return null;
         }
 
@@ -159,8 +199,8 @@ public abstract partial class AccessService(string who, string tokenPrefix, IAcc
             return null;
         }
 
-        var session = await store.FindSessionAsync(HashToken(token), cancellationToken);
-        var now = time.GetUtcNow();
+        var session = await Store.FindSessionAsync(HashToken(token), cancellationToken);
+        var now = Time.GetUtcNow();
         if (session is null || session.EndedAt is not null || now >= session.ExpiresAt ||
             now - session.LastSeenAt > TimeSpan.FromMinutes(Rules.SessionIdleMinutes))
         {
@@ -175,7 +215,7 @@ public abstract partial class AccessService(string who, string tokenPrefix, IAcc
 
         if (now - session.LastSeenAt >= TouchInterval)
         {
-            await store.TouchSessionAsync(session.SessionId, now, cancellationToken);
+            await Store.TouchSessionAsync(session.SessionId, now, cancellationToken);
         }
 
         return Identity(account, session);
@@ -184,9 +224,9 @@ public abstract partial class AccessService(string who, string tokenPrefix, IAcc
     public async Task SignOutAsync(AccessIdentity identity, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(identity);
-        if (await store.EndSessionAsync(identity.SessionId, time.GetUtcNow(), cancellationToken))
+        if (await Store.EndSessionAsync(identity.SessionId, Time.GetUtcNow(), cancellationToken))
         {
-            LogSignedOut(logger, who, identity.Account, identity.SessionId);
+            LogSignedOut(Logger, who, identity.Account, identity.SessionId);
         }
     }
 
@@ -199,21 +239,17 @@ public abstract partial class AccessService(string who, string tokenPrefix, IAcc
     protected async Task<AccessSignIn?> OpenSessionAsync(AccessAccount account, long totpStep, DateTimeOffset now, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(account);
-        var history = await store.ListEventsAsync(account.Name, HistoryScanned, cancellationToken);
+        var history = await Store.ReadHistoryAsync(account.Name, cancellationToken);
         var token = tokenPrefix + Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(TokenBytes));
         var session = new AccessSession(
             Guid.NewGuid(), HashToken(token), account.Name, Fingerprint(account), now, now, now.AddHours(Rules.SessionMaxHours), EndedAt: null);
-        if (!await store.OpenSessionAsync(session, totpStep, cancellationToken))
+        if (!await Store.OpenSessionAsync(session, totpStep, cancellationToken))
         {
             return null;
         }
 
-        LogSignedIn(logger, who, account.Name, session.SessionId);
-        var previous = history.FirstOrDefault(entry => entry.Kind == AccessEventKind.SignedIn);
-        var failedSince = history
-            .TakeWhile(entry => entry.Kind != AccessEventKind.SignedIn)
-            .Count(entry => entry.Kind is AccessEventKind.SignInFailed or AccessEventKind.SignInBlocked);
-        return new AccessSignIn(token, Identity(account, session), previous?.OccurredAt, failedSince);
+        LogSignedIn(Logger, who, account.Name, session.SessionId);
+        return new AccessSignIn(token, Identity(account, session), history);
     }
 
     private static byte[] HashToken(string token) => SHA256.HashData(Encoding.UTF8.GetBytes(token));
@@ -228,13 +264,13 @@ public abstract partial class AccessService(string who, string tokenPrefix, IAcc
     private async Task FailAsync(string account, DateTimeOffset now, CancellationToken cancellationToken)
     {
         var rules = Rules;
-        if (await store.RecordFailureAsync(account, now, rules.MaxFailedAttempts, now.AddMinutes(rules.LockoutMinutes), cancellationToken))
+        if (await Store.RecordFailureAsync(account, now, rules.MaxFailedAttempts, now.AddMinutes(rules.LockoutMinutes), cancellationToken))
         {
-            LogLockedOut(logger, who, account, rules.MaxFailedAttempts, rules.LockoutMinutes);
+            LogLockedOut(Logger, who, account, rules.MaxFailedAttempts, rules.LockoutMinutes);
         }
         else
         {
-            LogFailed(logger, who, account);
+            LogFailed(Logger, who, account);
         }
     }
 

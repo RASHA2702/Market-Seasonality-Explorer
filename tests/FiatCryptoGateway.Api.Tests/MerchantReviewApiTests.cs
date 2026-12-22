@@ -12,7 +12,8 @@ public sealed class MerchantReviewApiTests(GatewayApiFactory factory) : IClassFi
     private const string Why = "Agreement signed on 20 December.";
     private const string Path = "/v1/review/merchants";
 
-    private static readonly string[] Changes = ["activate", "suspend", "resume", "name", "tier", "terms", $"keys/{Guid.Empty}/revoke"];
+    private static readonly string[] Changes =
+        ["activate", "suspend", "resume", "name", "tier", "terms", "invitation", "sign-in/remove", $"keys/{Guid.Empty}/revoke"];
 
     [Fact]
     public async Task AReviewerOpensAMerchant_OnItsOwnTerms_AndTheGatewaysRulesFillInTheRest()
@@ -191,6 +192,7 @@ public sealed class MerchantReviewApiTests(GatewayApiFactory factory) : IClassFi
         var active = await KeptMerchants.ActiveAsync(factory);
         var suspended = await KeptMerchants.ActiveAsync(factory);
         await KeptMerchants.SuspendAsync(factory, suspended);
+        await ChangeAsync(reviewer, active.Id, "invitation", new { reason = Why }); // so that there is a link to take back
 
         foreach (var reason in new[] { null, " " })
         {
@@ -202,6 +204,8 @@ public sealed class MerchantReviewApiTests(GatewayApiFactory factory) : IClassFi
                 (kept.Id, "name", new { name = "Another", reason }),
                 (kept.Id, "tier", new { tier = "Verified", reason }),
                 (kept.Id, "terms", new { fees = new { fixedFee = 1 }, schedule = new { }, reason }),
+                (kept.Id, "invitation", new { reason }),
+                (active.Id, "sign-in/remove", new { reason }),
                 (kept.Id, $"keys/{kept.KeyId}/revoke", new { reason }),
             ];
             foreach (var (merchant, change, body) in changes)

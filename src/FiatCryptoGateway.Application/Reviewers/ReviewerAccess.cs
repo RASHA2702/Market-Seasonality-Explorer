@@ -17,8 +17,7 @@ public sealed class ReviewerAccessService(
 {
     public const string TokenPrefix = "rvs_";
 
-    protected override AccessRules Rules =>
-        new(options.Value.SessionIdleMinutes, options.Value.SessionMaxHours, options.Value.MaxFailedAttempts, options.Value.LockoutMinutes);
+    protected override AccessOptions Rules => options.Value;
 
     public static bool IsSessionToken(string? token) => HasPrefix(token, TokenPrefix);
 

@@ -57,6 +57,8 @@ public sealed class StartupSettingsTests
     [InlineData("Gateway:ApiKeys:Clients:0:CheckoutReturnUrl", "http://merchant.example/return")]
     [InlineData("Gateway:Review:Reviewers:0:TotpSecret", "ABCDEFGH")]                          // far shorter than 160 bits
     [InlineData("Gateway:Review:SessionIdleMinutes", "0")]
+    [InlineData("Gateway:MerchantSignIn:SessionIdleMinutes", "0")]
+    [InlineData("Gateway:MerchantSignIn:InvitationDays", "31")]
     [InlineData("Gateway:Alerts:To", "ops@example.com")]                                         // no sender or mail server
     [InlineData("Gateway:Alerts:CheckIntervalMinutes", "0")]
     [InlineData("Gateway:Proxy:TrustedNetworks", "0.0.0.0/0")]                                  // trusting everyone lets anyone spoof

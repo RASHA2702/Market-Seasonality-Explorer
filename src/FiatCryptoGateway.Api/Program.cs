@@ -23,6 +23,7 @@ app.MapGatewayEndpoints();
 app.MapPricingEndpoints();
 app.MapMerchantAccountEndpoints();
 app.MapMerchantReviewEndpoints();
+app.MapMerchantAccessEndpoints();
 app.MapCryptoPaymentEndpoints();
 app.MapPayoutDestinationEndpoints();
 app.MapRefundEndpoints();
