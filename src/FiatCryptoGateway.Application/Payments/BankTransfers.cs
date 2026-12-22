@@ -65,6 +65,15 @@ public interface IBankCreditStore
     Task<IReadOnlyList<BankCredit>> ListByStatusAsync(BankCreditStatus status, int limit, CancellationToken cancellationToken);
 
     /// <summary>
+    /// Up to <paramref name="limit"/> credits the gateway has not finished with (still to be decided, paying a payment that is not
+    /// yet completed, or waiting to be sent back), the one that arrived first first.
+    /// </summary>
+    Task<IReadOnlyList<BankCredit>> ListUnfinishedAsync(int limit, CancellationToken cancellationToken);
+
+    /// <summary>Up to <paramref name="limit"/> credits that were sent back, the one sent back last first.</summary>
+    Task<IReadOnlyList<BankCredit>> ListLatestReturnedAsync(int limit, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Credits that were held for want of a payment (to be sent back, or sent back since) whose money arrived within
     /// [<paramref name="windowStart"/>, <paramref name="windowEnd"/>), by the bank's clock, for the daily report.
     /// </summary>

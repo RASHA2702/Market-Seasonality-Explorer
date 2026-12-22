@@ -98,6 +98,26 @@ public sealed class InMemoryBankCreditStore(InMemoryLedgerStore ledger) : IBankC
     public Task<IReadOnlyList<BankCredit>> ListByStatusAsync(BankCreditStatus status, int limit, CancellationToken cancellationToken) =>
         Task.FromResult(List(credit => credit.Status == status, credit => credit.ReceivedAt, limit));
 
+    public Task<IReadOnlyList<BankCredit>> ListUnfinishedAsync(int limit, CancellationToken cancellationToken) =>
+        Task.FromResult(List(
+            credit => credit.Status is BankCreditStatus.Received or BankCreditStatus.Matched or BankCreditStatus.ToReturn,
+            credit => credit.ReceivedAt,
+            limit));
+
+    public Task<IReadOnlyList<BankCredit>> ListLatestReturnedAsync(int limit, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            return Task.FromResult<IReadOnlyList<BankCredit>>(
+                [.. _credits.Values
+                    .Where(credit => credit.ReturnedAt is not null)
+                    .OrderByDescending(credit => credit.ReturnedAt)
+                    .ThenByDescending(credit => credit.CreditId)
+                    .Take(limit)
+                    .Select(credit => credit.Copy())]);
+        }
+    }
+
     public Task<IReadOnlyList<BankCredit>> ListHeldBetweenAsync(DateTimeOffset windowStart, DateTimeOffset windowEnd, CancellationToken cancellationToken) =>
         Task.FromResult(List(credit => credit.WasHeld && credit.ReceivedAt >= windowStart && credit.ReceivedAt < windowEnd, credit => credit.ReceivedAt, int.MaxValue));
 

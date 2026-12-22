@@ -112,6 +112,7 @@ ul.plain li:last-child { border-bottom: 0; }
       <a class="tile" href="#frozen"><span class="count" id="count-frozen">0</span><span class="label">Frozen payments</span><span class="hint"></span></a>
       <a class="tile" href="#disputes"><span class="count" id="count-disputes">0</span><span class="label">Card disputes going</span><span class="hint" id="hint-disputes"></span></a>
       <a class="tile" href="#refunds"><span class="count" id="count-refunds">0</span><span class="label">Refunds not confirmed</span><span class="hint" id="hint-refunds"></span></a>
+      <a class="tile" href="#bank-credits"><span class="count" id="count-bank-credits">0</span><span class="label">Bank money waiting</span><span class="hint" id="hint-bank-credits"></span></a>
       <a class="tile" href="#owing"><span class="count" id="count-owing">0</span><span class="label">Merchants that owe</span><span class="hint" id="hint-owing"></span></a>
       <a class="tile" href="#reconciliation"><span class="count" id="count-differences">0</span><span class="label">Reconciliation differences</span><span class="hint"></span></a>
       <a class="tile" href="#failed"><span class="count" id="count-failed">0</span><span class="label">Failed notifications</span><span class="hint"></span></a>
@@ -168,6 +169,17 @@ ul.plain li:last-child { border-bottom: 0; }
       <h2>Refunds waiting for the card network</h2>
       <p class="lead">Refunds merchants asked for that the card network has not yet confirmed, longest first. The gateway sends them again by itself, so nothing here needs a decision<span id="refund-mark-note"></span>.</p>
       <div id="refund-list"></div>
+    </section>
+
+    <section class="card" id="bank-credits">
+      <h2>Bank transfers waiting</h2>
+      <p class="lead">Money that arrived by bank transfer and is not finished with: still to be matched, paying an order that is not yet completed, or waiting to go back to its sender. The gateway handles all of it by itself, so nothing here needs a decision. The money that arrived first comes first, and money that has waited long enough to be reported is marked.</p>
+      <div id="bank-credit-list"></div>
+      <details>
+        <summary id="bank-returned-summary">Recently sent back</summary>
+        <p class="lead">The latest money the gateway sent back to its sender, the last first.</p>
+        <div id="bank-returned-list"></div>
+      </details>
     </section>
 
     <section class="card" id="owing">
@@ -643,6 +655,42 @@ ul.plain li:last-child { border-bottom: 0; }
       : h('p', { class: 'empty', text: 'No refunds are waiting for the card network.' }));
   }
 
+  // Money that arrived by bank transfer and is not finished with. The gateway handles it by itself, so reviewers only watch.
+  const bankStatuses = { Received: 'Not yet matched', Matched: 'Paying an order', ToReturn: 'To be sent back', Returned: 'Sent back' };
+  const returnReasons = {
+    UNKNOWN_REFERENCE: 'Sent to an account that is not one of ours', WRONG_AMOUNT: 'Not the amount asked for',
+    LATE_OR_CLOSED: 'Arrived after the time to pay', ALREADY_PAID: 'The order was already paid', ORDER_CLOSED: 'The order had closed',
+  };
+  const whoseMoney = (credit) => (credit.merchant ? whoseDispute(credit) : 'None: the account is not one of ours');
+
+  // The server says which money has waited long enough for the alert to report it.
+  function renderBankCredits(waiting, returned) {
+    const late = waiting.filter((credit) => credit.overdue).length;
+    setTile('count-bank-credits', 'hint-bank-credits', String(waiting.length), '', late ? late + ' waiting too long' : '', late > 0);
+    fill('bank-credit-list', waiting, (credit) => h('article', { class: 'item' + (credit.overdue ? ' overdue' : '') },
+      h('div', { class: 'row' },
+        h('span', { class: 'amount', text: money(credit.amount, credit.currency) }),
+        h('span', { class: 'badge', text: bankStatuses[credit.status] ?? credit.status }),
+        h('span', { class: 'badge' + (credit.overdue ? ' warn' : ''), text: waited(credit.waitingMinutes) }),
+        credit.returnReason ? h('span', { class: 'muted', text: returnReasons[credit.returnReason] ?? credit.returnReason }) : null),
+      pairs([
+        ['Merchant', whoseMoney(credit)],
+        ['Order', credit.orderId ? h('code', { text: credit.orderId }) : null],
+        ['Arrived', when(credit.receivedAt) + ' by ' + credit.network.toUpperCase()],
+        ['From', credit.senderLabel],
+        ['Sent to account', h('code', { text: credit.accountNumber })],
+        ['Bank reference', h('code', { text: credit.bankReference })],
+      ])),
+      'No bank transfer money is waiting.');
+
+    byId('bank-returned-summary').textContent = returned.length ? 'Recently sent back (' + returned.length + ')' : 'Recently sent back';
+    byId('bank-returned-list').replaceChildren(returned.length
+      ? table(['Merchant', 'Amount', 'Why', 'Arrived', 'Sent back', 'Bank reference', 'Return reference'], returned.map((credit) => [
+        whoseMoney(credit), money(credit.amount, credit.currency), returnReasons[credit.returnReason] ?? credit.returnReason,
+        when(credit.receivedAt), when(credit.returnedAt), h('code', { text: credit.bankReference }), h('code', { text: credit.returnReference })]))
+      : h('p', { class: 'empty', text: 'No money has been sent back.' }));
+  }
+
   // Merchants that owe the gateway, the one that has owed longest first, as the server gave them. One with nothing waiting to take the
   // debt from is marked once it has owed the days the alert settings give, or more: the same merchants the alert email reports.
   function renderOwing(merchants, alerts, checkedAt) {
@@ -808,7 +856,8 @@ ul.plain li:last-child { border-bottom: 0; }
   }
 
   async function refresh() {
-    const [held, frozen, cryptoHeld, cryptoFrozen, wallets, destinations, payouts, runs, failed, ledger, system, disputes, endedDisputes, pendingRefunds, owing] = await Promise.all([
+    const [held, frozen, cryptoHeld, cryptoFrozen, wallets, destinations, payouts, runs, failed, ledger, system, disputes, endedDisputes, pendingRefunds, owing,
+      bankCredits, returnedCredits] = await Promise.all([
       api('/v1/review/queue'), api('/v1/review/frozen'),
       api('/v1/review/crypto-payments/queue'), api('/v1/review/crypto-payments/frozen'),
       api('/v1/review/settlement-wallets'),
@@ -817,6 +866,7 @@ ul.plain li:last-child { border-bottom: 0; }
       api('/v1/review/system'),
       api('/v1/review/disputes'), api('/v1/review/disputes/ended'), api('/v1/review/refunds/pending'),
       api('/v1/review/merchants/owing'),
+      api('/v1/review/bank-credits'), api('/v1/review/bank-credits/returned'),
     ]);
     renderHeld(held, cryptoHeld);
     renderFrozen(frozen, cryptoFrozen);
@@ -830,6 +880,7 @@ ul.plain li:last-child { border-bottom: 0; }
     renderDisputes(disputes, endedDisputes, system.alerts);
     renderPendingRefunds(pendingRefunds, system.alerts);
     renderOwing(owing, system.alerts, system.checkedAt);
+    renderBankCredits(bankCredits, returnedCredits);
     byId('console-error').hidden = true;
     byId('updated').textContent = 'Updated ' + when(new Date().toISOString()) + '.';
     for (const tile of document.querySelectorAll('.tile')) {
@@ -851,7 +902,7 @@ ul.plain li:last-child { border-bottom: 0; }
     token = null;
     byId('who').textContent = '';
     byId('sign-in-notice').hidden = true;
-    for (const id of ['held-list', 'wallet-list', 'destination-list', 'payout-list', 'frozen-list', 'dispute-list', 'ended-dispute-list', 'refund-list', 'owing-list', 'reconciliation-list', 'failed-list', 'open-list', 'backup-summary', 'backup-list', 'alert-summary', 'email-list']) { byId(id).replaceChildren(); }
+    for (const id of ['held-list', 'wallet-list', 'destination-list', 'payout-list', 'frozen-list', 'dispute-list', 'ended-dispute-list', 'refund-list', 'bank-credit-list', 'bank-returned-list', 'owing-list', 'reconciliation-list', 'failed-list', 'open-list', 'backup-summary', 'backup-list', 'alert-summary', 'email-list']) { byId(id).replaceChildren(); }
     byId('console').hidden = true;
     byId('session').hidden = true;
     byId('sign-in').hidden = false;

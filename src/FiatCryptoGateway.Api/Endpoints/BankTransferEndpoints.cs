@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using FiatCryptoGateway.Api.Auth;
 using FiatCryptoGateway.Api.Contracts;
+using FiatCryptoGateway.Application.Alerts;
 using FiatCryptoGateway.Application.Checkout;
 using FiatCryptoGateway.Application.Configuration;
 using FiatCryptoGateway.Application.OnRamp;
@@ -15,14 +16,41 @@ namespace FiatCryptoGateway.Api.Endpoints;
 
 public static class BankTransferEndpoints
 {
+    /// <summary>What a reviewer is shown: the money not finished with (up to this many), and the latest sent back (<see cref="ReviewReturnedLimit"/>).</summary>
+    public const int ReviewUnfinishedLimit = 200;
+    public const int ReviewReturnedLimit = 50;
+
     public static IEndpointRouteBuilder MapBankTransferEndpoints(this IEndpointRouteBuilder app)
     {
         ArgumentNullException.ThrowIfNull(app);
+
+        // The compliance officer's view of the money that arrived by bank transfer. Reviewers only watch: the gateway handles it.
+        var review = app.MapGroup("/v1/review/bank-credits").RequireAuthorization(ApiPolicies.Reviewer).AddEndpointFilter<GatewayErrorFilter>();
+        review.MapGet(string.Empty, ListUnfinishedForReview);
+        review.MapGet("/returned", ListReturnedForReview);
 
         var sandbox = app.MapGroup("/v1/sandbox").RequireAuthorization(ApiPolicies.Merchant).AddEndpointFilter<GatewayErrorFilter>();
         sandbox.MapPost("/orders/{orderId:guid}/bank-transfer", Simulate);
         return app;
     }
+
+    /// <summary>The money every merchant's customers sent that the gateway has not finished with, the money that arrived first first.</summary>
+    private static async Task<IEnumerable<ReviewBankCreditResponse>> ListUnfinishedForReview(
+        IBankCreditStore credits, IOptions<ApiKeyOptions> merchants, IOptions<AlertOptions> alerts, TimeProvider time, CancellationToken cancellationToken) =>
+        ForReview(await credits.ListUnfinishedAsync(ReviewUnfinishedLimit, cancellationToken), merchants.Value, alerts.Value, time.GetUtcNow());
+
+    /// <summary>The latest money the gateway sent back, the money sent back last first.</summary>
+    private static async Task<IEnumerable<ReviewBankCreditResponse>> ListReturnedForReview(
+        IBankCreditStore credits, IOptions<ApiKeyOptions> merchants, IOptions<AlertOptions> alerts, TimeProvider time, CancellationToken cancellationToken) =>
+        ForReview(await credits.ListLatestReturnedAsync(ReviewReturnedLimit, cancellationToken), merchants.Value, alerts.Value, time.GetUtcNow());
+
+    private static IEnumerable<ReviewBankCreditResponse> ForReview(
+        IReadOnlyList<BankCredit> found, ApiKeyOptions merchants, AlertOptions alerts, DateTimeOffset now) =>
+        found.Select(credit => ReviewBankCreditResponse.From(
+            credit,
+            credit.ClientId is { } clientId ? MerchantNames.Of(merchants, clientId) : null,
+            BankCreditWaits.IsOverdue(credit, now, alerts),
+            now));
 
     /// <summary>
     /// Plays the customer's bank: sends a bank transfer for the order, has the gateway read it at once, and says what became of

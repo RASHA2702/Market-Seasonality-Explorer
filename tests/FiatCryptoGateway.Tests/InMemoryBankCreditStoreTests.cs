@@ -262,6 +262,62 @@ public sealed class InMemoryBankCreditStoreTests
     }
 
     [Fact]
+    public async Task UnfinishedCredits_AreListedWhateverStepTheyAreAt_TheOneThatArrivedFirstFirst_UpToTheLimit_AndNeverFinishedOnes()
+    {
+        // Identifiers run the other way to times, so a list that went by identifier would show it.
+        var received = await StoredAsync(NewCredit(bankId: "BANK-1", receivedAt: At.AddMinutes(3), creditId: new Guid("00000000-0000-0000-0000-0000000000a1")));
+        var matched = await StoredAsync(NewCredit(bankId: "BANK-2", receivedAt: At.AddMinutes(1), creditId: new Guid("00000000-0000-0000-0000-0000000000a3")));
+        var toReturn = await StoredAsync(NewCredit(bankId: "BANK-3", receivedAt: At.AddMinutes(2), creditId: new Guid("00000000-0000-0000-0000-0000000000a2")));
+        var applied = await StoredAsync(NewCredit(bankId: "BANK-4", receivedAt: At));
+        var returned = await StoredAsync(NewCredit(bankId: "BANK-5", receivedAt: At));
+        matched.Match(TransferAttempt(), At);
+        toReturn.Hold(BankCreditReturnReasons.UnknownReference, null, At);
+        applied.Match(TransferAttempt(), At);
+        returned.Hold(BankCreditReturnReasons.UnknownReference, null, At);
+        foreach (var credit in new[] { matched, toReturn, applied, returned })
+        {
+            await _store.SaveAsync(credit, [], None);
+        }
+
+        applied.Apply(At);
+        returned.MarkReturned("RET-1", At, At);
+        await _store.SaveAsync(applied, [], None);
+        await _store.SaveAsync(returned, [], None);
+
+        Assert.Equal([matched.CreditId, toReturn.CreditId, received.CreditId], Ids(await _store.ListUnfinishedAsync(10, None)));
+        Assert.Equal([matched.CreditId, toReturn.CreditId], Ids(await _store.ListUnfinishedAsync(2, None)));
+        (await _store.ListUnfinishedAsync(10, None))[0].Apply(At); // a copy, so this changes nothing stored
+        Assert.Equal(BankCreditStatus.Matched, (await _store.FindAsync(matched.CreditId, None))!.Status);
+    }
+
+    [Fact]
+    public async Task MoneySentBack_IsListedTheOneSentBackLastFirst_UpToTheLimit()
+    {
+        // Sent back in another order than received, and two at the same moment: those come in the order of their identifiers, last first.
+        var first = await StoredAsync(NewCredit(bankId: "BANK-1", receivedAt: At.AddMinutes(9)));
+        var last = await StoredAsync(NewCredit(bankId: "BANK-2", receivedAt: At));
+        var tiedLower = await StoredAsync(NewCredit(bankId: "BANK-3", receivedAt: At, creditId: new Guid("00000000-0000-0000-0000-000000000001")));
+        var tiedHigher = await StoredAsync(NewCredit(bankId: "BANK-4", receivedAt: At, creditId: new Guid("00000000-0000-0000-0000-000000000002")));
+        var held = await StoredAsync(NewCredit(bankId: "BANK-5"));
+        foreach (var credit in new[] { first, last, tiedLower, tiedHigher, held })
+        {
+            credit.Hold(BankCreditReturnReasons.UnknownReference, null, At);
+            await _store.SaveAsync(credit, [], None);
+        }
+
+        var moments = new[] { (first, 1), (tiedHigher, 2), (tiedLower, 2), (last, 3) };
+        foreach (var (credit, minute) in moments)
+        {
+            credit.MarkReturned($"RET-{credit.BankCreditId}", At.AddMinutes(minute), At.AddMinutes(10));
+            await _store.SaveAsync(credit, [], None);
+        }
+
+        Assert.Equal([last.CreditId, tiedHigher.CreditId, tiedLower.CreditId, first.CreditId], Ids(await _store.ListLatestReturnedAsync(10, None)));
+        Assert.Equal([last.CreditId, tiedHigher.CreditId], Ids(await _store.ListLatestReturnedAsync(2, None)));
+        Assert.Equal(BankCreditStatus.ToReturn, (await _store.FindAsync(held.CreditId, None))!.Status); // not sent back, so not listed
+    }
+
+    [Fact]
     public async Task AFoundCredit_IsACopy_SoChangingItChangesNothingStored()
     {
         var credit = NewCredit();

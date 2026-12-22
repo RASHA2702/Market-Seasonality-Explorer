@@ -171,8 +171,8 @@ public sealed partial class ReviewConsoleTests(GatewayApiFactory factory) : ICla
         Assert.Contains("class=\"tile\" href=\"#disputes\"", page, StringComparison.Ordinal);
         Assert.Contains("Card disputes going</span>", page, StringComparison.Ordinal);
         // Asked for with the rest and shown after them, in the order the answers come back.
-        Assert.Contains("api('/v1/review/system'),\n      api('/v1/review/disputes'), api('/v1/review/disputes/ended'), api('/v1/review/refunds/pending'),\n      api('/v1/review/merchants/owing'),\n    ]);", flat, StringComparison.Ordinal);
-        Assert.Contains("ledger, system, disputes, endedDisputes, pendingRefunds, owing] = await Promise.all([", flat, StringComparison.Ordinal);
+        Assert.Contains("api('/v1/review/system'),\n      api('/v1/review/disputes'), api('/v1/review/disputes/ended'), api('/v1/review/refunds/pending'),\n      api('/v1/review/merchants/owing'),\n      api('/v1/review/bank-credits'), api('/v1/review/bank-credits/returned'),\n    ]);", flat, StringComparison.Ordinal);
+        Assert.Contains("ledger, system, disputes, endedDisputes, pendingRefunds, owing,\n      bankCredits, returnedCredits] = await Promise.all([", flat, StringComparison.Ordinal);
         Assert.Contains("renderSystem(system);\n    renderDisputes(disputes, endedDisputes, system.alerts);\n    renderPendingRefunds(pendingRefunds, system.alerts);", flat, StringComparison.Ordinal);
         // The list keeps the order the server gave (nearest deadline first); the page never sorts it.
         Assert.Contains("fill('dispute-list', ongoing, (dispute) => h('article',", page, StringComparison.Ordinal);
@@ -205,7 +205,7 @@ public sealed partial class ReviewConsoleTests(GatewayApiFactory factory) : ICla
         Assert.Contains("const noAddress = (delivery) => delivery.lastError === 'NO_WEBHOOK_CONFIGURED';", page, StringComparison.Ordinal);
         Assert.Contains("noAddress(delivery) ? ['', 'Not sent']", page, StringComparison.Ordinal);
         // Forgotten at sign-out like the rest.
-        Assert.Contains("'frozen-list', 'dispute-list', 'ended-dispute-list', 'refund-list', 'owing-list', 'reconciliation-list',", page, StringComparison.Ordinal);
+        Assert.Contains("'frozen-list', 'dispute-list', 'ended-dispute-list', 'refund-list', 'bank-credit-list', 'bank-returned-list', 'owing-list', 'reconciliation-list',", page, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -367,6 +367,82 @@ public sealed partial class ReviewConsoleTests(GatewayApiFactory factory) : ICla
         Assert.Contains("byId('refund-list').replaceChildren(refunds.length\n      ? table(", page.Replace("\r\n", "\n", StringComparison.Ordinal), StringComparison.Ordinal);
         Assert.Contains("'No refunds are waiting for the card network.'", page, StringComparison.Ordinal);
         Assert.Contains("The gateway sends them again by itself, so nothing here needs a decision<span id=\"refund-mark-note\"></span>.</p>", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ConsolePage_ListsTheBankTransferMoneyNotFinishedWith_AndWhatWasSentBack_AndOnlyLetsAReviewerWatch()
+    {
+        using var browser = factory.CreateClient();
+
+        var page = await browser.GetStringAsync(new Uri("/review", UriKind.Relative));
+        var flat = page.Replace("\r\n", "\n", StringComparison.Ordinal);
+
+        foreach (var id in new[] { "bank-credits", "count-bank-credits", "hint-bank-credits", "bank-credit-list", "bank-returned-summary", "bank-returned-list" })
+        {
+            Assert.Contains($"id=\"{id}\"", page, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("class=\"tile\" href=\"#bank-credits\"", page, StringComparison.Ordinal);
+        Assert.Contains("Bank money waiting</span>", page, StringComparison.Ordinal);
+        Assert.Contains("The gateway handles all of it by itself, so nothing here needs a decision.", page, StringComparison.Ordinal);
+        Assert.Contains("renderOwing(owing, system.alerts, system.checkedAt);\n    renderBankCredits(bankCredits, returnedCredits);", flat, StringComparison.Ordinal);
+        var code = flat[flat.IndexOf("function renderBankCredits", StringComparison.Ordinal)..flat.IndexOf("function renderOwing", StringComparison.Ordinal)];
+        // The order the server gave; the page neither sorts nor decides what has waited too long, and offers no decision.
+        Assert.DoesNotContain(".sort(", code, StringComparison.Ordinal);
+        Assert.DoesNotContain("Minutes >", code, StringComparison.Ordinal);
+        Assert.DoesNotContain("decision(", code, StringComparison.Ordinal);
+        Assert.Contains("const late = waiting.filter((credit) => credit.overdue).length;", code, StringComparison.Ordinal);
+        Assert.Contains("setTile('count-bank-credits', 'hint-bank-credits', String(waiting.length), '', late ? late + ' waiting too long' : '', late > 0);", code, StringComparison.Ordinal);
+        Assert.Contains("class: 'item' + (credit.overdue ? ' overdue' : '')", code, StringComparison.Ordinal);
+        Assert.Contains("h('span', { class: 'badge' + (credit.overdue ? ' warn' : ''), text: waited(credit.waitingMinutes) }),", code, StringComparison.Ordinal);
+        // Each fact under its own name, from its own field, and every text as text.
+        foreach (var row in new[]
+        {
+            "['Merchant', whoseMoney(credit)],",
+            "['Order', credit.orderId ? h('code', { text: credit.orderId }) : null],",
+            "['Arrived', when(credit.receivedAt) + ' by ' + credit.network.toUpperCase()],",
+            "['From', credit.senderLabel],",
+            "['Sent to account', h('code', { text: credit.accountNumber })],",
+            "['Bank reference', h('code', { text: credit.bankReference })],",
+        })
+        {
+            Assert.Contains(row, code, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("table(['Merchant', 'Amount', 'Why', 'Arrived', 'Sent back', 'Bank reference', 'Return reference'], returned.map((credit) => [", code, StringComparison.Ordinal);
+        Assert.Contains(
+            "whoseMoney(credit), money(credit.amount, credit.currency), returnReasons[credit.returnReason] ?? credit.returnReason,\n"
+            + "        when(credit.receivedAt), when(credit.returnedAt), h('code', { text: credit.bankReference }), h('code', { text: credit.returnReference })]))",
+            code,
+            StringComparison.Ordinal);
+        Assert.Contains("const whoseMoney = (credit) => (credit.merchant ? whoseDispute(credit) : 'None: the account is not one of ours');", flat, StringComparison.Ordinal);
+        Assert.Contains("'No bank transfer money is waiting.'", code, StringComparison.Ordinal);
+        Assert.Contains("'No money has been sent back.'", code, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ConsolePage_NamesEveryStepAndReasonOfBankTransferMoney_TheGatewayCanReport_AndNoOtherOnes()
+    {
+        using var browser = factory.CreateClient();
+
+        var page = await browser.GetStringAsync(new Uri("/review", UriKind.Relative));
+
+        // Money applied to its payment is finished with and is never listed, so it needs no words.
+        AssertWorded(
+            Table(page, "bankStatuses"),
+            (nameof(BankCreditStatus.Received), "Not yet matched"),
+            (nameof(BankCreditStatus.Matched), "Paying an order"),
+            (nameof(BankCreditStatus.ToReturn), "To be sent back"),
+            (nameof(BankCreditStatus.Returned), "Sent back"));
+        Assert.Equal(Enum.GetNames<BankCreditStatus>().Where(name => name != nameof(BankCreditStatus.Applied)).Order(), Keys(Table(page, "bankStatuses")));
+        Assert.Equal(BankCreditReturnReasons.All.Order(), Keys(Table(page, "returnReasons")));
+        AssertWorded(
+            Table(page, "returnReasons"),
+            (BankCreditReturnReasons.UnknownReference, "Sent to an account that is not one of ours"),
+            (BankCreditReturnReasons.WrongAmount, "Not the amount asked for"),
+            (BankCreditReturnReasons.LateOrClosed, "Arrived after the time to pay"),
+            (BankCreditReturnReasons.AlreadyPaid, "The order was already paid"),
+            (BankCreditReturnReasons.OrderClosed, "The order had closed"));
     }
 
     [Fact]

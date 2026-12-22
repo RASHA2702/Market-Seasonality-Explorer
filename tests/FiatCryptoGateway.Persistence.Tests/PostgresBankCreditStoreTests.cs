@@ -483,6 +483,68 @@ public sealed class PostgresBankCreditStoreTests(PostgresFixture fixture) : IAsy
     }
 
     [Fact]
+    public async Task UnfinishedCredits_AreListedWhateverStepTheyAreAt_TheOneThatArrivedFirstFirst_UpToTheLimit_AndNeverFinishedOnes()
+    {
+        // Earlier than every other test's credit, so these are the oldest the shared database holds.
+        var start = new DateTimeOffset(2000, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var time = new ManualTimeProvider(start);
+        await using var services = fixture.BuildServices(time, Processor);
+        var store = services.GetRequiredService<IBankCreditStore>();
+        var (_, payment) = await WaitingTransferAsync(services, time);
+        var (_, appliedPayment) = await WaitingTransferAsync(services, time);
+
+        var received = await StoredAsync(services, NewCredit(receivedAt: start.AddMinutes(3)));
+        var toReturn = await StoredAsync(services, NewCredit(receivedAt: start.AddMinutes(2)));
+        toReturn.Hold(BankCreditReturnReasons.UnknownReference, null, start.AddMinutes(4));
+        await store.SaveAsync(toReturn, [BankCreditPostings.Held(toReturn, Provider, start.AddMinutes(4))], None);
+        var matched = NewCredit(payment.RailReference!, payment.Amount.Amount, start.AddMinutes(1));
+        Assert.Equal("saved", await TryMatchAsync(services, payment, matched));
+        var applied = NewCredit(appliedPayment.RailReference!, appliedPayment.Amount.Amount, start.AddMinutes(1));
+        Assert.Equal("saved", await TryMatchAsync(services, appliedPayment, applied, complete: true));
+        var returned = await StoredAsync(services, NewCredit(receivedAt: start));
+        returned.Hold(BankCreditReturnReasons.UnknownReference, null, start.AddMinutes(4));
+        await store.SaveAsync(returned, [BankCreditPostings.Held(returned, Provider, start.AddMinutes(4))], None);
+        returned.MarkReturned($"RET-{Guid.NewGuid():N}", start.AddMinutes(5), start.AddMinutes(5));
+        await store.SaveAsync(returned, [BankCreditPostings.Returned(returned, Provider, start.AddMinutes(5))], None);
+
+        Assert.Equal([matched.CreditId, toReturn.CreditId, received.CreditId], Ids(await store.ListUnfinishedAsync(3, None)));
+        Assert.Equal([matched.CreditId, toReturn.CreditId], Ids(await store.ListUnfinishedAsync(2, None)));
+        var everything = Ids(await store.ListUnfinishedAsync(10_000, None));
+        Assert.DoesNotContain(applied.CreditId, everything);
+        Assert.DoesNotContain(returned.CreditId, everything);
+
+        // What was matched takes its payment, so that nothing is left waiting for a later sweep.
+        await TakeAsync(services, payment, (await store.FindAsync(matched.CreditId, None))!, start.AddMinutes(6));
+    }
+
+    [Fact]
+    public async Task MoneySentBack_IsListedTheOneSentBackLastFirst_UpToTheLimit()
+    {
+        // Later than every other test's money, so these are the latest sent back that the shared database holds.
+        var later = Far.AddYears(30);
+        var time = new ManualTimeProvider(later);
+        await using var services = fixture.BuildServices(time, Processor);
+        var store = services.GetRequiredService<IBankCreditStore>();
+        // Identifiers run the other way to the times sent back; two are sent back at the same moment.
+        var first = await StoredAsync(services, NewCredit(receivedAt: later.AddMinutes(9), creditId: new Guid("ffffffff-0000-0000-0000-0000000000b9")));
+        var tiedLower = await StoredAsync(services, NewCredit(receivedAt: later, creditId: new Guid("ffffffff-0000-0000-0000-0000000000b1")));
+        var tiedHigher = await StoredAsync(services, NewCredit(receivedAt: later, creditId: new Guid("ffffffff-0000-0000-0000-0000000000b2")));
+        var last = await StoredAsync(services, NewCredit(receivedAt: later, creditId: new Guid("ffffffff-0000-0000-0000-0000000000b0")));
+        foreach (var (credit, minute) in new[] { (first, 1), (tiedHigher, 2), (tiedLower, 2), (last, 3) })
+        {
+            credit.Hold(BankCreditReturnReasons.UnknownReference, null, later);
+            await store.SaveAsync(credit, [BankCreditPostings.Held(credit, Provider, later)], None);
+            credit.MarkReturned($"RET-{Guid.NewGuid():N}", later.AddMinutes(minute), later.AddMinutes(10));
+            await store.SaveAsync(credit, [BankCreditPostings.Returned(credit, Provider, later.AddMinutes(10))], None);
+        }
+
+        Assert.Equal([last.CreditId, tiedHigher.CreditId, tiedLower.CreditId, first.CreditId], Ids(await store.ListLatestReturnedAsync(4, None)));
+        Assert.Equal([last.CreditId, tiedHigher.CreditId], Ids(await store.ListLatestReturnedAsync(2, None)));
+        var everything = await store.ListLatestReturnedAsync(10_000, None);
+        Assert.All(everything, credit => Assert.Equal(BankCreditStatus.Returned, credit.Status));
+    }
+
+    [Fact]
     public async Task MoneyHeldForWantOfAPayment_IsOnTheDayItArrivedAt_AndMoneySentBack_OnTheDayItWent()
     {
         var day = Far.AddYears(1);

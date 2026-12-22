@@ -348,6 +348,12 @@ public sealed class FlakyBankCreditStore(IBankCreditStore inner) : IBankCreditSt
     public Task<BankCredit?> FindMatchedForAttemptAsync(Guid attemptId, CancellationToken cancellationToken) =>
         inner.FindMatchedForAttemptAsync(attemptId, cancellationToken);
 
+    public Task<IReadOnlyList<BankCredit>> ListUnfinishedAsync(int limit, CancellationToken cancellationToken) =>
+        inner.ListUnfinishedAsync(limit, cancellationToken);
+
+    public Task<IReadOnlyList<BankCredit>> ListLatestReturnedAsync(int limit, CancellationToken cancellationToken) =>
+        inner.ListLatestReturnedAsync(limit, cancellationToken);
+
     public async Task<IReadOnlyList<BankCredit>> ListByStatusAsync(BankCreditStatus status, int limit, CancellationToken cancellationToken)
     {
         if (FailLists > 0)

@@ -180,6 +180,12 @@ public sealed class PostgresBankCreditStore(NpgsqlDataSource dataSource, AssetCa
     public Task<IReadOnlyList<BankCredit>> ListByStatusAsync(BankCreditStatus status, int limit, CancellationToken cancellationToken) =>
         QueryAsync("WHERE status = @status", "received_at, credit_id", limit, command => command.With("status", DbNames.Of(status)), cancellationToken);
 
+    public Task<IReadOnlyList<BankCredit>> ListUnfinishedAsync(int limit, CancellationToken cancellationToken) =>
+        QueryAsync("WHERE status IN ('RECEIVED', 'MATCHED', 'TO_RETURN')", "received_at, credit_id", limit, _ => { }, cancellationToken);
+
+    public Task<IReadOnlyList<BankCredit>> ListLatestReturnedAsync(int limit, CancellationToken cancellationToken) =>
+        QueryAsync("WHERE returned_at IS NOT NULL", "returned_at DESC, credit_id DESC", limit, _ => { }, cancellationToken);
+
     public Task<IReadOnlyList<BankCredit>> ListHeldBetweenAsync(DateTimeOffset windowStart, DateTimeOffset windowEnd, CancellationToken cancellationToken) =>
         QueryAsync(
             "WHERE status IN ('TO_RETURN', 'RETURNED') AND received_at >= @start AND received_at < @end",
