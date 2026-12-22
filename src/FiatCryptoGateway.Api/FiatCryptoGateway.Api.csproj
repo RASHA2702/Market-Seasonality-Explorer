@@ -4,7 +4,10 @@
     <ProjectReference Include="..\FiatCryptoGateway.Persistence.Postgres\FiatCryptoGateway.Persistence.Postgres.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <EmbeddedResource Include="Review\ReviewConsole.html" />
+    <EmbeddedResource Include="Pages\Common.css" LogicalName="Common.css" />
+    <EmbeddedResource Include="Pages\Common.js" LogicalName="Common.js" />
+    <EmbeddedResource Include="Pages\MerchantPage.html" LogicalName="MerchantPage.html" />
+    <EmbeddedResource Include="Review\ReviewConsole.html" LogicalName="ReviewConsole.html" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="FiatCryptoGateway.Api.Tests" />

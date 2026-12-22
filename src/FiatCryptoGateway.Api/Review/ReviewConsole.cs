@@ -1,6 +1,4 @@
-using System.Security.Cryptography;
-using System.Text.Encodings.Web;
-using FiatCryptoGateway.Api.Checkout;
+using FiatCryptoGateway.Api.Pages;
 using FiatCryptoGateway.Application.Configuration;
 using FiatCryptoGateway.Application.Reconciliation;
 using Microsoft.Extensions.Options;
@@ -23,15 +21,7 @@ public sealed class ReviewConsoleOptions
 /// </summary>
 public static class ReviewConsole
 {
-    private const string ResourceName = "FiatCryptoGateway.Api.Review.ReviewConsole.html";
-
-    private static readonly Lazy<string> Template = new(() =>
-    {
-        using var stream = typeof(ReviewConsole).Assembly.GetManifestResourceStream(ResourceName)
-            ?? throw new InvalidOperationException($"The review console page {ResourceName} is missing from the build.");
-        using var reader = new StreamReader(stream);
-        return reader.ReadToEnd();
-    });
+    private static readonly EmbeddedPage Page = new("ReviewConsole.html");
 
     public static IEndpointRouteBuilder MapReviewConsole(this IEndpointRouteBuilder app)
     {
@@ -44,21 +34,11 @@ public static class ReviewConsole
         HttpContext http,
         IOptions<ReviewConsoleOptions> options,
         IOptions<ReconciliationOptions> reconciliation,
-        IOptions<GatewaySafetyOptions> safety)
-    {
-        if (!options.Value.ConsoleEnabled)
-        {
-            return Results.NotFound();
-        }
-
-        var nonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(18));
-        // No form ever submits by itself: the page sends everything through the API, so a password typed into a form
-        // can never end up in an address bar or a server log.
-        CheckoutPage.ApplySecurityHeaders(http.Response, nonce, formAction: "'none'");
-        var html = Template.Value
-            .Replace("__NONCE__", nonce, StringComparison.Ordinal)
-            .Replace("__TIME_ZONE__", HtmlEncoder.Default.Encode(reconciliation.Value.TimeZone), StringComparison.Ordinal)
-            .Replace("__SANDBOX__", safety.Value.Mode == GatewayMode.Sandbox ? "true" : "false", StringComparison.Ordinal);
-        return Results.Content(html, "text/html; charset=utf-8");
-    }
+        IOptions<GatewaySafetyOptions> safety) =>
+        options.Value.ConsoleEnabled
+            ? Page.Show(
+                http.Response,
+                ("__TIME_ZONE__", reconciliation.Value.TimeZone),
+                ("__SANDBOX__", safety.Value.Mode == GatewayMode.Sandbox ? "true" : "false"))
+            : Results.NotFound();
 }

@@ -6,31 +6,7 @@
 <meta name="robots" content="noindex, nofollow">
 <title>Compliance console</title>
 <style nonce="__NONCE__">
-:root { color-scheme: light dark; --bg: #f3f4f6; --card: #ffffff; --text: #15171c; --muted: #5a6170; --line: #dfe2e8; --accent: #1d4ed8; --on-accent: #ffffff; --ok: #0f7a45; --warn: #8a4b00; --danger: #b42318; --chip: #eef1f6; }
-@media (prefers-color-scheme: dark) { :root { --bg: #0e1014; --card: #171a20; --text: #eef0f4; --muted: #a3a9b5; --line: #2b303a; --accent: #6d94ff; --on-accent: #0a0c10; --ok: #45c98b; --warn: #f2b25c; --danger: #ff8a80; --chip: #222733; } }
-* { box-sizing: border-box; }
-[hidden] { display: none !important; } /* a class's display must never reveal a hidden element */
-body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif; }
-.bar { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; padding: 12px 20px; background: var(--card); border-bottom: 1px solid var(--line); }
-.brand { font-weight: 700; }
-.tag { margin-left: 8px; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); font-size: 12px; font-weight: 600; }
-.session { display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 13px; }
-main { max-width: 1080px; margin: 0 auto; padding: 20px 16px 48px; }
-.card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 20px; margin-bottom: 16px; }
-.narrow { max-width: 440px; margin: 48px auto; }
-h1 { margin: 0 0 8px; font-size: 22px; }
-h2 { margin: 0 0 4px; font-size: 18px; }
-h3 { margin: 16px 0 6px; font-size: 14px; }
-.lead { margin: 0 0 14px; color: var(--muted); }
-label { display: block; font-weight: 600; margin: 10px 0 4px; }
-input, textarea { width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--text); font: inherit; }
-textarea { resize: vertical; }
-button { padding: 9px 14px; border: 0; border-radius: 10px; background: var(--accent); color: var(--on-accent); font: inherit; font-weight: 600; cursor: pointer; }
-button.secondary { background: transparent; color: var(--text); border: 1px solid var(--line); }
-button.danger { background: var(--danger); color: #ffffff; }
-button:disabled { opacity: 0.6; cursor: progress; }
-:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-.error { color: var(--danger); margin: 8px 0 0; }
+/* __COMMON_STYLE__ */
 .summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 8px; }
 .tile { display: block; padding: 14px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; color: var(--text); text-decoration: none; }
 .tile .count { display: block; font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -39,41 +15,19 @@ button:disabled { opacity: 0.6; cursor: progress; }
 .tile.attention { border-color: var(--warn); }
 .tile .count.good { color: var(--ok); }
 .tile .count.bad { color: var(--danger); }
-.updated { margin: 0 0 14px; color: var(--muted); font-size: 13px; }
-.item { border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-top: 10px; }
 .item.overdue { border-color: var(--danger); }
-.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .amount { font-size: 17px; font-weight: 700; }
-.muted { color: var(--muted); }
-.badge { white-space: nowrap; padding: 2px 8px; border-radius: 999px; background: var(--chip); font-size: 12px; font-weight: 600; }
-.badge.warn { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); }
-.badge.ok { background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); }
-dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 10px 0; font-size: 14px; }
-dt { color: var(--muted); }
-dd { margin: 0; overflow-wrap: anywhere; }
-code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
 .chip { padding: 2px 8px; border-radius: 6px; background: var(--chip); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
 .decisions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .decision-form { margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--line); }
 .decision-form .row { margin-top: 10px; }
-details { margin-top: 8px; }
-summary { cursor: pointer; color: var(--accent); font-weight: 600; }
-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: break-word; }
-th { color: var(--muted); font-weight: 600; }
-.empty { color: var(--muted); margin: 8px 0 0; }
 .inline-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin: 0 0 8px; }
 .inline-form label { margin: 0; }
 .inline-form input { width: auto; }
-.table-scroll { overflow-x: auto; }
-.who { font-weight: 600; color: var(--text); }
 ul.plain { list-style: none; margin: 8px 0 0; padding: 0; }
 ul.plain li { padding: 6px 0; border-bottom: 1px solid var(--line); }
 ul.plain li:last-child { border-bottom: 0; }
-.notice { margin: 0 0 14px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--muted); font-size: 14px; }
-.notice.warn { border-color: var(--warn); color: var(--text); }
-.notice.warn strong { color: var(--warn); }
 .answer { margin: 8px 0 0; padding: 10px 12px; border-radius: 10px; background: var(--chip); white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>
 </head>
@@ -89,6 +43,7 @@ ul.plain li:last-child { border-bottom: 0; }
 <main>
   <section class="card narrow" id="sign-in">
     <h1>Sign in</h1>
+    <p class="notice" id="sign-in-said" role="status" hidden></p>
     <p class="lead">Use your reviewer username and password, and the 6-digit code your authenticator app shows now. Reloading the page, signing out or 30 minutes without activity ends the session.</p>
     <form id="sign-in-form">
       <label for="username">Username</label>
@@ -97,7 +52,7 @@ ul.plain li:last-child { border-bottom: 0; }
       <input id="password" name="password" type="password" autocomplete="current-password" maxlength="128" required>
       <label for="code">Code from your authenticator app</label>
       <input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" maxlength="7" required>
-      <p class="error" id="sign-in-error" role="alert" hidden></p>
+      <p class="error" role="alert" hidden></p>
       <p><button type="submit">Sign in</button></p>
     </form>
   </section>
@@ -221,80 +176,17 @@ ul.plain li:last-child { border-bottom: 0; }
   </div>
 </main>
 <script nonce="__NONCE__">
+/* __COMMON_SCRIPT__ */
 (() => {
   'use strict';
-  const zone = document.body.dataset.timeZone || 'UTC';
-  const byId = (id) => document.getElementById(id);
-  let token = null; // the session token: in this page's memory only, never stored or put in an address
-  let idleLimitMs = 30 * 60 * 1000;
-  let lastActivity = Date.now();
+  const { byId, h, when, money, pairs, table, request, Session, show, onSubmit } = Page;
+  const session = new Session('/v1/review/sign-out', signedOut);
+  const api = (path, method, body) => session.api(path, method, body);
 
   if (document.body.dataset.sandbox === 'true') { byId('mode-tag').hidden = false; }
 
-  // Builds elements. Text always goes in as text, never as HTML.
-  function h(tag, attributes, ...children) {
-    const node = document.createElement(tag);
-    for (const [name, value] of Object.entries(attributes || {})) {
-      if (value === null || value === undefined || value === false) { continue; }
-      if (name === 'class') { node.className = value; }
-      else if (name === 'text') { node.textContent = value; }
-      else if (name.startsWith('on')) { node.addEventListener(name.slice(2), value); }
-      else { node.setAttribute(name, value === true ? '' : String(value)); }
-    }
-    for (const child of children.flat(Infinity)) {
-      if (child === null || child === undefined || child === false) { continue; }
-      node.append(child instanceof Node ? child : document.createTextNode(String(child)));
-    }
-    return node;
-  }
-
-  const dateTime = (() => {
-    const options = { dateStyle: 'medium', timeStyle: 'short' };
-    try { return new Intl.DateTimeFormat('en-IN', { ...options, timeZone: zone }); }
-    catch { return new Intl.DateTimeFormat('en-IN', { ...options, timeZone: 'UTC' }); }
-  })();
-  const when = (iso) => (iso ? dateTime.format(new Date(iso)) : '–');
-  // Amounts as an Indian reader writes them (₹4,50,000.00); assets without an ISO currency code keep their code.
-  const money = (amount, currency) => {
-    if (amount === null || amount === undefined) { return '–'; }
-    try { return new Intl.NumberFormat('en-IN', { style: 'currency', currency, minimumFractionDigits: 2 }).format(Number(amount)); }
-    catch { return amount + ' ' + currency; }
-  };
   const moneyText = (text) => { const [amount, currency] = String(text).split(' '); return money(amount, currency); };
   const short = (id) => String(id).slice(0, 8).toUpperCase();
-  const pairs = (entries) => h('dl', null, entries.filter((entry) => entry && entry[1] !== null && entry[1] !== undefined && entry[1] !== '')
-    .map(([label, value]) => [h('dt', { text: label }), h('dd', null, value)]));
-
-  class ApiError extends Error {
-    constructor(status, code, message) { super(message); this.status = status; this.code = code; }
-  }
-
-  async function api(path, method = 'GET', body = undefined) {
-    const headers = { Authorization: 'Bearer ' + token, Accept: 'application/json' };
-    if (body !== undefined) { headers['Content-Type'] = 'application/json'; }
-    const response = await fetch(path, {
-      method, headers, body: body === undefined ? undefined : JSON.stringify(body),
-      cache: 'no-store', credentials: 'omit', redirect: 'error',
-    });
-    if (response.status === 401 || response.status === 403) {
-      throw new ApiError(response.status, 'SESSION_ENDED', 'Your session has ended. Sign in again.');
-    }
-    const text = await response.text();
-    const data = text ? JSON.parse(text) : null;
-    if (!response.ok) {
-      throw new ApiError(response.status, data?.error?.code ?? 'ERROR', data?.error?.message ?? 'The request failed (' + response.status + ').');
-    }
-    return data;
-  }
-
-  function show(target, error) {
-    if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
-      signOut(error.message);
-      return;
-    }
-    target.textContent = error.message || String(error);
-    target.hidden = false;
-  }
 
   function fill(listId, items, render, emptyText) {
     const list = byId(listId);
@@ -310,25 +202,18 @@ ul.plain li:last-child { border-bottom: 0; }
         item.querySelector('.decision-form')?.remove();
         const reason = h('textarea', { rows: '3', maxlength: '2000', required: true, id: 'reason-' + Math.random().toString(36).slice(2) });
         const reference = reportReference ? h('input', { type: 'text', maxlength: '200', required: true, id: 'reference-' + Math.random().toString(36).slice(2) }) : null;
-        const error = h('p', { class: 'error', role: 'alert', hidden: true });
-        const confirm = h('button', { type: 'submit', class: danger ? 'danger' : null, text: label });
         const form = h('form', { class: 'decision-form' },
           h('label', { for: reason.id, text: 'Reason, kept with your decision' }), reason,
           reference ? [h('label', { for: reference.id, text: 'Reference of the report you filed' }), reference] : null,
-          error,
-          h('div', { class: 'row' }, confirm, h('button', { type: 'button', class: 'secondary', text: 'Cancel', onclick: () => form.remove() })));
-        form.addEventListener('submit', async (submitEvent) => {
-          submitEvent.preventDefault();
-          confirm.disabled = true;
-          try {
-            const body = { reason: reason.value.trim() };
-            if (reference) { body.reportReference = reference.value.trim(); }
-            await api(path, 'POST', body);
-            await refresh();
-          } catch (failure) {
-            show(error, failure);
-            confirm.disabled = false;
-          }
+          h('p', { class: 'error', role: 'alert', hidden: true }),
+          h('div', { class: 'row' },
+            h('button', { type: 'submit', class: danger ? 'danger' : null, text: label }),
+            h('button', { type: 'button', class: 'secondary', text: 'Cancel', onclick: () => form.remove() })));
+        onSubmit(form, async () => {
+          const body = { reason: reason.value.trim() };
+          if (reference) { body.reportReference = reference.value.trim(); }
+          await api(path, 'POST', body);
+          await refresh();
         });
         item.append(form);
         reason.focus();
@@ -383,12 +268,6 @@ ul.plain li:last-child { border-bottom: 0; }
           h('code', { text: p.reference }), when(p.sentAt), p.completedAt ? when(p.completedAt) : 'not confirmed']))
         : h('p', { class: 'muted', text: 'None sent yet.' }),
     ];
-  }
-
-  function table(headings, rows) {
-    return h('div', { class: 'table-scroll' }, h('table', null,
-      h('thead', null, h('tr', null, headings.map((heading) => h('th', { text: heading })))),
-      h('tbody', null, rows.map((row) => h('tr', null, row.map((cell) => h('td', null, cell)))))));
   }
 
   // A held or frozen payment is an order (paid in rupees) or a payment in crypto. They are listed together, longest-waiting
@@ -892,23 +771,16 @@ ul.plain li:last-child { border-bottom: 0; }
     }
   }
 
-  function signOut(message) {
-    if (token) {
-      // Ends the session on the server too; the page forgets it either way.
-      fetch('/v1/review/sign-out', {
-        method: 'POST', headers: { Authorization: 'Bearer ' + token }, cache: 'no-store', credentials: 'omit', redirect: 'error', keepalive: true,
-      }).catch(() => {});
-    }
-    token = null;
+  // Forgets everything the session showed.
+  function signedOut(message) {
     byId('who').textContent = '';
     byId('sign-in-notice').hidden = true;
     for (const id of ['held-list', 'wallet-list', 'destination-list', 'payout-list', 'frozen-list', 'dispute-list', 'ended-dispute-list', 'refund-list', 'bank-credit-list', 'bank-returned-list', 'owing-list', 'reconciliation-list', 'failed-list', 'open-list', 'backup-summary', 'backup-list', 'alert-summary', 'email-list']) { byId(id).replaceChildren(); }
     byId('console').hidden = true;
     byId('session').hidden = true;
     byId('sign-in').hidden = false;
-    const error = byId('sign-in-error');
-    error.textContent = message || '';
-    error.hidden = !message;
+    byId('sign-in-said').textContent = message || '';
+    byId('sign-in-said').hidden = !message;
     byId('username').focus();
   }
 
@@ -928,46 +800,28 @@ ul.plain li:last-child { border-bottom: 0; }
     notice.hidden = false;
   }
 
-  byId('sign-in-form').addEventListener('submit', async (event) => {
-    event.preventDefault();
+  // Refreshes, and says at the top what went wrong if something did.
+  async function tryToRefresh() {
+    try { await refresh(); } catch (failure) { show(byId('console-error'), failure); }
+  }
+
+  onSubmit(byId('sign-in-form'), async () => {
     const body = { username: byId('username').value.trim(), password: byId('password').value, code: byId('code').value.trim() };
     byId('password').value = '';
     byId('code').value = '';
-    const button = event.currentTarget.querySelector('button');
-    button.disabled = true;
-    try {
-      const response = await fetch('/v1/review/sign-in', {
-        method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body),
-        cache: 'no-store', credentials: 'omit', redirect: 'error',
-      });
-      const signIn = await response.json().catch(() => null);
-      if (!response.ok) {
-        throw new ApiError(response.status, signIn?.error?.code ?? 'ERROR', signIn?.error?.message ?? 'Sign-in failed (' + response.status + ').');
-      }
-      token = signIn.token;
-      idleLimitMs = signIn.idleMinutes * 60 * 1000;
-      byId('who').textContent = signIn.reviewer.displayName;
-      showSignInNotice(signIn);
-      lastActivity = Date.now();
-      byId('sign-in').hidden = true;
-      byId('sign-in-error').hidden = true;
-      byId('console').hidden = false;
-      byId('session').hidden = false;
-      try { await refresh(); } catch (failure) { show(byId('console-error'), failure); }
-    } catch (failure) {
-      token = null;
-      const error = byId('sign-in-error');
-      error.textContent = failure instanceof ApiError ? failure.message : 'Sign-in failed. Try again.';
-      error.hidden = false;
-    } finally {
-      button.disabled = false;
-    }
+    byId('sign-in-said').hidden = true;
+    const signIn = await request('/v1/review/sign-in', 'POST', body);
+    session.begin(signIn);
+    byId('who').textContent = signIn.reviewer.displayName;
+    showSignInNotice(signIn);
+    byId('sign-in').hidden = true;
+    byId('console').hidden = false;
+    byId('session').hidden = false;
+    await tryToRefresh();
   });
 
-  byId('refresh').addEventListener('click', async () => {
-    try { await refresh(); } catch (failure) { show(byId('console-error'), failure); }
-  });
-  byId('sign-out').addEventListener('click', () => signOut('Signed out.'));
+  byId('refresh').addEventListener('click', tryToRefresh);
+  byId('sign-out').addEventListener('click', () => session.end('Signed out.'));
 
   byId('reconcile-form').addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -978,13 +832,6 @@ ul.plain li:last-child { border-bottom: 0; }
       await refresh();
     } catch (failure) { show(error, failure); }
   });
-
-  for (const name of ['click', 'keydown', 'pointermove', 'scroll']) {
-    document.addEventListener(name, () => { lastActivity = Date.now(); }, { passive: true });
-  }
-  setInterval(() => {
-    if (token && Date.now() - lastActivity > idleLimitMs) { signOut('Signed out after ' + idleLimitMs / 60000 + ' minutes without activity.'); }
-  }, 30000);
 })();
 </script>
 </body>

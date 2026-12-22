@@ -1,0 +1,450 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Merchant account</title>
+<style nonce="__NONCE__">
+/* __COMMON_STYLE__ */
+main { max-width: 760px; }
+#account h1 { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
+.help { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+.step { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
+.qr { width: 216px; max-width: 100%; margin: 12px auto; }
+.qr svg { display: block; width: 100%; height: auto; border-radius: 10px; }
+.key { overflow-wrap: anywhere; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+.item .row { justify-content: space-between; }
+.item dl { margin-top: 0; }
+.lead code { white-space: nowrap; }
+.item .confirm { flex-basis: 100%; }
+.confirm p { margin: 0 0 8px; }
+.once { margin: 12px 0; padding: 14px; border: 1px solid var(--ok); border-radius: 12px; background: color-mix(in srgb, var(--ok) 8%, transparent); }
+.secret { display: block; margin: 8px 0; padding: 10px 12px; border-radius: 10px; background: var(--card); border: 1px solid var(--line); overflow-wrap: anywhere; }
+.setting { margin-top: 14px; }
+.setting button { margin-top: 10px; }
+input[readonly] { background: var(--chip); }
+a { color: var(--accent); }
+</style>
+</head>
+<body data-time-zone="__TIME_ZONE__" data-sandbox="__SANDBOX__">
+<header class="bar">
+  <div class="brand">Merchant account<span class="tag" id="mode-tag" hidden>Sandbox</span></div>
+  <div class="session" id="session" hidden>
+    <button type="button" class="secondary" id="refresh">Refresh</button>
+    <button type="button" class="secondary" id="sign-out">Sign out</button>
+  </div>
+</header>
+<main>
+  <noscript><p class="notice warn">This page needs JavaScript.</p></noscript>
+
+  <section class="card narrow" id="opening" hidden>
+    <p class="muted" role="status">Opening your link…</p>
+  </section>
+
+  <section class="card narrow" id="link-problem" hidden>
+    <h1>This link did not open</h1>
+    <p id="link-problem-text" role="alert"></p>
+    <div class="actions">
+      <button type="button" id="try-again">Try again</button>
+      <button type="button" class="secondary" id="sign-in-instead">Sign in instead</button>
+    </div>
+  </section>
+
+  <section class="card narrow" id="set-up" hidden>
+    <h1>Set up your sign-in</h1>
+    <p class="lead">For <strong id="set-up-name"></strong>. This link works once, until <span id="set-up-until"></span>.</p>
+    <p class="notice warn" id="set-up-replaces" hidden><strong>You have a sign-in already.</strong> It stops working when you finish here.</p>
+    <form id="set-up-form">
+      <h2>1. Choose a password</h2>
+      <label for="set-up-id">Your merchant ID</label>
+      <input id="set-up-id" type="text" autocomplete="username" readonly aria-describedby="set-up-id-help">
+      <p class="help" id="set-up-id-help">You sign in with it, so keep it with your password.</p>
+      <label for="new-password">Password</label>
+      <input id="new-password" type="password" autocomplete="new-password" minlength="__MIN_PASSWORD__" maxlength="__MAX_PASSWORD__" required aria-describedby="new-password-help">
+      <p class="help" id="new-password-help">At least __MIN_PASSWORD__ characters. A few words you do not use anywhere else are easy to remember and hard to guess.</p>
+      <label for="repeat-password">The same password again</label>
+      <input id="repeat-password" type="password" autocomplete="new-password" maxlength="__MAX_PASSWORD__" required>
+
+      <div class="step">
+        <h2>2. Add it to your authenticator app</h2>
+        <p class="help">The app shows a new 6-digit code every 30 seconds. Any app that scans such a code works, for example Google Authenticator or Microsoft Authenticator.</p>
+        <div class="qr" id="qr"></div>
+        <p class="help">Is the app on this phone? <a id="authenticator-link">Open it there</a>, or type this key into it:</p>
+        <p class="key"><code id="authenticator-key"></code></p>
+        <div id="copy-key"></div>
+        <p class="help">The key is a new one each time this page opens. If you reload the page, add the new one to the app and delete the old one.</p>
+      </div>
+
+      <div class="step">
+        <h2>3. Enter the code the app shows now</h2>
+        <label for="set-up-code">6-digit code</label>
+        <input id="set-up-code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" maxlength="7" required>
+        <p class="error" role="alert" hidden></p>
+        <p><button type="submit">Finish and sign in</button></p>
+      </div>
+    </form>
+  </section>
+
+  <section class="card narrow" id="sign-in" hidden>
+    <h1>Sign in</h1>
+    <p class="notice" id="sign-in-said" role="status" hidden></p>
+    <p class="lead">Reloading the page, signing out or __IDLE_MINUTES__ minutes without activity ends the session.</p>
+    <form id="sign-in-form">
+      <label for="client-id">Merchant ID</label>
+      <input id="client-id" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="64" required>
+      <label for="password">Password</label>
+      <input id="password" type="password" autocomplete="current-password" maxlength="__MAX_PASSWORD__" required>
+      <label for="code">Code from your authenticator app</label>
+      <input id="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" maxlength="7" required>
+      <p class="error" role="alert" hidden></p>
+      <p><button type="submit">Sign in</button></p>
+    </form>
+    <p class="help">First time here, or lost your password or your phone? Ask our staff for a link to set up your sign-in.</p>
+  </section>
+
+  <div id="account" hidden>
+    <h1><span id="account-name"></span><span id="account-status"></span></h1>
+    <p class="notice" id="sign-in-notice" role="status" hidden></p>
+    <p class="notice warn" id="status-notice" hidden></p>
+    <p class="error" id="account-error" role="alert" hidden></p>
+
+    <section class="card" aria-labelledby="keys-title">
+      <h2 id="keys-title">API keys</h2>
+      <p class="lead">Your server sends a key with every request, to create payments and to read them. Whoever has a key can act for you, so keep it on your server and never in an app or a web page. You can have __MAX_KEYS__ in use at once, to bring a new one into use before you revoke the old one.</p>
+      <div id="new-key" aria-live="polite"></div>
+      <div id="key-list"></div>
+      <form class="setting" id="key-form">
+        <label for="key-label">What will use the new key? (optional)</label>
+        <input id="key-label" type="text" autocomplete="off" maxlength="__MAX_LABEL__" placeholder="Shop server">
+        <p class="error" role="alert" hidden></p>
+        <button type="submit">Make a new key</button>
+      </form>
+      <details id="revoked" hidden>
+        <summary id="revoked-title"></summary>
+        <div id="revoked-list"></div>
+      </details>
+    </section>
+
+    <section class="card" aria-labelledby="webhook-title">
+      <h2 id="webhook-title">Notifications</h2>
+      <p class="lead">The gateway can tell your server when something happens to a payment, a refund, a dispute or a payout of yours. Each notification is signed with a secret that only you and the gateway have. Check the signature before you act on one.</p>
+      <div id="new-secret" aria-live="polite"></div>
+      <div id="webhook-now"></div>
+      <form class="setting" id="webhook-form">
+        <label for="webhook-url" id="webhook-label"></label>
+        <input id="webhook-url" type="url" autocomplete="off" maxlength="__MAX_URL__" placeholder="https://shop.example.com/notifications" required>
+        <p class="error" role="alert" hidden></p>
+        <button type="submit">Send notifications there</button>
+      </form>
+    </section>
+
+    <section class="card" aria-labelledby="return-title">
+      <h2 id="return-title">Where your customers return to</h2>
+      <p class="lead">The payment page can show your customers a link back to your site. The payment’s ID is added to it, as <code>?order=</code> or <code>?payment=</code>. Anyone can open that address, so ask the API whether the payment was made before you hand anything over.</p>
+      <div id="return-now"></div>
+      <form class="setting" id="return-form">
+        <label for="return-url" id="return-label"></label>
+        <input id="return-url" type="url" autocomplete="off" maxlength="__MAX_URL__" placeholder="https://shop.example.com/thank-you" required>
+        <p class="error" role="alert" hidden></p>
+        <button type="submit">Send customers there</button>
+      </form>
+    </section>
+
+    <section class="card" aria-labelledby="details-title">
+      <h2 id="details-title">Your account</h2>
+      <p class="lead">Our staff set these. Ask them too when you need a new password or a new phone for your codes.</p>
+      <div id="details-now"></div>
+    </section>
+  </div>
+</main>
+<script nonce="__NONCE__">
+/* __COMMON_SCRIPT__ */
+(() => {
+  'use strict';
+  const { byId, h, when, money, pairs, table, request, Session, show, onSubmit } = Page;
+  const session = new Session('/v1/account/sign-out', signedOut);
+  const api = (path, method, body) => session.api('/v1/account' + path, method, body);
+  let invited = null; // what the link holds and the key that came with it, until the sign-in is set
+
+  if (document.body.dataset.sandbox === 'true') { byId('mode-tag').hidden = false; }
+
+  function view(id) {
+    for (const other of ['opening', 'link-problem', 'set-up', 'sign-in', 'account']) { byId(other).hidden = other !== id; }
+    byId('session').hidden = id !== 'account';
+    window.scrollTo(0, 0);
+  }
+
+  // The link staff made ends in #invitation=…, which a browser keeps to itself. It stays in the address until it is used, so that the
+  // page can be reloaded.
+  async function start() {
+    const token = new URLSearchParams(location.hash.slice(1)).get('invitation');
+    if (!token) { askToSignIn(); return; }
+    view('opening');
+    try {
+      showSetUp(token, await request('/v1/account/invitation', 'POST', { invitation: token }));
+    } catch (failure) {
+      byId('link-problem-text').textContent = failure.message;
+      byId('try-again').hidden = failure.code === 'INVITATION_NOT_VALID';
+      view('link-problem');
+    }
+  }
+
+  function showSetUp(token, invitation) {
+    const key = invitation.authenticatorKey;
+    invited = { token, key };
+    byId('set-up-name').textContent = invitation.name;
+    byId('set-up-until').textContent = when(invitation.expiresAt);
+    byId('set-up-replaces').hidden = !invitation.replacesSignIn;
+    byId('set-up-id').value = invitation.clientId;
+    byId('qr').replaceChildren(qrCode(invitation.authenticatorQrCode));
+    byId('authenticator-link').setAttribute('href', invitation.authenticatorLink);
+    byId('authenticator-key').textContent = key.match(/.{1,4}/g).join(' ');
+    byId('copy-key').replaceChildren(copyButton('Copy the key', key));
+    view('set-up');
+  }
+
+  // Black on white whatever the page's colours are, with the four modules of white around it that a scanner needs.
+  function qrCode({ size, path }) {
+    const svg = (tag, attributes) => {
+      const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+      for (const [name, value] of Object.entries(attributes)) { node.setAttribute(name, value); }
+      return node;
+    };
+    const side = size + 8;
+    const code = svg('svg', { viewBox: '-4 -4 ' + side + ' ' + side, role: 'img', 'aria-label': 'QR code for your authenticator app' });
+    code.append(svg('rect', { x: -4, y: -4, width: side, height: side, fill: '#ffffff' }), svg('path', { d: path, fill: '#000000', 'shape-rendering': 'crispEdges' }));
+    return code;
+  }
+
+  function copyButton(label, text) {
+    const button = h('button', {
+      type: 'button', class: 'secondary', text: label,
+      onclick: async () => {
+        try { await navigator.clipboard.writeText(text); button.textContent = 'Copied'; }
+        catch { button.textContent = 'Could not copy: select it instead'; }
+        setTimeout(() => { button.textContent = label; }, 2500);
+      },
+    });
+    return button;
+  }
+
+  // Nothing of the link stays on the page or in its address once it is used, or not wanted.
+  function forgetLink() {
+    invited = null;
+    history.replaceState(null, '', location.pathname);
+    byId('set-up-form').reset();
+    byId('authenticator-link').removeAttribute('href');
+    for (const id of ['set-up-name', 'qr', 'authenticator-key', 'copy-key']) { byId(id).replaceChildren(); }
+  }
+
+  onSubmit(byId('set-up-form'), async () => {
+    const password = byId('new-password').value;
+    if (password !== byId('repeat-password').value) { throw new Error('The two passwords are not the same.'); }
+    const code = byId('set-up-code').value.trim();
+    byId('set-up-code').value = '';
+    let signIn;
+    try {
+      signIn = await request('/v1/account/invitation/accept', 'POST', { invitation: invited.token, password, authenticatorKey: invited.key, code });
+    } catch (failure) {
+      byId('set-up-code').focus();
+      if (failure.code !== 'SIGN_IN_AGAIN') { throw failure; }
+      const id = byId('set-up-id').value;
+      forgetLink();
+      askToSignIn(failure.message);
+      byId('client-id').value = id;
+      return;
+    }
+    forgetLink();
+    await signedIn(signIn);
+  });
+
+  function askToSignIn(message) {
+    view('sign-in');
+    byId('sign-in-said').textContent = message || '';
+    byId('sign-in-said').hidden = !message;
+    byId('client-id').focus();
+  }
+
+  onSubmit(byId('sign-in-form'), async () => {
+    const body = { clientId: byId('client-id').value.trim(), password: byId('password').value, code: byId('code').value.trim() };
+    byId('password').value = '';
+    byId('code').value = '';
+    byId('sign-in-said').hidden = true;
+    await signedIn(await request('/v1/account/sign-in', 'POST', body));
+  });
+
+  async function signedIn(signIn) {
+    session.begin(signIn);
+    byId('account-name').textContent = signIn.merchant.name;
+    showSignInNotice(signIn);
+    view('account');
+    await tryToRefresh();
+  }
+
+  // Forgets everything the session showed.
+  function signedOut(message) {
+    for (const id of ['account-name', 'account-status', 'sign-in-notice', 'status-notice', 'new-key', 'key-list', 'revoked-list', 'new-secret', 'webhook-now', 'return-now', 'details-now']) {
+      byId(id).replaceChildren();
+    }
+    for (const id of ['key-form', 'webhook-form', 'return-form', 'sign-in-form']) { byId(id).reset(); }
+    askToSignIn(message);
+  }
+
+  // Says when the merchant last signed in and what failed since, so that it notices someone else trying.
+  function showSignInNotice(signIn) {
+    const { withRightPassword: known, withWrongPassword: guessed } = signIn.failedSincePrevious;
+    const times = (count, what) => count + (count === 1 ? ' attempt with ' : ' attempts with ') + what + ' failed';
+    const said = [signIn.previousSignInAt ? 'You last signed in on ' + when(signIn.previousSignInAt) + '.' : 'This is your first sign-in.'];
+    if (guessed > 0) { said.push('Since then, ' + times(guessed, 'a wrong password') + '. Anyone who knows your merchant ID can try that.'); }
+    if (known > 0) {
+      said.push((guessed > 0 ? 'And ' : 'Since then, ') + times(known, 'the right password and a wrong code')
+        + '. If that was not you, someone knows your password: ask our staff for a new link now.');
+    }
+    const notice = byId('sign-in-notice');
+    notice.replaceChildren(known > 0 ? h('strong', { text: 'Check: ' }) : '', said.join(' '));
+    notice.className = 'notice' + (known > 0 ? ' warn' : '');
+    notice.hidden = false;
+  }
+
+  async function refresh() {
+    const [account, keys] = await Promise.all([api(''), api('/keys')]);
+    const suspended = account.status === 'Suspended';
+    renderStatus(account);
+    renderKeys(keys, suspended);
+    renderWebhook(account.webhook, suspended);
+    renderReturn(account.returnUrl, suspended);
+    renderDetails(account);
+    byId('account-error').hidden = true;
+  }
+
+  // Refreshes, and says at the top what went wrong if something did.
+  async function tryToRefresh() {
+    try { await refresh(); } catch (failure) { show(byId('account-error'), failure); }
+  }
+
+  // A button for what cannot be taken back: it says what will happen and asks once more.
+  function careful(label, warning, action) {
+    const button = h('button', { type: 'button', class: 'secondary', text: label, onclick: () => {
+      const yes = h('button', { type: 'submit', class: 'danger', text: label });
+      const form = h('form', { class: 'confirm' }, h('p', { text: warning }), h('p', { class: 'error', role: 'alert', hidden: true }),
+        h('div', { class: 'row' }, h('div', { class: 'actions' }, yes, h('button', {
+          type: 'button', class: 'secondary', text: 'Cancel', onclick: () => { form.replaceWith(button); button.focus(); },
+        }))));
+      onSubmit(form, async () => { await action(); await refresh(); });
+      button.replaceWith(form);
+      yes.focus();
+    } });
+    return button;
+  }
+
+  // What the gateway has just made is shown this once, so it stays until the merchant says that it is saved.
+  function showOnce(id, title, secret, advice) {
+    const box = h('div', { class: 'once' }, h('strong', { text: title }), h('code', { class: 'secret', text: secret }), h('p', { class: 'help', text: advice }),
+      h('div', { class: 'actions' }, copyButton('Copy', secret), h('button', { type: 'button', class: 'secondary', text: 'I have saved it', onclick: () => box.remove() })));
+    byId(id).replaceChildren(box);
+    box.scrollIntoView({ block: 'nearest' });
+  }
+
+  function renderStatus({ name, status }) {
+    const words = { Onboarding: 'Not active yet', Active: 'Active', Suspended: 'Suspended' };
+    const notices = {
+      Onboarding: 'You can set everything up now, and take payments as soon as our staff have activated your account.',
+      Suspended: 'You cannot take new payments, make API keys or set new addresses. Payments you have taken go on as usual, and you can still refund them. Ask our staff if you do not know why.',
+    };
+    byId('account-name').textContent = name;
+    byId('account-status').replaceChildren(h('span', { class: 'badge ' + (status === 'Active' ? 'ok' : status === 'Suspended' ? 'warn' : 'wait'), text: words[status] ?? status }));
+    byId('status-notice').replaceChildren(h('strong', { text: (words[status] ?? status) + '. ' }), notices[status] ?? '');
+    byId('status-notice').hidden = !notices[status];
+  }
+
+  function renderKeys(keys, suspended) {
+    const inUse = keys.filter((key) => !key.revokedAt);
+    const revoked = keys.filter((key) => key.revokedAt).reverse();
+    const ending = (key) => h('code', { text: '…' + key.endsWith });
+    byId('key-list').replaceChildren(...(inUse.length ? inUse.map((key) => h('div', { class: 'item' },
+      h('div', { class: 'row' },
+        h('div', null, h('strong', { text: key.label ?? 'Key' }), ' ', ending(key)),
+        careful('Revoke', 'Whatever uses this key stops working at once. You cannot bring the key back.', () => api('/keys/' + key.keyId + '/revoke', 'POST'))),
+      h('p', { class: 'help', text: 'Made ' + when(key.createdAt) + '. ' + (key.lastUsedAt ? 'Last used ' + when(key.lastUsedAt) + '.' : 'Not used yet.') })))
+      : [h('p', { class: 'empty', text: 'You have no key in use.' })]));
+    byId('revoked').hidden = revoked.length === 0;
+    byId('revoked-title').textContent = 'Revoked keys (' + revoked.length + ')';
+    byId('revoked-list').replaceChildren(table(['Key', 'Made', 'Last used', 'Revoked', 'By'], revoked.map((key) => [
+      [key.label ? key.label + ' ' : '', ending(key)], when(key.createdAt), when(key.lastUsedAt), when(key.revokedAt), key.revokedBy === 'Merchant' ? 'You' : 'Our staff'])));
+    byId('key-form').hidden = suspended;
+  }
+
+  onSubmit(byId('key-form'), async () => {
+    const made = await api('/keys', 'POST', { label: byId('key-label').value.trim() || null });
+    byId('key-label').value = '';
+    showOnce('new-key', 'Your new key', made.apiKey, 'Save it now, because it is not shown again. If you lose it, revoke it and make another.');
+    await refresh();
+  });
+
+  const secretAdvice = 'Put it on your server now, because it is not shown again. If you lose it, make a new one.';
+
+  function renderWebhook(webhook, suspended) {
+    byId('webhook-now').replaceChildren(webhook
+      ? h('div', { class: 'item' },
+        pairs([['They go to', h('code', { text: webhook.url })], ['Last changed', when(webhook.setAt)], ['Secret made', when(webhook.secretSetAt)]]),
+        h('div', { class: 'actions' },
+          careful('Make a new secret', 'From then on every notification is signed with the new secret, and the old one is of no use. Your server cannot check one until it has the new secret.', async () => {
+            showOnce('new-secret', 'Your new signing secret', (await api('/webhook/secret', 'POST')).secret, secretAdvice);
+          }),
+          careful('Stop notifications', 'Your server is not told about anything until you set an address again. The secret goes too, and you will get a new one then.', () => api('/webhook', 'DELETE'))))
+      : h('p', { class: 'empty', text: 'None are sent yet.' }));
+    byId('webhook-label').textContent = webhook ? 'Another address on your server' : 'Address on your server';
+    byId('webhook-form').hidden = suspended;
+  }
+
+  onSubmit(byId('webhook-form'), async () => {
+    const set = await api('/webhook', 'PUT', { url: byId('webhook-url').value.trim() });
+    byId('webhook-url').value = '';
+    if (set.secret) { showOnce('new-secret', 'Your signing secret', set.secret, secretAdvice); }
+    await refresh();
+  });
+
+  function renderReturn(returnUrl, suspended) {
+    byId('return-now').replaceChildren(returnUrl
+      ? h('div', { class: 'item' }, pairs([['They return to', h('code', { text: returnUrl })]]),
+        h('div', { class: 'actions' }, careful('Remove', 'The payment page then shows your customers no way back to your site.', () => api('/return-url', 'DELETE'))))
+      : h('p', { class: 'empty', text: 'The payment page shows no link back yet.' }));
+    byId('return-label').textContent = returnUrl ? 'Another address on your site' : 'Address on your site';
+    byId('return-form').hidden = suspended;
+  }
+
+  onSubmit(byId('return-form'), async () => {
+    await api('/return-url', 'PUT', { url: byId('return-url').value.trim() });
+    byId('return-url').value = '';
+    await refresh();
+  });
+
+  function renderDetails(account) {
+    const { serviceFeePercent, fixedFee, minimumFee, gstPercent, currency } = account.pricing;
+    const { mode, cutOffUtc, delayDays } = account.settlementSchedule;
+    const later = delayDays === 1 ? ', one day later' : delayDays > 1 ? ', ' + delayDays + ' days later' : '';
+    byId('details-now').replaceChildren(pairs([
+      ['Merchant ID', h('code', { text: account.clientId })],
+      ['Name', account.name],
+      ['Limits', account.tier === 'Verified' ? 'Verified: the higher limits' : 'Standard'],
+      ['Our fee', Number(serviceFeePercent) + '% of each payment' + (Number(fixedFee) > 0 ? ' plus ' + money(fixedFee, currency) : '')
+        + (Number(minimumFee) > 0 ? ', and at least ' + money(minimumFee, currency) : '') + ', with GST of ' + Number(gstPercent) + '% on the fee'],
+      ['You are paid', mode === 'Immediate' ? 'for each payment as soon as it is ready' : 'every day at ' + cutOffUtc + ' UTC, for what was ready by then' + later],
+      ['Opened', when(account.openedAt)],
+    ]));
+  }
+
+  byId('refresh').addEventListener('click', tryToRefresh);
+  byId('sign-out').addEventListener('click', () => session.end('Signed out.'));
+  byId('try-again').addEventListener('click', start);
+  byId('sign-in-instead').addEventListener('click', () => { forgetLink(); askToSignIn(); });
+  // A link opened in the page that is open already changes only the end of its address.
+  window.addEventListener('hashchange', () => { session.end(); start(); });
+  window.addEventListener('beforeunload', (event) => { if (document.querySelector('.once')) { event.preventDefault(); } });
+  start();
+})();
+</script>
+</body>
+</html>
