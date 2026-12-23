@@ -6,6 +6,7 @@ using FiatCryptoGateway.Domain;
 using FiatCryptoGateway.Domain.CryptoPayments;
 using FiatCryptoGateway.Domain.Orders;
 using FiatCryptoGateway.Domain.Payouts;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace FiatCryptoGateway.Application.CryptoPayments;
@@ -43,14 +44,15 @@ public static class CryptoPayoutProblems
 /// Every decision is recorded on the payment with who made it and why, and saved atomically with the state change under the
 /// payment's lock, so a decision never races the sweep that moves the same payment on.
 /// </summary>
-public sealed class CryptoPaymentReviewService(
+public sealed partial class CryptoPaymentReviewService(
     ICryptoPaymentStore payments,
     IOrderLocks locks,
     CryptoPaymentService service,
     PayoutDestinationService destinations,
     IOptions<ComplianceOptions> options,
     IOptions<RupeeSettlementOptions> rupeeSettlement,
-    TimeProvider time)
+    TimeProvider time,
+    ILogger<CryptoPaymentReviewService> logger)
 {
     private static readonly CryptoPaymentStatus[] HeldStatuses = [CryptoPaymentStatus.ComplianceReview, CryptoPaymentStatus.ComplianceRejected];
     private static readonly CryptoPaymentStatus[] PayoutStatuses = [CryptoPaymentStatus.Sold, CryptoPaymentStatus.PayoutFailed];
@@ -169,8 +171,9 @@ public sealed class CryptoPaymentReviewService(
     /// <summary>
     /// Under the payment's lock: checks the decision is allowed, sends the payout, and only once the network has taken it records the
     /// decision and the payout in one save. When the network does not answer, nothing is recorded and the person is told to try again:
-    /// it may have taken the payout all the same, and the next send finds it. When it turns out to have taken one for another account,
-    /// that payout is recorded, and the decision is refused, because it was not carried out.
+    /// it may have taken the payout all the same, and the next send finds it. Until then only the log says who decided what. When it
+    /// turns out to have taken one for another account, that payout is recorded, and the decision is refused, because it was not
+    /// carried out.
     /// </summary>
     [SuppressMessage(
         "Design",
@@ -193,8 +196,11 @@ public sealed class CryptoPaymentReviewService(
             }
             catch (Exception exception) when (!exception.IsCancellationBy(cancellationToken) && exception is not GatewayRuleException)
             {
+                LogPayoutNotConfirmed(logger, exception, reviewer, kind, paymentId, payment.PayoutAttempts + 1, destinationId);
                 throw new GatewayRuleException(
-                    "PAYOUT_NETWORK_UNAVAILABLE", "The payout network could not be reached. Nothing was sent or recorded; try again shortly.");
+                    "PAYOUT_NETWORK_UNAVAILABLE",
+                    "The payout network did not confirm the payout, and nothing was recorded. The network may still have taken it. " +
+                    "Try again shortly: a payout it took is found, not sent twice.");
             }
 
             if (sent is null)
@@ -235,4 +241,8 @@ public sealed class CryptoPaymentReviewService(
                 $"The merchant has no {(kind == PayoutDestinationKind.UpiAddress ? "UPI address" : "bank account")} in use to send the payout to.");
         return current.DestinationId;
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Reviewer {Reviewer} decided {Decision} on crypto payment {PaymentId}, but the payout network did not confirm payout attempt {Attempt} to destination {DestinationId}. Nothing was recorded; the network may still have taken it.")]
+    private static partial void LogPayoutNotConfirmed(
+        ILogger logger, Exception exception, string reviewer, ReviewActionKind decision, Guid paymentId, int attempt, Guid destinationId);
 }

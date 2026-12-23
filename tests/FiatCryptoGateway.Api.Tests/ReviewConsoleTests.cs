@@ -126,6 +126,8 @@ public sealed partial class ReviewConsoleTests(GatewayApiFactory factory) : ICla
         Assert.Contains("item.canRedirect ? decision('Send to the account in use', base + '/redirect-payout') : null", page, StringComparison.Ordinal);
         Assert.Contains("DESTINATION_WITHDRAWN: 'Account withdrawn', RETRIES_STOPPED: 'Not sent again by itself'", page, StringComparison.Ordinal);
         Assert.Contains("PAYOUT_DESTINATION_REJECTED: 'The bank sent it back'", page, StringComparison.Ordinal);
+        Assert.Contains("CRYPTO_SOLD: 'Sold, no payout on record'", page, StringComparison.Ordinal);                                    // not "not sent": the network may have taken one
+        Assert.Contains("['Sent', item.attempts === 0 ? 'none on record'", page, StringComparison.Ordinal);
         Assert.Contains("h('code', { text: item.destination })", page, StringComparison.Ordinal);                                      // masked, as the API gives it
         Assert.Contains("h('code', { text: item.merchantsCurrentDestination })", page, StringComparison.Ordinal);
         Assert.Contains("'none: the merchant has to add one'", page, StringComparison.Ordinal);

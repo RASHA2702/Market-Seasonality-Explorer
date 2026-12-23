@@ -108,9 +108,10 @@ public sealed class CryptoPaymentAlertChecks(
 
     /// <summary>
     /// Payouts of rupees. One that waits for a person is reported at once, since nobody else will take the decision, and as urgent
-    /// once it has waited past the review limit. One the gateway should be sending but cannot (the payout network cannot be
-    /// reached) is urgent after the usual wait: a send that never reaches the network uses up no attempt, so it would never come
-    /// to a person by itself. One sent but never confirmed is a warning.
+    /// once it has waited past the review limit. One the gateway keeps sending without an answer is urgent after the usual wait: a
+    /// send the network does not answer uses up no attempt, so it would never come to a person by itself. The text does not say
+    /// that nothing was sent, because the network may have taken the payout, and a merchant paid by hand would then be paid twice.
+    /// One the network took but has not confirmed as paid is a warning.
     /// </summary>
     private async Task FindRupeePayoutProblemsAsync(List<AlertProblem> problems, int limit, TimeSpan stuckAfter, CancellationToken cancellationToken)
     {
@@ -127,7 +128,7 @@ public sealed class CryptoPaymentAlertChecks(
         foreach (var (payment, waiting) in await WaitingAsync([CryptoPaymentStatus.Sold], stuckAfter, cancellationToken, waitingForAPerson))
         {
             problems.Add(new($"crypto:stuck:{payment.PaymentId:N}:rupees", AlertSeverity.Urgent,
-                $"Payment {Short(payment.PaymentId)} ({payment.ClientId}) was sold {Ago(waiting)} ago, but the rupees have not been sent to the merchant. " +
+                $"Payment {Short(payment.PaymentId)} ({payment.ClientId}) was sold {Ago(waiting)} ago, but the payout network has not confirmed a payout to the merchant. " +
                 "The gateway keeps trying; the payout network may be unreachable."));
         }
 
@@ -135,8 +136,8 @@ public sealed class CryptoPaymentAlertChecks(
         foreach (var (payment, waiting) in await WaitingAsync([CryptoPaymentStatus.PayoutFailed], retryAfter + stuckAfter, cancellationToken, waitingForAPerson))
         {
             problems.Add(new($"crypto:stuck:{payment.PaymentId:N}:rupee-retry", AlertSeverity.Urgent,
-                $"The payout to {payment.ClientId} for payment {Short(payment.PaymentId)} failed {Ago(waiting)} ago, and the gateway has not been able to send it " +
-                "again. It keeps trying; the payout network may be unreachable."));
+                $"The payout to {payment.ClientId} for payment {Short(payment.PaymentId)} failed {Ago(waiting)} ago, and the payout network has not confirmed " +
+                "another one. The gateway keeps trying; the payout network may be unreachable."));
         }
 
         var unconfirmedAfter = TimeSpan.FromMinutes(alerts.Value.RupeePayoutUnconfirmedAfterMinutes);
