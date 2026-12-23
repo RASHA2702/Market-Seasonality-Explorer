@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using FiatCryptoGateway.Application;
 using FiatCryptoGateway.Application.Payments;
 using Microsoft.Extensions.Options;
 
@@ -48,7 +49,7 @@ public sealed partial class PaymentProcessingWorker(
             {
                 LogSwept(logger, result.Expired, result.Captured, result.Recorded, result.Lapsed, result.Credits, result.Failed);
             }
-        });
+        }, cancellationToken);
 
         await RunStepAsync("refund sweep", async () =>
         {
@@ -57,23 +58,26 @@ public sealed partial class PaymentProcessingWorker(
             {
                 LogRefundsSwept(logger, refunded.Refunded, refunded.StillPending);
             }
-        });
+        }, cancellationToken);
 
         // Each dispute it closes is logged by the dispute service itself.
-        await RunStepAsync("dispute deadline sweep", () => disputes.CloseExpiredAsync(processorOptions.Value.SweepBatchSize, cancellationToken));
+        await RunStepAsync(
+            "dispute deadline sweep",
+            () => disputes.CloseExpiredAsync(processorOptions.Value.SweepBatchSize, cancellationToken),
+            cancellationToken);
     }
 
     [SuppressMessage(
         "Design",
         "CA1031:Do not catch general exception types",
         Justification = "A failed sweep is logged and retried on the next tick; the worker must keep running, and the other sweeps still run.")]
-    private async Task RunStepAsync(string step, Func<Task> sweep)
+    private async Task RunStepAsync(string step, Func<Task> sweep, CancellationToken cancellationToken)
     {
         try
         {
             await sweep();
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (Exception exception) when (!exception.IsCancellationBy(cancellationToken))
         {
             LogStepFailed(logger, step, exception);
         }

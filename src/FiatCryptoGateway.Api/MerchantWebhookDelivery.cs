@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using FiatCryptoGateway.Application;
 using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Application.Webhooks;
 using Microsoft.Extensions.Options;
@@ -130,7 +131,7 @@ public sealed partial class MerchantWebhookWorker(
                 {
                 }
             }
-            catch (Exception exception) when (exception is not OperationCanceledException)
+            catch (Exception exception) when (!exception.IsCancellationBy(stoppingToken))
             {
                 LogCycleFailed(logger, exception);
             }
