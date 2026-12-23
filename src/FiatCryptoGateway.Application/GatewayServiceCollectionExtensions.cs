@@ -67,6 +67,7 @@ public static class GatewayServiceCollectionExtensions
             .Bind(configuration.GetSection(Merchants.MerchantSettingsOptions.SectionName))
             .ValidateOnStart();
         services.AddSingleton<Merchants.MerchantOwnSettings>();
+        services.AddSingleton<Merchants.BusinessVerification>();
         services.AddSingleton<Ports.ICustomerVolumeSource>(provider => provider.GetRequiredService<Ports.IOrderStore>());
         services.AddSingleton<ComplianceScreeningService>();
         services.AddSingleton(provider => new OnRampProviders(

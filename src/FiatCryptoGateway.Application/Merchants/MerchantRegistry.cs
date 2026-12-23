@@ -16,7 +16,13 @@ namespace FiatCryptoGateway.Application.Merchants;
 /// <summary>A key and the merchant it belongs to.</summary>
 public sealed record MerchantKeyOwner(string ClientId, MerchantApiKey Key);
 
-/// <summary>The merchants the gateway keeps itself, with what they sign in with, where their notifications go, their API keys and their history.</summary>
+/// <summary>What a list of merchants shows of one: how it is set up, and the business it sent last (null when it has sent none).</summary>
+public sealed record MerchantOverview(MerchantDetails Details, BusinessCheck? Business);
+
+/// <summary>
+/// The merchants the gateway keeps itself, with what they sign in with, where their notifications go, their businesses, their API keys and
+/// their history.
+/// </summary>
 public interface IMerchantStore : ISecretStore
 {
     /// <summary>The merchant with its keys and its history; null when the gateway keeps none with this ID.</summary>
@@ -26,7 +32,7 @@ public interface IMerchantStore : ISecretStore
     Task<IReadOnlyList<MerchantDetails>> FindDetailsAsync(IReadOnlyCollection<string> clientIds, CancellationToken cancellationToken);
 
     /// <summary>Every merchant the gateway keeps, the newest first.</summary>
-    Task<IReadOnlyList<MerchantDetails>> ListAsync(CancellationToken cancellationToken);
+    Task<IReadOnlyList<MerchantOverview>> ListAsync(CancellationToken cancellationToken);
 
     /// <summary>
     /// Keeps a merchant that has just been opened. False, keeping nothing, when the ID is or ever was a merchant's, whatever its
@@ -99,8 +105,8 @@ public static class MerchantApiKeys
 /// <summary>
 /// Opens and changes the merchants the gateway keeps. Staff (reviewers) open them, decide when they may take payments, and set their
 /// limits and terms; a merchant makes and revokes its own API keys, and staff can revoke one but never make or see one. The same goes for
-/// what a merchant signs in with (<see cref="MerchantAccessService"/>) and what it sets itself (<see cref="MerchantOwnSettings"/>). One
-/// change to a merchant runs at a time, on every instance.
+/// what a merchant signs in with (<see cref="MerchantAccessService"/>) and what it sets itself (<see cref="MerchantOwnSettings"/>). Its
+/// business is checked by <see cref="BusinessVerification"/>. One change to a merchant runs at a time, on every instance.
 /// </summary>
 public sealed class MerchantRegistry(
     IMerchantStore store,
@@ -135,7 +141,7 @@ public sealed class MerchantRegistry(
         return merchant;
     }
 
-    public Task<IReadOnlyList<MerchantDetails>> ListAsync(CancellationToken cancellationToken) => store.ListAsync(cancellationToken);
+    public Task<IReadOnlyList<MerchantOverview>> ListAsync(CancellationToken cancellationToken) => store.ListAsync(cancellationToken);
 
     public async Task<Merchant> GetAsync(string clientId, CancellationToken cancellationToken) =>
         await store.FindAsync(clientId, cancellationToken) ?? throw NotKept(clientId);

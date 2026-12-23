@@ -2,6 +2,7 @@ using FiatCryptoGateway.Application.Reconciliation;
 using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Domain.Compliance;
 using FiatCryptoGateway.Domain.Ledger;
+using FiatCryptoGateway.Domain.Merchants;
 using FiatCryptoGateway.Domain.Orders;
 using FiatCryptoGateway.Domain.Payouts;
 using FiatCryptoGateway.Domain.Pricing;
@@ -363,6 +364,20 @@ public interface IBeneficiaryDirectory
     /// is known by, for the partner's own name check. Throws when the partner cannot be reached.
     /// </summary>
     Task<BeneficiaryCheck?> CheckAsync(BeneficiaryDetails details, string expectedName, CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// The verification company that looks at merchants' businesses. It holds the papers and what it knows about the owners; the gateway keeps
+/// its reference, a masked form of the number and what it found.
+/// </summary>
+public interface IBusinessVerifier
+{
+    /// <summary>
+    /// Says what is known about the business with this number. Null when there is no such business, or it has closed.
+    /// <paramref name="merchantName"/> is the name the merchant is known by, for the company's own comparison. Throws when the company
+    /// cannot be reached.
+    /// </summary>
+    Task<BusinessReport?> CheckAsync(BusinessNumber number, string merchantName, CancellationToken cancellationToken);
 }
 
 /// <summary>Merchants' payout destinations. Each merchant's destinations are loaded and saved as one unit.</summary>

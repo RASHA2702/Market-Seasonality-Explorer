@@ -36,7 +36,7 @@ public sealed class MerchantRegistryTests
 
         Assert.Equal(("Acme Books", MerchantStatus.Onboarding, 100, Start), (acme.Details.Name, acme.Status, acme.Details.Fees.ServiceFeeBasisPoints, acme.Details.OpenedAt));
         Assert.Equal(1, acme.Version);
-        Assert.Equal(["globex", "initech", "acme"], (await registry.ListAsync(None)).Select(merchant => merchant.ClientId)); // two at one moment: by ID
+        Assert.Equal(["globex", "initech", "acme"], (await registry.ListAsync(None)).Select(merchant => merchant.Details.ClientId)); // two at one moment: by ID
     }
 
     [Theory]
@@ -53,7 +53,7 @@ public sealed class MerchantRegistryTests
             () => registry.OpenAsync(taken, "Another", MerchantFeeTerms.None, MerchantScheduleTerms.None, "asha", Why, None));
 
         Assert.Equal("MERCHANT_ID_TAKEN", refusal.Code);
-        Assert.Equal("Acme", Assert.Single(await registry.ListAsync(None)).Name);
+        Assert.Equal("Acme", Assert.Single(await registry.ListAsync(None)).Details.Name);
     }
 
     [Fact]
@@ -292,7 +292,7 @@ public sealed class MerchantRegistryTests
 
         public Task<IReadOnlyList<MerchantDetails>> FindDetailsAsync(IReadOnlyCollection<string> clientIds, CancellationToken cancellationToken) => throw new InvalidOperationException();
 
-        public Task<IReadOnlyList<MerchantDetails>> ListAsync(CancellationToken cancellationToken) => throw new InvalidOperationException();
+        public Task<IReadOnlyList<MerchantOverview>> ListAsync(CancellationToken cancellationToken) => throw new InvalidOperationException();
 
         public Task<bool> AddAsync(Merchant merchant, CancellationToken cancellationToken) => throw new InvalidOperationException();
 

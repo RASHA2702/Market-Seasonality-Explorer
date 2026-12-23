@@ -25,6 +25,7 @@ public sealed class InMemoryMerchantStore : IMerchantStore
                         stored.Invitation,
                         stored.SignIn,
                         stored.Webhook,
+                        stored.Business,
                         stored.Keys.Select(WithUse),
                         stored.History,
                         stored.Version)
@@ -47,14 +48,14 @@ public sealed class InMemoryMerchantStore : IMerchantStore
         }
     }
 
-    public Task<IReadOnlyList<MerchantDetails>> ListAsync(CancellationToken cancellationToken)
+    public Task<IReadOnlyList<MerchantOverview>> ListAsync(CancellationToken cancellationToken)
     {
         lock (_gate)
         {
-            IReadOnlyList<MerchantDetails> all = _merchants.Values
-                .Select(merchant => merchant.Details)
-                .OrderByDescending(details => details.OpenedAt)
-                .ThenBy(details => details.ClientId, StringComparer.Ordinal)
+            IReadOnlyList<MerchantOverview> all = _merchants.Values
+                .OrderByDescending(merchant => merchant.Details.OpenedAt)
+                .ThenBy(merchant => merchant.ClientId, StringComparer.Ordinal)
+                .Select(merchant => new MerchantOverview(merchant.Details, merchant.Business))
                 .ToList()
                 .AsReadOnly();
             return Task.FromResult(all);
@@ -164,7 +165,7 @@ public sealed class InMemoryMerchantStore : IMerchantStore
                 }
 
                 _merchants[merchant.ClientId] = Merchant.Restore(
-                    merchant.Details, merchant.Invitation, signIn, webhook, merchant.Keys, merchant.History, merchant.Version);
+                    merchant.Details, merchant.Invitation, signIn, webhook, merchant.Business, merchant.Keys, merchant.History, merchant.Version);
                 return Task.FromResult(true);
             }
 

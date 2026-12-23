@@ -4,9 +4,10 @@ using System.Text;
 namespace FiatCryptoGateway.Domain.Payouts;
 
 /// <summary>
-/// Compares the name a bank holds on an account with the merchant's own name, to tell an account in the merchant's name from
-/// one that may be someone else's. It is a screening aid, not an identity check: a <see cref="NameMatch.Matched"/> name is
-/// paid into after the cooling-off period, any other waits for a person.
+/// Compares the name a bank holds on an account, or a business is registered under, with the merchant's own name, to tell what is
+/// the merchant's from what may be someone else's. It is a screening aid, not an identity check: with a
+/// <see cref="NameMatch.Matched"/> name an account is paid into after the cooling-off period and a business needs no decision about
+/// its name; with any other, both wait for a person.
 /// <para>
 /// Both names are put in capitals, stripped of accents and punctuation and split into words; words such as "Private",
 /// "Limited" and "and" are ignored. Order does not matter ("Kumar Raj" is "Raj Kumar") and an initial matches a word that
@@ -22,16 +23,16 @@ public static class NameMatcher
         "AND", "THE", "PVT", "PRIVATE", "LTD", "LIMITED", "LLP", "INC", "CO", "COMPANY", "CORP", "CORPORATION",
     };
 
-    public static NameMatch Compare(string merchantName, string holderName)
+    public static NameMatch Compare(string merchantName, string otherName)
     {
         var merchant = Words(merchantName);
-        var holder = Words(holderName);
-        if (merchant.Count == 0 || holder.Count == 0)
+        var other = Words(otherName);
+        if (merchant.Count == 0 || other.Count == 0)
         {
             return NameMatch.Different;
         }
 
-        var (shorter, longer) = merchant.Count <= holder.Count ? (merchant, holder) : (holder, merchant);
+        var (shorter, longer) = merchant.Count <= other.Count ? (merchant, other) : (other, merchant);
         var matched = CountMatches(shorter, longer);
         if (matched == shorter.Count)
         {

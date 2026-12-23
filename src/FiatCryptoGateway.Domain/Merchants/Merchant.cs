@@ -36,6 +36,11 @@ public enum MerchantActionKind
     WebhookRemoved,
     ReturnUrlSet,
     ReturnUrlRemoved,
+    BusinessSent,
+    BusinessNotFound,
+    BusinessApproved,
+    BusinessRejected,
+    BusinessApprovalRevoked,
 }
 
 /// <summary>
@@ -108,8 +113,9 @@ public sealed record MerchantDetails(
 /// <summary>
 /// A merchant kept by the gateway itself (the ones written in its settings are not). Staff open the account, decide when it may take
 /// payments, and set its limits and commercial terms. Its API keys, where its notifications go and where its customers return to are its
-/// own: staff can take them away and never set them. Everything done to it is kept in <see cref="History"/> with who did it and, for
-/// everything staff do, why. Nothing in the history is ever changed.
+/// own: staff can take them away and never set them. It sends its business to be checked, and staff decide when the check alone does not.
+/// Everything done to it is kept in <see cref="History"/> with who did it and, for everything staff do, why. Nothing in the history is
+/// ever changed.
 /// </summary>
 public sealed class Merchant
 {
@@ -119,6 +125,12 @@ public sealed class Merchant
     /// <summary>Keys in use at once: enough to replace one without stopping, few enough to keep an eye on.</summary>
     public const int MaxActiveKeys = 5;
 
+    /// <summary>
+    /// How often a merchant can send its business in 24 hours: enough to put a typing mistake right, too few to find out which numbers
+    /// exist. Each time the verification company is asked costs money too.
+    /// </summary>
+    public const int MaxBusinessChecksInADay = 10;
+
     private readonly List<MerchantApiKey> _keys;
     private readonly List<MerchantAction> _history;
 
@@ -127,6 +139,7 @@ public sealed class Merchant
         MerchantInvitation? invitation,
         MerchantSignIn? signIn,
         MerchantWebhook? webhook,
+        BusinessCheck? business,
         IEnumerable<MerchantApiKey> keys,
         IEnumerable<MerchantAction> history,
         int version)
@@ -135,6 +148,7 @@ public sealed class Merchant
         Invitation = invitation;
         SignIn = signIn;
         Webhook = webhook;
+        Business = business;
         _keys = [.. keys];
         _history = [.. history.OrderBy(action => action.Sequence)];
         Version = version;
@@ -154,6 +168,9 @@ public sealed class Merchant
 
     /// <summary>Where its notifications go; null when it gets none.</summary>
     public MerchantWebhook? Webhook { get; private set; }
+
+    /// <summary>The business it sent last, with what was found; null when it has sent none. The history tells of the earlier ones.</summary>
+    public BusinessCheck? Business { get; private set; }
 
     /// <summary>In the order they were made, the revoked ones too.</summary>
     public IReadOnlyList<MerchantApiKey> Keys => _keys.AsReadOnly();
@@ -187,7 +204,7 @@ public sealed class Merchant
         EnsureName(name);
         EnsureTerms(fees, schedule);
         var details = new MerchantDetails(clientId!, name!, MerchantStatus.Onboarding, MerchantTier.Standard, fees, schedule, now);
-        var merchant = new Merchant(details, invitation: null, signIn: null, webhook: null, [], [], version: 0);
+        var merchant = new Merchant(details, invitation: null, signIn: null, webhook: null, business: null, [], [], version: 0);
         merchant.Change(details, MerchantActionKind.Opened, reviewer, reason, $"{name}. {InWords(fees, schedule)}", now);
         return merchant;
     }
@@ -370,6 +387,94 @@ public sealed class Merchant
         return true;
     }
 
+    /// <summary>
+    /// Refuses when the merchant cannot send its business now, so that the verification company is not asked for nothing. A suspended
+    /// merchant can: a business that is verified again is how it comes back when an approval was taken back.
+    /// </summary>
+    public void EnsureCanSendBusiness(DateTimeOffset now)
+    {
+        if (Business is { Status: BusinessCheckStatus.UnderReview })
+        {
+            throw new GatewayRuleException("BUSINESS_UNDER_REVIEW", "The business is being looked at already. Another can be sent if it is not accepted.");
+        }
+
+        if (Business is { Status: BusinessCheckStatus.Approved })
+        {
+            throw new GatewayRuleException("BUSINESS_ALREADY_VERIFIED", "The business is verified already.");
+        }
+
+        var tries = _history.Count(action =>
+            action.Kind is MerchantActionKind.BusinessSent or MerchantActionKind.BusinessNotFound && now - action.OccurredAt < TimeSpan.FromDays(1));
+        if (tries >= MaxBusinessChecksInADay)
+        {
+            throw new GatewayRuleException(
+                "TOO_MANY_BUSINESS_CHECKS", $"A business can be sent at most {MaxBusinessChecksInADay} times in 24 hours. Try again later.");
+        }
+    }
+
+    /// <summary>
+    /// The merchant sends its business, which the verification company has looked at. In the merchant's own name and with nothing found, it
+    /// is approved at once; otherwise a reviewer decides.
+    /// </summary>
+    public BusinessCheck SendBusiness(Guid checkId, BusinessNumber number, BusinessReport report, DateTimeOffset now)
+    {
+        EnsureCanSendBusiness(now);
+        var check = BusinessCheck.Of(checkId, number, report, Details.Name, now);
+        var outcome = check.Status == BusinessCheckStatus.Approved ? "nothing to look at, so it is verified" : "for a reviewer to decide";
+        Change(Details, MerchantActionKind.BusinessSent, ClientId, null, $"{InWords(check)}: {outcome}", now);
+        Business = check;
+        return check;
+    }
+
+    /// <summary>Notes that the verification company knows no such business. It counts as a try, and the merchant can send another.</summary>
+    public void NoteBusinessNotFound(BusinessNumber number, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(number);
+        EnsureCanSendBusiness(now);
+        Change(Details, MerchantActionKind.BusinessNotFound, ClientId, null, number.Masked, now);
+    }
+
+    /// <summary>A reviewer accepts the business that is waiting. One on a sanctions list can never be approved.</summary>
+    public void ApproveBusiness(Guid checkId, string reviewer, string? reason, DateTimeOffset now)
+    {
+        var waiting = BusinessUnderReview(checkId);
+        if (!waiting.CanBeApproved)
+        {
+            throw new GatewayRuleException("BUSINESS_BLOCKED", "A business that is on a sanctions list, or whose owner is, cannot be approved.");
+        }
+
+        Decide(waiting, BusinessCheckStatus.Approved, MerchantActionKind.BusinessApproved, reviewer, reason, now);
+    }
+
+    /// <summary>A reviewer refuses the business that is waiting. The merchant can send its business again.</summary>
+    public void RejectBusiness(Guid checkId, string reviewer, string? reason, DateTimeOffset now) =>
+        Decide(BusinessUnderReview(checkId), BusinessCheckStatus.Rejected, MerchantActionKind.BusinessRejected, reviewer, reason, now);
+
+    /// <summary>
+    /// A reviewer takes an approval back, for example because of something learned since. The merchant can send its business again. It must
+    /// not be active or on the higher limits then: both are only for a merchant whose business is verified.
+    /// </summary>
+    public void RevokeBusinessApproval(Guid checkId, string reviewer, string? reason, DateTimeOffset now)
+    {
+        if (Business is not { Status: BusinessCheckStatus.Approved } approved || approved.CheckId != checkId)
+        {
+            throw new GatewayRuleException("BUSINESS_NOT_VERIFIED", "That business is not verified, so there is no approval to take back. Load the merchant again.");
+        }
+
+        if (Status == MerchantStatus.Active)
+        {
+            throw new GatewayRuleException("MERCHANT_STILL_ACTIVE", "Suspend the merchant first: only one whose business is verified can be active.");
+        }
+
+        if (Details.Tier != MerchantTier.Standard)
+        {
+            throw new GatewayRuleException(
+                "MERCHANT_ON_HIGHER_LIMITS", "Put the merchant on the standard limits first: the higher ones are only for one whose business is verified.");
+        }
+
+        Decide(approved, BusinessCheckStatus.Revoked, MerchantActionKind.BusinessApprovalRevoked, reviewer, reason, now);
+    }
+
     public MerchantApiKey? FindKey(Guid keyId) => _keys.FirstOrDefault(key => key.KeyId == keyId);
 
     /// <summary>Adds a key the merchant has just made. The caller shows the key once and passes only its hash and last characters.</summary>
@@ -421,7 +526,7 @@ public sealed class Merchant
     }
 
     /// <summary>An independent copy, for stores that keep merchants in memory.</summary>
-    public Merchant Copy() => new(Details, Invitation, SignIn, Webhook, _keys, _history, Version);
+    public Merchant Copy() => new(Details, Invitation, SignIn, Webhook, Business, _keys, _history, Version);
 
     /// <summary>What someone is told whose link does not work: the same whether it was used, replaced, taken back, has expired or never was one.</summary>
     public static GatewayRuleException InvitationNotValid() =>
@@ -432,10 +537,25 @@ public sealed class Merchant
         MerchantInvitation? invitation,
         MerchantSignIn? signIn,
         MerchantWebhook? webhook,
+        BusinessCheck? business,
         IEnumerable<MerchantApiKey> keys,
         IEnumerable<MerchantAction> history,
         int version) =>
-        new(details, invitation, signIn, webhook, keys, history, version);
+        new(details, invitation, signIn, webhook, business, keys, history, version);
+
+    /// <summary>
+    /// The business that is waiting for a decision, if it is the one the reviewer decided on: the merchant may have sent another since.
+    /// </summary>
+    private BusinessCheck BusinessUnderReview(Guid checkId) =>
+        Business is { Status: BusinessCheckStatus.UnderReview } waiting && waiting.CheckId == checkId
+            ? waiting
+            : throw new GatewayRuleException("BUSINESS_NOT_UNDER_REVIEW", "That business is not waiting for a decision. Load the merchant again.");
+
+    private void Decide(BusinessCheck check, BusinessCheckStatus status, MerchantActionKind kind, string reviewer, string? reason, DateTimeOffset now)
+    {
+        Change(Details, kind, reviewer, reason, InWords(check), now);
+        Business = check with { Status = status, Since = now };
+    }
 
     private bool ChangeIfNew(MerchantDetails details, MerchantActionKind kind, string reviewer, string? reason, string? detail, DateTimeOffset now)
     {
@@ -493,7 +613,8 @@ public sealed class Merchant
         MerchantActionKind.KeyCreated or MerchantActionKind.KeyRevoked or
         MerchantActionKind.SignInSet or
         MerchantActionKind.WebhookSet or MerchantActionKind.WebhookSecretReplaced or MerchantActionKind.WebhookRemoved or
-        MerchantActionKind.ReturnUrlSet or MerchantActionKind.ReturnUrlRemoved;
+        MerchantActionKind.ReturnUrlSet or MerchantActionKind.ReturnUrlRemoved or
+        MerchantActionKind.BusinessSent or MerchantActionKind.BusinessNotFound;
 
     private static void EnsureSha256(string hash, string name)
     {
@@ -524,6 +645,8 @@ public sealed class Merchant
     }
 
     private static string InWords(DateTimeOffset at) => at.ToUniversalTime().ToString("d MMM yyyy, HH:mm 'UTC'", CultureInfo.InvariantCulture);
+
+    private static string InWords(BusinessCheck check) => $"{check.Registration}, registered as {check.RegisteredName}";
 
     private static string InWords(MerchantApiKey key) => key.Label is null ? $"Key ending {key.Hint}" : $"Key ending {key.Hint} ({key.Label})";
 

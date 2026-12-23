@@ -255,7 +255,9 @@ public sealed class PostgresMerchantTests(PostgresFixture fixture)
         await store.AddAsync(Open(together[0], at: Start.AddHours(4)), None);
         await store.AddAsync(Open(together[1], at: Start.AddHours(4)), None);
 
-        var listed = (await store.ListAsync(None)).Where(merchant => ids.Concat(together).Contains(merchant.ClientId)).ToList(); // every test shares one database
+        var listed = (await store.ListAsync(None))
+            .Select(merchant => merchant.Details)
+            .Where(merchant => ids.Concat(together).Contains(merchant.ClientId)).ToList(); // every test shares one database
 
         Assert.Equal([together[1], together[0], ids[1], ids[2], ids[0]], listed.Select(merchant => merchant.ClientId));
         Assert.Equal((await store.FindAsync(ids[1], None))!.Details, listed[2]);

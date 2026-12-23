@@ -175,7 +175,7 @@ public sealed class MerchantDirectoryTests
 
         public Task<Merchant?> FindAsync(string clientId, CancellationToken cancellationToken) => _store.FindAsync(clientId, cancellationToken);
 
-        public Task<IReadOnlyList<MerchantDetails>> ListAsync(CancellationToken cancellationToken) => _store.ListAsync(cancellationToken);
+        public Task<IReadOnlyList<MerchantOverview>> ListAsync(CancellationToken cancellationToken) => _store.ListAsync(cancellationToken);
 
         public Task<bool> AddAsync(Merchant merchant, CancellationToken cancellationToken) => _store.AddAsync(merchant, cancellationToken);
 

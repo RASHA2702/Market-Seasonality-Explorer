@@ -2,6 +2,7 @@ using System.Data;
 using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Application.Secrets;
 using FiatCryptoGateway.Domain.Merchants;
+using FiatCryptoGateway.Domain.Payouts;
 using FiatCryptoGateway.Domain.Pricing;
 using FiatCryptoGateway.Domain.Settlement;
 using Npgsql;
@@ -10,14 +11,22 @@ namespace FiatCryptoGateway.Persistence.Postgres;
 
 /// <summary>
 /// The merchants the gateway keeps. A change is saved in one transaction: the account's row is locked and its version checked, the
-/// account updated, its invitation, what it signs in with and where its notifications go replaced when they are others, new keys inserted
-/// and newly revoked ones marked, and new history rows appended.
+/// account updated, its invitation, what it signs in with and where its notifications go replaced when they are others, the business it
+/// sent inserted or moved on, new keys inserted and newly revoked ones marked, and new history rows appended.
 /// </summary>
 public sealed class PostgresMerchantStore(NpgsqlDataSource dataSource) : IMerchantStore
 {
     private const string DetailColumns =
-        "client_id, name, status, tier, fee_basis_points, fixed_fee, minimum_fee, schedule_mode, schedule_cut_off, schedule_delay_days, " +
-        "opened_at, return_url, row_version";
+        "merchant.client_id, merchant.name, merchant.status, merchant.tier, merchant.fee_basis_points, merchant.fixed_fee, " +
+        "merchant.minimum_fee, merchant.schedule_mode, merchant.schedule_cut_off, merchant.schedule_delay_days, merchant.opened_at, " +
+        "merchant.return_url, merchant.row_version";
+
+    /// <summary>How many columns <see cref="DetailColumns"/> has, for what is read after them.</summary>
+    private const int DetailColumnCount = 13;
+
+    private const string BusinessColumns =
+        "business.check_id, business.status, business.registration, business.provider, business.reference, business.registered_name, " +
+        "business.name_match, business.findings, business.sent_at, business.since";
 
     private const string KeyColumns = "key_id, key_sha256, hint, label, created_at, created_by, last_used_at, revoked_at, revoked_by";
 
@@ -65,6 +74,19 @@ public sealed class PostgresMerchantStore(NpgsqlDataSource dataSource) : IMercha
 
         var signIn = (await ReadSignInAsync(connection, clientId, cancellationToken))?.SignIn;
         var webhook = await ReadWebhookAsync(connection, clientId, cancellationToken);
+        BusinessCheck? business = null;
+        await using (var command = new NpgsqlCommand(
+            $"SELECT {BusinessColumns} FROM gateway.merchant_business_check AS business WHERE client_id = @client ORDER BY check_number DESC LIMIT 1",
+            connection))
+        {
+            command.With("client", clientId);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            if (await reader.ReadAsync(cancellationToken))
+            {
+                business = ReadBusiness(reader, 0);
+            }
+        }
+
         var keys = new List<MerchantApiKey>();
         await using (var command = new NpgsqlCommand(
             $"SELECT {KeyColumns} FROM gateway.merchant_api_key WHERE client_id = @client ORDER BY key_number", connection))
@@ -95,19 +117,53 @@ public sealed class PostgresMerchantStore(NpgsqlDataSource dataSource) : IMercha
             }
         }
 
-        return Merchant.Restore(details, invitation, signIn, webhook, keys, history, version);
+        return Merchant.Restore(details, invitation, signIn, webhook, business, keys, history, version);
     }
 
     public async Task<IReadOnlyList<MerchantDetails>> FindDetailsAsync(IReadOnlyCollection<string> clientIds, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(clientIds);
-        return clientIds.Count == 0
-            ? []
-            : await ReadAllDetailsAsync("WHERE client_id = ANY(@clients) ORDER BY client_id COLLATE \"C\"", command => command.With("clients", clientIds.ToArray()), cancellationToken);
+        if (clientIds.Count == 0)
+        {
+            return [];
+        }
+
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(
+            $"SELECT {DetailColumns} FROM gateway.merchant WHERE client_id = ANY(@clients) ORDER BY client_id COLLATE \"C\"", connection);
+        command.With("clients", clientIds.ToArray());
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var found = new List<MerchantDetails>();
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            found.Add(ReadDetails(reader));
+        }
+
+        return found.AsReadOnly();
     }
 
-    public Task<IReadOnlyList<MerchantDetails>> ListAsync(CancellationToken cancellationToken) =>
-        ReadAllDetailsAsync("ORDER BY opened_at DESC, client_id COLLATE \"C\"", _ => { }, cancellationToken);
+    public async Task<IReadOnlyList<MerchantOverview>> ListAsync(CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(
+            $"""
+            SELECT {DetailColumns}, {BusinessColumns}
+              FROM gateway.merchant
+              LEFT JOIN LATERAL (
+                   SELECT * FROM gateway.merchant_business_check AS sent
+                    WHERE sent.client_id = merchant.client_id ORDER BY check_number DESC LIMIT 1) AS business ON TRUE
+             ORDER BY merchant.opened_at DESC, merchant.client_id COLLATE "C"
+            """,
+            connection);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var all = new List<MerchantOverview>();
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            all.Add(new MerchantOverview(ReadDetails(reader), reader.IsDBNull(DetailColumnCount) ? null : ReadBusiness(reader, DetailColumnCount)));
+        }
+
+        return all.AsReadOnly();
+    }
 
     public async Task<bool> AddAsync(Merchant merchant, CancellationToken cancellationToken)
     {
@@ -267,21 +323,6 @@ public sealed class PostgresMerchantStore(NpgsqlDataSource dataSource) : IMercha
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
-    private async Task<IReadOnlyList<MerchantDetails>> ReadAllDetailsAsync(string filter, Action<NpgsqlCommand> bind, CancellationToken cancellationToken)
-    {
-        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
-        await using var command = new NpgsqlCommand($"SELECT {DetailColumns} FROM gateway.merchant {filter}", connection);
-        bind(command);
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        var found = new List<MerchantDetails>();
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            found.Add(ReadDetails(reader));
-        }
-
-        return found.AsReadOnly();
-    }
-
     private static async Task<MerchantSignInOwner?> ReadSignInAsync(NpgsqlConnection connection, string clientId, CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand(
@@ -326,6 +367,7 @@ public sealed class PostgresMerchantStore(NpgsqlDataSource dataSource) : IMercha
         await ReplaceInvitationAsync(connection, transaction, merchant, cancellationToken);
         await ReplaceSignInAsync(connection, transaction, merchant, cancellationToken);
         await ReplaceWebhookAsync(connection, transaction, merchant, cancellationToken);
+        await WriteBusinessAsync(connection, transaction, merchant, cancellationToken);
         await AppendAsync(connection, transaction, merchant, cancellationToken);
     }
 
@@ -439,6 +481,49 @@ public sealed class PostgresMerchantStore(NpgsqlDataSource dataSource) : IMercha
         }
     }
 
+    /// <summary>Stores the business the merchant sent last if it is new, and otherwise where it stands now if that changed.</summary>
+    private static async Task WriteBusinessAsync(
+        NpgsqlConnection connection, NpgsqlTransaction transaction, Merchant merchant, CancellationToken cancellationToken)
+    {
+        if (merchant.Business is not { } business)
+        {
+            return;
+        }
+
+        await using (var insert = new NpgsqlCommand(
+            """
+            INSERT INTO gateway.merchant_business_check (
+                check_id, client_id, status, registration, provider, reference, registered_name, name_match, findings, sent_at, since)
+            SELECT @check, @client, @status, @registration, @provider, @reference, @registered_name, @name_match, @findings, @sent_at, @since
+             WHERE NOT EXISTS (SELECT 1 FROM gateway.merchant_business_check WHERE check_id = @check)
+            """,
+            connection,
+            transaction))
+        {
+            insert
+                .With("check", business.CheckId)
+                .With("client", merchant.ClientId)
+                .With("status", DbNames.Of(business.Status))
+                .With("registration", business.Registration)
+                .With("provider", business.Provider)
+                .With("reference", business.Reference)
+                .With("registered_name", business.RegisteredName)
+                .With("name_match", DbNames.Of(business.NameMatch))
+                .With("findings", business.Findings.Select(DbNames.Of).ToArray())
+                .With("sent_at", business.SentAt.Utc())
+                .With("since", business.Since.Utc());
+            if (await insert.ExecuteNonQueryAsync(cancellationToken) > 0)
+            {
+                return;
+            }
+        }
+
+        await using var move = new NpgsqlCommand(
+            "UPDATE gateway.merchant_business_check SET status = @status, since = @since WHERE check_id = @check AND status <> @status", connection, transaction);
+        move.With("check", business.CheckId).With("status", DbNames.Of(business.Status)).With("since", business.Since.Utc());
+        await move.ExecuteNonQueryAsync(cancellationToken);
+    }
+
     /// <summary>Inserts the keys and history rows that are not stored yet, and marks the keys revoked since.</summary>
     private static async Task AppendAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Merchant merchant, CancellationToken cancellationToken)
     {
@@ -544,6 +629,19 @@ public sealed class PostgresMerchantStore(NpgsqlDataSource dataSource) : IMercha
                 reader.IsDBNull(9) ? null : reader.GetInt32(9)),
             reader.GetFieldValue<DateTimeOffset>(10),
             reader.IsDBNull(11) ? null : reader.GetString(11));
+
+    private static BusinessCheck ReadBusiness(NpgsqlDataReader reader, int first) =>
+        new(
+            reader.GetGuid(first),
+            DbNames.Parse<BusinessCheckStatus>(reader.GetString(first + 1)),
+            reader.GetString(first + 2),
+            reader.GetString(first + 3),
+            reader.GetString(first + 4),
+            reader.GetString(first + 5),
+            DbNames.Parse<NameMatch>(reader.GetString(first + 6)),
+            Array.AsReadOnly(Array.ConvertAll(reader.GetFieldValue<string[]>(first + 7), DbNames.Parse<BusinessFinding>)),
+            reader.GetFieldValue<DateTimeOffset>(first + 8),
+            reader.GetFieldValue<DateTimeOffset>(first + 9));
 
     private static MerchantApiKey ReadKey(NpgsqlDataReader reader, int first) =>
         new(

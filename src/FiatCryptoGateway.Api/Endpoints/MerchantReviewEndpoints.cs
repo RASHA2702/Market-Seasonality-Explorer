@@ -55,7 +55,7 @@ public static class MerchantReviewEndpoints
         MerchantRegistry registry, IConfiguredMerchants configured, CancellationToken cancellationToken)
     {
         var kept = await registry.ListAsync(cancellationToken);
-        return kept.Select(merchant => new MerchantSummaryResponse(
+        return kept.Select(merchant => merchant.Details).Select(merchant => new MerchantSummaryResponse(
                 merchant.ClientId, merchant.Name, MerchantReviewView.KeptByTheGateway, merchant.Status.ToString(), merchant.Tier.ToString(), merchant.OpenedAt))
             .Concat(configured.All.Select(merchant => new MerchantSummaryResponse(
                 merchant.ClientId, merchant.Name, MerchantReviewView.KeptInTheSettings, merchant.Status.ToString(), merchant.Tier.ToString(), null)));

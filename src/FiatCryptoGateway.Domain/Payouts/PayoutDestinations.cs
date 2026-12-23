@@ -7,7 +7,7 @@ public enum PayoutDestinationKind
     UpiAddress,
 }
 
-/// <summary>How the name the bank holds on an account compares with the merchant's own name.</summary>
+/// <summary>How the name a bank holds on an account, or a business is registered under, compares with the merchant's own name.</summary>
 public enum NameMatch
 {
     /// <summary>The same words, in any order, ignoring "Private Limited" and the like and initials written out.</summary>
@@ -16,7 +16,7 @@ public enum NameMatch
     /// <summary>Some of the words match, or one name has more words than the other.</summary>
     Similar,
 
-    /// <summary>Little or nothing in common: the account may belong to someone else.</summary>
+    /// <summary>Little or nothing in common: the account or the business may be someone else's.</summary>
     Different,
 }
 
