@@ -965,7 +965,8 @@ the exchange, the payout network and the steps that use them are slice 3.
   five minutes, NEFT half an hour), and charges what the default settings assume (UPI nothing, IMPS ₹5, RTGS ₹25, NEFT ₹2). It
   pays only a beneficiary the simulated partner has checked, only over a network that fits it (UPI to a UPI address, the others
   to a bank account) and only in rupees. Two test accounts of each kind (table above) fail on purpose: one whose bank returns
-  every payout, and one whose first payout times out and whose second goes through. It forgets everything when the gateway
+  every payout, and one whose first payout times out and whose second goes through. Asked again for the same attempt, it
+  answers with the payout it took first and names the account that one goes to. It forgets everything when the gateway
   restarts, like the other simulated partners, so a payout that was in flight then can no longer be followed.
 - *Settings* (`Gateway:RupeeSettlement`, checked when the API starts): `SpreadBasisPoints` (50), `Rails` (the networks in the
   order they are tried, each as `Rail:minimum-maximum:charge` in rupees, for example `Upi:1-100000:0, Imps:1-500000:5`; the
@@ -1003,10 +1004,18 @@ from start to end (in memory here; slice 4 stores it in PostgreSQL):
   sent back (`PAYOUT_DESTINATION_REJECTED`) or one over a network's limit is **not** sent again on its own: a person decides
   (compliance backlog A11). The merchant sees each failure and its reason, and the books keep the rupees owed to it until a payout
   is confirmed. Every send carries its attempt number, so asking again after a crash returns the payout already sent.
+- *A lost answer* (2026-12-23). The network can take a payout while its answer never arrives. Nothing is recorded then, and the
+  next send carries the same attempt number, so the network answers with the payout it already took instead of paying twice, even
+  if the payout is sent to another account by then. Its answer names the account that payout goes to, and that is the account the
+  gateway records, not the one it has just asked for. The payment moves to that account, so a later payout goes there too, unless
+  the merchant has withdrawn it since. An account that is not one of the merchant's is never recorded (`PAYOUT_MISMATCH`): the log,
+  or the answer to the reviewer, gives the network's reference, to ask the payout partner about.
 - *A withdrawn account is never paid into.* The payout goes to the account the payment was created for, as long as it is still
   approved. One the merchant or a reviewer has withdrawn since is not paid, even if another account is now in use: the payment
   waits, sold, for a person. One the merchant has replaced is still its own checked account, so a payment already on its way is
-  completed there.
+  completed there. A payout the network took before the account was withdrawn cannot be called back. If its answer was lost, the
+  gateway does not know about it and no longer asks: it is found when a person sends the payout to another account. The daily
+  reconciliation reports it once it has gone through (`MISSING_IN_LEDGER`, an urgent alert).
 - *Outages.* When the exchange, the payout network or its status cannot be reached, the payment stays where it was and the next
   sweep carries on; nothing is sold, sent or booked twice, even when the gateway is asked to process the same payment many times
   at once.
@@ -1074,19 +1083,24 @@ any payment in crypto, so it survives a restart and works with several API insta
   protects a merchant whose login was taken over; until the new account is in use, the old one is still "the one in use", and the
   request is refused as the same destination. The reviewer cannot pick an account; the merchant chooses where it is paid.
 - *Recorded only once sent:* the decision is checked first, then the payout is sent, and only once the network has taken it are
-  the decision (who, why, when) and the payout saved together. If the network cannot be reached, nothing is sent or recorded and
-  the reviewer is told to try again (`503`); a refused decision sends nothing. Two reviewers deciding at once send the payout once.
-- *In the database:* the two decisions are review actions like the others. Where a payment is paid out may now change, but only
-  that way: from a sold payment or a failed payout, to an approved destination of the same merchant and of the same kind; the rest
-  of the quote and the sale stay fixed.
+  the decision (who, why, when) and the payout saved together. A decision that check refuses sends nothing. Two reviewers deciding
+  at once send the payout once.
+- *When the network does not answer* (changed 2026-12-23), nothing is recorded and the reviewer is told to try again (`503`). The
+  network may have taken the payout all the same, so nobody is told that nothing was sent; the next send finds it. If that payout
+  goes to another account than the reviewer now decided on, it is recorded for its own account and followed, and the decision is
+  refused and not recorded, because it was not carried out (`PAYOUT_ALREADY_SENT`). Should the bank send that payout back, the
+  reviewer can decide again. Who made a decision that got no answer is only in the log.
+- *In the database:* the two decisions are review actions like the others. Where a payment is paid out may now change, by a
+  redirect or by a payout found on its way to another account, but only from a sold payment or a failed payout, and only to an
+  approved destination of the same merchant and of the same kind; the rest of the quote and the sale stay fixed.
 - *What the reviewer sees:* a payment's full view now shows the sale (exchange, reference, what was sold, what it brought in, the
   rate) and every payout sent, failed ones included, with the payout network and what it charged the gateway. The merchant's view
   is unchanged: it shows the latest payout and how many times it was sent.
 
 **Slice 6b (built 2026-12-02), the console.** The reviewer console has a "Payouts waiting" tile and section: each payout says why
-it waits (in words: "the bank sent it back", "sold, not yet sent"), how often it was sent, the payment's account and its state,
-and the account the merchant has in use now, all masked. Only the decisions that can be taken are offered: "Send again" after a
-failure to an account still the merchant's, "Send to the account in use" when there is another; a sold payment whose account was
+it waits (in words: "the bank sent it back", "sold, no payout on record"), how often it was sent, the payment's account and its
+state, and the account the merchant has in use now, all masked. Only the decisions that can be taken are offered: "Send again" after
+a failure to an account still the merchant's, "Send to the account in use" when there is another; a sold payment whose account was
 withdrawn and that has no other offers nothing, and says the merchant has to add one. Each asks for a reason. A payment's record
 now also shows the sale (exchange, reference, what was sold, what it brought in, the rate) and every payout sent, with the
 partner's reference and what the network charged. Checked in a real browser against the real API on a real database: a UPI payout
@@ -1100,8 +1114,9 @@ and the same list on a phone in dark mode.
   limit (24 hours). The text says why: the bank sent it back, a limit, the number of times it failed, or that the merchant
   withdrew the account it was for, and whether the merchant has another in use (if not, the merchant has to add one first).
 - *Cannot be sent:* urgent when a sold payment has not been paid out within 30 minutes, or a failed payout has not been sent
-  again 30 minutes after its retry was due. This closes a gap: a send that never reaches the payout network uses up no attempt,
-  so such a payout would otherwise never come to a person.
+  again 30 minutes after its retry was due. This closes a gap: a send the payout network does not answer uses up no attempt, so
+  such a payout would otherwise never come to a person. The text says that the network has not confirmed a payout, and not that
+  nothing was sent: it may have taken one, and a merchant who is then paid by hand is paid twice.
 - *Never confirmed:* a warning when the network has not confirmed a payout 2 hours after it was sent
   (`Gateway:Alerts:RupeePayoutUnconfirmedAfterMinutes`): it may be lost, or no longer followed (the simulated network forgets
   payouts when the gateway restarts). The person checks it with the payout partner by its reference.
@@ -1112,7 +1127,8 @@ by its reference, with what it paid in rupees) and the payout network's report (
 the network's own time) with the books. A payout still on its way, or one that failed or came back, moved no money for good and
 is in neither. A sale the books do not have, or a payout the network made that the gateway has not yet seen go through, shows
 as `MISSING_IN_LEDGER`; the second clears once the gateway catches up, since the payout is booked at the network's time, on the
-right day, and the day before is checked again each morning. Checked through the real flow in memory and on a real database.
+right day, and the day before is checked again each morning. A payout whose answer was lost shows the same way until it is found; if
+that takes more than two days, reconcile its day again to clear it. Checked through the real flow in memory and on a real database.
 The network's charges to the gateway are not part of these reports yet: a real partner's statement lists them, and they would
 be reconciled against the payout cost the books record.
 

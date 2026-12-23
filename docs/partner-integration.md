@@ -108,6 +108,11 @@ What the adapter has to take care of:
   The gateway asks again with the same identifier (each port says which: the order, the payment, the payout's attempt, the
   refund's key). The adapter gives it to the partner as the idempotency key, so that asking again finds what was already
   done and does not do it twice.
+- **The payout network's answer says whose payout it is.** After a lost answer, the same payout can be sent again to another
+  account, because the merchant or a reviewer has changed it. The attempt is the same, so the partner still holds the first
+  payout. The adapter returns that one with the beneficiary it goes to (`PayoutSent.BeneficiaryReference`, the reference the
+  account got when it was checked), and never repeats the one it was just asked for. The gateway records what the answer says. A
+  partner may refuse a repeated idempotency key when the details differ; the adapter then looks the first payout up.
 - **The gateway's own net is not a reason to skip the rule.** Where the gateway catches a partner's failure, it lets a
   cancellation through only if its own token was cancelled (`Cancellation.IsCancellationBy`), so a timeout that an adapter
   forgot to convert does not stop a worker either. But the net is only in those places; every call goes through the adapter.
@@ -128,6 +133,8 @@ What the adapter has to take care of:
    its day, and whether each line carries the same IDs as the webhooks (reconciliation matches on them).
 9. Fees and minimum or maximum amounts per method.
 10. A test environment: base URL, test API keys, test webhooks, test networks.
+11. Idempotency keys: for how long one is remembered (a payout can wait days for a person), and what the answer is when it comes
+    again with other details, such as another account.
 
 ## Settings you will provide once a partner is chosen
 
