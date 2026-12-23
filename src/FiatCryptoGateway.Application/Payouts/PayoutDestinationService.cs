@@ -114,6 +114,13 @@ public sealed partial class PayoutDestinationService(
     public async Task<PayoutDestination?> FindAsync(string clientId, Guid destinationId, CancellationToken cancellationToken) =>
         (await store.GetAsync(clientId, cancellationToken)).Find(destinationId);
 
+    /// <summary>
+    /// This merchant's destination that the payout partner knows as <paramref name="reference"/>, in any state (an approved one, if there
+    /// are several); null when it is not one of this merchant's.
+    /// </summary>
+    public async Task<PayoutDestination?> FindByReferenceAsync(string clientId, string reference, CancellationToken cancellationToken) =>
+        (await store.GetAsync(clientId, cancellationToken)).FindByReference(reference);
+
     /// <summary>The merchant withdraws one of its own destinations.</summary>
     public Task<PayoutDestination> DisableByMerchantAsync(string clientId, Guid destinationId, CancellationToken cancellationToken) =>
         ChangeAsync(clientId, destinationId, (payouts, now) => payouts.Disable(destinationId, clientId, null, now), cancellationToken);

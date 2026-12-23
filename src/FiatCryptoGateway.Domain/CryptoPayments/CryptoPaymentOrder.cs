@@ -1,6 +1,7 @@
 using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Domain.Compliance;
 using FiatCryptoGateway.Domain.Orders;
+using FiatCryptoGateway.Domain.Payouts;
 using FiatCryptoGateway.Domain.Settlement;
 
 namespace FiatCryptoGateway.Domain.CryptoPayments;
@@ -574,6 +575,22 @@ public sealed class CryptoPaymentOrder
         var retry = Status == CryptoPaymentStatus.PayoutFailed;
         _payouts.Add(payout with { CompletedAt = null });
         MoveTo(CryptoPaymentStatus.PayoutInitiated, now, retry ? "PAYOUT_RETRIED" : "PAYOUT_INITIATED");
+    }
+
+    /// <summary>
+    /// Records a payout that turned out to be on its way to another account than the one it was just sent to: the network had taken the
+    /// same attempt before, and its answer was lost. It is recorded like any other payout. <paramref name="destination"/> is the
+    /// merchant's account it goes to, and becomes the payment's own, so that a payout sent again follows it. One the merchant has
+    /// withdrawn since does not: a withdrawn account is never paid into.
+    /// </summary>
+    public void RecordPayoutFound(RupeePayout payout, PayoutDestination destination, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        RecordPayoutInitiated(payout, now);
+        if (destination.Status == PayoutDestinationStatus.Approved)
+        {
+            PayoutDestinationId = destination.DestinationId;
+        }
     }
 
     /// <summary>

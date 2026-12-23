@@ -168,8 +168,9 @@ public sealed class CryptoPaymentReviewService(
 
     /// <summary>
     /// Under the payment's lock: checks the decision is allowed, sends the payout, and only once the network has taken it records the
-    /// decision and the payout in one save. When the network cannot be reached, nothing is sent or recorded and the person is told to
-    /// try again.
+    /// decision and the payout in one save. When the network does not answer, nothing is recorded and the person is told to try again:
+    /// it may have taken the payout all the same, and the next send finds it. When it turns out to have taken one for another account,
+    /// that payout is recorded, and the decision is refused, because it was not carried out.
     /// </summary>
     [SuppressMessage(
         "Design",
@@ -185,10 +186,10 @@ public sealed class CryptoPaymentReviewService(
             payment.EnsurePayoutReviewable(kind, reviewer, reason, target);
             var destinationId = target ?? payment.PayoutDestinationId!.Value;
 
-            RupeePayout? payout;
+            SentPayout? sent;
             try
             {
-                payout = await service.SendPayoutForReviewerAsync(payment, destinationId, cancellationToken);
+                sent = await service.SendPayoutForReviewerAsync(payment, destinationId, cancellationToken);
             }
             catch (Exception exception) when (!exception.IsCancellationBy(cancellationToken) && exception is not GatewayRuleException)
             {
@@ -196,15 +197,25 @@ public sealed class CryptoPaymentReviewService(
                     "PAYOUT_NETWORK_UNAVAILABLE", "The payout network could not be reached. Nothing was sent or recorded; try again shortly.");
             }
 
-            if (payout is null)
+            if (sent is null)
             {
                 throw new GatewayRuleException(
                     "PAYOUT_DESTINATION_NOT_USABLE", "The payout's destination is no longer approved. Redirect the payout to the merchant's current one instead.");
             }
 
             var now = time.GetUtcNow();
+            if (sent.TakenFor is { } account)
+            {
+                payment.RecordPayoutFound(sent.Payout, account, now);
+                await payments.SaveAsync(payment, [], cancellationToken);
+                throw new GatewayRuleException(
+                    "PAYOUT_ALREADY_SENT",
+                    $"The payout network had already taken this payout for {account.Display}: an earlier send reached it, and only its answer was lost. " +
+                    "The gateway has recorded that payout and follows it; your decision was not carried out.");
+            }
+
             payment.ReviewPayout(kind, reviewer, reason, target, now);
-            payment.RecordPayoutInitiated(payout, now);
+            payment.RecordPayoutInitiated(sent.Payout, now);
             await payments.SaveAsync(payment, [], cancellationToken);
         }
 

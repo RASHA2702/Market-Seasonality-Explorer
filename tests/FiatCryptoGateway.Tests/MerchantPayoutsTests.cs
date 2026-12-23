@@ -371,6 +371,23 @@ public sealed class MerchantPayoutsTests
         Assert.Equal(payouts.Version, copy.Version);
     }
 
+    [Fact]
+    public void ThePartnersReference_FindsADestinationInAnyState_AnApprovedOneFirst_ThenTheLatest()
+    {
+        var payouts = MerchantPayouts.Empty(Fixtures.ClientId);
+        var first = Register(payouts, Check("bnf_1"), T0, coolingOff: TimeSpan.Zero);
+        var replacement = Register(payouts, Check("bnf_2"), T0.AddHours(1), coolingOff: TimeSpan.Zero);
+        var again = Register(payouts, Check("bnf_1"), T0.AddHours(2));                  // the first account, registered once more
+
+        Assert.Same(again, payouts.FindByReference("bnf_1"));
+        payouts.Disable(again.DestinationId, Fixtures.ClientId, null, T0.AddHours(3));
+        Assert.Same(first, payouts.FindByReference("bnf_1"));                          // replaced, but still approved
+        payouts.Disable(first.DestinationId, Fixtures.ClientId, null, T0.AddHours(4));
+        Assert.Same(again, payouts.FindByReference("bnf_1"));
+        Assert.Same(replacement, payouts.FindByReference("bnf_2"));
+        Assert.Null(payouts.FindByReference("bnf_3"));
+    }
+
     private static string View(PayoutDestination destination, DateTimeOffset now) =>
         FiatCryptoGateway.Application.Payouts.PayoutDestinationView.Status(destination, now);
 

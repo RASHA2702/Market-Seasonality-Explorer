@@ -95,6 +95,29 @@ public sealed class RupeeReconciliationTests
     }
 
     [Fact]
+    public async Task APayoutWhoseAnswerWasLost_IsADifference_UntilItIsSentAgainAndFound()
+    {
+        await using var world = new RupeeWorld();
+        await world.UseBankAccountAsync();
+        var payment = await world.CreateAsync(10_000m);
+        world.NetworkSwitch.LoseAnswers = true;
+        await Assert.ThrowsAsync<TimeoutException>(() => world.PayAsync(payment));     // the network took it, and the gateway does not know
+        var day = Today(world);
+        world.Time.Advance(TimeSpan.FromDays(1));
+
+        var before = Assert.Single(await Reconciliation(world).RunAsync(day, None), run => run.Provider == SandboxPayoutNetwork.ProviderName);
+        world.NetworkSwitch.LoseAnswers = false;
+        await world.Payments.ProcessPendingAsync(None);                               // the gateway asks again and finds it
+        var after = Assert.Single(await Reconciliation(world).RunAsync(day, None), run => run.Provider == SandboxPayoutNetwork.ProviderName);
+
+        var missing = Assert.Single(before.Discrepancies);
+        Assert.Equal(
+            (DiscrepancyType.MissingInLedger, EntryKinds.RupeePayout, payment.Payout!.Reference, (Guid?)payment.PaymentId),
+            (missing.Type, missing.Kind, missing.Reference, missing.OrderId));
+        Assert.Equal((true, 1), (after.Clean, after.Matched));
+    }
+
+    [Fact]
     public async Task TheReports_ListOnlyTheDaysMovements_AndAPayoutOnlyOnceItWentThrough()
     {
         await using var world = new RupeeWorld();

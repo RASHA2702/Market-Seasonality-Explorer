@@ -8,6 +8,13 @@ using Microsoft.Extensions.Logging;
 namespace FiatCryptoGateway.Application.CryptoPayments;
 
 /// <summary>
+/// What sending a payout came to: the payout the network holds for the attempt, named after the account it goes to.
+/// <see cref="TakenFor"/> is set when that is not the account it was just sent to, but another of the merchant's: the network had
+/// already taken the same attempt for that one, and its answer was lost.
+/// </summary>
+internal sealed record SentPayout(RupeePayout Payout, PayoutDestination? TakenFor);
+
+/// <summary>
 /// The merchant paid in rupees: once the payment is approved, the customer's stablecoin is sold on the exchange, and the merchant's
 /// share, fixed in the quote, is sent over the payout network the quote chose, to the bank account or UPI address the payment was
 /// created for. A payout that fails for a reason that can pass is sent again after a while, a few times; any other failure waits
@@ -68,30 +75,41 @@ public sealed partial class CryptoPaymentService
     /// </summary>
     private async Task<Step?> SendPayoutAsync(CryptoPaymentOrder payment, DateTimeOffset now, CancellationToken cancellationToken)
     {
-        if (await SendToDestinationAsync(payment, payment.PayoutDestinationId, cancellationToken) is not { } payout)
+        if (await SendToDestinationAsync(payment, payment.PayoutDestinationId, cancellationToken) is not { } sent)
         {
             LogPayoutDestinationWithdrawn(logger, payment.PaymentId);
             return null;
         }
 
-        payment.RecordPayoutInitiated(payout, now);
+        if (sent.TakenFor is { } account)
+        {
+            payment.RecordPayoutFound(sent.Payout, account, now);
+        }
+        else
+        {
+            payment.RecordPayoutInitiated(sent.Payout, now);
+        }
+
         return new Step([], Again: true);
     }
 
     /// <summary>
     /// For a person's decision (<see cref="CryptoPaymentReviewService"/>): sends the payout now to <paramref name="destinationId"/>
     /// (the payment's own for a retry, the merchant's current one for a redirect), without the wait and the limit of the retries the
-    /// gateway makes by itself. Nothing about the payment changes here: the caller records the decision and the payout together.
+    /// gateway makes by itself. Nothing about the payment changes here: the caller records the decision and the payout together, or
+    /// the payout alone when the network had already taken it for another account (<see cref="SentPayout.TakenFor"/>).
     /// Returns null, and sends nothing, when that destination is not one of the merchant's approved ones.
     /// </summary>
-    internal Task<RupeePayout?> SendPayoutForReviewerAsync(CryptoPaymentOrder payment, Guid destinationId, CancellationToken cancellationToken) =>
+    internal Task<SentPayout?> SendPayoutForReviewerAsync(CryptoPaymentOrder payment, Guid destinationId, CancellationToken cancellationToken) =>
         SendToDestinationAsync(payment, destinationId, cancellationToken);
 
     /// <summary>
     /// Sends the merchant's share over the quoted network to <paramref name="destinationId"/>, if it is one of the merchant's approved
-    /// destinations, and returns what was sent; otherwise sends nothing and returns null.
+    /// destinations, and returns what the network holds; otherwise sends nothing and returns null. The network says whose account its
+    /// payout goes to, and that is what is returned: after an answer that was lost, it can be another than the one asked for. An
+    /// account that is not the merchant's is refused, and nothing is recorded.
     /// </summary>
-    private async Task<RupeePayout?> SendToDestinationAsync(CryptoPaymentOrder payment, Guid? destinationId, CancellationToken cancellationToken)
+    private async Task<SentPayout?> SendToDestinationAsync(CryptoPaymentOrder payment, Guid? destinationId, CancellationToken cancellationToken)
     {
         var terms = (RupeeTerms)payment.Quote.Settlement;
         var destination = destinationId is { } id ? await destinations.FindAsync(payment.ClientId, id, cancellationToken) : null;
@@ -100,12 +118,32 @@ public sealed partial class CryptoPaymentService
             return null;
         }
 
-        // The attempt's number makes the send idempotent: asked again after a crash, the network returns the payout it already sent.
+        // The attempt's number makes the send idempotent: asked again after a crash or a lost answer, the network returns the payout it
+        // already sent. The number stays the same for another destination too, or the merchant could be paid twice.
         var attempt = payment.PayoutAttempts + 1;
         var sent = await providers.Payouts.SendAsync(
             new PayoutRequest(payment.PaymentId, attempt, terms.Rail, terms.Amount, destination.Reference, destination.Display), cancellationToken);
-        return new RupeePayout(
-            sent.Provider, sent.Reference, payment.PaymentId, terms.Rail, terms.Amount, sent.NetworkFeePaid, destination.Display, sent.InitiatedAt, CompletedAt: null);
+        PayoutDestination? takenFor = null;
+        if (!string.Equals(sent.BeneficiaryReference, destination.Reference, StringComparison.Ordinal))
+        {
+            takenFor = await destinations.FindByReferenceAsync(payment.ClientId, sent.BeneficiaryReference, cancellationToken)
+                ?? throw new GatewayRuleException(
+                    "PAYOUT_MISMATCH",
+                    $"The payout network holds this payout ({sent.Reference}) for an account that is not one of the merchant's. Nothing was recorded; ask the payout partner about it.");
+            LogPayoutFoundElsewhere(logger, attempt, payment.PaymentId, takenFor.DestinationId, destination.DestinationId);
+        }
+
+        var payout = new RupeePayout(
+            sent.Provider,
+            sent.Reference,
+            payment.PaymentId,
+            terms.Rail,
+            terms.Amount,
+            sent.NetworkFeePaid,
+            (takenFor ?? destination).Display,
+            sent.InitiatedAt,
+            CompletedAt: null);
+        return new SentPayout(payout, takenFor);
     }
 
     /// <summary>Asks the network how the payout is going. It is booked as paid only once the network confirms it.</summary>
@@ -148,6 +186,9 @@ public sealed partial class CryptoPaymentService
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Crypto payment {PaymentId} was sold, but the payout destination it was created for is no longer approved; nothing is sent and a person has to decide.")]
     private static partial void LogPayoutDestinationWithdrawn(ILogger logger, Guid paymentId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The payout network had already taken payout attempt {Attempt} for crypto payment {PaymentId}, for destination {TakenFor} and not for {SentTo}: an earlier answer was lost. It is recorded for the destination it goes to.")]
+    private static partial void LogPayoutFoundElsewhere(ILogger logger, int attempt, Guid paymentId, Guid takenFor, Guid sentTo);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Payout attempt {Attempt} for crypto payment {PaymentId} over {Rail} failed with the network's code {NetworkCode}.")]
     private static partial void LogPayoutFailed(ILogger logger, Guid paymentId, int attempt, PayoutRail rail, string? networkCode);

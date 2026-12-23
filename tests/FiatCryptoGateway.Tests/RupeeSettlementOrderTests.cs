@@ -2,6 +2,7 @@ using FiatCryptoGateway.Domain;
 using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Domain.CryptoPayments;
 using FiatCryptoGateway.Domain.Orders;
+using FiatCryptoGateway.Domain.Payouts;
 
 namespace FiatCryptoGateway.Tests;
 
@@ -311,6 +312,74 @@ public sealed class RupeeSettlementOrderTests
 
         Assert.Equal("INVALID_PAYMENT_TRANSITION", Assert.Throws<GatewayRuleException>(() => completed.MarkFailed("TOO_LATE", Later)).Code);
         Assert.Equal("PAYMENT_STATE_CONFLICT", Assert.Throws<GatewayRuleException>(() => completed.RecordPayoutFailed("PAYOUT_FAILED", Later)).Code);
+    }
+
+    // ---- a payout the network had already taken, for another account ----
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void APayoutFoundOnItsWayToAnotherAccount_IsRecordedLikeAnyOther_AndThePaymentGoesOnWithThatAccount(bool failed)
+    {
+        var payment = failed ? Failed() : CryptoFixtures.Sold();
+        var account = OtherAccount();
+        var payout = CryptoFixtures.Payout(payment, "UTR0002") with { DestinationLabel = account.Display };
+
+        payment.RecordPayoutFound(payout, account, Later.AddMinutes(1));
+
+        Assert.Equal((CryptoPaymentStatus.PayoutInitiated, payout, account.DestinationId), (payment.Status, payment.Payout, payment.PayoutDestinationId));
+        Assert.Equal((failed ? "PAYOUT_RETRIED" : "PAYOUT_INITIATED", Later.AddMinutes(1)), (payment.Events[^1].Reason, payment.UpdatedAt));
+        Assert.Equal(failed ? 2 : 1, payment.PayoutAttempts);
+        Assert.Empty(payment.ReviewActions);
+    }
+
+    [Fact]
+    public void APayoutFoundOnItsWayToAWithdrawnAccount_IsRecordedForIt_ButThePaymentKeepsItsOwn()
+    {
+        var payment = Failed();
+        var withdrawn = OtherAccount(withdrawn: true);
+        var payout = CryptoFixtures.Payout(payment, "UTR0002") with { DestinationLabel = withdrawn.Display };
+
+        payment.RecordPayoutFound(payout, withdrawn, Later.AddMinutes(1));
+
+        Assert.Equal((CryptoPaymentStatus.PayoutInitiated, payout, CryptoFixtures.Destination), (payment.Status, payment.Payout, payment.PayoutDestinationId));
+    }
+
+    [Fact]
+    public void APayoutThatCannotBeRecorded_DoesNotMoveThePaymentToItsAccountEither()
+    {
+        var onItsWay = CryptoFixtures.PayoutInitiated();
+        var sold = CryptoFixtures.Sold();
+
+        Assert.Equal("PAYMENT_STATE_CONFLICT", Assert.Throws<GatewayRuleException>(
+            () => onItsWay.RecordPayoutFound(CryptoFixtures.Payout(onItsWay, "UTR0002"), OtherAccount(), Later)).Code);
+        Assert.Equal("PAYOUT_MISMATCH", Assert.Throws<GatewayRuleException>(
+            () => sold.RecordPayoutFound(CryptoFixtures.Payout(sold) with { Amount = new Money(1m, Fixtures.Inr) }, OtherAccount(), Later)).Code);
+        Assert.Throws<ArgumentNullException>(() => sold.RecordPayoutFound(CryptoFixtures.Payout(sold), null!, Later));
+
+        Assert.Equal((CryptoFixtures.Destination, 1), (onItsWay.PayoutDestinationId, onItsWay.PayoutAttempts));
+        Assert.Equal((CryptoFixtures.Destination, 0, CryptoPaymentStatus.Sold), (sold.PayoutDestinationId, sold.PayoutAttempts, sold.Status));
+    }
+
+    /// <summary>Another bank account of the merchant, approved, or withdrawn since.</summary>
+    private static PayoutDestination OtherAccount(bool withdrawn = false)
+    {
+        var payouts = MerchantPayouts.Empty(Fixtures.ClientId);
+        var account = payouts.Register(
+            OtherDestination,
+            new BeneficiaryCheck("test-partner", "bnf_2", PayoutDestinationKind.BankAccount, "Test Bank XXXX0002", "Acme Foods", DestinationRisk.Low),
+            "Acme Foods",
+            label: null,
+            Fixtures.ClientId,
+            Fixtures.Start,
+            TimeSpan.Zero,
+            out _);
+        if (withdrawn)
+        {
+            payouts.Disable(account.DestinationId, Fixtures.ClientId, null, Later);
+        }
+
+        return account;
     }
 
     // ---- a person's decisions on a payout that waits ----
