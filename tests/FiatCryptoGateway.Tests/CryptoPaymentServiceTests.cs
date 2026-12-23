@@ -613,8 +613,10 @@ public sealed partial class CryptoPaymentServiceTests : IDisposable
 
     // ---- the sweep ----
 
-    [Fact]
-    public async Task TheSweep_AdvancesEveryPayment_AndOneFailureDoesNotStopTheOthers()
+    [Theory]
+    [InlineData(typeof(TimeoutException))]
+    [InlineData(typeof(TaskCanceledException))] // how an HTTP client reports its own timeout
+    public async Task TheSweep_AdvancesEveryPayment_AndOneFailureDoesNotStopTheOthers(Type error)
     {
         var failing = await CreateAsync(10_000m);
         var working = await CreateAsync(10_000m);
@@ -622,6 +624,7 @@ public sealed partial class CryptoPaymentServiceTests : IDisposable
         await SendDepositAsync(working);
         Chain.Mine(Required);
         _services.GetRequiredService<FlakyDeposits>().FailFor = failing.DepositAddress;
+        _services.GetRequiredService<FlakyDeposits>().Failure = Failures.Of(error);
 
         var looked = await Service.ProcessPendingAsync(None);
 
@@ -632,6 +635,24 @@ public sealed partial class CryptoPaymentServiceTests : IDisposable
         _services.GetRequiredService<FlakyDeposits>().FailFor = null;
         await Service.ProcessPendingAsync(None);
         Assert.Equal(CryptoPaymentStatus.SettlementSent, failing.Status);           // retried on the next sweep
+    }
+
+    [Fact]
+    public async Task AStopWhileThePartnerIsAsked_EndsTheSweep_AndThePaymentWaitsForTheNextOne()
+    {
+        var payment = await CreateAsync(10_000m);
+        await SendDepositAsync(payment);
+        Chain.Mine(Required);
+        using var stop = new CancellationTokenSource();
+        var partner = _services.GetRequiredService<FlakyDeposits>();
+        (partner.FailFor, partner.Failure) = (payment.DepositAddress, Failures.GivenUpBy(stop));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Service.ProcessPendingAsync(stop.Token));
+
+        Assert.Equal(CryptoPaymentStatus.AwaitingDeposit, payment.Status);
+        partner.FailFor = null;
+        await Service.ProcessPendingAsync(None);
+        Assert.Equal(CryptoPaymentStatus.SettlementSent, payment.Status);
     }
 
     // ---- helpers ----
@@ -698,6 +719,9 @@ public sealed class FlakyDeposits
 
     /// <summary>While set, sending a refund fails.</summary>
     public bool FailRefund { get; set; }
+
+    /// <summary>What a failing call throws: the partner not answering, unless a test sets another error.</summary>
+    public Func<Exception> Failure { get; set; } = () => new TimeoutException("The custody partner did not answer.");
 }
 
 public sealed class FlakyCryptoProvider(ICryptoPaymentProvider inner, FlakyDeposits flaky) : ICryptoPaymentProvider
@@ -709,15 +733,15 @@ public sealed class FlakyCryptoProvider(ICryptoPaymentProvider inner, FlakyDepos
 
     public Task<IReadOnlyList<ObservedDeposit>> ListDepositsAsync(string address, Asset asset, CancellationToken cancellationToken) =>
         string.Equals(address, flaky.FailFor, StringComparison.Ordinal)
-            ? throw new TimeoutException("The custody partner did not answer.")
+            ? throw flaky.Failure()
             : inner.ListDepositsAsync(address, asset, cancellationToken);
 
     public Task<int> GetConfirmationsAsync(string transactionHash, CancellationToken cancellationToken) =>
         inner.GetConfirmationsAsync(transactionHash, cancellationToken);
 
     public Task<CryptoTransfer> SettleAsync(CryptoPaymentOrder payment, CancellationToken cancellationToken) =>
-        flaky.FailSettlement ? throw new TimeoutException("The custody partner did not answer.") : inner.SettleAsync(payment, cancellationToken);
+        flaky.FailSettlement ? throw flaky.Failure() : inner.SettleAsync(payment, cancellationToken);
 
     public Task<CryptoRefund> RefundAsync(CryptoPaymentOrder payment, Money feeKept, CancellationToken cancellationToken) =>
-        flaky.FailRefund ? throw new TimeoutException("The custody partner did not answer.") : inner.RefundAsync(payment, feeKept, cancellationToken);
+        flaky.FailRefund ? throw flaky.Failure() : inner.RefundAsync(payment, feeKept, cancellationToken);
 }

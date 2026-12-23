@@ -41,10 +41,13 @@ public sealed class OnRampServiceTests : IDisposable
         services.AddGatewayCore(configuration);
         services.AddSandboxProviders(configuration);
         services.AddInMemoryStores();
+        services.AddSingleton<ILiquidityProvider>(provider => new ProbingLiquidity(provider.GetRequiredService<SandboxLiquidityProvider>()));
         _services = services.BuildServiceProvider(validateScopes: true);
     }
 
     private OnRampService OnRamp => _services.GetRequiredService<OnRampService>();
+
+    private ProbingLiquidity Exchange => (ProbingLiquidity)_services.GetRequiredService<ILiquidityProvider>();
 
     private ComplianceReviewService Reviews => _services.GetRequiredService<ComplianceReviewService>();
 
@@ -292,6 +295,38 @@ public sealed class OnRampServiceTests : IDisposable
     }
 
     [Theory]
+    [InlineData(typeof(HttpRequestException))]
+    [InlineData(typeof(TaskCanceledException))] // how an HTTP client reports its own timeout
+    public async Task AnOrderThatFails_StaysWhereItWas_AndTheOthersAreStillAdvanced(Type error)
+    {
+        var orders = await TwoPaidWhileTheExchangeWasDownAsync();
+        Exchange.FailBuys = 1;
+        Exchange.Failure = Failures.Of(error);
+
+        Assert.Equal(2, await OnRamp.ProcessPendingOrdersAsync(None));
+
+        Assert.Single(orders, order => order.Status == OrderStatus.ReadyToSettle);
+        Assert.Single(orders, order => order.Status == OrderStatus.CryptoSent);
+        await OnRamp.ProcessPendingOrdersAsync(None);
+        Assert.All(orders, order => Assert.Equal(OrderStatus.CryptoSent, order.Status));
+    }
+
+    [Fact]
+    public async Task AStopWhileTheExchangeIsAsked_EndsTheSweep_AndTheOrdersWaitForTheNextOne()
+    {
+        var orders = await TwoPaidWhileTheExchangeWasDownAsync();
+        using var stop = new CancellationTokenSource();
+        Exchange.FailBuys = 1;
+        Exchange.Failure = Failures.GivenUpBy(stop);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => OnRamp.ProcessPendingOrdersAsync(stop.Token));
+
+        Assert.All(orders, order => Assert.Equal(OrderStatus.ReadyToSettle, order.Status)); // the second was not started
+        await OnRamp.ProcessPendingOrdersAsync(None);
+        Assert.All(orders, order => Assert.Equal(OrderStatus.CryptoSent, order.Status));
+    }
+
+    [Theory]
     [InlineData("XOF", "NO_PRICE_ROUTE")]      // a real ISO currency with no sandbox FX price
     [InlineData("ABC", "UNSUPPORTED_ASSET")]   // not a currency at all
     public async Task CurrenciesWithoutAPriceRoute_AreRefusedClearly(string currency, string code)
@@ -345,6 +380,19 @@ public sealed class OnRampServiceTests : IDisposable
         await UseWalletAsync(address, AssetId.Parse(asset).Network!);
         var quote = await QuoteAsync(amount, currency, asset);
         return await OnRamp.CreateOrderAsync(Client, new CreateOrderCommand(quote.QuoteId, customer), None);
+    }
+
+    private async Task<PaymentOrder[]> TwoPaidWhileTheExchangeWasDownAsync()
+    {
+        PaymentOrder[] orders = [await CreateOrderAsync(10_000m), await CreateOrderAsync(10_000m)];
+        Exchange.FailBuys = orders.Length;
+        foreach (var order in orders)
+        {
+            await Assert.ThrowsAsync<HttpRequestException>(() => PayAsync(order));
+            Assert.Equal(OrderStatus.ReadyToSettle, order.Status);
+        }
+
+        return orders;
     }
 
     /// <summary>Makes <paramref name="address"/> the merchant's active wallet, approving it if screening held it.</summary>

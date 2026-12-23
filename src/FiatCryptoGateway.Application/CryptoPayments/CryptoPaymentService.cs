@@ -168,7 +168,7 @@ public sealed partial class CryptoPaymentService(
             {
                 await ProcessAsync(paymentId, cancellationToken);
             }
-            catch (Exception exception) when (exception is not OperationCanceledException)
+            catch (Exception exception) when (!exception.IsCancellationBy(cancellationToken))
             {
                 LogProcessingFailed(logger, exception, paymentId);
             }

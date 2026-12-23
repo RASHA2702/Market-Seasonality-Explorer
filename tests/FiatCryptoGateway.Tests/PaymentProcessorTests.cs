@@ -353,11 +353,14 @@ public sealed class PaymentProcessorTests : IDisposable
 
     // ---- crashes, outages and the background sweep ----
 
-    [Fact]
-    public async Task ACaptureThatFails_LeavesTheApprovedPayment_AndTheSweepFinishesIt()
+    [Theory]
+    [InlineData(typeof(HttpRequestException))]
+    [InlineData(typeof(TaskCanceledException))] // how an HTTP client reports its own timeout
+    public async Task ACaptureThatFails_LeavesTheApprovedPayment_AndTheSweepFinishesIt(Type error)
     {
         var order = await _h.CreateOrderAsync();
         _h.UpiRail.FailCaptures = 1;
+        _h.UpiRail.Failure = Failures.Of(error);
 
         var approved = await _h.ApproveAsync(order, await _h.StartUpiAsync(order));
 
@@ -381,11 +384,14 @@ public sealed class PaymentProcessorTests : IDisposable
         Assert.Equal(new SweepResult(0, 0, 0, 0, 0), await _h.Processor.SweepAsync(None)); // nothing is left to do
     }
 
-    [Fact]
-    public async Task AnApprovalThatCanNeverBeCaptured_IsRetriedThenGivenUpAfterTheLapse()
+    [Theory]
+    [InlineData(typeof(HttpRequestException))]
+    [InlineData(typeof(TaskCanceledException))] // how an HTTP client reports its own timeout
+    public async Task AnApprovalThatCanNeverBeCaptured_IsRetriedThenGivenUpAfterTheLapse(Type error)
     {
         var order = await _h.CreateOrderAsync();
         _h.UpiRail.FailCaptures = int.MaxValue;
+        _h.UpiRail.Failure = Failures.Of(error);
         var approved = await _h.ApproveAsync(order, await _h.StartUpiAsync(order));
         _h.Time.Advance(TimeSpan.FromMinutes(3));
 
@@ -444,11 +450,14 @@ public sealed class PaymentProcessorTests : IDisposable
         Assert.Equal(1, await _h.LedgerEntriesAsync(order, EntryKinds.FiatReceived));
     }
 
-    [Fact]
-    public async Task ARecordingThatFails_ShowsTheCustomerNoError_AndTheOrderMovesOnWithoutAnotherPosting()
+    [Theory]
+    [InlineData(typeof(HttpRequestException))]
+    [InlineData(typeof(TaskCanceledException))] // how an HTTP client reports its own timeout
+    public async Task ARecordingThatFails_ShowsTheCustomerNoError_AndTheOrderMovesOnWithoutAnotherPosting(Type error)
     {
         var order = await _h.CreateOrderAsync();
         _h.Liquidity.FailBuys = 1; // the exchange is down when the order moves on after the payment is recorded
+        _h.Liquidity.Failure = Failures.Of(error);
 
         var paid = await _h.StartCardAsync(order, "4111 1111 1111 1111");
 
@@ -541,6 +550,45 @@ public sealed class PaymentProcessorTests : IDisposable
         Assert.Equal(PaymentAttemptStatus.Captured, (await _h.Attempts.FindAsync(known.AttemptId, None))!.Status);
         Assert.Equal(PaymentAttemptStatus.Authorized, (await _h.Attempts.FindAsync(unknown.AttemptId, None))!.Status);
         Assert.Contains(_h.Logs.Lines, line => line.StartsWith("Error", StringComparison.Ordinal) && line.Contains(unknown.AttemptId.ToString(), StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("the network is asked to take the money")]
+    [InlineData("the order is moved on to the exchange")]
+    public async Task ACustomerWhoLeavesInTheMiddle_IsNotTakenForAFailure_AndTheSweepsFinishThePayment(string underWay)
+    {
+        var order = await _h.CreateOrderAsync();
+        using var customer = new CancellationTokenSource();
+        _h.CardRail.Failure = _h.Liquidity.Failure = Failures.GivenUpBy(customer);
+        (_h.CardRail.FailCaptures, _h.Liquidity.FailBuys) = underWay == "the order is moved on to the exchange" ? (0, 1) : (1, 0);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => _h.Processor.StartAsync(order.OrderId, ProcessorHarness.Card("4111 1111 1111 1111"), customer.Token));
+
+        Assert.DoesNotContain(_h.Logs.Lines, line => line.Contains(nameof(OperationCanceledException), StringComparison.Ordinal));
+        _h.Time.Advance(TimeSpan.FromMinutes(3));
+        await _h.Processor.SweepAsync(None);
+        await _h.OnRamp.ProcessPendingOrdersAsync(None);
+        Assert.Equal(OrderStatus.CryptoSent, await StatusAsync(order));
+        Assert.Equal(1, await _h.LedgerEntriesAsync(order, EntryKinds.FiatReceived));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(25)] // hours: past the time after which an approval that cannot be captured is given up
+    public async Task AStopWhileThePaymentIsCaptured_EndsTheSweep_AndDecidesNothingAboutThePayment(int hoursLater)
+    {
+        var approved = await _h.SeedApprovedAsync(await _h.CreateOrderAsync());
+        _h.Time.Advance(TimeSpan.FromHours(hoursLater));
+        using var stop = new CancellationTokenSource();
+        _h.UpiRail.FailCaptures = 1;
+        _h.UpiRail.Failure = Failures.GivenUpBy(stop);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _h.Processor.SweepAsync(stop.Token));
+
+        Assert.DoesNotContain(_h.Logs.Lines, line => line.Contains(nameof(OperationCanceledException), StringComparison.Ordinal));
+        Assert.Equal(PaymentAttemptStatus.Authorized, (await _h.Attempts.FindAsync(approved.AttemptId, None))!.Status);
+        Assert.Equal(new SweepResult(0, 1, 0, 0, 0), await _h.Processor.SweepAsync(None));
     }
 
     // ---- locks ----

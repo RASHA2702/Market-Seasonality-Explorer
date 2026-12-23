@@ -193,8 +193,11 @@ public sealed class FlakyAttemptStore(IPaymentAttemptStore inner) : IPaymentAtte
 /// <summary>The exchange, which can be made to fail, and which tells a test when the order flow reaches it.</summary>
 public sealed class ProbingLiquidity(ILiquidityProvider inner) : ILiquidityProvider
 {
-    /// <summary>How many of the next purchases fail with a network error.</summary>
+    /// <summary>How many of the next purchases fail, with <see cref="Failure"/>.</summary>
     public int FailBuys { get; set; }
+
+    /// <summary>What a failing purchase throws: a network error, unless a test sets another.</summary>
+    public Func<Exception> Failure { get; set; } = () => new HttpRequestException("The exchange did not answer.");
 
     /// <summary>Called as the order flow reaches the exchange.</summary>
     public Action<PaymentOrder>? OnBuy { get; set; }
@@ -207,7 +210,7 @@ public sealed class ProbingLiquidity(ILiquidityProvider inner) : ILiquidityProvi
         if (FailBuys > 0)
         {
             FailBuys--;
-            throw new HttpRequestException("The exchange did not answer.");
+            throw Failure();
         }
 
         return inner.BuyAsync(order, cancellationToken);
@@ -220,11 +223,14 @@ public sealed class FlakyRail(IPaymentRail inner) : IPaymentRail
     private int _captureCalls;
     private int _refundCalls;
 
-    /// <summary>How many of the next captures fail with a network error.</summary>
+    /// <summary>How many of the next captures fail, with <see cref="Failure"/>.</summary>
     public int FailCaptures { get; set; }
 
-    /// <summary>How many of the next refunds fail with a network error.</summary>
+    /// <summary>How many of the next refunds fail, with <see cref="Failure"/>.</summary>
     public int FailRefunds { get; set; }
+
+    /// <summary>What a failing call throws: a network error, unless a test sets another.</summary>
+    public Func<Exception> Failure { get; set; } = () => new HttpRequestException("The payment network did not answer.");
 
     /// <summary>Called as the processor asks the network to start a payment.</summary>
     public Action? OnStart { get; set; }
@@ -271,7 +277,7 @@ public sealed class FlakyRail(IPaymentRail inner) : IPaymentRail
         if (FailCaptures > 0)
         {
             FailCaptures--;
-            throw new HttpRequestException("The payment network did not answer.");
+            throw Failure();
         }
 
         return inner.CaptureAsync(railReference, amount, cancellationToken);
@@ -283,7 +289,7 @@ public sealed class FlakyRail(IPaymentRail inner) : IPaymentRail
         if (FailRefunds > 0)
         {
             FailRefunds--;
-            throw new HttpRequestException("The payment network did not answer.");
+            throw Failure();
         }
 
         return inner.RefundAsync(railReference, amount, idempotencyKey, cancellationToken);
@@ -298,14 +304,17 @@ public sealed class FlakyBankCreditStore(IBankCreditStore inner) : IBankCreditSt
 {
     public Task<BankCredit?> FindLatestHeldForOrderAsync(Guid orderId, CancellationToken cancellationToken) => inner.FindLatestHeldForOrderAsync(orderId, cancellationToken);
 
-    /// <summary>How many of the next attempts to keep a credit fail as the database not answering.</summary>
+    /// <summary>How many of the next attempts to keep a credit fail, with <see cref="Failure"/>.</summary>
     public int FailAdds { get; set; }
 
-    /// <summary>How many of the next lists of credits fail as the database not answering.</summary>
+    /// <summary>How many of the next lists of credits fail, with <see cref="Failure"/>.</summary>
     public int FailLists { get; set; }
 
-    /// <summary>The next save of a credit this matches fails as the database not answering, and then this is cleared.</summary>
+    /// <summary>The next save of a credit this matches fails, with <see cref="Failure"/>, and then this is cleared.</summary>
     public Func<BankCredit, bool>? FailNextSaveWhen { get; set; }
+
+    /// <summary>What a failing call throws: the database not answering, unless a test sets another.</summary>
+    public Func<Exception> Failure { get; set; } = () => new TimeoutException("The database did not answer.");
 
     /// <summary>The next save of a credit this matches is refused as a change made since it was read, and then this is cleared.</summary>
     public Func<BankCredit, bool>? ConflictNextSaveWhen { get; set; }
@@ -318,7 +327,7 @@ public sealed class FlakyBankCreditStore(IBankCreditStore inner) : IBankCreditSt
         if (FailAdds > 0)
         {
             FailAdds--;
-            throw new TimeoutException("The database did not answer.");
+            throw Failure();
         }
 
         return inner.AddIfNewAsync(credit, cancellationToken);
@@ -330,7 +339,7 @@ public sealed class FlakyBankCreditStore(IBankCreditStore inner) : IBankCreditSt
         if (FailNextSaveWhen is { } fails && fails(credit))
         {
             FailNextSaveWhen = null;
-            throw new TimeoutException("The database did not answer.");
+            throw Failure();
         }
 
         if (ConflictNextSaveWhen is { } conflicts && conflicts(credit))
@@ -360,7 +369,7 @@ public sealed class FlakyBankCreditStore(IBankCreditStore inner) : IBankCreditSt
         if (FailLists > 0)
         {
             FailLists--;
-            throw new TimeoutException("The database did not answer.");
+            throw Failure();
         }
 
         var listed = await inner.ListByStatusAsync(status, limit, cancellationToken);
@@ -391,17 +400,20 @@ public sealed class FlakyTransferRail(SandboxBankTransferRail inner) : IBankTran
     private int _captureCalls;
     private int _returnCalls;
 
-    /// <summary>How many of the next captures fail with a network error.</summary>
+    /// <summary>How many of the next captures fail, with <see cref="Failure"/>.</summary>
     public int FailCaptures { get; set; }
 
-    /// <summary>How many of the next requests to send money back fail with a network error.</summary>
+    /// <summary>How many of the next requests to send money back fail, with <see cref="Failure"/>.</summary>
     public int FailReturns { get; set; }
 
-    /// <summary>How many of the next reads of the bank's credits fail with a network error.</summary>
+    /// <summary>How many of the next reads of the bank's credits fail, with <see cref="Failure"/>.</summary>
     public int FailPolls { get; set; }
 
-    /// <summary>How many of the next acknowledgements fail with a network error.</summary>
+    /// <summary>How many of the next acknowledgements fail, with <see cref="Failure"/>.</summary>
     public int FailAcknowledgements { get; set; }
+
+    /// <summary>What a failing call throws: a network error, unless a test sets another.</summary>
+    public Func<Exception> Failure { get; set; } = () => new HttpRequestException("The bank did not answer.");
 
     /// <summary>Credits the bank reports besides the ones sent to it, until each is acknowledged: for credits the gateway cannot keep.</summary>
     public List<IncomingBankCredit> Injected { get; } = [];
@@ -432,7 +444,7 @@ public sealed class FlakyTransferRail(SandboxBankTransferRail inner) : IBankTran
         if (FailCaptures > 0)
         {
             FailCaptures--;
-            throw new HttpRequestException("The bank did not answer.");
+            throw Failure();
         }
 
         return ShiftedAsync(inner.CaptureAsync(railReference, amount, cancellationToken));
@@ -453,7 +465,7 @@ public sealed class FlakyTransferRail(SandboxBankTransferRail inner) : IBankTran
         if (FailPolls > 0)
         {
             FailPolls--;
-            throw new HttpRequestException("The bank did not answer.");
+            throw Failure();
         }
 
         var reported = await inner.PollCreditsAsync(limit, cancellationToken);
@@ -465,7 +477,7 @@ public sealed class FlakyTransferRail(SandboxBankTransferRail inner) : IBankTran
         if (FailAcknowledgements > 0)
         {
             FailAcknowledgements--;
-            throw new HttpRequestException("The bank did not answer.");
+            throw Failure();
         }
 
         Injected.RemoveAll(credit => bankCreditIds.Contains(credit.BankCreditId));
@@ -478,7 +490,7 @@ public sealed class FlakyTransferRail(SandboxBankTransferRail inner) : IBankTran
         if (FailReturns > 0)
         {
             FailReturns--;
-            throw new HttpRequestException("The bank did not answer.");
+            throw Failure();
         }
 
         return inner.ReturnCreditAsync(bankCreditId, amount, reason, cancellationToken);

@@ -372,7 +372,7 @@ public sealed partial class PaymentProcessor(
             await CaptureAsync(attempt, rail, cancellationToken);
             return attempt;
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (Exception exception) when (!exception.IsCancellationBy(cancellationToken))
         {
             LogCaptureDeferred(logger, exception, attempt.AttemptId);
 
@@ -397,7 +397,7 @@ public sealed partial class PaymentProcessor(
         {
             await RecordOnOrderAsync(attempt, cancellationToken);
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (Exception exception) when (!exception.IsCancellationBy(cancellationToken))
         {
             LogRecordingDeferred(logger, exception, attempt.AttemptId);
         }
@@ -457,7 +457,7 @@ public sealed partial class PaymentProcessor(
         {
             return await step(item, cancellationToken);
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (Exception exception) when (!exception.IsCancellationBy(cancellationToken))
         {
             LogSweepItemFailed(logger, exception, item.AttemptId);
             return Swept.Failed;
@@ -512,7 +512,7 @@ public sealed partial class PaymentProcessor(
             {
                 await CaptureAsync(attempt, rails.Require(attempt.Method), cancellationToken);
             }
-            catch (Exception exception) when (exception is not OperationCanceledException
+            catch (Exception exception) when (!exception.IsCancellationBy(cancellationToken)
                 && now - attempt.UpdatedAt >= lapse
                 && attempt.Method != PaymentMethod.BankTransfer)
             {

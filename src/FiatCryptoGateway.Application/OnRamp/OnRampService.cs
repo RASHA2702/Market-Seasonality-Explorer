@@ -246,7 +246,7 @@ public sealed partial class OnRampService(
             {
                 await ProcessAsync(orderId, cancellationToken);
             }
-            catch (Exception exception) when (exception is not OperationCanceledException)
+            catch (Exception exception) when (!exception.IsCancellationBy(cancellationToken))
             {
                 LogProcessingFailed(logger, exception, orderId);
             }
