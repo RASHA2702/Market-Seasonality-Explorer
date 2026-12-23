@@ -1,8 +1,11 @@
 using System.Net;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using FiatCryptoGateway.Application.Access;
 using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Domain.Merchants;
+using FiatCryptoGateway.Domain.Payouts;
+using FiatCryptoGateway.Sandbox;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
@@ -62,7 +65,7 @@ public sealed partial class MerchantPageTests(GatewayApiFactory factory) : IClas
     }
 
     [Theory]
-    [InlineData("/merchant", "/v1/account", 13)]
+    [InlineData("/merchant", "/v1/account", 14)]
     [InlineData("/review", "", 28)]
     public async Task APage_AsksOnlyForWhatTheApiHas(string path, string prefix, int atLeast)
     {
@@ -127,6 +130,57 @@ public sealed partial class MerchantPageTests(GatewayApiFactory factory) : IClas
     }
 
     [Fact]
+    public async Task InTheSandbox_ThePageListsTheTestBusinesses_AndSaysNeverToEnterARealOne()
+    {
+        using var browser = factory.CreateClient();
+        var page = await browser.GetStringAsync(new Uri("/merchant", UriKind.Relative));
+
+        var listed = JsonSerializer.Deserialize<TestBusiness[]>(WebUtility.HtmlDecode(TestBusinesses().Match(page).Groups["list"].Value), JsonSerializerOptions.Web);
+
+        Assert.Equal(SandboxBusinesses.All, listed!);
+        Assert.Equal(8, listed!.Length);
+        var form = page[page.IndexOf("<form class=\"setting\" id=\"business-form\">", StringComparison.Ordinal)..];
+        var warning = form.IndexOf("Only the test businesses listed here can be checked. Never enter a real number.", StringComparison.Ordinal);
+        Assert.InRange(warning, 0, form.IndexOf("id=\"business-number\"", StringComparison.Ordinal)); // before the field, so that it is read first
+        Assert.Contains("byId('test-businesses').hidden = testBusinesses.length === 0;", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ThePage_HasWordsForWhereABusinessStands_AndTakesAnotherOnlyWhenTheGatewayWould()
+    {
+        using var browser = factory.CreateClient();
+        var page = await browser.GetStringAsync(new Uri("/merchant", UriKind.Relative));
+        var standings = Enum.GetValues<BusinessCheckStatus>()
+            .Select(status => BusinessCheckView.Status(new BusinessCheck(Guid.NewGuid(), status, "XXXX0001", "company", "chk_1", "Acme", NameMatch.Matched, [], default, default)))
+            .Distinct();
+
+        foreach (var list in new[] { "const businessStandings = {", "const businessWords = {" })
+        {
+            var words = page[page.IndexOf(list, StringComparison.Ordinal)..];
+            words = words[..words.IndexOf("};", StringComparison.Ordinal)];
+            Assert.Equal(standings.Order(), ListedName().Matches(words).Select(name => name.Groups["name"].Value).Order());
+        }
+
+        Assert.Contains("byId('business-form').hidden = business?.status === 'UnderReview' || business?.status === 'Verified';", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task WhenASessionEnds_ThePageForgetsEverythingItShowed()
+    {
+        using var browser = factory.CreateClient();
+        var page = await browser.GetStringAsync(new Uri("/merchant", UriKind.Relative));
+        var account = page[page.IndexOf("<div id=\"account\" hidden>", StringComparison.Ordinal)..page.IndexOf("</main>", StringComparison.Ordinal)];
+        var ending = page[page.IndexOf("function signedOut(message) {", StringComparison.Ordinal)..];
+        ending = ending[..ending.IndexOf("\n  }", StringComparison.Ordinal)];
+
+        var filled = EmptyElement().Matches(account).Select(element => element.Groups["id"].Value).Except(["test-business-list"]).ToList(); // that one is the same for everyone
+        var forms = Form().Matches(account).Select(form => form.Groups["id"].Value).ToList();
+
+        Assert.True(filled.Count >= 10 && forms.Count == 4, $"The test found {string.Join(", ", filled.Concat(forms))}.");
+        Assert.All(filled.Concat(forms), id => Assert.Contains($"'{id}'", ending, StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task ALinkThatStaffMade_OpensThePage_WhichForgetsItOnceItIsUsed()
     {
         var kept = await KeptMerchants.OpenAsync(factory);
@@ -151,4 +205,18 @@ public sealed partial class MerchantPageTests(GatewayApiFactory factory) : IClas
 
     [GeneratedRegex(@"\{[^}]*\}")]
     private static partial Regex RouteParameter();
+
+    [GeneratedRegex("data-test-businesses=\"(?<list>[^\"]*)\"")]
+    private static partial Regex TestBusinesses();
+
+    // Verified: ['Verified', 'ok'], or: Verified: ({ since }) => …
+    [GeneratedRegex(@"(?<=[{,\n]\s*)(?<name>[A-Z][A-Za-z]+): [\[(]")]
+    private static partial Regex ListedName();
+
+    // <div id="key-list"></div>, which the script fills
+    [GeneratedRegex("<(?<tag>div|span)(?: [^>]*)? id=\"(?<id>[^\"]+)\"[^>]*></\\k<tag>>")]
+    private static partial Regex EmptyElement();
+
+    [GeneratedRegex("<form [^>]*id=\"(?<id>[^\"]+)\"")]
+    private static partial Regex Form();
 }

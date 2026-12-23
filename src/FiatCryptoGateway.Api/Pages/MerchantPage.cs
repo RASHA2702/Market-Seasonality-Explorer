@@ -1,17 +1,19 @@
 using System.Globalization;
+using System.Text.Json;
 using FiatCryptoGateway.Application.Access;
 using FiatCryptoGateway.Application.Configuration;
 using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Application.Reconciliation;
 using FiatCryptoGateway.Domain.Merchants;
+using FiatCryptoGateway.Sandbox;
 using Microsoft.Extensions.Options;
 
 namespace FiatCryptoGateway.Api.Pages;
 
 /// <summary>
-/// The merchants' own page. Someone with the link staff made sets up the merchant's sign-in here; after that the merchant signs in, makes
-/// and revokes its API keys, and sets where its notifications go and where its customers return to. The session token stays in the page's
-/// memory (no cookie, so no cross-site request forgery, and nothing left behind when the page closes).
+/// The merchants' own page. Someone with the link staff made sets up the merchant's sign-in here; after that the merchant signs in, sends
+/// its business to be verified, makes and revokes its API keys, and sets where its notifications go and where its customers return to. The
+/// session token stays in the page's memory (no cookie, so no cross-site request forgery, and nothing left behind when the page closes).
 /// </summary>
 public static class MerchantPage
 {
@@ -28,17 +30,21 @@ public static class MerchantPage
         HttpContext http,
         IOptions<MerchantAccessOptions> access,
         IOptions<ReconciliationOptions> reconciliation,
-        IOptions<GatewaySafetyOptions> safety) =>
-        Page.Show(
+        IOptions<GatewaySafetyOptions> safety)
+    {
+        var sandbox = safety.Value.Mode == GatewayMode.Sandbox;
+        return Page.Show(
             http.Response,
             ("__TIME_ZONE__", reconciliation.Value.TimeZone),
-            ("__SANDBOX__", safety.Value.Mode == GatewayMode.Sandbox ? "true" : "false"),
+            ("__SANDBOX__", sandbox ? "true" : "false"),
+            ("__TEST_BUSINESSES__", JsonSerializer.Serialize(sandbox ? SandboxBusinesses.All : [], JsonSerializerOptions.Web)),
             ("__IDLE_MINUTES__", Number(access.Value.SessionIdleMinutes)),
             ("__MIN_PASSWORD__", Number(PasswordHashing.MinimumPasswordLength)),
             ("__MAX_PASSWORD__", Number(PasswordHashing.MaximumPasswordLength)),
             ("__MAX_KEYS__", Number(Merchant.MaxActiveKeys)),
             ("__MAX_LABEL__", Number(Merchant.MaxLabelLength)),
             ("__MAX_URL__", Number(MerchantUrls.MaxLength)));
+    }
 
     private static string Number(int value) => value.ToString(CultureInfo.InvariantCulture);
 }

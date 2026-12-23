@@ -693,10 +693,12 @@ td button { padding: 4px 10px; font-size: 13px; }
     const count = (status) => merchants.filter((merchant) => merchant.status === status).length;
     const [waiting, suspended] = [count('Onboarding'), count('Suspended')];
     const toDecide = merchants.filter((merchant) => merchant.business === 'UnderReview').length;
+    const ready = merchants.filter((merchant) => merchant.status === 'Onboarding' && merchant.business === 'Approved').length;
     setTile('count-merchants', 'hint-merchants', String(merchants.length), '', [
       toDecide ? toDecide + (toDecide === 1 ? ' business' : ' businesses') + ' to decide about' : null,
-      waiting ? waiting + ' not active yet' : null, suspended ? suspended + ' suspended' : null,
-    ].filter(Boolean).join(', '), toDecide > 0);
+      ready ? ready + ' ready to activate' : null, waiting > ready ? waiting - ready + ' not active yet' : null,
+      suspended ? suspended + ' suspended' : null,
+    ].filter(Boolean).join(', '), toDecide + ready > 0);
     byId('merchant-list').replaceChildren(merchants.length
       ? table(['Name', 'Merchant ID', 'Status', 'Business', 'Opened', ''], merchants.map((merchant) => [
         merchant.name, h('code', { text: merchant.clientId }), standing(merchant.status),
@@ -794,7 +796,8 @@ td button { padding: 4px 10px; font-size: 13px; }
           merchant.signInSetAt ? decision('Remove the sign-in', base + '/sign-in/remove', {
             quiet: true, danger: true, note: 'It cannot sign in until you make it a new link, and a link not used yet stops working too. Its API keys go on working.' }) : null,
           linkWorks && !merchant.signInSetAt ? decision('Cancel the link', base + '/sign-in/remove', { quiet: true, danger: true, note: 'Nobody can use it any more.' }) : null,
-          decision('Change the name', base + '/name', { quiet: true, fields: () => nameField(merchant) }),
+          decision('Change the name', base + '/name', {
+            quiet: true, fields: () => nameField(merchant), note: merchant.business ? 'Its business is not checked again under the new name.' : null }),
           verified || merchant.tier !== 'Standard' ? decision('Change the limits', base + '/tier', { quiet: true, fields: () => limitsField(merchant) }) : null,
           decision('Change the terms', base + '/terms', { quiet: true, fields: () => termsFields(merchant), note: 'New fees count for payments quoted from then on, and a new schedule for payments bought from then on.' }),
           merchant.webhook ? decision('Stop its notifications', base + '/webhook/remove', { quiet: true, danger: true, note: 'Its server is told nothing until it sets an address again.' }) : null,

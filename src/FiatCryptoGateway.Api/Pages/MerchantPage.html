@@ -24,7 +24,7 @@ input[readonly] { background: var(--chip); }
 a { color: var(--accent); }
 </style>
 </head>
-<body data-time-zone="__TIME_ZONE__" data-sandbox="__SANDBOX__">
+<body data-time-zone="__TIME_ZONE__" data-sandbox="__SANDBOX__" data-test-businesses="__TEST_BUSINESSES__">
 <header class="bar">
   <div class="brand">Merchant account<span class="tag" id="mode-tag" hidden>Sandbox</span></div>
   <div class="session" id="session" hidden>
@@ -106,6 +106,26 @@ a { color: var(--accent); }
     <p class="notice warn" id="status-notice" hidden></p>
     <p class="error" id="account-error" role="alert" hidden></p>
 
+    <section class="card" aria-labelledby="business-title">
+      <h2 id="business-title">Your business</h2>
+      <p class="lead">Your business has to be verified before you can take payments. A verification company looks up its registration number, and our staff decide where anything is unclear. We keep only the last 4 characters of the number.</p>
+      <div id="business-now" aria-live="polite"></div>
+      <form class="setting" id="business-form">
+        <div id="test-businesses" hidden>
+          <p class="notice warn"><strong>This is a sandbox.</strong> Only the test businesses listed here can be checked. Never enter a real number.</p>
+          <details>
+            <summary>Test businesses</summary>
+            <div id="test-business-list"></div>
+          </details>
+        </div>
+        <label for="business-number">Registration number</label>
+        <input id="business-number" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="40" required aria-describedby="business-number-help">
+        <p class="help" id="business-number-help">6 to 21 letters and digits. Spaces and hyphens do not matter.</p>
+        <p class="error" role="alert" hidden></p>
+        <button type="submit">Check this business</button>
+      </form>
+    </section>
+
     <section class="card" aria-labelledby="keys-title">
       <h2 id="keys-title">API keys</h2>
       <p class="lead">Your server sends a key with every request, to create payments and to read them. Whoever has a key can act for you, so keep it on your server and never in an app or a web page. You can have __MAX_KEYS__ in use at once, to bring a new one into use before you revoke the old one.</p>
@@ -165,6 +185,9 @@ a { color: var(--accent); }
   let invited = null; // what the link holds and the key that came with it, until the sign-in is set
 
   if (document.body.dataset.sandbox === 'true') { byId('mode-tag').hidden = false; }
+  const testBusinesses = JSON.parse(document.body.dataset.testBusinesses);
+  byId('test-businesses').hidden = testBusinesses.length === 0;
+  byId('test-business-list').replaceChildren(table(['Number', 'What happens'], testBusinesses.map(({ number, meaning }) => [h('code', { text: number }), meaning])));
 
   function view(id) {
     for (const other of ['opening', 'link-problem', 'set-up', 'sign-in', 'account']) { byId(other).hidden = other !== id; }
@@ -269,10 +292,10 @@ a { color: var(--accent); }
 
   // Forgets everything the session showed.
   function signedOut(message) {
-    for (const id of ['account-name', 'account-status', 'sign-in-notice', 'status-notice', 'new-key', 'key-list', 'revoked-list', 'new-secret', 'webhook-now', 'return-now', 'details-now']) {
+    for (const id of ['account-name', 'account-status', 'sign-in-notice', 'status-notice', 'business-now', 'new-key', 'key-list', 'revoked-list', 'new-secret', 'webhook-now', 'return-now', 'details-now']) {
       byId(id).replaceChildren();
     }
-    for (const id of ['key-form', 'webhook-form', 'return-form', 'sign-in-form']) { byId(id).reset(); }
+    for (const id of ['business-form', 'key-form', 'webhook-form', 'return-form', 'sign-in-form']) { byId(id).reset(); }
     askToSignIn(message);
   }
 
@@ -296,6 +319,7 @@ a { color: var(--accent); }
     const [account, keys] = await Promise.all([api(''), api('/keys')]);
     const suspended = account.status === 'Suspended';
     renderStatus(account);
+    renderBusiness(account.business);
     renderKeys(keys, suspended);
     renderWebhook(account.webhook, suspended);
     renderReturn(account.returnUrl, suspended);
@@ -323,10 +347,11 @@ a { color: var(--accent); }
     return button;
   }
 
-  function renderStatus({ name, status }) {
+  function renderStatus({ name, status, business }) {
     const badge = standing(status);
     const notices = {
-      Onboarding: 'You can set everything up now, and take payments as soon as our staff have activated your account.',
+      Onboarding: 'You can set everything up now. You can take payments once ' + (business?.status === 'Verified' ? '' : 'your business is verified and ')
+        + 'our staff have activated your account.',
       Suspended: 'You cannot take new payments, make API keys or set new addresses. Payments you have taken go on as usual, and you can still refund them. Ask our staff if you do not know why.',
     };
     byId('account-name').textContent = name;
@@ -334,6 +359,30 @@ a { color: var(--accent); }
     byId('status-notice').replaceChildren(h('strong', { text: badge.textContent + '. ' }), notices[status] ?? '');
     byId('status-notice').hidden = !notices[status];
   }
+
+  // The business that was sent last. Another can be sent once this one is decided against, and never while it is verified.
+  const businessStandings = { UnderReview: ['Our staff are looking at it', 'wait'], Verified: ['Verified', 'ok'], NotAccepted: ['Not accepted', 'warn'] };
+  const businessWords = {
+    UnderReview: () => 'You do not need to do anything. This page shows what our staff decide.',
+    Verified: ({ since }) => 'Verified since ' + when(since) + '.',
+    NotAccepted: ({ since }) => 'Our staff decided against it on ' + when(since) + '. You can send your business again. Ask them if you do not know why.',
+  };
+
+  function renderBusiness(business) {
+    const [words, tone] = businessStandings[business?.status] ?? [business?.status, ''];
+    byId('business-now').replaceChildren(business
+      ? h('div', { class: 'item' },
+        h('div', { class: 'row' }, h('code', { text: business.registrationNumber }), h('span', { class: 'badge ' + tone, text: words })),
+        h('p', { class: 'help', text: 'Sent ' + when(business.sentAt) + '. ' + (businessWords[business.status]?.(business) ?? '') }))
+      : h('p', { class: 'empty', text: 'You have not sent your business yet.' }));
+    byId('business-form').hidden = business?.status === 'UnderReview' || business?.status === 'Verified';
+  }
+
+  onSubmit(byId('business-form'), async () => {
+    await api('/business', 'POST', { registrationNumber: byId('business-number').value.trim() });
+    byId('business-number').value = '';
+    await refresh();
+  });
 
   function renderKeys(keys, suspended) {
     const inUse = keys.filter((key) => !key.revokedAt);

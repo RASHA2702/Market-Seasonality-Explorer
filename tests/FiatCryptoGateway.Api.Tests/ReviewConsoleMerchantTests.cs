@@ -47,6 +47,7 @@ public sealed partial class ReviewConsoleMerchantTests(GatewayApiFactory factory
         Assert.Contains("merchant.status === 'Suspended' && verified ? decision('Resume',", account, StringComparison.Ordinal);
         Assert.Contains("verified || merchant.tier !== 'Standard' ? decision('Change the limits',", account, StringComparison.Ordinal);
         Assert.Contains("kept && !verified ? h('p', { class: 'help', text: 'Until its business is verified, it cannot be", account, StringComparison.Ordinal);
+        Assert.Contains("note: merchant.business ? 'Its business is not checked again under the new name.' : null", account, StringComparison.Ordinal);
     }
 
     [Fact]
