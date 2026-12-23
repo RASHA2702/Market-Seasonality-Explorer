@@ -282,6 +282,10 @@ wallet-screening interface.
 **ANSWERED**: "Yes" (you want verification vendors).
 - **PROPOSED**: the licensed partner verifies paying customers (KYC); the gateway verifies merchants (KYB)
   through a vendor chosen later.
+- Built (2026-12-23, milestone 6): the merchants' side, with a **simulated** vendor that knows eight published test businesses. The vendor
+  would hold the papers; the gateway keeps a masked number, the registered name, what was found and the vendor's reference. A reviewer
+  decides wherever the answer is not clear, and no merchant takes payments or gets the higher tier without a verified business. **Still
+  open:** which vendor, what it costs, and what it must check (compliance backlog A7).
 
 ### 19. Real tiers and limits, including daily and monthly totals per customer
 **ANSWERED**: "Yes" (daily and monthly limits wanted).

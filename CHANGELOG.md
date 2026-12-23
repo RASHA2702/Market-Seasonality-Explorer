@@ -1,5 +1,27 @@
 # Change log
 
+## 2026-12-23 — M6, third part: a merchant's business is checked before it takes payments
+
+- **No payments without a verified business.** On its page a merchant sends the number its business is registered under, and a
+  verification company says what it knows about it. In the merchant's own name with nothing found, the business is verified at once.
+  Otherwise a reviewer approves or rejects it on the console, with a reason. A business on a sanctions list, or whose owner is, can never
+  be approved.
+- **Activating a merchant, resuming it and the higher limits need it,** in the code and in the database. An approval can be taken back once
+  the merchant is suspended (or not active yet) and on the standard limits.
+- **All of it is simulated.** Only eight published test businesses (`TESTBIZ0001` to `TESTBIZ0008`) can be checked. Any other number is
+  refused before it goes anywhere, so that nobody sends a real one. No papers are asked for.
+- **Little is kept, and little is told.** The gateway keeps the last four characters of the number, the registered name, what was found, the
+  company's reference and every decision. The merchant sees whether its business is being looked at, verified or not accepted, and never why.
+- **The console says who needs something:** businesses to decide about, and merchants that are ready to activate. An email goes out when a
+  business has waited 18 hours (`ReviewWarnAfterHours`).
+- **Merchants that take payments already go on.** One that is suspended needs a verified business to come back. Merchants in the settings
+  are not checked by the gateway.
+- **New in the API:** `POST /v1/account/business`, `POST /v1/review/merchants/{clientId}/business/{checkId}/approve`, `/reject` and
+  `/revoke`, and `business` in the answers about a merchant.
+- **Migrations 037 and 038** keep the checks, and refuse what the code refuses.
+- **Known limits:** nothing repeats a check later; a new name for the merchant is not compared with its business; the gateway does not say
+  when two merchants send the same business; the merchant is not told of a decision, its page shows it.
+
 ## 2026-12-23 — M6, second part: merchants sign in and look after their own settings
 
 - **A merchant is taken on from the console, without a setting or a restart.** The reviewer console has a section for merchants: open an

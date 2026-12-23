@@ -163,8 +163,8 @@ charged.
 | Velocity | One card or UPI address may be tried only so often, across all merchants (card testing), and so may one merchant's customers together. | 5 tries in 60 minutes (`MaxTriesPerInstrument`, `InstrumentWindowMinutes`); 60 tries in 10 minutes (`MaxTriesPerMerchant`, `MerchantWindowMinutes`) |
 
 - **Verified merchants.** The higher tier is for merchants that have passed full business verification (KYB). A reviewer puts a
-  merchant the gateway keeps itself on it, with a reason (M6); one kept in the settings is named in `VerifiedMerchants`. Nobody is
-  verified by default, and until the verification itself is built (6c) both are a person's word.
+  merchant the gateway keeps itself on it, with a reason, once its business is verified (M6); one kept in the settings is named in
+  `VerifiedMerchants`, which stays a person's word. Nobody is verified by default.
 - **Decline reasons.** Each rule has its own code and its own customer wording, which says what to do next without giving
   the limit away. Because the network was never asked, those messages may say nothing was charged. A person sees which rule
   declined a payment in the attempt's history.
@@ -625,8 +625,9 @@ Adding or changing a merchant means editing the settings and restarting the gate
    money sent to a payment's own bank account, and crypto sent for a payment made earlier. The merchant can still read everything,
    refund its customers, answer disputes and withdraw a wallet, a payout account or a key, and money already taken is settled as usual:
    whether the gateway may hold it back is a question for the lawyer (A4).
-5. **The higher limits are given to one merchant at a time**, by a reviewer, with a reason, and (from 6c) only after the full business
-   checks. The settings list still works for the merchants in the settings.
+5. **The higher limits are given to one merchant at a time**, by a reviewer, with a reason, and (from 6c) only with a verified business.
+   Every merchant passes the same check, whatever its limits: lighter checks for small merchants are a question for the lawyer. The
+   settings list still works for the merchants in the settings.
 6. **Fees, the payout schedule and the merchant's name are set by staff**; the merchant reads them. The name is not the merchant's to
    change because the holder of a bank account is compared with it: someone who got into a merchant's sign-in could otherwise make
    it match their own account.
@@ -640,13 +641,19 @@ Adding or changing a merchant means editing the settings and restarting the gate
    ones that need a person, and ones it cannot find or that are on a sanctions list. The verification company holds the papers; the
    gateway keeps its reference, a masked form of the identifiers and the result.
 10. **One reviewer may both invite and approve.** Whether approval needs a second person is for you and the lawyer.
+11. **A clear answer needs nobody to accept it** (6c). A business registered under the merchant's own name, about which nothing is found, is
+    verified at once; a reviewer still activates the account. Anything else waits for a reviewer. A business on a sanctions list, or whose
+    owner is, can never be approved. An approval can be taken back only when the merchant is not active and is on the standard limits,
+    so that an active merchant always has a verified business.
+12. **The merchant is told the outcome, never the reason** (6c): not what was found, not why a reviewer decided so, not who did. What must
+    be said to it, and what must not, is a question for the lawyer.
 
 **Slices.** 6a merchants kept by the gateway: the account with its history, API keys, terms and tier, one directory that answers for
 the merchants of the settings and of the storage alike, payments only for active merchants, and the reviewer's API (migration 034).
 6b the merchant signs in: the invitation, a password and an authenticator app, and a page for its API keys, webhook and return
 address, with the secrets among them encrypted (migrations 035 and 036); the console opens and invites merchants. 6c business verification on test
-businesses, the reviewer's decision and the higher tier. 6d the merchant's dashboard: balance, payments, refunds, disputes and
-payouts. 6e docs, a real run with pictures and the summary.
+businesses, the reviewer's decision and the higher tier (migrations 037 and 038). 6d the merchant's dashboard: balance, payments,
+refunds, disputes and payouts. 6e docs, a real run with pictures and the summary.
 
 **Built (first part, 6a, 2026-12-22): merchants kept by the gateway.** A reviewer opens a merchant's account through the API
 (`/v1/review/merchants`), activates, suspends and resumes it, and sets its name, its limits, its fees and its payout schedule,
@@ -679,13 +686,30 @@ link. Until a link is used, whoever has it can set up the sign-in, so it must re
 no new code. Reloading the page signs the merchant out. The merchant cannot see on its page whether its notifications arrive; staff can.
 A merchant in the settings has no sign-in and stays as it is.
 
+**Built (third part, 6c, 2026-12-23): business checks.** On its page a merchant sends the number its business is registered under. A
+stand-in for a verification company (`IBusinessVerifier`) answers with the name the business is registered under and what it found. In the
+merchant's own name with nothing found, the business is verified at once; otherwise it waits for a reviewer, who approves or rejects it on
+the console with a reason, and may take an approval back later. Activating a merchant, resuming it and the higher limits now need a
+verified business, in the code and in the database (migration 038), also when an approval is taken back at the very moment the merchant is
+activated. Of a business the gateway keeps a masked number, the registered name, the findings, the company's reference and every
+decision (migration 037); never the whole number and no papers. The merchant sees only whether it is being looked at, verified or not
+accepted. A business that has waited 18 hours for a reviewer is reported by email. Only eight published test businesses can be checked;
+any other number is refused before it goes anywhere.
+**Known limits:** nothing repeats a check later. A new name for the merchant is not compared with its business. The gateway does not say
+when two merchants send the same business. The merchant is not told of a decision; its page shows it. A real company often answers later
+and not at once, which needs a state of its own ("being checked") and a way for the company to call back. Merchants that were active before
+stay active until they are suspended, and those in the settings are not checked.
+
 **For the lawyer** (A7, and question 18 on the verification company): what checks the RBI's rules for payment aggregators and its
 KYC rules ask for on a merchant (which documents, which owners and signatories, whether the address must be visited, lighter checks
 for small merchants, how often to repeat them); how long the records are kept and what the Digital Personal Data Protection Act
 asks of us; whether a suspended merchant's money may be held; whether approving a merchant needs two people. The starting point is
 the RBI's [Master Direction on Regulation of Payment Aggregators of 15 September 2025](https://rbi.org.in/Scripts/BS_ViewMasDirections.aspx?id=12896),
 found by a web search and not checked by us. From 6b: what must be done, and who must be told, if a merchant's sign-in or API key is
-stolen; and how long the log of a merchant's sign-ins may be kept (it holds the merchant's ID and the times, no addresses).
+stolen; and how long the log of a merchant's sign-ins may be kept (it holds the merchant's ID and the times, no addresses). From 6c: whether
+a clean answer may verify a business without a person; what to do, and whom to tell, when a business or its owner is on a sanctions list,
+and what the merchant may then be told; what follows for a merchant's money when an approval is taken back; and when a business must be
+checked again (after some time, after a new name, after a change of owners).
 
 ### M8: customers pay in stablecoins (started 2026-12-01)
 

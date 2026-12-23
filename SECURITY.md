@@ -38,6 +38,8 @@ explicit change to this policy.
   refuses that).
 - Keep `/review` and `/v1/review` limited to your office or VPN networks with `GATEWAY_REVIEW_FROM`. Merchants sign in
   at `/merchant`, which is open to the internet.
+- Only the published test businesses can be checked (`TESTBIZ0001` to `TESTBIZ0008`). The gateway refuses any other number before it goes
+  anywhere and does not log it, but do not enter a real registration number: it may belong to a person.
 - Never set `Gateway:MerchantSettings:AllowLocalUrls` on a server: merchants could then make the gateway call what only it
   can reach. The API refuses to start with it when `Gateway:Checkout:BaseUrl` is not the machine it runs on.
 - Raise the pinned image versions (Dockerfile, docker-compose.yml) regularly to pick up security fixes, and rebuild.

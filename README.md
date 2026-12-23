@@ -26,25 +26,26 @@ provider setting that looks live (a non-test environment or URL, or a live-looki
 | Compliance | KYC level with per-payment, rolling 24-hour and rolling 30-day limits per customer; a country allow-list (India only by default) or block-list; sanctions match; wallet screening. Fails closed: a screening outage means human review, never approval. A reviewer queue (with a 24-hour overdue flag) and an append-only log of every decision; money from rejected orders is frozen and reported, and refunded only after an explicit release. |
 | API | API-key auth (only SHA-256 hashes are stored), idempotent order creation, signed and deduplicated webhooks, per-client data isolation. |
 | Payment processor | The gateway collects rupees with its own processor, which takes cards, UPI, netbanking and bank transfers. In the sandbox it talks to four simulated networks that accept **test numbers, addresses, banks and transfers only**: any other card number, even a valid one, is refused, and nothing typed is ever stored or logged (an attempt keeps only the brand and last four digits, the UPI address, or the bank's name; a bank transfer keeps the account made for it). Each try to pay is kept as a payment attempt with its full history, an order is charged once, and a background sweep finishes whatever a crash left half done. |
-| Risk rules | Before the payment network is asked, a payment is checked against settings: rupees only, a cap on one payment, a daily limit per merchant, and limits on tries with one card or UPI address and by one merchant. A merchant marked as verified gets higher caps. A payment over a limit is declined and recorded with its own reason, and nothing is charged. The numbers are placeholders for your lawyer and accountant. |
+| Risk rules | Before the payment network is asked, a payment is checked against settings: rupees only, a cap on one payment, a daily limit per merchant, and limits on tries with one card or UPI address and by one merchant. A merchant whose business is verified can be given higher caps. A payment over a limit is declined and recorded with its own reason, and nothing is charged. The numbers are placeholders for your lawyer and accountant. |
 | Merchant refunds | A merchant refunds all or part of a card, UPI, netbanking or bank transfer payment it has been paid for, through the API (`POST /v1/orders/{id}/refunds`), in several parts if it likes, within 180 days, and never more than was taken. The gateway's processor returns the money to the customer at once, and the merchant owes it to the gateway from then on, up to a limit (₹50,000 to start), and it is taken out of the merchant's next settlements in stablecoins (M4, see Merchant balance and statement). Each refund is booked, listed on the processor's daily report and reconciled, and the merchant is notified by webhook. If the payment network cannot be reached, the refund waits and is sent later, never twice. The figures are placeholders for your lawyer and accountant. |
 | Card disputes | When a customer's bank disputes a card payment, the card network takes the disputed amount back at once and tells the gateway, which records the dispute, books what the merchant now owes and tells the merchant by webhook. The merchant has 7 days to answer once, in its own words, or to accept it (`/v1/disputes/{id}/evidence`, `/accept`); the card network then rules. A dispute left unanswered is lost when its deadline passes, and the gateway closes it by itself; one the network rules for the merchant gives the money back, and the books show it. A disputed payment is never also refunded. The reviewer console lists every merchant's disputes and the refunds still waiting for the card network, and an alert email warns when a deadline is near. In the sandbox, the simulated card network opens a dispute and rules on it when asked (`POST /v1/sandbox/orders/{id}/dispute`, `POST /v1/sandbox/disputes/{id}/decide`). The deadline and the rules are placeholders for your lawyer and accountant. |
 | Merchant balance and statement | A merchant reads what the gateway is holding for it and has not yet sent, and what it owes the gateway for refunds and disputes (`GET /v1/balance`), and a statement over any period of up to a year: the balances at the start and at the end, the totals by type and every movement (the fee, the GST, what was due and sent, the network's charge, a refund, a chargeback and its reversal) with the payment each belongs to (`GET /v1/statement`). Nothing is stored beside the ledger: the figures are read from its entries, which are tied to a merchant through their payment, so they cannot disagree with the books, and the reviewer's ledger check (in the API and on the console) also says whether every entry that touches a merchant's accounts belongs to a merchant. What a merchant owes is taken out of its next settlement in stablecoins, whether the customer paid in rupees or in a stablecoin, when that falls due: the crypto worth the debt at the payment's market rate is kept back (never more than the settlement), the rest is sent, and the debt goes down by what was taken; a settlement taken whole is complete with nothing sent. The order or payment shows it (`setOff`) and the statement has two more types, `SettlementSetOff` and `OwedRepaid` (migrations 029 and 030). A reviewer reads the merchants that owe, since when and whether anything waits to take it from (`GET /v1/review/merchants/owing`), and an alert says when one has owed for a week with nothing to take it from. |
 | Payout schedule | A merchant is paid on a schedule instead of the moment its crypto is bought: `Immediate` (as before) or `Daily`, with a cut-off time in UTC and a delay of 0 to 30 days, so with a cut-off of 18:00 and a delay of 1 day a payment bought at 12:00 is paid at 18:00 the next day. The gateway sets one for everyone, and a merchant can be given its own; a merchant reads it (`GET /v1/settlement/schedule`). When a payment falls due is fixed once, when its crypto is bought (a payment in rupees) or when it is approved (a payment in a stablecoin), is shown on it as `settlementDueAt` and never moves; until then it waits, the books show the money as waiting to settle, the balance says when the merchant is next paid (`nextSettlementAt`), and the database refuses to send before the time. Calendar days in UTC, with no bank-holiday calendar. The figures are placeholders for your lawyer (compliance backlog A4). |
 | Hosted checkout | Every order comes with a signed link to a mobile-first page the gateway hosts. The customer sees the merchant, the amount in rupees and the deadline, and pays by UPI, card, netbanking or bank transfer (to an account made for that payment). The details go to the gateway's own processor; the page handles the bank's check (a one-time password, approving a UPI request, or approving at the customer's own bank) and says in plain words why a payment did not go through, with the forms back to try again. Nothing typed is ever put back into a page or an address. Customers see only "waiting for payment", "payment received", "refund started", "refunded" or "expired": compliance holds look like any received payment. The page loads nothing from other sites and cannot be framed. |
-| Merchant accounts | The gateway keeps its own merchants. A reviewer opens an account with a reason; it takes no payments until it is activated, and can be suspended and resumed. Its name, its limits, its fees and its payout schedule are set by staff without a restart, and everything done to it is kept with who did it, when and why. A suspended merchant gets no new business, while its customers' payments already under way go on and it can still refund, answer disputes and read its books. API keys are the merchant's own: staff see the last four characters and can only revoke one. All of it is done on the reviewer console or through the API. The merchants written in the settings go on working as before. |
-| Merchant's own page | A merchant signs in at `/merchant`, on a phone or a computer. Staff make it a link that works once, for 7 days; with it the merchant chooses a password and adds the account to an authenticator app. It then makes and revokes its own API keys, says where its notifications go and gets the secret they are signed with, and sets the address its customers return to. An API key can do none of this, so a stolen key cannot make another key or send the notifications elsewhere. What the gateway must read back (the authenticator key, the webhook secret) is encrypted with a key kept only in the settings. The merchant's balance, payments and refunds are not on the page yet (M6, fourth part). |
+| Merchant accounts | The gateway keeps its own merchants. A reviewer opens an account with a reason; it takes no payments until its business is verified and a reviewer activates it, and can be suspended and resumed. Its name, its limits, its fees and its payout schedule are set by staff without a restart, and everything done to it is kept with who did it, when and why. A suspended merchant gets no new business, while its customers' payments already under way go on and it can still refund, answer disputes and read its books. API keys are the merchant's own: staff see the last four characters and can only revoke one. All of it is done on the reviewer console or through the API. The merchants written in the settings go on working as before. |
+| Business checks | Before it can take payments, a merchant sends the number its business is registered under, and a verification company (simulated) says what it knows about it. A business in the merchant's own name with nothing found is verified at once. Any other waits for a reviewer, who sees what was found and approves or rejects it with a reason; one on a sanctions list can never be approved. Only a merchant with a verified business can be activated, resumed or put on the higher limits, and the database holds to that too. The gateway keeps what the company found and its reference, never the whole number or any papers. In the sandbox only the eight published test businesses can be checked. |
+| Merchant's own page | A merchant signs in at `/merchant`, on a phone or a computer. Staff make it a link that works once, for 7 days; with it the merchant chooses a password and adds the account to an authenticator app. It then sends its business to be verified, makes and revokes its own API keys, says where its notifications go and gets the secret they are signed with, and sets the address its customers return to. An API key can do none of this, so a stolen key cannot make another key or send the notifications elsewhere. What the gateway must read back (the authenticator key, the webhook secret) is encrypted with a key kept only in the settings. The merchant's balance, payments and refunds are not on the page yet (M6, fourth part). |
 | Settlement wallets | Each merchant registers one wallet per network to be paid into. Every new wallet is screened: a clean one can receive payments only after a 24-hour cooling-off period, so a merchant can disable a wallet it did not add; a risky one, or one whose screening could not finish, waits for a reviewer; a sanctioned one can never be approved. Merchants see only neutral statuses. |
 | Payout destinations | A merchant paid in rupees registers a bank account (account number and IFSC) or a UPI address. The payout partner confirms the account exists and says whose it is; the gateway keeps only the partner's reference and a masked form (`Test Bank XXXX0001`), never the account number. An account in the merchant's own name is usable after a 24-hour cooling-off period; any other name, or a risky holder, waits for a reviewer; a sanctioned holder can never be approved. One destination of each kind is in use at a time, and the merchant is told of every change by webhook. In the sandbox only the published test accounts are accepted (listed in [docs/own-gateway.md](docs/own-gateway.md)). Stored in PostgreSQL (migration 019) and registered through the merchant API (`/v1/payout-destinations`). A reviewer sees the ones waiting in the console, with the name the bank holds beside the merchant's own, and approves or rejects them; one left waiting too long raises an alert. |
 | Reconciliation | Every morning (India time), each provider's settlement report for the previous day (the one that collects rupees, and the custody partner for crypto in both directions) is compared with the books by the provider's own IDs. Movements missing on either side, different amounts and duplicates are recorded for a person to check; the books are never changed automatically. The day before is checked again, so a movement reported a day late clears. |
 | Merchant webhooks | Every order status change a merchant may see, and every change to its settlement wallets, is posted to its webhook URL, signed with its own secret. A merchant sets the URL itself, and the gateway then calls it only on the public internet, never an address inside its own network. A notification is saved in the same transaction as the change, so it is never lost or invented; one order's notifications arrive in order; failures are retried with backoff for about 3 hours, then recorded as given up. Reviewers can see each delivery's state and send a given-up notification again. |
-| Reviewer console | One page at `/review` for the compliance officer: held payments to decide, frozen payments to release, wallets and payout accounts to review, payouts of rupees waiting for a person (send again, or to the merchant's account in use), bank transfer money not finished with, merchants that owe the gateway, reconciliation differences, notifications that failed, the merchants themselves (open an account, make a sign-in link, activate, suspend, change limits and terms, revoke a key), whether the ledger balances and the merchants' books add up to it, and the state of the backups and alerts (the last backup, the problems the alert check sees now, and the alert emails sent). Reviewers sign in with their own username, password and a code from an authenticator app; the session lives only in the page's memory and ends after 30 minutes without activity. |
+| Reviewer console | One page at `/review` for the compliance officer: held payments to decide, frozen payments to release, wallets and payout accounts to review, payouts of rupees waiting for a person (send again, or to the merchant's account in use), bank transfer money not finished with, merchants that owe the gateway, reconciliation differences, notifications that failed, the merchants themselves (open an account, make a sign-in link, decide about a business, activate, suspend, change limits and terms, revoke a key), whether the ledger balances and the merchants' books add up to it, and the state of the backups and alerts (the last backup, the problems the alert check sees now, and the alert emails sent). Reviewers sign in with their own username, password and a code from an authenticator app; the session lives only in the page's memory and ends after 30 minutes without activity. |
 | Reviewer sign-in | One account per person, with two-factor authentication (a password and a 6-digit authenticator code, each code usable once). Five failures in a row pause sign-in for 15 minutes; sign-in requests are rate-limited per address. Sessions end on sign-out, after 30 idle minutes or 12 hours, or when the account changes. Every sign-in, failure and sign-out is logged, and the console tells a reviewer about failed attempts since their last visit. A setup command creates the account's settings and shows the authenticator QR code. |
 | Storage | In memory (default, for development) or PostgreSQL: durable, and safe to run as several API instances. The schema enforces the same rules as the code (balanced ledger, legal state transitions, one order per quote). |
 | Containers and HTTPS | The API as a small container image (no shell, non-root, read-only), started with PostgreSQL behind an HTTPS proxy (Caddy) by one command. Caddy gets and renews certificates by itself: a local one for this machine, a public one for a real domain. The reviewer console and review API answer only from private networks (configurable), and per-client sign-in limits use the address the proxy saw, which clients cannot fake. Checked end to end in CI. |
 | Database backups | Every night (and at start), the database is dumped, restored into a scratch database and checked (the ledger balances, nothing is missing), then encrypted to a key you keep off the server. Old local copies are pruned; new ones can be copied off-site. A restore command recovers any backup into a new database, never over the live one. CI backs up, restores and compares on every push. |
-| Email alerts | Every 5 minutes the gateway checks for held payments and new wallets and payout accounts waiting long for review (and again when the 24-hour limit passes), payments stuck between the payment network and their order, payouts of rupees that wait for a person, cannot be sent or never confirm, bank transfer money not finished with in time, reconciliation differences, notifications given up on, and failed or missing backups. Someone is emailed when something new appears, reminded while problems stay open, and told once when all is clear. Emails carry no customer details and link to the console. |
-| Tests and CI | 3,501 .NET tests (212 of them against a real PostgreSQL in Docker), 545 database constraint tests, a check of the whole container stack through the HTTPS proxy, and a secret scan, run on every push. |
+| Email alerts | Every 5 minutes the gateway checks for held payments, new wallets, payout accounts and merchants' businesses waiting long for review (and for a held payment again when its 24-hour limit passes), payments stuck between the payment network and their order, payouts of rupees that wait for a person, cannot be sent or never confirm, bank transfer money not finished with in time, reconciliation differences, notifications given up on, and failed or missing backups. Someone is emailed when something new appears, reminded while problems stay open, and told once when all is clear. Emails carry no customer details and link to the console. |
+| Tests and CI | 3,600 .NET tests (225 of them against a real PostgreSQL in Docker), 568 database constraint tests, a check of the whole container stack through the HTTPS proxy, and a secret scan, run on every push. |
 
 What it does **not** do yet, and what is needed to get there, is in
 [docs/decisions.md](docs/decisions.md).
@@ -234,7 +235,7 @@ One page shows everything waiting for a person, and how the gateway itself is do
 | Merchants that owe | The merchants that owe the gateway money (a refund it paid after the merchant was paid, or a card dispute the network took back), the one that has owed longest first: what each owes in each currency and since when, for how many days, when its next payment falls due, and whether any payment of the merchant is waiting to be paid out. A merchant with nothing waiting that has owed `MerchantOwesAfterDays` days or more is outlined with a warning badge: the same merchants the alert email reports, counted on the gateway's clock. You cannot record a repayment or write a debt off here yet, so a debt stays until a settlement takes it. |
 | Reconciliation | The latest run for each provider and day, with every difference; reconcile a finished day. With no differences it names the newest day checked, not the run made last. |
 | Failed notifications | Merchant notifications given up on in the last 7 days, with the last error. "Send again" gives one another attempt, for example after the merchant has fixed its endpoint. |
-| Merchants | Everyone with an account, the newest first, with a count of those not active yet and suspended. Open an account; show one to see its limits, fee, payout schedule, sign-in, open link, where its notifications and customers go, its API keys (the last four characters) and its whole history. Make a link to set up its sign-in, activate, suspend and resume it, change its name, limits or terms, take its sign-in away, stop its notifications, remove its return address, or revoke a key: each with a reason. Merchants in the settings are listed last and are changed there. See [Merchant accounts](#merchant-accounts). |
+| Merchants | Everyone with an account, the newest first, with where each one's business stands and a count of those to decide about, ready to activate, not active yet and suspended. Open an account; show one to see its limits, fee, payout schedule, sign-in, open link, where its notifications and customers go, its business with what was found about it, its API keys (the last four characters) and its whole history. Make a link to set up its sign-in, approve or reject its business or take the approval back, activate, suspend and resume it, change its name, limits or terms, take its sign-in away, stop its notifications, remove its return address, or revoke a key: each with a reason. Merchants in the settings are listed last and are changed there. See [Merchant accounts](#merchant-accounts). |
 | Ledger | Whether the whole ledger balances, and, in the "Merchants' books" tile, whether the merchants' figures add up to it: every entry on a merchant's account must belong to one merchant's payment, and the tile says how many do not. |
 | Backups and alerts | The problems the alert check sees right now (urgent first), the state of the database backups (the last successful one, and the last seven attempts with their size and any failure), and the alert emails sent lately with what each reported. The "Open problems" and "Last backup" tiles at the top turn red when something needs you. The open problems are checked each time the page refreshes, so they show even while alert emails are off. |
 
@@ -286,7 +287,9 @@ development) the gateway makes a temporary one at each start, so there is nothin
 2. **Make a sign-in link** and give it to the merchant yourself; the gateway sends no email to merchants. The link is shown once, works
    once, and stops working after 7 days or when a newer one is made. Until it is used, whoever has it can set up the merchant's sign-in,
    so send it where only the merchant reads it, and cancel it if it went astray.
-3. **Activate** the account when the merchant may take payments. It can be set up first and activated later, or the other way round.
+3. **The merchant sends its business** on its own page. In the merchant's own name and with nothing found, it is verified at once.
+   Otherwise the console asks you to approve or reject it ([Business checks](#business-checks)).
+4. **Activate** the account when the merchant may take payments. The console offers that once the business is verified.
 
 The same through the API, with the session token from `POST /v1/review/sign-in` (here in `token`). `fees` and `schedule` are the
 merchant's own terms, and what is left out stays the gateway's rule:
@@ -302,16 +305,24 @@ curl -s -X POST http://127.0.0.1:5080/v1/review/merchants/globex-tea/invitation 
   -H "Authorization: Bearer $token" -H "Content-Type: application/json" -d '{"reason":"First sign-in."}'
 ```
 
+When the business waits for a decision, `business` in `GET /v1/review/merchants/globex-tea` says what was found, and has the `checkId` that
+the decision names:
+
+```bash
+curl -s -X POST http://127.0.0.1:5080/v1/review/merchants/globex-tea/business/<checkId>/approve \
+  -H "Authorization: Bearer $token" -H "Content-Type: application/json" -d '{"reason":"The longer name is on the agreement too."}'
+```
+
 ```bash
 curl -s -X POST http://127.0.0.1:5080/v1/review/merchants/globex-tea/activate \
-  -H "Authorization: Bearer $token" -H "Content-Type: application/json" -d '{"reason":"Business checked."}'
+  -H "Authorization: Bearer $token" -H "Content-Type: application/json" -d '{"reason":"Agreement signed and business verified."}'
 ```
 
 What a merchant may do depends on its status:
 
-| Status | Quotes, orders, payments in crypto | Add a wallet, a payout account or a key; set the webhook or return address | Sign in, read, refund, answer disputes; withdraw a wallet, an account, a key or an address |
+| Status | Quotes, orders, payments in crypto | Add a wallet, a payout account or a key; set the webhook or return address | Sign in, send its business, read, refund, answer disputes; withdraw a wallet, an account, a key or an address |
 |---|---|---|---|
-| `Onboarding`: opened, not checked yet | no (`MERCHANT_NOT_ACTIVE`) | yes | yes |
+| `Onboarding`: opened, not activated yet | no (`MERCHANT_NOT_ACTIVE`) | yes | yes |
 | `Active` | yes | yes | yes |
 | `Suspended` | no (`MERCHANT_NOT_ACTIVE`) | no (`MERCHANT_SUSPENDED`) | yes |
 
@@ -324,8 +335,8 @@ for it: a payment the customer had started, money sent to a payment's own bank a
 an empty one, `{}`, means the gateway's rules. A field the gateway does not know is refused, so that a misspelled one cannot quietly
 change what a merchant pays. New fees count for payments quoted from then on, and a new schedule for payments bought from then on.
 
-**Limits.** `POST .../tier` puts a merchant on the higher limits (`Verified`) or back on the ordinary ones (`Standard`); see
-[Payment risk rules](#payment-risk-rules).
+**Limits.** `POST .../tier` puts a merchant on the higher limits (`Verified`; only with a verified business) or back on the ordinary ones
+(`Standard`); see [Payment risk rules](#payment-risk-rules).
 
 **A lost password or phone.** Make the merchant a link for a new sign-in. The sign-in it has goes on working until the new one is set, and
 then its open sessions end. If somebody else may be using it, take the sign-in away first (`POST .../sign-in/remove`): every session ends
@@ -335,7 +346,8 @@ payments; revoke a key that may have leaked too.
 **What staff cannot do.** They see an API key's last four characters, who made it and when it was last used, and can revoke it
 (`POST .../keys/{keyId}/revoke`), after which it stops working at once; they cannot make one. They see the site a merchant's
 notifications go to (not the whole address, which may hold a password) and where its customers return to, and can take either away
-(`POST .../webhook/remove`, `.../return-url/remove`); they cannot set one. Everything they do needs a reason. The merchant is not told
+(`POST .../webhook/remove`, `.../return-url/remove`); they cannot set one. They cannot send a business for a merchant either, or see the
+whole number it sent. Everything they do needs a reason. The merchant is not told
 the reason or who did it.
 
 **To replace the key for secrets,** for example because it may have leaked:
@@ -346,10 +358,51 @@ the reason or who did it.
 3. When all have restarted, take the old key out. If an instance then logs that it cannot read a merchant's secret, put the old key back
    and restart it once more before you take the key out.
 
-Known limits: a merchant has one sign-in, not one for each of its people. Nothing checks the merchant's business yet: activating an account
-is the reviewer's own word (the next part of M6). Accounts cannot be closed, only suspended, and the list shows every merchant at once.
-What to check about a merchant before it takes payments, and whether a suspended merchant's money may be held, are questions for your
-lawyer (compliance backlog A7 and A4).
+Known limits: a merchant has one sign-in, not one for each of its people. Accounts cannot be closed, only suspended, and the list shows
+every merchant at once. Whether a suspended merchant's money may be held is a question for your lawyer (compliance backlog A4).
+
+### Business checks
+
+A merchant that the gateway keeps takes no payments and gets no higher limits until its business is verified. It sends the number its
+business is registered under on [its own page](#the-merchants-own-page); a verification company says what it knows about that number.
+**All of this is simulated.** The company is a stand-in that knows eight published test businesses, and any other number is refused before
+it goes anywhere (`TEST_BUSINESSES_ONLY`), so never enter a real one:
+
+| Number to send | What the company says | What happens |
+|---|---|---|
+| `TESTBIZ0001` | Registered under the merchant's own name, nothing found | Verified at once |
+| `TESTBIZ0002` | Registered under the merchant's name with more words added | A reviewer decides |
+| `TESTBIZ0003` | Registered under another name | A reviewer decides |
+| `TESTBIZ0004` | An owner holds a public office | A reviewer decides |
+| `TESTBIZ0005` | Its address could not be confirmed | A reviewer decides |
+| `TESTBIZ0006` | It, or an owner, is on a sanctions list | A reviewer can only reject it (`BUSINESS_BLOCKED`) |
+| `TESTBIZ0007` | No such business | Refused (`BUSINESS_NOT_FOUND`); the merchant can try again |
+| `TESTBIZ0008` | No answer | Try again later (`BUSINESS_CHECK_UNAVAILABLE`, 503); nothing is kept |
+
+- **What needs a verified business:** activating the merchant, resuming it after it was suspended, and the higher limits
+  (`BUSINESS_NOT_VERIFIED`). The database refuses the same. Verifying a business does not activate anything: a reviewer does that in a
+  step of its own.
+- **What a reviewer sees:** the name the business is registered under and how it compares with the merchant's, what was found, and the
+  company's name and reference. Each decision needs a reason and names the check it is about, so that nobody decides about a business
+  that has changed since they looked.
+- **What the merchant sees:** the last four characters of the number, and `UnderReview`, `Verified` or `NotAccepted`. It is not told what
+  was found, why a reviewer decided so, or who did.
+- **Taking an approval back** (`.../business/{checkId}/revoke`) is for a merchant that is suspended or not active yet, and on the standard
+  limits; otherwise it is refused (`MERCHANT_STILL_ACTIVE`, `MERCHANT_ON_HIGHER_LIMITS`).
+- **Trying again.** After a rejection, or when an approval was taken back, the merchant can send its business again. It can do so 10 times
+  in 24 hours (`TOO_MANY_BUSINESS_CHECKS`), and not while one waits or is verified.
+- **What is kept:** a masked number such as `XXXX0001`, the registered name, what was found, the company's reference, and every decision
+  with who made it, when and why. Not the whole number, and no papers: with a real company, those stay with it.
+- **An email goes out** when a business has waited 18 hours for a reviewer (`Gateway__Alerts__ReviewWarnAfterHours`). It names the merchant
+  and nothing about the business.
+
+A merchant that was active, or on the higher limits, before this check existed stays so. Once it is suspended, it needs a verified business
+to be resumed. Merchants in the settings are not checked by the gateway: checking them stays with you.
+
+Known limits: nothing repeats a check later, for example when an owner appears on a sanctions list. Changing a merchant's name does not
+check its business against the new one, and the gateway does not say when two merchants send the same business. The merchant is not told
+of a decision; its page shows it. A real verification company often answers after minutes or days, not at once. Which checks a merchant
+must pass, on whom, how often, and whether two people must approve are questions for your lawyer (compliance backlog A7).
 
 ### The merchant's own page
 
@@ -365,6 +418,7 @@ failed since, so that a merchant notices when somebody else is trying.
 
 | On the page | What the merchant can do |
 |---|---|
+| Your business | Send the number its business is registered under, and see where the check stands. The sandbox lists the test businesses there. See [Business checks](#business-checks). |
 | API keys | Make one, with a label, and revoke one, which stops it at once. A key is shown once, when it is made: the gateway keeps only its SHA-256 and its last four characters. At most five can be in use, so that a new one can be brought into use before the old one is revoked. |
 | Notifications | Say where they are sent, change that, or stop them. The gateway makes the secret they are signed with and shows it once, when an address is first set; another address keeps the secret. "Make a new secret" replaces it, and the old one is not used again. |
 | Where customers return to | Set or remove the address of the link back to the shop on the payment page. The payment's ID is added to it. |
@@ -415,11 +469,11 @@ your lawyer and accountant set the real ones, and none is a statement of what th
 | Most a merchant may take or have in progress in 24 hours | `MerchantDailyLimit`; `VerifiedMerchantDailyLimit` | 100,000; 1,000,000 |
 | Tries with one card or UPI address, across all merchants (not counted for netbanking or bank transfers: a bank is shared by all its customers, and a transfer names no one) | `MaxTriesPerInstrument` in `InstrumentWindowMinutes` | 5 in 60 minutes |
 | Tries by one merchant's customers together | `MaxTriesPerMerchant` in `MerchantWindowMinutes` | 60 in 10 minutes |
-| Merchants with full business verification (higher caps) | `VerifiedMerchants`, merchant IDs separated by commas | nobody |
+| Merchants in the settings with the higher caps | `VerifiedMerchants`, merchant IDs separated by commas | nobody |
 
-A verified merchant is one you have checked yourself. Name one that is kept in the settings in `VerifiedMerchants`; a merchant the
-gateway keeps itself is put on the `Verified` tier by a reviewer instead ([Merchant accounts](#merchant-accounts)). The
-settings are checked at startup (for example, a verified merchant's caps may not be lower than anyone else's). A refused
+The higher caps are for merchants whose business was verified. A merchant the gateway keeps itself is put on them by a reviewer, once
+its business is verified ([Business checks](#business-checks)). Name one that is kept in the settings in `VerifiedMerchants` when you have
+checked it yourself. The settings are checked at startup (for example, a verified merchant's caps may not be lower than anyone else's). A refused
 payment appears in the order's attempt history with one of these reasons: `CURRENCY_NOT_ACCEPTED`,
 `CARD_COUNTRY_NOT_ACCEPTED`, `AMOUNT_ABOVE_LIMIT`, `MERCHANT_DAILY_LIMIT`, `INSTRUMENT_VELOCITY_LIMIT` or
 `MERCHANT_VELOCITY_LIMIT`. The country of the bank that issued each card, as the card network reports it, is kept with the
@@ -449,6 +503,7 @@ it checks for:
 |---|---|
 | A held payment waiting for a decision | After 18 hours (`ReviewWarnAfterHours`), and again, marked URGENT, when its 24-hour limit passes. |
 | A new settlement wallet waiting for review | After 18 hours. |
+| A merchant's business waiting for a reviewer | After 18 hours: the merchant can neither take payments nor send another business until someone decides. |
 | A payment stuck between the payment network and its order | URGENT, once it has been stuck for 30 minutes (`StuckPaymentAfterMinutes`): approved but not captured, or captured but not recorded on its order. The gateway's own sweep keeps trying meanwhile. A bank transfer that is approved but not captured is reported by its money instead, below. |
 | A card or UPI order whose merchant has not been paid | URGENT, once the order's crypto is bought and the merchant fell due to be paid 30 minutes ago (`StuckPaymentAfterMinutes`) but has not been: the gateway's sweep sends within seconds, so the custody partner or the database may be down, or the merchant has no wallet the crypto can go to. An order only waiting for its due time, on a daily payout schedule, is never reported however long that is. The email names a short order ID and the merchant, never the amount or the customer. The gateway keeps trying. |
 | A payment in crypto held for a person | The same as a held payment above: after 18 hours, and URGENT once its 24-hour limit passes. |
@@ -1388,7 +1443,8 @@ storage keeps them with its own retention rules.
 | `GET /merchant` | The merchant's own page (no data in the page itself; merchants sign in on it). |
 | `POST /v1/account/sign-in` | A merchant signs in (`clientId`, `password`, `code`) and gets a session `token` for `Authorization: Bearer`, with when it expires, the sign-in before this one and the attempts that failed since. Any mistake gives the same `SIGN_IN_FAILED` (401); too many attempts from one address give `TOO_MANY_ATTEMPTS` (429), and too many at once `SIGN_IN_BUSY` (503). |
 | `POST /v1/account/invitation`, `POST /v1/account/invitation/accept` | Set up a sign-in with the link staff made. What comes after its `#` (`invitation`) is the credential, so there is no key or session. The first gives the merchant's ID and name, and a new authenticator key with its link and QR code; the second sets the `password` and that `authenticatorKey`, with a `code` from the app, and signs in. `INVITATION_NOT_VALID` for a link that was used, replaced, taken back or has expired. |
-| `GET /v1/account` | Signed-in merchants only, as for the rest of `/v1/account`: the account, with its `status`, limits (`tier`), `pricing`, `settlementSchedule`, `webhook` and `returnUrl`. |
+| `GET /v1/account` | Signed-in merchants only, as for the rest of `/v1/account`: the account, with its `status`, limits (`tier`), `pricing`, `settlementSchedule`, `webhook`, `returnUrl` and `business` (null until it sent one). |
+| `POST /v1/account/business` | Send the business to be verified (`registrationNumber`). `201` with the masked number and its `status`: `Verified`, or `UnderReview` when a reviewer has to decide; later it may be `NotAccepted`. Refused with `INVALID_BUSINESS_NUMBER`, `TEST_BUSINESSES_ONLY`, `BUSINESS_NOT_FOUND`, `BUSINESS_UNDER_REVIEW`, `BUSINESS_ALREADY_VERIFIED` or `TOO_MANY_BUSINESS_CHECKS`; `BUSINESS_CHECK_UNAVAILABLE` (503) means try again later. |
 | `GET /v1/account/keys`, `POST /v1/account/keys`, `POST /v1/account/keys/{keyId}/revoke` | The merchant's API keys by their last four characters, revoked ones too; make one (optional `label`), which answers `201` with the `apiKey`, shown this once (`TOO_MANY_API_KEYS` for a sixth in use); revoke one. |
 | `PUT /v1/account/webhook`, `DELETE /v1/account/webhook`, `POST /v1/account/webhook/secret` | Say where the merchant's notifications go (`url`), or stop them; replace the secret they are signed with. The answer has the `secret` only when it was made just now. |
 | `PUT /v1/account/return-url`, `DELETE /v1/account/return-url` | Set or remove the address the payment page sends customers back to (`url`). |
@@ -1401,10 +1457,11 @@ storage keeps them with its own retention rules.
 | `POST /v1/review/payout-destinations/{id}/approve`, `/reject`, `/disable` | Reviewer decisions on a payout destination, each with a `reason`. A destination whose holder is sanctioned cannot be approved. |
 | `GET /v1/review/disputes`, `GET /v1/review/disputes/ended`, `GET /v1/review/disputes/{id}` | Reviewers only: every merchant's card disputes still going (nearest deadline first, with the merchant, the hours left and the merchant's answer), the last 50 that ended (the one that ended last first), and one in full with its history. They only watch: nothing changes a dispute. |
 | `GET /v1/review/disputes/{id}/webhooks` | Reviewers only: the merchant notifications about a dispute, with their delivery state. |
-| `GET /v1/review/merchants`, `GET /v1/review/merchants/{clientId}` | Reviewers only: every merchant, the ones staff opened (newest first) and then the ones in the settings, with where it is kept (`keptIn`: `Gateway` or `Settings`), its `status` and its `tier`; one merchant, with its own terms (`ownFees`, `ownSchedule`; null where the gateway's rule applies), the `pricing` and `settlementSchedule` its next payment uses, since when it signs in, its open link, the site its notifications go to, its return address, its API keys by their last four characters, and its history. |
+| `GET /v1/review/merchants`, `GET /v1/review/merchants/{clientId}` | Reviewers only: every merchant, the ones staff opened (newest first) and then the ones in the settings, with where it is kept (`keptIn`: `Gateway` or `Settings`), its `status`, its `tier` and where its `business` stands (null when it sent none); one merchant, with its own terms (`ownFees`, `ownSchedule`; null where the gateway's rule applies), the `pricing` and `settlementSchedule` its next payment uses, since when it signs in, its open link, the site its notifications go to, its return address, its `business` with what was found about it (`registeredName`, `nameMatch`, `findings`, `canBeApproved`, the `provider` and its `reference`), its API keys by their last four characters, and its history. |
 | `POST /v1/review/merchants` | Reviewers only: open a merchant account (`clientId`, `name`, `reason`, optional `fees` and `schedule`). `201`; it starts as `Onboarding` and takes no payments until it is activated. |
-| `POST /v1/review/merchants/{clientId}/activate`, `/suspend`, `/resume` | Reviewer decisions on whether a merchant may take payments, each with a `reason`. |
-| `POST /v1/review/merchants/{clientId}/name`, `/tier`, `/terms` | Reviewers only, each with a `reason`: the name customers see (`name`), the limits (`tier`: `Standard` or `Verified`), and the merchant's own terms (both `fees` and `schedule`, which replace the ones it has). |
+| `POST /v1/review/merchants/{clientId}/business/{checkId}/approve`, `/reject`, `/revoke` | Reviewer decisions about the business a merchant sent, each with a `reason`: accept or refuse one that waits, or take an approval back. |
+| `POST /v1/review/merchants/{clientId}/activate`, `/suspend`, `/resume` | Reviewer decisions on whether a merchant may take payments, each with a `reason`. `BUSINESS_NOT_VERIFIED` for activating or resuming one without a verified business. |
+| `POST /v1/review/merchants/{clientId}/name`, `/tier`, `/terms` | Reviewers only, each with a `reason`: the name customers see (`name`), the limits (`tier`: `Standard`, or `Verified` with a verified business), and the merchant's own terms (both `fees` and `schedule`, which replace the ones it has). |
 | `POST /v1/review/merchants/{clientId}/invitation` | Reviewers only, with a `reason`: make the `link` the merchant sets up its sign-in with, shown this once. It works once, for 7 days, and a newer one stops an older one. `SECRETS_KEY_NOT_SET` when `Gateway:Secrets:Key` is missing. |
 | `POST /v1/review/merchants/{clientId}/sign-in/remove`, `/webhook/remove`, `/return-url/remove` | Reviewers only, each with a `reason`: take away a merchant's sign-in (its sessions end, and an open link stops working), its webhook (it is notified of nothing more) or its return address. |
 | `POST /v1/review/merchants/{clientId}/keys/{keyId}/revoke` | Reviewers only, with a `reason`: stop one of the merchant's API keys at once. |

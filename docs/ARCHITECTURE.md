@@ -26,7 +26,8 @@
 | `IPaymentAttemptStore` | In memory | PostgreSQL |
 | `ILiquidityProvider` | Fills at the sandbox market price | Exchange or OTC desk |
 | `ICustodyProvider` | Format-checks addresses, fakes broadcasts | Custodian or self-custody wallet service |
-| `ICustomerDirectory` | Five seeded test customers | KYC/KYB vendor |
+| `ICustomerDirectory` | Five seeded test customers | KYC vendor |
+| `IBusinessVerifier` | Eight published test businesses | KYB vendor, which holds the papers |
 | `IWalletScreening` | Three special addresses | Blockchain-analytics vendor |
 | Stores | In memory | PostgreSQL (`db/migrations`) |
 
@@ -266,8 +267,8 @@ for its tests. Only the chosen one is the order flow's provider and the source r
   only the allowed currencies (rupees), a cap on one payment, a limit on what the merchant has taken or has in progress
   over a rolling 24 hours, how often one card or UPI address may be tried (across all merchants, to slow card testing; a bank
   is not counted, as all its customers share its name), and
-  how many tries a merchant's customers get in a short window. A merchant on the `Verified` tier (full business verification: put
-  there by a reviewer, or named in `VerifiedMerchants` when it is kept in the settings) gets the higher caps; nobody is verified by
+  how many tries a merchant's customers get in a short window. A merchant on the `Verified` tier (put there by a reviewer, which needs a
+  verified business, or named in `VerifiedMerchants` when it is kept in the settings) gets the higher caps; nobody is by
   default. The first rule that fails declines the payment: it is
   saved as a declined attempt with the rule's own code (so a person can see which), the network is never asked, nothing is
   charged, and a waiting attempt of the same order is left alone. A merchant's payments are judged and saved one at a time
@@ -555,6 +556,26 @@ Merchants sign in at `GET /merchant` and `/v1/account/sign-in`. What makes a sig
   next request, because a session keeps a fingerprint of the password hash and the authenticator key it was opened with. A suspended
   merchant can sign in.
 
+## Business checks
+
+`BusinessVerification` takes the number a merchant sends (`POST /v1/account/business`), asks the verification company (`IBusinessVerifier`)
+and keeps what comes of it on the merchant.
+
+- **Who decides.** The registered name is compared with the merchant's by the same rule as the holder of a payout account (`NameMatcher`).
+  Matched and with nothing found, the business is approved in the same save; anything else is `UnderReview` until a reviewer decides. One
+  on a sanctions list can only be rejected. A decision names the check it is about, so a reviewer never decides about a business sent
+  after the page was loaded.
+- **Asking comes first, then the lock.** The company is asked before the merchant is locked, so that a slow answer holds nobody up. The
+  rules (none waiting, none verified, 10 tries in 24 hours) are checked before asking, so that it is not asked for nothing, and again when
+  the answer is saved. No answer means that nothing is kept, and a 503.
+- **The gate.** `Merchant.Activate`, `Resume` and a higher tier need an approved business; an approval can be taken back only when the
+  merchant is not active and on the standard tier. The database has both rules (migrations 037 and 038). Taking an approval back reads the
+  merchant's row under a shared lock, and a change of the merchant locks that row, so of two such changes at once the later one waits,
+  sees what the first did and is refused.
+- **What goes where.** The whole number goes to the company and nowhere else: not to the database, the logs or an answer (`BusinessNumber`
+  writes itself masked). The findings, the registered name and the reasons are for reviewers. The merchant gets `BusinessCheckView`.
+- **Alert.** `BusinessCheckAlertChecks` warns when a business has waited `ReviewWarnAfterHours`, naming only the merchant.
+
 ## Persistence
 
 Storage is chosen with `Gateway:Storage:Provider`: `InMemory` (default; lost on restart, one instance only)
@@ -603,6 +624,9 @@ The schema enforces in the database what the domain enforces in code:
 - a merchant's sign-in (migration 035) and its webhook (migration 036) are each one row in force at most. A change ends that row and
   begins another; the ended row stays without its secrets. The columns take only a password's hash and an encrypted text, so neither
   a password nor a secret can be stored as it is. A link can only be closed, once, and a session only be used and then ended once;
+- a business a merchant sent (migration 037) keeps what was sent and found as it was: only its status moves, forward, and one on a sanctions
+  list can never be approved. A merchant has one that waits or is approved at most. The number has a masked form only. A merchant becomes
+  active, or gets a higher tier, only with an approved one (migration 038), and none can be taken back while it is or has;
 - a journal entry belongs to an order or to a crypto payment: the foreign key to orders was replaced by a check at commit
   that the entry's subject exists in either table, so an entry for neither is refused (and its payment's change with it).
 
@@ -686,8 +710,9 @@ The container setup (`Dockerfile`, `docker-compose.yml`, `deploy/`) puts the API
 ## Deliberately not built yet
 
 - Any real provider adapter, real KYC, real prices.
-- Checking a merchant's business before it is activated, and the merchant's balance, payments, refunds and disputes on its own page:
-  the next steps of milestone M6 in [own-gateway.md](own-gateway.md).
+- The merchant's balance, payments, refunds and disputes on its own page: the next step of milestone M6 in
+  [own-gateway.md](own-gateway.md).
+- Checking a merchant's business again after some time, and a verification company that answers later instead of at once.
 - More than one sign-in for a merchant, with roles; recovery codes; a merchant changing its own password or authenticator without a
   link from staff.
 - Closing a merchant's account for good. It can only be suspended.
