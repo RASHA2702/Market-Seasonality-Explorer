@@ -2,6 +2,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using FiatCryptoGateway.Domain.Merchants;
+using FiatCryptoGateway.Domain.Payouts;
 using FiatCryptoGateway.Domain.Pricing;
 using FiatCryptoGateway.Domain.Settlement;
 using Microsoft.AspNetCore.Routing;
@@ -48,6 +49,59 @@ public sealed partial class ReviewConsoleMerchantTests(GatewayApiFactory factory
         Assert.Contains("verified || merchant.tier !== 'Standard' ? decision('Change the limits',", account, StringComparison.Ordinal);
         Assert.Contains("kept && !verified ? h('p', { class: 'help', text: 'Until its business is verified, it cannot be", account, StringComparison.Ordinal);
         Assert.Contains("note: merchant.business ? 'Its business is not checked again under the new name.' : null", account, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ABusiness_IsOfferedTheDecisionsTheGatewayTakes_AndSaysWhyTheOthersAreMissing()
+    {
+        var business = Function(await PageAsync(), "businessItem");
+
+        Assert.Contains($"const waits = business.status === '{BusinessCheckStatus.UnderReview}';", business, StringComparison.Ordinal);
+        Assert.Contains($"const verified = business.status === '{BusinessCheckStatus.Approved}';", business, StringComparison.Ordinal);
+        Assert.Contains("const canBeTakenBack = merchant.status !== 'Active' && merchant.tier === 'Standard';", business, StringComparison.Ordinal);
+        foreach (var (when, decision, path) in new[]
+        {
+            ("waits && business.canBeApproved", "Approve", "approve"),
+            ("waits", "Reject", "reject"),
+            ("verified && canBeTakenBack", "Take the approval back", "revoke"),
+        })
+        {
+            Assert.Contains($"\n        {when} ? decision('{decision}', base + '/business/' + business.checkId + '/{path}', {{", business, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("waits && !business.canBeApproved ? h('p', { class: 'help', text: 'A business that is on a sanctions list, or whose owner is, cannot be", business, StringComparison.Ordinal);
+        Assert.Contains("verified && !canBeTakenBack ? h('p', { class: 'help', text: 'To take the approval back, suspend the merchant and put it on the", business, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ABusinessUnderAnotherName_StandsOut_AndTheListSaysWhoHasSentNone()
+    {
+        var page = await PageAsync();
+
+        Assert.Contains(
+            $"h('span', {{ class: 'badge' + (business.nameMatch === '{NameMatch.Matched}' ? '' : ' warn'), text: 'Name: ' + business.nameMatch.toLowerCase() }})",
+            Function(page, "businessItem"),
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "merchant.business ? businessStanding(merchant.business) : merchant.keptIn === 'Settings' ? '–' : 'Not sent yet',",
+            Function(page, "renderMerchants"),
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheTile_SaysWhoNeedsSomebody()
+    {
+        var list = Function(await PageAsync(), "renderMerchants");
+
+        // A business to decide about, and one that was verified without anybody looking, whose merchant still waits to be activated.
+        Assert.Contains($"const toDecide = merchants.filter((merchant) => merchant.business === '{BusinessCheckStatus.UnderReview}').length;", list, StringComparison.Ordinal);
+        Assert.Contains(
+            $"const ready = merchants.filter((merchant) => merchant.status === '{MerchantStatus.Onboarding}' && merchant.business === '{BusinessCheckStatus.Approved}').length;",
+            list,
+            StringComparison.Ordinal);
+        Assert.Contains("(toDecide === 1 ? ' business' : ' businesses') + ' to decide about' : null,", list, StringComparison.Ordinal);
+        Assert.Contains("ready ? ready + ' ready to activate' : null, waiting > ready ? waiting - ready + ' not active yet' : null,", list, StringComparison.Ordinal);
+        Assert.Contains("].filter(Boolean).join(', '), toDecide + ready > 0);", list, StringComparison.Ordinal);        // what makes the tile stand out
     }
 
     [Fact]

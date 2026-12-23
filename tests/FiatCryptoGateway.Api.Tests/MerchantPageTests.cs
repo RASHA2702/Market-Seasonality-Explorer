@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using FiatCryptoGateway.Api.Contracts;
 using FiatCryptoGateway.Application.Access;
 using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Domain.Merchants;
@@ -143,6 +144,10 @@ public sealed partial class MerchantPageTests(GatewayApiFactory factory) : IClas
         var warning = form.IndexOf("Only the test businesses listed here can be checked. Never enter a real number.", StringComparison.Ordinal);
         Assert.InRange(warning, 0, form.IndexOf("id=\"business-number\"", StringComparison.Ordinal)); // before the field, so that it is read first
         Assert.Contains("byId('test-businesses').hidden = testBusinesses.length === 0;", page, StringComparison.Ordinal);
+        Assert.Contains(
+            "byId('test-business-list').replaceChildren(table(['Number', 'What happens'], testBusinesses.map(({ number, meaning }) => [h('code', { text: number }), meaning])));",
+            page,
+            StringComparison.Ordinal);
     }
 
     [Fact]
@@ -162,6 +167,24 @@ public sealed partial class MerchantPageTests(GatewayApiFactory factory) : IClas
         }
 
         Assert.Contains("byId('business-form').hidden = business?.status === 'UnderReview' || business?.status === 'Verified';", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ThePage_SendsTheBusiness_ShowsWhereItStands_AndSaysWhatIsMissing()
+    {
+        using var browser = factory.CreateClient();
+        var page = (await browser.GetStringAsync(new Uri("/merchant", UriKind.Relative))).Replace("\r\n", "\n", StringComparison.Ordinal);
+
+        // The gateway refuses a field it does not know: the name has to be the one it takes.
+        Assert.Equal(["RegistrationNumber"], typeof(SendBusinessRequest).GetProperties().Select(property => property.Name));
+        Assert.Contains("await api('/business', 'POST', { registrationNumber: byId('business-number').value.trim() });", page, StringComparison.Ordinal);
+        Assert.Contains("    renderBusiness(account.business);\n", page, StringComparison.Ordinal);
+        Assert.Contains(
+            "You can take payments once ' + (business?.status === 'Verified' ? '' : 'your business is verified and ')\n        + 'our staff have activated your account.',",
+            page,
+            StringComparison.Ordinal);
+        Assert.Equal("XXXX0001", BusinessNumber.Read("TESTBIZ0001").Masked);
+        Assert.Contains("We keep only the last 4 characters of the number.", page, StringComparison.Ordinal);
     }
 
     [Fact]

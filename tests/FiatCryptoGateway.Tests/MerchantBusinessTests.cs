@@ -32,6 +32,7 @@ public sealed class MerchantBusinessTests
     [InlineData("- - - - - -")]
     [InlineData("A123456789012345678901")] // 22 characters
     [InlineData("TESTBIZ_0001")]
+    [InlineData("TEST.BIZ.0001")]
     [InlineData("TESTBIZ0001\n")]
     [InlineData("TESTBIZ000\uFF11")] // a digit of another alphabet
     [InlineData("TESTBÍZ0001")]

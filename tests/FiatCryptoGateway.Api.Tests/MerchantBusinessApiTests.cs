@@ -92,7 +92,11 @@ public sealed class MerchantBusinessApiTests(GatewayApiFactory factory) : IClass
         Assert.Equal("Revoked", await ListedAsync(reviewer, kept));
         Assert.Equal("NotAccepted", (await merchant.GetFromJsonAsync<OwnMerchantResponse>(Account))!.Business!.Status);
         Assert.Equal(
-            ["BusinessSent", "BusinessRejected", "BusinessSent", "BusinessApprovalRevoked"], revoked.History.TakeLast(4).Select(action => action.Action));
+            [
+                ("BusinessSent", kept.Id, null), ("BusinessRejected", TestReviewer.Username, "Another company's."),
+                ("BusinessSent", kept.Id, null), ("BusinessApprovalRevoked", TestReviewer.Username, "The owner sold it."),
+            ],
+            revoked.History.TakeLast(4).Select(action => (action.Action, action.Actor, action.Reason)));
     }
 
     [Fact]
@@ -111,12 +115,24 @@ public sealed class MerchantBusinessApiTests(GatewayApiFactory factory) : IClass
         Assert.False(waiting.CanBeApproved);
         Assert.Equal("BUSINESS_BLOCKED", await RefusedDecisionAsync(reviewer, kept, waiting.CheckId, "approve"));
         Assert.Equal("BUSINESS_NOT_VERIFIED", await RefusedDecisionAsync(reviewer, kept, waiting.CheckId, "revoke"));
-        foreach (var reason in new[] { null, " " })
-        {
-            Assert.Equal("REASON_REQUIRED", await RefusedDecisionAsync(reviewer, kept, waiting.CheckId, "reject", reason));
-        }
+        await AssertNeedsAReasonAsync(waiting.CheckId, "reject", stays: "UnderReview");
 
-        Assert.Equal("UnderReview", (await ReviewAsync(reviewer, kept)).Business!.Status);
+        await DecideAsync(reviewer, kept, waiting.CheckId, "reject", Why);
+        await StatusAsync(merchant, SandboxBusinesses.OwnerInPublicOffice);
+        var another = (await ReviewAsync(reviewer, kept)).Business!.CheckId;
+        await AssertNeedsAReasonAsync(another, "approve", stays: "UnderReview");
+        await DecideAsync(reviewer, kept, another, "approve", Why);
+        await AssertNeedsAReasonAsync(another, "revoke", stays: "Approved");
+
+        async Task AssertNeedsAReasonAsync(Guid checkId, string decision, string stays)
+        {
+            foreach (var reason in new[] { null, " " })
+            {
+                Assert.Equal((decision, "REASON_REQUIRED"), (decision, await RefusedDecisionAsync(reviewer, kept, checkId, decision, reason)));
+            }
+
+            Assert.Equal(stays, (await ReviewAsync(reviewer, kept)).Business!.Status);
+        }
     }
 
     [Fact]

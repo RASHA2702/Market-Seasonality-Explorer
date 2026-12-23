@@ -375,7 +375,8 @@ public interface IBusinessVerifier
     /// <summary>
     /// Says what is known about the business with this number. Null when there is no such business, or it has closed.
     /// <paramref name="merchantName"/> is the name the merchant is known by, for the company's own comparison. Throws when the company
-    /// cannot be reached.
+    /// cannot be reached or does not answer in time; not an <see cref="OperationCanceledException"/>, which means that the request itself
+    /// was given up (an HTTP client reports its own timeout as one).
     /// </summary>
     Task<BusinessReport?> CheckAsync(BusinessNumber number, string merchantName, CancellationToken cancellationToken);
 }

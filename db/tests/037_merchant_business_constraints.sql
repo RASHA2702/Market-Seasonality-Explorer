@@ -84,8 +84,13 @@ BEGIN
 
     PERFORM pg_temp.must_refuse('an unknown finding', $q$SELECT pg_temp.new_check(9, findings => ARRAY['OWNER_IN_PUBLIC_OFFICE', 'BAD_REVIEWS'])$q$, 'merchant_business_check_findings_check');
     PERFORM pg_temp.must_refuse('a finding that is nothing', 'SELECT pg_temp.new_check(9, findings => ARRAY[NULL]::TEXT[])', 'merchant_business_check_findings_check');
-    PERFORM pg_temp.must_refuse('findings left out', 'SELECT pg_temp.new_check(9, findings => NULL)', '"findings"');
     RAISE NOTICE 'ok: what was found is from the known list';
+
+    FOREACH bad IN ARRAY ARRAY['registration', 'provider', 'reference', 'registered_name', 'name_match', 'findings', 'sent_at', 'since'] LOOP
+        PERFORM pg_temp.must_refuse(bad || ' left out', format('SELECT pg_temp.new_check(9, %s => NULL)', bad), format('null value in column "%s"', bad));
+    END LOOP;
+    PERFORM pg_temp.must_refuse('the merchant left out', 'SELECT pg_temp.new_check(9, merchant => NULL)', 'null value in column "client_id"');
+    RAISE NOTICE 'ok: nothing about a check can be left out';
 
     PERFORM pg_temp.must_refuse('a decision before the check', $q$SELECT pg_temp.new_check(9, since => '2026-12-22T23:59:59Z')$q$, 'ck_merchant_business_check_times');
     PERFORM pg_temp.must_refuse('an unknown status', $q$SELECT pg_temp.new_check(9, status => 'LOST')$q$, 'LG004 business check');
@@ -109,6 +114,7 @@ BEGIN
     PERFORM pg_temp.new_check(2, merchant => 'another-037', status => 'APPROVED');
     RAISE NOTICE 'ok: a business is approved at once only in the merchant''s own name with nothing found; any other waits for a reviewer';
 
+    PERFORM pg_temp.must_refuse('the ID of another merchant''s check', $q$SELECT pg_temp.new_check(1, merchant => 'taken-back-037')$q$, 'merchant_business_check_pkey');
     PERFORM pg_temp.must_refuse('a second one while the first waits', 'SELECT pg_temp.new_check(9)', 'uq_merchant_business_check_open');
     PERFORM pg_temp.must_refuse('a second one once one is approved', $q$SELECT pg_temp.new_check(9, merchant => 'another-037')$q$, 'uq_merchant_business_check_open');
     RAISE NOTICE 'ok: a merchant has one business that is waiting or approved at a time';
@@ -128,7 +134,7 @@ BEGIN
     FOREACH bad IN ARRAY ARRAY['UNDER_REVIEW', 'APPROVED', 'REVOKED'] LOOP
         PERFORM pg_temp.must_refuse('a rejected one made ' || bad, pg_temp.move(1, bad), 'LG004 business check');
     END LOOP;
-    PERFORM pg_temp.new_check(3);
+    PERFORM pg_temp.new_check(3, name_match => 'SIMILAR');
     EXECUTE pg_temp.move(3, 'APPROVED');
     FOREACH bad IN ARRAY ARRAY['UNDER_REVIEW', 'REJECTED'] LOOP
         PERFORM pg_temp.must_refuse('an approved one made ' || bad, pg_temp.move(3, bad), 'LG004 business check');
@@ -156,6 +162,7 @@ BEGIN
     PERFORM pg_temp.must_refuse('taken back while the merchant is on the higher limits', pg_temp.move(5, 'REVOKED'), 'LG004 business check');
     EXECUTE format(merchant, 'tier = ''STANDARD''');
     EXECUTE pg_temp.move(5, 'REVOKED');
+    EXECUTE pg_temp.move(2, 'REVOKED'); -- of another-037, which was never activated
     PERFORM pg_temp.must_refuse('one taken back approved again', pg_temp.move(5, 'APPROVED'), 'LG004 business check');
     PERFORM pg_temp.new_check(6, merchant => 'taken-back-037');
     RAISE NOTICE 'ok: an approval is taken back only from a merchant that is not active and is on the standard limits';
