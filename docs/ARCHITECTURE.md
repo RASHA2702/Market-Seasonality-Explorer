@@ -14,7 +14,8 @@
 6. **Partners and networks behind interfaces.** Each external party is a port in `Application/Ports`. The
    sandbox implements them all; a real adapter (payment network or bank, exchange, custodian, KYC vendor)
    implements the same interface. The rupee collection is moving in-house ([own-gateway.md](own-gateway.md)):
-   the payment processor becomes ours, and only the networks under it stay behind ports.
+   the payment processor becomes ours, and only the networks under it stay behind ports. What every adapter has to do
+   when its partner does not answer in time is in [partner-integration.md](partner-integration.md#when-a-partner-does-not-answer-in-time).
 
 ## Components
 
