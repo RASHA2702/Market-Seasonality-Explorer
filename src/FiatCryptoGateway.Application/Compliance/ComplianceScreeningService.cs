@@ -82,7 +82,7 @@ public sealed partial class ComplianceScreeningService(
             var (outcome, reasons) = ComplianceRules.Evaluate(customer, wallet, pivotAmount, volume, options.Value.ToPolicy());
             return new ComplianceDecision(orderId, outcome, reasons, wallet.Screener, time.GetUtcNow());
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (Exception exception) when (!exception.IsCancellationBy(cancellationToken))
         {
             LogScreeningFailed(logger, exception, orderId);
             return new ComplianceDecision(orderId, ComplianceOutcome.ManualReview, ["SCREENING_UNAVAILABLE"], "fail-closed", time.GetUtcNow());

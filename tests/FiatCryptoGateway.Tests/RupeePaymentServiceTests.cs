@@ -761,6 +761,9 @@ public sealed class ScriptedPayoutNetwork(SandboxPayoutNetwork inner) : IPayoutN
     /// <summary>While set, asking how a payout is going fails.</summary>
     public bool ProgressDown { get; set; }
 
+    /// <summary>What a failing call throws: the network not answering, unless a test sets another error.</summary>
+    public Func<Exception> Failure { get; set; } = () => new TimeoutException("The payout network did not answer.");
+
     /// <summary>While set, every payout whose time is up fails with this network code instead of going through.</summary>
     public string? FailEverythingWith { get; set; }
 
@@ -787,7 +790,7 @@ public sealed class ScriptedPayoutNetwork(SandboxPayoutNetwork inner) : IPayoutN
     {
         if (SendDown)
         {
-            throw new TimeoutException("The payout network did not answer.");
+            throw Failure();
         }
 
         lock (_requests)
@@ -808,7 +811,7 @@ public sealed class ScriptedPayoutNetwork(SandboxPayoutNetwork inner) : IPayoutN
     {
         if (ProgressDown)
         {
-            throw new TimeoutException("The payout network did not answer.");
+            throw Failure();
         }
 
         var progress = await inner.GetProgressAsync(reference, cancellationToken);
@@ -840,9 +843,9 @@ public sealed class FeeEstimateDownCustody(ICustodyProvider inner, FeeEstimateSw
     public Task<CryptoTransfer> SendAsync(PaymentOrder order, CancellationToken cancellationToken) => inner.SendAsync(order, cancellationToken);
 }
 
-/// <summary>A wallet-screening provider that never answers.</summary>
-public sealed class UnreachableWalletScreening : IWalletScreening
+/// <summary>A wallet-screening provider that never answers: a timeout, unless a test has it fail in another way.</summary>
+public sealed class UnreachableWalletScreening(Func<Exception>? failure = null) : IWalletScreening
 {
     public Task<WalletScreeningResult> ScreenAsync(Asset asset, string address, CancellationToken cancellationToken) =>
-        throw new TimeoutException("The wallet-screening provider did not answer.");
+        throw failure?.Invoke() ?? new TimeoutException("The wallet-screening provider did not answer.");
 }

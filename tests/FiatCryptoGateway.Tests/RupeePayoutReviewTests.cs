@@ -236,8 +236,10 @@ public sealed class RupeePayoutReviewTests
         Assert.Equal((1, CryptoPaymentStatus.PayoutFailed), (world.NetworkSwitch.Requests.Count, payment.Status));
     }
 
-    [Fact]
-    public async Task WhenTheNetworkCannotBeReached_ADecisionSendsAndRecordsNothing_AndCanBeMadeAgain()
+    [Theory]
+    [InlineData(typeof(TimeoutException))]
+    [InlineData(typeof(TaskCanceledException))] // how an HTTP client reports its own timeout
+    public async Task WhenTheNetworkCannotBeReached_ADecisionSendsAndRecordsNothing_AndCanBeMadeAgain(Type error)
     {
         await using var world = new RupeeWorld();
         await world.UseUpiAddressAsync();
@@ -246,6 +248,7 @@ public sealed class RupeePayoutReviewTests
         await world.PayAsync(payment);
         world.NetworkSwitch.FailEverythingWith = null;
         world.NetworkSwitch.SendDown = true;
+        world.NetworkSwitch.Failure = Failures.Of(error);
 
         var refusal = await Assert.ThrowsAsync<GatewayRuleException>(() => Reviews(world).RetryPayoutAsync(payment.PaymentId, "officer", "Again.", None));
 
@@ -254,6 +257,46 @@ public sealed class RupeePayoutReviewTests
         Assert.Equal((CryptoPaymentStatus.PayoutFailed, 1), (payment.Status, payment.PayoutAttempts));
         world.NetworkSwitch.SendDown = false;
         await Reviews(world).RetryPayoutAsync(payment.PaymentId, "officer", "Again, now that the network is back.", None);
+        Assert.Equal((CryptoPaymentStatus.Completed, 1), (payment.Status, payment.ReviewActions.Count));
+    }
+
+    [Fact]
+    public async Task ARefusalWhileThePayoutIsSent_ReachesThePersonAsItIs_AndIsNotTakenForAnOutage()
+    {
+        await using var world = new RupeeWorld();
+        await world.UseUpiAddressAsync();
+        world.NetworkSwitch.FailEverythingWith = "BENEFICIARY_RETURNED";
+        var payment = await world.CreateAsync(10_000m);
+        await world.PayAsync(payment);
+        world.NetworkSwitch.SendDown = true;
+        world.NetworkSwitch.Failure = () => new GatewayRuleException("NETWORK_SAYS_NO", "The network refuses this payout.");
+
+        var refusal = await Assert.ThrowsAsync<GatewayRuleException>(() => Reviews(world).RetryPayoutAsync(payment.PaymentId, "officer", "Again.", None));
+
+        Assert.Equal("NETWORK_SAYS_NO", refusal.Code);
+        Assert.Empty(payment.ReviewActions);
+    }
+
+    [Fact]
+    public async Task ADecisionGivenUpWhileTheNetworkIsAsked_IsNotRecorded_AndCanBeMadeAgain()
+    {
+        await using var world = new RupeeWorld();
+        await world.UseUpiAddressAsync();
+        world.NetworkSwitch.FailEverythingWith = "BENEFICIARY_RETURNED";
+        var payment = await world.CreateAsync(10_000m);
+        await world.PayAsync(payment);
+        world.NetworkSwitch.FailEverythingWith = null;
+        using var officer = new CancellationTokenSource();
+        world.NetworkSwitch.SendDown = true;
+        world.NetworkSwitch.Failure = Failures.GivenUpBy(officer);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => Reviews(world).RetryPayoutAsync(payment.PaymentId, "officer", "Again.", officer.Token));
+
+        Assert.Empty(payment.ReviewActions);
+        Assert.Equal((CryptoPaymentStatus.PayoutFailed, 1), (payment.Status, payment.PayoutAttempts));
+        world.NetworkSwitch.SendDown = false;
+        await Reviews(world).RetryPayoutAsync(payment.PaymentId, "officer", "Again.", None);
         Assert.Equal((CryptoPaymentStatus.Completed, 1), (payment.Status, payment.ReviewActions.Count));
     }
 

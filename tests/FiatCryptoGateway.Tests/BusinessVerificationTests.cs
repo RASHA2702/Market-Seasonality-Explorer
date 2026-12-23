@@ -122,11 +122,24 @@ public sealed class BusinessVerificationTests
     }
 
     [Fact]
+    public async Task ACompanyThatDoesNotAnswerInTime_IsAnOutage_HoweverItsClientReportsIt()
+    {
+        var verification = await OpenAcmeAsync(new Company((_, _) => throw new TaskCanceledException())); // as an HTTP client reports its own timeout
+
+        Assert.Equal("BUSINESS_CHECK_UNAVAILABLE", await RefusedAsync(() => verification.SendAsync(Acme, SandboxBusinesses.Clean, None)));
+
+        Assert.Single((await GetAsync()).History);
+        Assert.Contains(nameof(TaskCanceledException), Assert.Single(_log.Lines), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ACallThatIsGivenUp_IsNotTakenForAnOutage()
     {
-        var verification = await OpenAcmeAsync(new Company((_, _) => throw new OperationCanceledException()));
+        using var merchant = new CancellationTokenSource();
+        var givenUp = Failures.GivenUpBy(merchant);
+        var verification = await OpenAcmeAsync(new Company((_, _) => throw givenUp()));
 
-        await Assert.ThrowsAsync<OperationCanceledException>(() => verification.SendAsync(Acme, SandboxBusinesses.Clean, None));
+        await Assert.ThrowsAsync<OperationCanceledException>(() => verification.SendAsync(Acme, SandboxBusinesses.Clean, merchant.Token));
 
         Assert.Empty(_log.Lines);
     }
