@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using FiatCryptoGateway.Domain.Merchants;
 using FiatCryptoGateway.Domain.Pricing;
 using FiatCryptoGateway.Domain.Settlement;
+using FiatCryptoGateway.Sandbox;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -17,7 +18,8 @@ public sealed partial class ReviewConsoleMerchantTests(GatewayApiFactory factory
     [Fact]
     public async Task AnAccount_OffersEveryDecisionTheApiTakes_AndNoOther()
     {
-        var account = Function(await PageAsync(), "renderAccount");
+        var page = await PageAsync();
+        var account = Function(page, "renderAccount") + Function(page, "businessItem");
 
         var offered = Decision().Matches(account)
             .Select(match => match.Groups["start"].Value + (match.Groups["end"].Success ? "{}" + match.Groups["end"].Value : string.Empty));
@@ -28,11 +30,12 @@ public sealed partial class ReviewConsoleMerchantTests(GatewayApiFactory factory
             .Where(route => route.StartsWith(Merchants + "/{}/", StringComparison.Ordinal))
             .Select(route => route[(Merchants + "/{}").Length..])
             .ToList();
-        Assert.Equal(11, taken.Count);
+        Assert.Equal(14, taken.Count);
         Assert.Equal(taken.Order(), offered.Distinct().Order());
         Assert.Equal(Regex.Count(account, @"\bdecision\("), Decision().Count(account));     // the test has found them all
         Assert.Contains("const base = merchantPath(merchant.clientId);", account, StringComparison.Ordinal);
-        Assert.Contains($"const merchantPath = (clientId) => '{Merchants}/' + clientId;", await PageAsync(), StringComparison.Ordinal);
+        Assert.Contains("businessItem(merchant, base),", account, StringComparison.Ordinal);
+        Assert.Contains($"const merchantPath = (clientId) => '{Merchants}/' + clientId;", page, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -46,6 +49,8 @@ public sealed partial class ReviewConsoleMerchantTests(GatewayApiFactory factory
             set.EnsureSuccessStatusCode();
         }
 
+        using var sent = await merchant.PostAsJsonAsync(new Uri("/v1/account/business", UriKind.Relative), new { registrationNumber = SandboxBusinesses.AddressNotConfirmed });
+        sent.EnsureSuccessStatusCode();
         using var reviewer = await factory.SignInReviewerAsync();
         await ApiFlows.PostAsync<JsonElement>(reviewer, $"{Merchants}/{kept.Id}/invitation", new { reason = KeptMerchants.Why });
         var shown = await reviewer.GetFromJsonAsync<JsonElement>(new Uri($"{Merchants}/{kept.Id}", UriKind.Relative));
@@ -54,11 +59,14 @@ public sealed partial class ReviewConsoleMerchantTests(GatewayApiFactory factory
         var page = await PageAsync();
         var account = Function(page, "renderAccount");
         AssertSaid(shown, account + Function(page, "nameField") + Function(page, "limitsField"), "merchant", atLeast: 14);
+        var business = Function(page, "businessItem");
+        AssertSaid(shown, business, "merchant", atLeast: 3);
+        AssertSaid(shown.GetProperty("business"), business, "business", atLeast: 11);
         AssertSaid(shown.GetProperty("webhook"), account, "merchant.webhook", atLeast: 1);
         AssertSaid(shown.GetProperty("invitation"), account, "link", atLeast: 2);
         AssertSaid(shown.GetProperty("keys")[0], account, "key", atLeast: 8);
         AssertSaid(shown.GetProperty("history")[0], account, "action", atLeast: 6);
-        AssertSaid(listed, Function(page, "renderMerchants"), "merchant", atLeast: 5);
+        AssertSaid(listed, Function(page, "renderMerchants"), "merchant", atLeast: 6);
         var terms = Function(page, "termsFields");
         AssertSaid(shown.GetProperty("ownFees"), terms, "ownFees", atLeast: 3);
         AssertSaid(shown.GetProperty("ownSchedule"), terms, "ownSchedule", atLeast: 3);
@@ -75,6 +83,8 @@ public sealed partial class ReviewConsoleMerchantTests(GatewayApiFactory factory
         Assert.Equal(Enum.GetNames<MerchantStatus>().Order(), Keys(page, "standings"));
         Assert.Equal(Enum.GetNames<MerchantTier>().Order(), Keys(page, "limitNames"));
         Assert.Equal(Enum.GetNames<MerchantActionKind>().Order(), Keys(page, "merchantActionNames"));
+        Assert.Equal(Enum.GetNames<BusinessCheckStatus>().Order(), Keys(page, "businessStandings"));
+        Assert.Equal(Enum.GetNames<BusinessFinding>().Order(), Keys(page, "findingNames"));
     }
 
     [Theory]

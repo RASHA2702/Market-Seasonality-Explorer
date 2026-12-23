@@ -14,9 +14,9 @@ using Microsoft.Extensions.Options;
 namespace FiatCryptoGateway.Api.Endpoints;
 
 /// <summary>
-/// Staff open merchants, decide when they may take payments, set their limits, terms and name, and give them the link to set up their
-/// sign-in. What a merchant sets itself, staff can take away and never set. Every change needs a reason and is kept in the merchant's
-/// history. Merchants in the gateway's settings can be read here and are changed there.
+/// Staff open merchants, decide about the business each one sends and when it may take payments, set its limits, terms and name, and give
+/// it the link to set up its sign-in. What a merchant sets itself, staff can take away and never set. Every change needs a reason and is
+/// kept in the merchant's history. Merchants in the gateway's settings can be read here and are changed there.
 /// </summary>
 public static class MerchantReviewEndpoints
 {
@@ -35,6 +35,12 @@ public static class MerchantReviewEndpoints
             view.ShowAsync(registry.SuspendAsync(clientId, user.GetClientId(), request?.Reason, ct)));
         review.MapPost("/{clientId}/resume", (string clientId, ReasonRequest? request, ClaimsPrincipal user, MerchantRegistry registry, MerchantReviewView view, CancellationToken ct) =>
             view.ShowAsync(registry.ResumeAsync(clientId, user.GetClientId(), request?.Reason, ct)));
+        review.MapPost("/{clientId}/business/{checkId:guid}/approve", (string clientId, Guid checkId, ReasonRequest? request, ClaimsPrincipal user, BusinessVerification businesses, MerchantReviewView view, CancellationToken ct) =>
+            view.ShowAsync(businesses.ApproveAsync(clientId, checkId, user.GetClientId(), request?.Reason, ct)));
+        review.MapPost("/{clientId}/business/{checkId:guid}/reject", (string clientId, Guid checkId, ReasonRequest? request, ClaimsPrincipal user, BusinessVerification businesses, MerchantReviewView view, CancellationToken ct) =>
+            view.ShowAsync(businesses.RejectAsync(clientId, checkId, user.GetClientId(), request?.Reason, ct)));
+        review.MapPost("/{clientId}/business/{checkId:guid}/revoke", (string clientId, Guid checkId, ReasonRequest? request, ClaimsPrincipal user, BusinessVerification businesses, MerchantReviewView view, CancellationToken ct) =>
+            view.ShowAsync(businesses.RevokeApprovalAsync(clientId, checkId, user.GetClientId(), request?.Reason, ct)));
         review.MapPost("/{clientId}/name", Rename);
         review.MapPost("/{clientId}/tier", SetTier);
         review.MapPost("/{clientId}/terms", SetTerms);
@@ -55,10 +61,22 @@ public static class MerchantReviewEndpoints
         MerchantRegistry registry, IConfiguredMerchants configured, CancellationToken cancellationToken)
     {
         var kept = await registry.ListAsync(cancellationToken);
-        return kept.Select(merchant => merchant.Details).Select(merchant => new MerchantSummaryResponse(
-                merchant.ClientId, merchant.Name, MerchantReviewView.KeptByTheGateway, merchant.Status.ToString(), merchant.Tier.ToString(), merchant.OpenedAt))
+        return kept.Select(merchant => new MerchantSummaryResponse(
+                merchant.Details.ClientId,
+                merchant.Details.Name,
+                MerchantReviewView.KeptByTheGateway,
+                merchant.Details.Status.ToString(),
+                merchant.Details.Tier.ToString(),
+                merchant.Business?.Status.ToString(),
+                merchant.Details.OpenedAt))
             .Concat(configured.All.Select(merchant => new MerchantSummaryResponse(
-                merchant.ClientId, merchant.Name, MerchantReviewView.KeptInTheSettings, merchant.Status.ToString(), merchant.Tier.ToString(), null)));
+                merchant.ClientId,
+                merchant.Name,
+                MerchantReviewView.KeptInTheSettings,
+                merchant.Status.ToString(),
+                merchant.Tier.ToString(),
+                Business: null,
+                OpenedAt: null)));
     }
 
     private static async Task<ReviewMerchantResponse> Get(
@@ -165,6 +183,7 @@ public sealed class MerchantReviewView(MerchantTermsView terms, IConfiguredMerch
         {
             KeptIn = KeptByTheGateway,
             OpenedAt = details.OpenedAt,
+            Business = ReviewMerchantBusinessResponse.From(merchant.Business),
             SignInSetAt = merchant.SignIn?.SetAt,
             Invitation = ReviewMerchantInvitationResponse.From(merchant.Invitation),
             Webhook = ReviewMerchantWebhookResponse.From(merchant.Webhook),
@@ -190,6 +209,7 @@ public sealed class MerchantReviewView(MerchantTermsView terms, IConfiguredMerch
             MerchantScheduleResponse.From(schedule),
             terms.Pricing(merchant.ClientId, fees),
             terms.Schedule(schedule),
+            Business: null,
             SignInSetAt: null,
             Invitation: null,
             configured.WebhookTarget(merchant.ClientId) is { } target

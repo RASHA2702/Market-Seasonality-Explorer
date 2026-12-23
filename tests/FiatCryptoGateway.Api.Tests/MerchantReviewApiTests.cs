@@ -13,7 +13,10 @@ public sealed class MerchantReviewApiTests(GatewayApiFactory factory) : IClassFi
     private const string Path = "/v1/review/merchants";
 
     private static readonly string[] Changes =
-        ["activate", "suspend", "resume", "name", "tier", "terms", "invitation", "sign-in/remove", $"keys/{Guid.Empty}/revoke", "webhook/remove", "return-url/remove"];
+    [
+        "activate", "suspend", "resume", $"business/{Guid.Empty}/approve", $"business/{Guid.Empty}/reject", $"business/{Guid.Empty}/revoke", "name", "tier",
+        "terms", "invitation", "sign-in/remove", $"keys/{Guid.Empty}/revoke", "webhook/remove", "return-url/remove",
+    ];
 
     [Fact]
     public async Task AReviewerOpensAMerchant_OnItsOwnTerms_AndTheGatewaysRulesFillInTheRest()
@@ -64,8 +67,8 @@ public sealed class MerchantReviewApiTests(GatewayApiFactory factory) : IClassFi
         Assert.Equal(factory.Time.GetUtcNow(), mine[0].OpenedAt);
         Assert.Equal(
             [
-                new MerchantSummaryResponse("client-a", "client-a", "Settings", "Active", "Standard", null),
-                new MerchantSummaryResponse("client-b", "client-b", "Settings", "Active", "Standard", null),
+                new MerchantSummaryResponse("client-a", "client-a", "Settings", "Active", "Standard", Business: null, OpenedAt: null),
+                new MerchantSummaryResponse("client-b", "client-b", "Settings", "Active", "Standard", Business: null, OpenedAt: null),
             ],
             list.TakeLast(2));
         Assert.Equal(2, list.Count(merchant => merchant.KeptIn == "Settings"));
@@ -272,6 +275,7 @@ public sealed class MerchantReviewApiTests(GatewayApiFactory factory) : IClassFi
         Assert.Equal((new MerchantFeesResponse(null, "2.00", null), "2.00"), (shown.OwnFees, shown.Pricing.FixedFee));
         Assert.Equal((new MerchantScheduleResponse("Daily", null, null), "Daily"), (shown.OwnSchedule, shown.SettlementSchedule.Mode));
         Assert.Null(shown.OpenedAt);
+        Assert.Null(shown.Business);
         Assert.Equal((new ReviewMerchantWebhookResponse("https://acme.example", null, null), "https://acme.example/thanks"), (shown.Webhook, shown.ReturnUrl));
         Assert.Equal((null, null), ((await GetAsync(reviewer, "client-b")).Webhook, (await GetAsync(reviewer, "client-b")).ReturnUrl));
         Assert.Empty(shown.Keys);

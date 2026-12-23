@@ -91,8 +91,9 @@ public sealed record MerchantSignInResponse(
 }
 
 /// <summary>
-/// A merchant's own account, as whoever signed in for it sees it. The merchant sets where its notifications go (<c>Webhook</c>) and where
-/// the checkout sends its customers back to (<c>ReturnUrl</c>), each null when there is none. Staff set the rest.
+/// A merchant's own account, as whoever signed in for it sees it. The merchant sends its business to be verified (<c>Business</c>), and
+/// sets where its notifications go (<c>Webhook</c>) and where the checkout sends its customers back to (<c>ReturnUrl</c>), each null when
+/// there is none. Staff set the rest.
 /// </summary>
 public sealed record OwnMerchantResponse(
     string ClientId,
@@ -102,6 +103,7 @@ public sealed record OwnMerchantResponse(
     DateTimeOffset OpenedAt,
     PricingResponse Pricing,
     SettlementScheduleResponse SettlementSchedule,
+    MerchantBusinessResponse? Business,
     MerchantWebhookResponse? Webhook,
     string? ReturnUrl);
 

@@ -6,13 +6,15 @@ using FiatCryptoGateway.Application.Merchants;
 namespace FiatCryptoGateway.Api.Endpoints;
 
 /// <summary>
-/// What a merchant sets itself once it has signed in: its API keys, where its notifications go, and where the checkout sends its
-/// customers back to. A secret is in the answer that made it and nowhere else.
+/// What a merchant does itself once it has signed in: it sends its business to be verified, and sets its API keys, where its
+/// notifications go, and where the checkout sends its customers back to. A secret is in the answer that made it and nowhere else.
 /// </summary>
 internal static class MerchantSettingsEndpoints
 {
     public static void MapMerchantSettings(this RouteGroupBuilder merchant)
     {
+        merchant.MapPost("/business", SendBusiness);
+
         merchant.MapGet("/keys", ListKeys);
         merchant.MapPost("/keys", CreateKey);
         merchant.MapPost("/keys/{keyId:guid}/revoke", RevokeKey);
@@ -32,6 +34,13 @@ internal static class MerchantSettingsEndpoints
             await settings.RemoveReturnUrlAsync(user.GetClientId(), ct);
             return Results.NoContent();
         });
+    }
+
+    private static async Task<IResult> SendBusiness(HttpContext http, ClaimsPrincipal user, BusinessVerification businesses, CancellationToken cancellationToken)
+    {
+        var request = await JsonBody.ReadAsync<SendBusinessRequest>(http, cancellationToken);
+        var sent = await businesses.SendAsync(user.GetClientId(), request.RegistrationNumber, cancellationToken);
+        return Results.Json(MerchantBusinessResponse.From(sent), statusCode: StatusCodes.Status201Created);
     }
 
     /// <summary>Every key the merchant ever made, revoked ones too, in the order they were made.</summary>

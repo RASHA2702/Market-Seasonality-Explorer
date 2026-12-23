@@ -79,9 +79,12 @@ public sealed record MerchantScheduleResponse(string? Mode, string? CutOffUtc, i
 
 /// <summary>
 /// A merchant in the reviewer's list. <c>KeptIn</c> is <c>Gateway</c> for one that staff opened here, or <c>Settings</c> for one written
-/// in the gateway's settings, which is always active and is changed there (<c>OpenedAt</c> is null for it).
+/// in the gateway's settings, which is always active and is changed there (<c>OpenedAt</c> is null for it). <c>Business</c> is where the
+/// business it sent last stands (<c>UnderReview</c>, <c>Approved</c>, <c>Rejected</c> or <c>Revoked</c>): null when it has sent none, and
+/// for a merchant in the settings.
 /// </summary>
-public sealed record MerchantSummaryResponse(string ClientId, string Name, string KeptIn, string Status, string Tier, DateTimeOffset? OpenedAt);
+public sealed record MerchantSummaryResponse(
+    string ClientId, string Name, string KeptIn, string Status, string Tier, string? Business, DateTimeOffset? OpenedAt);
 
 /// <summary>One of a merchant's API keys: how to tell it apart (its last four characters), and never the key or its hash.</summary>
 public sealed record ReviewMerchantKeyResponse(
@@ -112,9 +115,10 @@ public sealed record MerchantActionResponse(int Sequence, string Action, string 
 
 /// <summary>
 /// A merchant as a reviewer sees it: its own terms (<c>OwnFees</c>, <c>OwnSchedule</c>), what its next payment is priced and paid out on
-/// once the gateway's rules fill in the rest (<c>Pricing</c>, <c>SettlementSchedule</c>), since when it can sign in and the link it can
-/// set that up with (null when there is none), where its notifications go and its customers return to (null when it has none), its API
-/// keys and everything done to it, oldest first. A merchant kept in the settings has no sign-in, no keys and no history here.
+/// once the gateway's rules fill in the rest (<c>Pricing</c>, <c>SettlementSchedule</c>), the business it sent last (null when it has
+/// sent none), since when it can sign in and the link it can set that up with (null when there is none), where its notifications go and
+/// its customers return to (null when it has none), its API keys and everything done to it, oldest first. A merchant kept in the settings
+/// has no business, no sign-in, no keys and no history here.
 /// </summary>
 public sealed record ReviewMerchantResponse(
     string ClientId,
@@ -127,6 +131,7 @@ public sealed record ReviewMerchantResponse(
     MerchantScheduleResponse OwnSchedule,
     PricingResponse Pricing,
     SettlementScheduleResponse SettlementSchedule,
+    ReviewMerchantBusinessResponse? Business,
     DateTimeOffset? SignInSetAt,
     ReviewMerchantInvitationResponse? Invitation,
     ReviewMerchantWebhookResponse? Webhook,

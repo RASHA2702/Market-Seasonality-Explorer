@@ -168,7 +168,7 @@ td button { padding: 4px 10px; font-size: 13px; }
 
     <section class="card" id="merchants">
       <h2>Merchants</h2>
-      <p class="lead">Everyone with an account here. To take on a merchant, open its account, make it a link to set up its sign-in with, and activate it when it may take payments. The newest account comes first; merchants kept in the gateway’s settings come last, and are changed there.</p>
+      <p class="lead">Everyone with an account here. To take on a merchant, open its account and make it a link to set up its sign-in with. It then sends its business to be checked: you decide where the answer is not clear, and activate the merchant when it may take payments. The newest account comes first; merchants kept in the gateway’s settings come last, and are changed there.</p>
       <div id="merchant-list"></div>
       <p class="error" id="merchant-error" role="alert" hidden></p>
       <div id="merchant-link" aria-live="polite"></div>
@@ -692,11 +692,15 @@ td button { padding: 4px 10px; font-size: 13px; }
   function renderMerchants(merchants) {
     const count = (status) => merchants.filter((merchant) => merchant.status === status).length;
     const [waiting, suspended] = [count('Onboarding'), count('Suspended')];
-    setTile('count-merchants', 'hint-merchants', String(merchants.length), '',
-      [waiting ? waiting + ' not active yet' : null, suspended ? suspended + ' suspended' : null].filter(Boolean).join(', '), false);
+    const toDecide = merchants.filter((merchant) => merchant.business === 'UnderReview').length;
+    setTile('count-merchants', 'hint-merchants', String(merchants.length), '', [
+      toDecide ? toDecide + (toDecide === 1 ? ' business' : ' businesses') + ' to decide about' : null,
+      waiting ? waiting + ' not active yet' : null, suspended ? suspended + ' suspended' : null,
+    ].filter(Boolean).join(', '), toDecide > 0);
     byId('merchant-list').replaceChildren(merchants.length
-      ? table(['Name', 'Merchant ID', 'Status', 'Opened', ''], merchants.map((merchant) => [
+      ? table(['Name', 'Merchant ID', 'Status', 'Business', 'Opened', ''], merchants.map((merchant) => [
         merchant.name, h('code', { text: merchant.clientId }), standing(merchant.status),
+        merchant.business ? businessStanding(merchant.business) : merchant.keptIn === 'Settings' ? '–' : 'Not sent yet',
         merchant.keptIn === 'Settings' ? 'In the settings' : when(merchant.openedAt),
         h('button', { type: 'button', class: 'secondary', text: 'Show', 'aria-label': 'Show ' + merchant.name, onclick: () => showMerchant(merchant.clientId) })]))
       : h('p', { class: 'empty', text: 'There are no merchants yet.' }));
@@ -709,6 +713,45 @@ td button { padding: 4px 10px; font-size: 13px; }
       renderAccount(await api(merchantPath(clientId)));
       byId('merchant-account').scrollIntoView({ block: 'nearest' });
     } catch (failure) { show(byId('merchant-error'), failure); }
+  }
+
+  // The business a merchant sent last: where it stands, and what the verification company found.
+  const businessStandings = {
+    UnderReview: ['Waiting for a decision', 'wait'], Approved: ['Verified', 'ok'], Rejected: ['Rejected', 'warn'], Revoked: ['Approval taken back', 'warn'],
+  };
+  const businessStanding = (status) => {
+    const [words, tone] = businessStandings[status] ?? [status, ''];
+    return h('span', { class: 'badge ' + tone, text: words });
+  };
+  const findingNames = {
+    OwnerInPublicOffice: 'an owner holds a public office', AddressNotConfirmed: 'its address could not be confirmed',
+    OnSanctionsList: 'it is on a sanctions list, or an owner is',
+  };
+
+  function businessItem(merchant, base) {
+    const business = merchant.business;
+    if (!business) { return h('p', { class: 'empty', text: 'It has not sent its business yet. It does that on its own page, once its sign-in is set up.' }); }
+    const waits = business.status === 'UnderReview';
+    const verified = business.status === 'Approved';
+    const canBeTakenBack = merchant.status !== 'Active' && merchant.tier === 'Standard';
+    return h('article', { class: 'item' },
+      h('div', { class: 'row' }, h('strong', { text: business.registeredName }), businessStanding(business.status),
+        h('span', { class: 'badge' + (business.nameMatch === 'Matched' ? '' : ' warn'), text: 'Name: ' + business.nameMatch.toLowerCase() })),
+      pairs([
+        ['Registration number', h('code', { text: business.registrationNumber })],
+        ['Found', business.findings.length ? business.findings.map((finding) => findingNames[finding] ?? finding).join('; ') : 'nothing'],
+        ['Checked by', business.provider + ' (' + business.reference + ')'],
+        ['Sent', when(business.sentAt)],
+        waits ? null : [businessStandings[business.status]?.[0] ?? business.status, when(business.since)],
+      ]),
+      waits && !business.canBeApproved ? h('p', { class: 'help', text: 'A business that is on a sanctions list, or whose owner is, cannot be approved.' }) : null,
+      verified && !canBeTakenBack ? h('p', { class: 'help', text: 'To take the approval back, suspend the merchant and put it on the standard limits first.' }) : null,
+      h('div', { class: 'decisions' },
+        waits && business.canBeApproved ? decision('Approve', base + '/business/' + business.checkId + '/approve', { note: 'The merchant’s business is verified then.' }) : null,
+        waits ? decision('Reject', base + '/business/' + business.checkId + '/reject', {
+          danger: true, note: 'The merchant is told that its business was not accepted, and not why. It can send another.' }) : null,
+        verified && canBeTakenBack ? decision('Take the approval back', base + '/business/' + business.checkId + '/revoke', {
+          quiet: true, danger: true, note: 'The merchant is told that its business is not accepted, and not why. It can send another.' }) : null));
   }
 
   // The account of the merchant being looked at: an answer about another one came too late.
@@ -755,6 +798,8 @@ td button { padding: 4px 10px; font-size: 13px; }
           merchant.webhook ? decision('Stop its notifications', base + '/webhook/remove', { quiet: true, danger: true, note: 'Its server is told nothing until it sets an address again.' }) : null,
           merchant.returnUrl ? decision('Remove the return address', base + '/return-url/remove', { quiet: true, danger: true, note: 'The payment page then shows its customers no way back.' }) : null) : null),
       ...(kept ? [
+        h('h3', { text: 'Business' }),
+        businessItem(merchant, base),
         h('h3', { text: 'API keys' }),
         ...(inUse.length ? inUse.map((key) => h('article', { class: 'item' },
           h('div', { class: 'row' }, h('strong', { text: key.label ?? 'Key' }), ending(key)),
@@ -772,7 +817,7 @@ td button { padding: 4px 10px; font-size: 13px; }
     ].filter(Boolean));
   }
 
-  const limitNames = { Standard: 'Standard', Verified: 'Verified: the higher limits' };
+  const limitNames = { Standard: 'Standard', Verified: 'Higher' };
 
   const merchantActionNames = {
     Opened: 'Account opened', Activated: 'Activated', Suspended: 'Suspended', Resumed: 'Resumed', Renamed: 'Name changed', TierChanged: 'Limits changed',

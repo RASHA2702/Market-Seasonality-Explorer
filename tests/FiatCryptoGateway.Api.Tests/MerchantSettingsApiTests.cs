@@ -220,6 +220,7 @@ public sealed class MerchantSettingsApiTests(GatewayApiFactory factory) : IClass
         {
             foreach (var (method, path) in new[]
             {
+                (HttpMethod.Post, "/v1/account/business"),
                 (HttpMethod.Get, Keys), (HttpMethod.Post, Keys), (HttpMethod.Post, $"{Keys}/{kept.KeyId}/revoke"),
                 (HttpMethod.Put, Webhook), (HttpMethod.Delete, Webhook), (HttpMethod.Post, WebhookSecret),
                 (HttpMethod.Put, ReturnUrl), (HttpMethod.Delete, ReturnUrl),

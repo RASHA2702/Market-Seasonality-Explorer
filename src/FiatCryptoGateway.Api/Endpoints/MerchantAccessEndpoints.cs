@@ -81,6 +81,7 @@ public static class MerchantAccessEndpoints
             details.OpenedAt,
             terms.Pricing(details.ClientId, details.Fees),
             terms.Schedule(details.Schedule),
+            MerchantBusinessResponse.From(merchant.Business),
             MerchantWebhookResponse.From(merchant.Webhook),
             details.ReturnUrl);
     }

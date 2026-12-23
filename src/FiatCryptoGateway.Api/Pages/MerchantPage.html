@@ -402,7 +402,7 @@ a { color: var(--accent); }
     byId('details-now').replaceChildren(pairs([
       ['Merchant ID', h('code', { text: account.clientId })],
       ['Name', account.name],
-      ['Limits', account.tier === 'Verified' ? 'Verified: the higher limits' : 'Standard'],
+      ['Limits', account.tier === 'Verified' ? 'Higher' : 'Standard'],
       ['Our fee', priceWords(account.pricing)],
       ['You are paid', payoutWords(account.settlementSchedule)],
       ['Opened', when(account.openedAt)],
