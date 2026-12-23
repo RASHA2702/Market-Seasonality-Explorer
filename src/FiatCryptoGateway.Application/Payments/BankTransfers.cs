@@ -118,7 +118,8 @@ public sealed record BankCreditReturn(string ReturnReference, DateTimeOffset Ret
 /// The rail for bank transfers. Besides taking a payment's account and refunding it like any rail, it is where the gateway reads
 /// the money that arrives at its bank and where it sends money back. The feed delivers a credit at least once, until the gateway
 /// acknowledges it, so the gateway keeps each credit once however often it is delivered. Money is sent back whole and at most once
-/// for a credit: asking again for the same credit gives the same answer.
+/// for a credit: asking again for the same credit gives the same answer. A bank that does not answer in time is a
+/// <see cref="TimeoutException"/>, never an <see cref="OperationCanceledException"/>.
 /// </summary>
 public interface IBankTransferRail : IPaymentRail
 {

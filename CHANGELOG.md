@@ -1,5 +1,21 @@
 # Change log
 
+## 2026-12-23 — A partner that is slow to answer cannot stop the gateway
+
+- **A partner's timeout is no longer taken for an order to stop.** An HTTP client reports its own timeout in the same way as a
+  cancelled request. The background work would have taken the first such timeout for a shutdown, and the whole API would have stopped with
+  it. Now only a real stop ends a background job. Anything else is logged, and the next pass runs as usual.
+- **The rest of the gateway treats it like any partner that does not answer.** One payment, order, refund or bank credit that times out
+  does not keep the ones behind it waiting; it is tried again on the next pass. A refund a merchant asked for stays pending instead of
+  ending in an error that invites a second one. A screening that times out leaves the payment or the wallet to a person, and a check
+  somebody waits for answers "try again later".
+- **A customer who leaves, or a gateway that is stopping, is still not a failure:** nothing is decided about the payment, and the next
+  pass goes on with it.
+- **The rule for a real adapter** is in `docs/partner-integration.md` and on every partner port: a partner that does not answer in time is a
+  `TimeoutException`, never an `OperationCanceledException`.
+- **Nothing changes in the sandbox:** its simulated partners never reported a timeout that way.
+- **Checked by breaking it on purpose:** the numbers are in the commit messages.
+
 ## 2026-12-23 — M6, third part: a merchant's business is checked before it takes payments
 
 - **No payments without a verified business.** On its page a merchant sends the number its business is registered under, and a

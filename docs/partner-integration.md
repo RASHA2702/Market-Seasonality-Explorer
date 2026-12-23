@@ -62,6 +62,58 @@ Other changes:
 - **Compliance**: the gateway's own checks (country, KYC level, limits) still run before the customer is sent
   to pay; the partner's KYC, wallet screening and Travel Rule apply on its side.
 
+## When a partner does not answer in time
+
+This rule holds for every adapter, whichever port it implements (`Application/Ports`, a payment rail, the alert emails):
+
+**A partner that does not answer in time is a failure. The adapter reports it as a `TimeoutException`, never as an
+`OperationCanceledException`.** That one says something else: whoever asked has given up, because the customer left or
+the gateway is stopping.
+
+`HttpClient` breaks the rule by itself. It reports its own timeout as a `TaskCanceledException`, which is an
+`OperationCanceledException`, so a slow partner looks like a gateway that is told to stop. An adapter that uses it sets a
+timeout on every call and converts what comes out:
+
+```csharp
+try
+{
+    using var response = await client.SendAsync(request, cancellationToken);
+    // ...
+}
+catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
+{
+    throw new TimeoutException("The partner did not answer in time.", exception);
+}
+```
+
+Only the caller's own token can tell the two apart, so the filter asks that and not the exception. When the caller did
+cancel, the exception goes through as it is.
+
+The timeout has to cover the whole answer. With `HttpCompletionOption.ResponseHeadersRead`, `HttpClient.Timeout` ends at
+the headers: a partner that stops halfway through its answer then keeps a background job waiting for good.
+
+What the gateway does with a partner's failure (built):
+
+- **Background work** logs it, leaves that payment, order or refund as it was, goes on with the others, and asks again on
+  its next pass.
+- **Screening** a customer or a wallet: the payment or the wallet waits for a person.
+- **A check somebody waits for** (a payout account, a business, a payout a reviewer sends again): nothing is kept, and the
+  answer is `503`, try again later.
+- **A customer who is paying** is told that a charge could not be confirmed. For this, a payment rail answers
+  `RailOutcome.Failed` when a payment is started or authenticated, instead of throwing.
+
+What the adapter has to take care of:
+
+- **No answer does not mean that nothing happened.** The partner may have taken the money, and only its answer was lost.
+  The gateway asks again with the same identifier (each port says which: the order, the payment, the payout's attempt, the
+  refund's key). The adapter gives it to the partner as the idempotency key, so that asking again finds what was already
+  done and does not do it twice.
+- **The gateway's own net is not a reason to skip the rule.** Where the gateway catches a partner's failure, it lets a
+  cancellation through only if its own token was cancelled (`Cancellation.IsCancellationBy`), so a timeout that an adapter
+  forgot to convert does not stop a worker either. But the net is only in those places; every call goes through the adapter.
+- **Each adapter has a test** against a server that takes the connection and never answers. The call ends in a
+  `TimeoutException`; when the caller cancels first, it ends in an `OperationCanceledException`.
+
 ## Questions to ask each candidate
 
 1. FIU-IND registration: the registered entity and its reference, to check against the official list.

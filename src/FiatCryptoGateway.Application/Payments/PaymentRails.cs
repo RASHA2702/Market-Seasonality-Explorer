@@ -133,6 +133,9 @@ public sealed class RailPaymentRequest(Guid attemptId, Guid orderId, Money amoun
 /// One payment network the processor can use, for one payment method: a card network, UPI, a bank. The sandbox has a
 /// simulated rail for each. Going live means writing a real adapter for this interface, and getting the agreements and
 /// licences that need; the processor does not change.
+/// A network that cannot be reached or does not answer in time is <see cref="RailOutcome.Failed"/> while the customer is paying
+/// (<see cref="StartAsync"/>, <see cref="CompleteAuthenticationAsync"/>), so that they are told a charge could not be confirmed. The
+/// other calls throw then: a <see cref="TimeoutException"/> for no answer in time, never an <see cref="OperationCanceledException"/>.
 /// </summary>
 public interface IPaymentRail
 {

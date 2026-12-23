@@ -31,6 +31,10 @@ public interface IAlertSource
 
 public sealed record AlertMessage(IReadOnlyList<string> To, string From, string Subject, string Body);
 
+/// <summary>
+/// Sends the alert emails. A mail server that does not answer in time is a <see cref="TimeoutException"/>, never an
+/// <see cref="OperationCanceledException"/>.
+/// </summary>
 public interface IAlertSender
 {
     Task SendAsync(AlertMessage message, CancellationToken cancellationToken);

@@ -12,8 +12,15 @@ namespace FiatCryptoGateway.Application.Ports;
 
 // Each interface is a seam for a real partner. This build ships only sandbox implementations;
 // a production adapter (PSP, exchange, custodian, KYC vendor) implements the same interface.
+//
+// One rule holds for every adapter: a partner that does not answer in time is a failure, and the adapter reports it as a
+// TimeoutException. An OperationCanceledException says something else: the caller gave up. HttpClient throws one for its own
+// timeout, so an adapter converts it. How, and why: docs/partner-integration.md, "When a partner does not answer in time".
 
-/// <summary>Market prices with honest observed/available timestamps.</summary>
+/// <summary>
+/// Market prices with honest observed/available timestamps. A feed that does not answer in time is a <see cref="TimeoutException"/>,
+/// never an <see cref="OperationCanceledException"/>.
+/// </summary>
 public interface IPriceFeed
 {
     /// <summary>A contiguous route, for example INR→USD then USD→USDC@ethereum.</summary>
@@ -22,7 +29,10 @@ public interface IPriceFeed
 
 public sealed record FiatPaymentSession(string SessionId, Uri CheckoutUrl);
 
-/// <summary>Collects fiat from customers: a card acquirer, bank-transfer or local-payment-rail provider.</summary>
+/// <summary>
+/// Collects fiat from customers: a card acquirer, bank-transfer or local-payment-rail provider. One that does not answer in time is a
+/// <see cref="TimeoutException"/>, never an <see cref="OperationCanceledException"/>.
+/// </summary>
 public interface IFiatPaymentProvider
 {
     string Name { get; }
@@ -33,7 +43,10 @@ public interface IFiatPaymentProvider
     Task<FiatRefund> RefundAsync(PaymentOrder order, Money amount, CancellationToken cancellationToken);
 }
 
-/// <summary>Buys crypto with fiat: an exchange or OTC desk.</summary>
+/// <summary>
+/// Buys crypto with fiat: an exchange or OTC desk. One that does not answer in time is a <see cref="TimeoutException"/>, never an
+/// <see cref="OperationCanceledException"/>.
+/// </summary>
 public interface ILiquidityProvider
 {
     string Name { get; }
@@ -42,7 +55,10 @@ public interface ILiquidityProvider
     Task<LiquidityExecution> BuyAsync(PaymentOrder order, CancellationToken cancellationToken);
 }
 
-/// <summary>Holds crypto and sends it on-chain: a custodian or a self-custody wallet service.</summary>
+/// <summary>
+/// Holds crypto and sends it on-chain: a custodian or a self-custody wallet service. One that does not answer in time is a
+/// <see cref="TimeoutException"/>, never an <see cref="OperationCanceledException"/>.
+/// </summary>
 public interface ICustodyProvider
 {
     string Name { get; }
@@ -58,13 +74,19 @@ public interface ICustodyProvider
     Task<CryptoTransfer> SendAsync(PaymentOrder order, CancellationToken cancellationToken);
 }
 
-/// <summary>KYC status and sanctions screening of customers, as held by the KYC provider.</summary>
+/// <summary>
+/// KYC status and sanctions screening of customers, as held by the KYC provider. A provider that does not answer in time is a
+/// <see cref="TimeoutException"/>, never an <see cref="OperationCanceledException"/>: the payment then waits for a person.
+/// </summary>
 public interface ICustomerDirectory
 {
     Task<CustomerProfile?> FindAsync(string clientId, string customerId, CancellationToken cancellationToken);
 }
 
-/// <summary>Blockchain-analytics screening of destination wallets.</summary>
+/// <summary>
+/// Blockchain-analytics screening of destination wallets. A screening that does not answer in time is a <see cref="TimeoutException"/>,
+/// never an <see cref="OperationCanceledException"/>: the payment or the wallet then waits for a person.
+/// </summary>
 public interface IWalletScreening
 {
     Task<WalletScreeningResult> ScreenAsync(Asset asset, string address, CancellationToken cancellationToken);
@@ -361,7 +383,9 @@ public interface IBeneficiaryDirectory
     /// <summary>
     /// Checks that the account or UPI address exists and is open, and says whose it is and what the partner's screening of the
     /// holder found. Returns null when there is no such open account. <paramref name="expectedName"/> is the name the merchant
-    /// is known by, for the partner's own name check. Throws when the partner cannot be reached.
+    /// is known by, for the partner's own name check. Throws when the partner cannot be reached or does not answer in time; not an
+    /// <see cref="OperationCanceledException"/>, which means that the request itself was given up (an HTTP client reports its own
+    /// timeout as one).
     /// </summary>
     Task<BeneficiaryCheck?> CheckAsync(BeneficiaryDetails details, string expectedName, CancellationToken cancellationToken);
 }
@@ -414,7 +438,10 @@ public sealed class PayoutDestinationConcurrencyException : Exception
     }
 }
 
-/// <summary>A provider's daily settlement report: what it says it collected, refunded or delivered.</summary>
+/// <summary>
+/// A provider's daily settlement report: what it says it collected, refunded or delivered. A provider that does not answer in time is a
+/// <see cref="TimeoutException"/>, never an <see cref="OperationCanceledException"/>.
+/// </summary>
 public interface ISettlementReportSource
 {
     string Provider { get; }

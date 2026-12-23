@@ -12,7 +12,8 @@ public sealed record ObservedDeposit(string TransactionHash, string FromAddress,
 /// <summary>
 /// The custody partner for payments made in crypto: it allocates a deposit address for each payment, reports what arrives
 /// there, and sends crypto on the gateway's behalf. The partner holds the keys; the gateway never does. Every call that
-/// moves crypto must be idempotent on the payment ID: a retry never sends twice.
+/// moves crypto must be idempotent on the payment ID: a retry never sends twice. A partner that does not answer in time is a
+/// <see cref="TimeoutException"/>, never an <see cref="OperationCanceledException"/>.
 /// </summary>
 public interface ICryptoPaymentProvider
 {

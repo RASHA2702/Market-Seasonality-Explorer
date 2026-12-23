@@ -5,7 +5,8 @@ namespace FiatCryptoGateway.Application.Ports;
 
 /// <summary>
 /// The exchange that buys a customer's stablecoin for rupees. The gateway never holds the crypto: the partner that holds it sells
-/// it. A real adapter (an exchange, or the custody partner's own desk) implements this seam; the sandbox ships a simulation.
+/// it. A real adapter (an exchange, or the custody partner's own desk) implements this seam; the sandbox ships a simulation. An
+/// exchange that does not answer in time is a <see cref="TimeoutException"/>, never an <see cref="OperationCanceledException"/>.
 /// </summary>
 public interface IExchangeProvider
 {
@@ -45,7 +46,8 @@ public sealed record PayoutProgress(PayoutOutcome Outcome, DateTimeOffset? At, s
 
 /// <summary>
 /// The network a merchant's rupees are sent over (UPI, IMPS, NEFT, RTGS), reached through a payout partner. A real adapter
-/// implements this seam; the sandbox ships a simulation with the rails' processing times and charges.
+/// implements this seam; the sandbox ships a simulation with the rails' processing times and charges. A network that does not
+/// answer in time is a <see cref="TimeoutException"/>, never an <see cref="OperationCanceledException"/>.
 /// </summary>
 public interface IPayoutNetwork
 {
@@ -53,7 +55,8 @@ public interface IPayoutNetwork
 
     /// <summary>
     /// Sends the rupees. Idempotent per payment and attempt: the same <see cref="PayoutRequest.Attempt"/> asked again returns the
-    /// payout already accepted. Throws when the network cannot be reached; nothing was sent then.
+    /// payout already accepted. Throws when the network cannot be reached or does not answer in time. It may have accepted the payout
+    /// all the same, and asking again for the same attempt finds it.
     /// </summary>
     Task<PayoutSent> SendAsync(PayoutRequest request, CancellationToken cancellationToken);
 
