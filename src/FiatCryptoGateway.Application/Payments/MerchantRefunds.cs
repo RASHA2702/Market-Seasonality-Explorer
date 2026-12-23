@@ -222,7 +222,7 @@ public sealed partial class MerchantRefundService(
         {
             return await SendAsync(recorded.RefundId, cancellationToken);
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (Exception exception) when (!exception.IsCancellationBy(cancellationToken))
         {
             LogRefundWaiting(logger, exception, recorded.RefundId, recorded.OrderId);
             return recorded;

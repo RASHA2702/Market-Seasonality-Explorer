@@ -314,10 +314,13 @@ public sealed class BankTransferPaymentTests
         Assert.Equal(0m, await UnmatchedBalanceAsync(h)); // held, then sent back: nothing is left held
     }
 
-    [Fact]
-    public async Task ADuplicateDelivery_IsKeptOnce_AndOnlyPaysOnce()
+    [Theory]
+    [InlineData(typeof(HttpRequestException))]
+    [InlineData(typeof(TaskCanceledException))] // how an HTTP client reports its own timeout
+    public async Task ADuplicateDelivery_IsKeptOnce_AndOnlyPaysOnce(Type error)
     {
         using var h = new ProcessorHarness();
+        h.TransferRail.Failure = Failures.Of(error);
         var order = await h.CreateOrderAsync();
         var transfer = await h.StartTransferAsync(order);
         var sent = h.TransferNetwork.Send(await h.AccountOfAsync(transfer), order.Quote.SourceAmount, TransferNetwork.Imps, null);
@@ -333,10 +336,16 @@ public sealed class BankTransferPaymentTests
         Assert.Equal(1, await h.LedgerEntriesAsync(order, EntryKinds.FiatReceived));
     }
 
-    [Fact]
-    public async Task ABankThatDoesNotAnswer_IsRetriedOnTheNextSweep_AndTheRestOfTheSweepGoesOn()
+    [Theory]
+    [InlineData(typeof(HttpRequestException))]
+    [InlineData(typeof(TaskCanceledException))] // how an HTTP client reports its own timeout
+    public async Task ABankThatDoesNotAnswer_IsRetriedOnTheNextSweep_AndTheRestOfTheSweepGoesOn(Type error)
     {
         using var h = new ProcessorHarness();
+        h.TransferRail.Failure = Failures.Of(error);
+        var held = h.TransferNetwork.Send("9200999999999999", new Money(300m, Fixtures.Inr), TransferNetwork.Imps, null); // an account that is none of ours
+        h.TransferRail.FailReturns = 1;
+        await h.Processor.SweepAsync(None); // kept and held, but not sent back yet
         var order = await h.CreateOrderAsync();
         var transfer = await h.StartTransferAsync(order);
         h.TransferNetwork.Send(await h.AccountOfAsync(transfer), order.Quote.SourceAmount, TransferNetwork.Imps, null);
@@ -348,7 +357,9 @@ public sealed class BankTransferPaymentTests
         var down = await h.Processor.SweepAsync(None);
         var up = await h.Processor.SweepAsync(None);
 
-        Assert.Equal(new SweepResult(Expired: 1, 0, 0, 0, Failed: 1, Credits: 0), down); // the bank did not answer, and the UPI attempt was still ended
+        // The bank did not say what came in. The money held before was still sent back, and the UPI attempt was still ended.
+        Assert.Equal(new SweepResult(Expired: 1, 0, 0, 0, Failed: 1, Credits: 1), down);
+        await AssertSentBackAsync(h, held, BankCreditReturnReasons.UnknownReference, null);
         Assert.Equal(PaymentAttemptStatus.Expired, (await h.StoredAsync(upi)).Status);
         Assert.Equal(new SweepResult(0, 0, 0, 0, 0, Credits: 3), up); // the credit is still there to be read next time
         Assert.Equal(PaymentAttemptStatus.Captured, (await h.StoredAsync(transfer)).Status);
@@ -568,10 +579,13 @@ public sealed class BankTransferPaymentTests
         Assert.Equal(0, h.TransferRail.CaptureCalls);
     }
 
-    [Fact]
-    public async Task AReturnThatFails_IsRetried_AndTheMoneyIsHeldInTheBooksUntilItIsSentBack()
+    [Theory]
+    [InlineData(typeof(HttpRequestException))]
+    [InlineData(typeof(TaskCanceledException))] // how an HTTP client reports its own timeout
+    public async Task AReturnThatFails_IsRetried_AndTheMoneyIsHeldInTheBooksUntilItIsSentBack(Type error)
     {
         using var h = new ProcessorHarness();
+        h.TransferRail.Failure = Failures.Of(error);
         var sent = h.TransferNetwork.Send("9200999999999999", new Money(300m, Fixtures.Inr), TransferNetwork.Imps, null);
         h.TransferRail.FailReturns = 1;
 
@@ -682,18 +696,24 @@ public sealed class BankTransferPaymentTests
         Assert.Empty(secondDay.Discrepancies);
     }
 
-    [Fact]
-    public async Task ACreditTheStoreCannotKeep_IsNotAcknowledged_SoTheBankReportsItAgain_AndNothingIsLost()
+    [Theory]
+    [InlineData(typeof(TimeoutException))]
+    [InlineData(typeof(TaskCanceledException))]
+    public async Task ACreditTheStoreCannotKeep_IsNotAcknowledged_SoTheBankReportsItAgain_AndNothingIsLost(Type error)
     {
         using var h = new ProcessorHarness();
+        h.CreditStore.Failure = Failures.Of(error);
         var order = await h.CreateOrderAsync();
         var transfer = await h.StartTransferAsync(order);
         var sent = h.TransferNetwork.Send(await h.AccountOfAsync(transfer), order.Quote.SourceAmount, TransferNetwork.Imps, null);
-        h.CreditStore.FailAdds = 1; // the database does not answer when the credit is to be kept
+        h.Time.Advance(TimeSpan.FromSeconds(1));
+        var other = h.TransferNetwork.Send("9200999999999999", new Money(300m, Fixtures.Inr), TransferNetwork.Imps, null); // an account that is none of ours
+        h.CreditStore.FailAdds = 1; // the database does not answer when the first credit is to be kept
 
         var first = await h.Processor.SweepAsync(None);
 
-        Assert.Equal(new SweepResult(0, 0, 0, 0, Failed: 1, Credits: 0), first);
+        Assert.Equal(new SweepResult(0, 0, 0, 0, Failed: 1, Credits: 3), first); // the other one was kept, held and sent back
+        await AssertSentBackAsync(h, other, BankCreditReturnReasons.UnknownReference, null);
         Assert.Null(await h.Credits.FindByBankIdAsync(sent.BankCreditId, None));
         Assert.Single(await h.TransferNetwork.PollCreditsAsync(10, None)); // not acknowledged: the bank still reports it
 
@@ -704,10 +724,13 @@ public sealed class BankTransferPaymentTests
         Assert.Equal(1, await h.LedgerEntriesAsync(order, EntryKinds.FiatReceived));
     }
 
-    [Fact]
-    public async Task AStoreThatCannotBeListed_IsLoggedAndCounted_AndTheRestOfTheSweepGoesOn()
+    [Theory]
+    [InlineData(typeof(TimeoutException))]
+    [InlineData(typeof(TaskCanceledException))]
+    public async Task AStoreThatCannotBeListed_IsLoggedAndCounted_AndTheRestOfTheSweepGoesOn(Type error)
     {
         using var h = new ProcessorHarness();
+        h.CreditStore.Failure = Failures.Of(error);
         var upi = await h.StartUpiAsync(await h.CreateOrderAsync()); // its ten minutes run out in this sweep
         var order = await h.CreateOrderAsync();
         var transfer = await h.StartTransferAsync(order);
@@ -727,10 +750,13 @@ public sealed class BankTransferPaymentTests
         Assert.Equal(PaymentAttemptStatus.Captured, (await h.StoredAsync(transfer)).Status);
     }
 
-    [Fact]
-    public async Task ACreditThatFails_IsLogged_AndDoesNotStopTheOthers_AndIsDecidedNextTime()
+    [Theory]
+    [InlineData(typeof(TimeoutException))]
+    [InlineData(typeof(TaskCanceledException))]
+    public async Task ACreditThatFails_IsLogged_AndDoesNotStopTheOthers_AndIsDecidedNextTime(Type error)
     {
         using var h = new ProcessorHarness();
+        h.CreditStore.Failure = Failures.Of(error);
         var first = h.TransferNetwork.Send("9200999999999991", new Money(100m, Fixtures.Inr), TransferNetwork.Imps, null);
         h.Time.Advance(TimeSpan.FromSeconds(1));
         var second = h.TransferNetwork.Send("9200999999999992", new Money(200m, Fixtures.Inr), TransferNetwork.Imps, null);
@@ -747,6 +773,31 @@ public sealed class BankTransferPaymentTests
 
         Assert.Equal(new SweepResult(0, 0, 0, 0, 0, Credits: 2), two); // held and sent back
         await AssertSentBackAsync(h, first, BankCreditReturnReasons.UnknownReference, null);
+    }
+
+    [Theory]
+    [InlineData("reading what the bank reports")]
+    [InlineData("keeping a credit")]
+    [InlineData("telling the bank what is kept")]
+    [InlineData("listing the credits kept")]
+    [InlineData("sending a credit back")]
+    public async Task AStopInTheMiddleOfASweep_EndsItThere_IsNotAFailure_AndTheNextSweepFinishesTheWork(string underWay)
+    {
+        using var h = new ProcessorHarness();
+        var sent = h.TransferNetwork.Send("9200999999999999", new Money(300m, Fixtures.Inr), TransferNetwork.Imps, null); // an account that is none of ours
+        using var stop = new CancellationTokenSource();
+        h.TransferRail.Failure = h.CreditStore.Failure = Failures.GivenUpBy(stop);
+        h.TransferRail.FailPolls = underWay == "reading what the bank reports" ? 1 : 0;
+        h.CreditStore.FailAdds = underWay == "keeping a credit" ? 1 : 0;
+        h.TransferRail.FailAcknowledgements = underWay == "telling the bank what is kept" ? 1 : 0;
+        h.CreditStore.FailLists = underWay == "listing the credits kept" ? 1 : 0;
+        h.TransferRail.FailReturns = underWay == "sending a credit back" ? 1 : 0;
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => h.Processor.SweepAsync(stop.Token));
+
+        Assert.DoesNotContain(h.Logs.Lines, line => line.Contains(nameof(OperationCanceledException), StringComparison.Ordinal));
+        await h.Processor.SweepAsync(None);
+        await AssertSentBackAsync(h, sent, BankCreditReturnReasons.UnknownReference, null);
     }
 
     [Fact]

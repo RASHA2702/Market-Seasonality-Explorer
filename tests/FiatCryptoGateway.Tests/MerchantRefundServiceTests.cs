@@ -236,12 +236,15 @@ public sealed class MerchantRefundServiceTests : IDisposable
         Assert.Equal(MerchantRefundStatus.Succeeded, (await h.Refunds.RefundAsync(Client, second.OrderId, new RefundCommand(4_000m, "INR", "Returned."), None)).Status);
     }
 
-    [Fact]
-    public async Task WhenTheNetworkIsDown_TheRefundWaits_AndTheSweepSendsItOnce()
+    [Theory]
+    [InlineData(typeof(HttpRequestException))]
+    [InlineData(typeof(TaskCanceledException))] // how an HTTP client reports its own timeout
+    public async Task WhenTheNetworkIsDown_TheRefundWaits_AndTheSweepSendsItOnce(Type error)
     {
         var order = await _h.CompletedOrderAsync();
         await DrainRefundMessagesAsync();
         _h.CardRail.FailRefunds = 2;
+        _h.CardRail.Failure = Failures.Of(error);
 
         var refund = await Refund(order, 2_500m);
 
@@ -258,6 +261,22 @@ public sealed class MerchantRefundServiceTests : IDisposable
         Assert.Equal(1, await _h.LedgerEntriesAsync(order, EntryKinds.FiatRefunded));
         Assert.Equal([(2, "Succeeded")], (await DrainRefundMessagesAsync()).Select(message => (message.Sequence, StatusOf(message))));
         Assert.Equal(3, _h.CardRail.RefundCalls);
+    }
+
+    [Fact]
+    public async Task AMerchantWhoGivesUpWaiting_StillHasTheRefund_AndTheSweepSendsIt()
+    {
+        var order = await _h.CompletedOrderAsync();
+        using var merchant = new CancellationTokenSource();
+        _h.CardRail.FailRefunds = 1;
+        _h.CardRail.Failure = Failures.GivenUpBy(merchant);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => _h.Refunds.RefundAsync(Client, order.OrderId, new RefundCommand(2_500m, "INR", "Item returned by the customer."), merchant.Token));
+
+        Assert.DoesNotContain(_h.Logs.Lines, line => line.Contains(nameof(OperationCanceledException), StringComparison.Ordinal));
+        Assert.Equal(MerchantRefundStatus.Pending, Assert.Single(await _h.Refunds.ListAsync(Client, order.OrderId, None)).Status);
+        Assert.Equal(new RefundSweepResult(1, 0), await _h.Refunds.SendPendingAsync(None));
     }
 
     [Fact]

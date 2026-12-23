@@ -136,7 +136,7 @@ public sealed partial class PaymentProcessor
                 Tally(await SweepCreditAsync(held, (credit, token) => ReturnCreditAsync(rail, credit, token), cancellationToken));
             }
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (Exception exception) when (!exception.IsCancellationBy(cancellationToken))
         {
             LogCreditSweepAborted(logger, exception);
             failed++;
@@ -161,7 +161,7 @@ public sealed partial class PaymentProcessor
         {
             reported = await rail.PollCreditsAsync(batch, cancellationToken);
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (Exception exception) when (!exception.IsCancellationBy(cancellationToken))
         {
             LogCreditFeedFailed(logger, exception);
             return new CreditSweep(0, 1);
@@ -196,7 +196,7 @@ public sealed partial class PaymentProcessor
                 LogCreditRefused(logger, BankCredit.IsValidBankCreditId(item.BankCreditId) ? item.BankCreditId : "(unusable identifier)", exception.ParamName ?? "(unknown)");
                 failed++;
             }
-            catch (Exception exception) when (exception is not OperationCanceledException)
+            catch (Exception exception) when (!exception.IsCancellationBy(cancellationToken))
             {
                 LogCreditNotKept(logger, exception);
                 failed++;
@@ -209,7 +209,7 @@ public sealed partial class PaymentProcessor
             {
                 await rail.AcknowledgeCreditsAsync(kept, cancellationToken);
             }
-            catch (Exception exception) when (exception is not OperationCanceledException)
+            catch (Exception exception) when (!exception.IsCancellationBy(cancellationToken))
             {
                 // Harmless: the bank reports them again, and each is kept once however often it is reported.
                 LogCreditFeedFailed(logger, exception);
@@ -243,7 +243,7 @@ public sealed partial class PaymentProcessor
         {
             return Swept.Skipped; // changed since it was listed: another sweep is deciding it, and the next one sees where it stands
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (Exception exception) when (!exception.IsCancellationBy(cancellationToken))
         {
             LogCreditSweepFailed(logger, exception, item.CreditId);
             return Swept.Failed;
