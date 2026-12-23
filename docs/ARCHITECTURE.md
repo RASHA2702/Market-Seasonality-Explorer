@@ -216,6 +216,8 @@ not the customer.
   fails, the claim is released so the provider's retry is not lost.
 - Liquidity, custody and refund calls must be idempotent per order ID: a retried send never sends twice.
   The sandbox enforces this and a test reprocesses completed orders to prove it.
+- A payout of rupees is idempotent per payment and attempt number, whichever account it is sent to. After a lost answer the
+  next send therefore finds the payout that was taken, and the gateway records the account the network's answer names.
 
 ## Payment processor
 

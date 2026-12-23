@@ -1,5 +1,22 @@
 # Change log
 
+## 2026-12-23 — A payout is on record for the account it went to
+
+- **The record names the account that got the money.** The payout network could take a payout in rupees while its answer got lost. If the
+  payout was then sent to another account, the network rightly paid only the first one, but the gateway recorded the second. Now the
+  network's answer says which account its payout goes to, and that one is recorded. Nothing was ever paid twice.
+- **A reviewer is told when a decision could not be carried out.** If the network had already taken the payout for another account, the
+  gateway records that payout, follows it, and refuses the decision (`PAYOUT_ALREADY_SENT`). If the bank sends it back, the reviewer can
+  decide again.
+- **Nobody is told "not sent" when nobody can know.** When the network does not answer, the reviewer's message, the urgent alerts and the
+  console now say that it has not confirmed a payout. A merchant who is paid by hand at that point could be paid twice.
+- **The log names the reviewer and the decision** when the network did not answer. Before, that left no trace.
+- **For a real adapter:** `docs/partner-integration.md` says what the payout network's answer has to contain, and what to ask a partner about
+  repeated requests.
+- **Known limits:** if the merchant withdraws the account right after the network took such a payout, the gateway finds it only when a
+  reviewer sends the payout to another account. Until then the daily reconciliation reports it, with an urgent alert.
+- **Nothing changes in the sandbox by itself:** its simulated network always answers. No migration is needed.
+
 ## 2026-12-23 — A partner that is slow to answer cannot stop the gateway
 
 - **A partner's timeout is no longer taken for an order to stop.** An HTTP client reports its own timeout in the same way as a
