@@ -77,6 +77,7 @@ jobs:
             echo "Gateway__ApiKeys__Clients__0__ClientId=ci-merchant"
             echo "Gateway__ApiKeys__Clients__0__KeySha256=$(printf '%s' "$merchant_key" | sha256sum | cut -d' ' -f1)"
             echo "Gateway__Checkout__LinkSecret=$(openssl rand -hex 32)"
+            echo "Gateway__Secrets__Key=$(openssl rand -base64 32)"
             echo "Gateway__Settlement__CoolingOffHours=0"
           } > gateway.env
           # A throwaway backup key, and a local folder standing in for off-site storage.

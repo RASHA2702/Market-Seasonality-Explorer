@@ -643,8 +643,8 @@ Adding or changing a merchant means editing the settings and restarting the gate
 
 **Slices.** 6a merchants kept by the gateway: the account with its history, API keys, terms and tier, one directory that answers for
 the merchants of the settings and of the storage alike, payments only for active merchants, and the reviewer's API (migration 034).
-6b the merchant signs in: the invitation, a password and an authenticator app, and pages for its API keys, webhook and return
-address, with the secrets among them encrypted; the console opens and invites merchants. 6c business verification on test
+6b the merchant signs in: the invitation, a password and an authenticator app, and a page for its API keys, webhook and return
+address, with the secrets among them encrypted (migrations 035 and 036); the console opens and invites merchants. 6c business verification on test
 businesses, the reviewer's decision and the higher tier. 6d the merchant's dashboard: balance, payments, refunds, disputes and
 payouts. 6e docs, a real run with pictures and the summary.
 
@@ -663,12 +663,29 @@ settings cannot be suspended, only taken out of them, after which its customers 
 notice that a merchant was resumed until it is loaded again. Accounts cannot be closed, the list shows every merchant at once,
 and the console has no page for merchants yet.
 
+**Built (second part, 6b, 2026-12-23): the merchant's own sign-in and settings.** Staff make a merchant a link on the console; it works
+once, for 7 days. The merchant opens it on `/merchant`, chooses a password and adds the account to an authenticator app, and from then
+on signs in with its ID, its password and a code. There it makes and revokes its API keys, says where its notifications go and gets
+the secret they are signed with, and sets the address its customers return to. The console has a section for merchants: open an
+account, make the link, activate, suspend and resume, change the name, the limits and the terms, take away a sign-in, a webhook or a
+return address, and revoke a key, each with a reason; it shows a merchant's whole history. So a merchant is taken on and takes a test
+payment without anyone editing a setting (6c puts the check of its business in between). Reviewers and merchants sign in with the
+same code; the difference is that a wrong password never pauses a merchant's sign-in, because its ID is no secret and anyone could
+keep it out. What the gateway must read back is encrypted with `Gateway__Secrets__Key`, which can be replaced without losing anything.
+A merchant's notifications go only to addresses on the public internet, checked at each connection. Migration 035 keeps the links, the
+sign-ins, the sessions and their log, and migration 036 the webhook and the return address.
+**Known limits:** a merchant has one sign-in, not one for each of its people, and no recovery codes: with a lost phone it asks for a new
+link. Until a link is used, whoever has it can set up the sign-in, so it must reach the merchant and nobody else. Making a key asks for
+no new code. Reloading the page signs the merchant out. The merchant cannot see on its page whether its notifications arrive; staff can.
+A merchant in the settings has no sign-in and stays as it is.
+
 **For the lawyer** (A7, and question 18 on the verification company): what checks the RBI's rules for payment aggregators and its
 KYC rules ask for on a merchant (which documents, which owners and signatories, whether the address must be visited, lighter checks
 for small merchants, how often to repeat them); how long the records are kept and what the Digital Personal Data Protection Act
 asks of us; whether a suspended merchant's money may be held; whether approving a merchant needs two people. The starting point is
 the RBI's [Master Direction on Regulation of Payment Aggregators of 15 September 2025](https://rbi.org.in/Scripts/BS_ViewMasDirections.aspx?id=12896),
-found by a web search and not checked by us.
+found by a web search and not checked by us. From 6b: what must be done, and who must be told, if a merchant's sign-in or API key is
+stolen; and how long the log of a merchant's sign-ins may be kept (it holds the merchant's ID and the times, no addresses).
 
 ### M8: customers pay in stablecoins (started 2026-12-01)
 

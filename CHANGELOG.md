@@ -1,5 +1,30 @@
 # Change log
 
+## 2026-12-23 — M6, second part: merchants sign in and look after their own settings
+
+- **A merchant is taken on from the console, without a setting or a restart.** The reviewer console has a section for merchants: open an
+  account, make a link to set up the sign-in, activate, suspend and resume, change the name, the limits and the terms, revoke a key, and
+  read the whole history. Every decision needs a reason, as in the API.
+- **A merchant has a page of its own** (`/merchant`), for a phone or a computer. With the link staff made, which works once and for 7
+  days, it chooses a password and adds the account to an authenticator app. It then makes and revokes its API keys (each shown once, five
+  in use at most), says where its notifications go and is shown the secret they are signed with, and sets the address the payment page
+  sends customers back to.
+- **An API key cannot do any of this,** so a stolen key cannot make another key or send the notifications elsewhere. The other way round, a
+  merchant's session does not work on the payment endpoints.
+- **One sign-in, two kinds of people.** Reviewers and merchants sign in by the same rules: a password, a code that works once, sessions
+  that end. Unlike a reviewer's, a merchant's sign-in is never paused by wrong passwords: its ID is no secret, and anyone could otherwise
+  keep it out. They are counted and shown to it instead. The page is open to the internet, so only some passwords are checked at once and
+  a flood of attempts leaves payments running.
+- **New setting to make: `Gateway__Secrets__Key`** (32 random bytes in base64: `openssl rand -base64 32`). It encrypts what the gateway must
+  read back for these merchants, their authenticator keys and webhook secrets, so that a copy of the database does not give them away. It
+  can be replaced step by step without losing anything. No link can be made before it is set, except in memory.
+- **Notifications to an address a merchant chose go only to the public internet.** The gateway looks the name up itself at each connection
+  and refuses an address inside its own network. Notifications are now sent side by side, so a slow address no longer holds up the others;
+  `LeaseSeconds` must be 30 more than `SendTimeoutSeconds`, and no longer grows with the batch.
+- **Migrations 035 and 036** keep the links, sign-ins, sessions, their log and the webhooks, and refuse what the code refuses.
+- **Known limits:** one sign-in for a merchant and no recovery codes; whoever has an unused link can set up the sign-in; reloading the page
+  signs the merchant out; the balance, payments and refunds are not on the page yet; nothing checks the merchant's business yet.
+
 ## 2026-12-22 — M6, first part: merchants the gateway keeps itself
 
 - **A merchant can be added without editing settings or restarting.** A reviewer opens its account through the API

@@ -389,10 +389,8 @@ through the transactional outbox pattern. Each notification belongs to one aggre
   merchant without a webhook URL is recorded as `NO_WEBHOOK_CONFIGURED`, which is not a failure and is not listed.
 - **Signing.** Each message is signed when it is sent (not when the batch was claimed), with the merchant's
   own secret, using the same scheme as incoming webhooks.
-- **Outbound requests.** Webhook URLs come from the operator's configuration, not from merchants, and must
-  be HTTPS (HTTP only to localhost). The HTTP client follows no redirects, keeps no cookies and does not log
-  URLs. Before merchants can register their own URLs, outbound requests must also refuse private and
-  internal addresses (server-side request forgery).
+- **Outbound requests.** The HTTP clients follow no redirects, keep no cookies and do not log URLs, which can
+  hold a password in all but name. A URL in the settings must be HTTPS too (HTTP only to localhost).
 
 ## Settlement wallets
 
@@ -461,8 +459,12 @@ check, and changed under a per-merchant lock on every instance.
 - **What it shows.** Held and frozen payments, wallets under review, money that arrived by bank transfer and is not
   finished with (and what was sent back last, both read only), the latest reconciliation run per provider and
   day with its differences, notifications given up on in the last 7 days (listed newest first from a partial index
-  on `dead_at`), whether the ledger balances, and `GET /v1/review/system`: backups, open problems and alert emails
-  (see Alerts). `Gateway:Review:ConsoleEnabled=false` turns the page off; the API is unaffected.
+  on `dead_at`), every merchant with what may be done to it, whether the ledger balances, and `GET /v1/review/system`:
+  backups, open problems and alert emails (see Alerts). `Gateway:Review:ConsoleEnabled=false` turns the page off; the
+  API is unaffected.
+- **Shared with the merchants' page.** This page and `GET /merchant` are each put together from their own file and one
+  common style sheet and script (`Pages/Common.css`, `Pages/Common.js`), which hold the session, the requests and how
+  things are shown. `EmbeddedPage` does that and sets the headers, so the rules above hold for both.
 - **Layout.** Cards, and tables that keep words whole and scroll sideways inside their card on a narrow screen, so
   the page itself never scrolls sideways. A tile is highlighted when its count is above zero, when it shows a bad
   state, or when its renderer says so explicitly (the backup tile shows an age as text, not a count).
@@ -487,6 +489,18 @@ own storage, where a reviewer opens and changes its account while the gateway ru
   last four characters, a label, who made it and when it was last used (to the minute). Only text with a key's exact form is looked up.
   A merchant has at most five keys in use; a revoked one stays on record and stops working with the next request. Staff can revoke a
   key; they cannot make or see one.
+- **What a merchant sets itself.** Its keys, where its notifications go and where its customers return to (`MerchantOwnSettings`),
+  signed in on its page and never with an API key: the principal of a merchant's session has a role of its own, which the payment
+  endpoints do not accept, and an API key's role is not accepted here. Staff can take each of these away, with a reason, and set none.
+  An address is kept in plain ASCII, so that a name that only looks like another one is seen for what it is (`MerchantUrls`).
+  Reviewers, the merchant's history and the logs show only the site of a webhook.
+- **Secrets that must be read back.** A merchant's authenticator key and its webhook secret are encrypted before they are stored
+  (`SecretProtector`: AES-256-GCM with a random nonce, `v1.<key ID>.<text>`), with a key that is only in the settings
+  (`Gateway:Secrets:Key`), so whoever reads the database or a backup cannot use them. What a secret is for and whose it is are part of
+  the encryption: one merchant's secret copied to another's record, or a webhook secret to where an authenticator key belongs, does not
+  open. At start-up `SecretRenewal` encrypts what is still under an earlier key (`PreviousKeys`) again and logs what it cannot read,
+  which stops nothing else. In memory, a gateway without a key makes one for as long as it runs; with PostgreSQL it refuses to make a
+  link or a webhook until one is set.
 - **IDs.** One table (`gateway.api_client`) holds the ID of every merchant there ever was, with who keeps it (`source`, which never
   changes). An ID is never given twice, nor to a reviewer's username or a name the gateway uses for itself, so a name in the books, a
   history or a log means one party. The API does not start when its settings name a merchant it already keeps, or a reviewer who has
@@ -518,6 +532,28 @@ role stops startup). Accounts are settings under `Gateway:Review:Reviewers`, mad
   kept, and the database lets a session only be used and then ended once. A reviewer's decisions are recorded under
   their username. After sign-in the console shows the previous sign-in and how many attempts failed since, so a
   reviewer notices someone else trying.
+
+## Merchants' sign-in
+
+Merchants sign in at `GET /merchant` and `/v1/account/sign-in`. What makes a sign-in work is the same code as the reviewers'
+(`AccessService`: the two factors, the pause, the sessions, the log), over tables of its own (`ops.merchant_guard`, `merchant_session`,
+`merchant_access_event`). What differs:
+
+- **The account comes from the merchant's record,** not from the settings. Staff make a link (`MerchantAccessService.InviteAsync`); the
+  merchant opens it, is given a new authenticator key each time, and sends back a password with a code for that key. Only then is the
+  sign-in set and the link closed, in one save with a version check, so a link opens one sign-in however often it is tried at once.
+- **The link** is `/merchant#invitation=mci_...` with 256 random bits. What comes after the `#` is not sent to a server when the page is
+  opened, so it is in no log; the page posts it. Only its SHA-256 is stored. A merchant has one open link at most.
+- **A wrong password leads to no pause.** A merchant's ID is no secret, and a pause would let anyone keep the merchant out. Guessing is
+  slowed by the limit for each network address and by the length of a password (at least 12 characters). Wrong passwords are counted,
+  not logged one by one, because anyone could fill a log that is kept for ever; the merchant is told the count when it signs in. A
+  wrong code after the right password counts, is logged, and pauses sign-in as for a reviewer.
+- **Turns.** The page is open to the internet, and checking a password is slow on purpose. Half the processors at most check
+  passwords for it at one time and 16 more requests wait; any more get 503 with `Retry-After`, so a flood of them leaves the rest of the
+  gateway running.
+- **Sessions** are `mcs_` tokens, stored and ended by the same rules. Setting a new sign-in, or staff removing it, ends them with the
+  next request, because a session keeps a fingerprint of the password hash and the authenticator key it was opened with. A suspended
+  merchant can sign in.
 
 ## Persistence
 
@@ -554,16 +590,19 @@ The schema enforces in the database what the domain enforces in code:
   add up (what the customer sent is the fee, the GST, the network fee and the merchant's amount), a deposit address belongs
   to one payment, and a transaction can pay only one payment;
 - the states a payment in crypto passes through when the merchant is paid in rupees (sold, payout sent, payout failed) are in
-  the same state machine (migration 018), compared with the code by the same test. The tables do not store such a payment's
-  figures, its sale or its payout yet, so the database still refuses anything but stablecoin settlement;
+  the same state machine (migration 018), compared with the code by the same test. Such a payment's figures, its sale and every
+  payout sent for it are stored with it (migration 020): the figures add up to the price, and neither they nor the sale can change;
 - a merchant's payout destinations (migration 019) are kept like its settlement wallets: their history is append-only, only a
   destination's status and retirement can change, a closed one stays closed, an approved one can only be disabled, one whose
   holder is blocked can never be approved, and a reviewer's decision always has a reason. The masked form the gateway shows
   cannot hold more than four digits in a row, so a whole account number cannot be stored by mistake (the payout partner holds the
   details);
 - a merchant's account (migration 034) starts onboarding on the standard limits, moves one status at a time and one version at a
-  time, and is never deleted; its history is append-only, and every entry in it but one about a key has a reason; an API key can only
-  be used and then revoked once, its last use never moves back, and a revoked key never changes again;
+  time, and is never deleted; its history is append-only, and every entry in it has a reason but those about what a merchant did
+  itself; an API key can only be used and then revoked once, its last use never moves back, and a revoked key never changes again;
+- a merchant's sign-in (migration 035) and its webhook (migration 036) are each one row in force at most. A change ends that row and
+  begins another; the ended row stays without its secrets. The columns take only a password's hash and an encrypted text, so neither
+  a password nor a secret can be stored as it is. A link can only be closed, once, and a session only be used and then ended once;
 - a journal entry belongs to an order or to a crypto payment: the foreign key to orders was replaced by a check at commit
   that the entry's subject exists in either table, so an entry for neither is refused (and its payment's change with it).
 
@@ -622,7 +661,7 @@ The container setup (`Dockerfile`, `docker-compose.yml`, `deploy/`) puts the API
 - **Proxy.** Caddy terminates TLS with certificates it obtains and renews itself (a local authority for localhost,
   Let's Encrypt for a domain), redirects HTTP to HTTPS, sets HSTS, removes its `Server` header, caps request bodies
   at 1 MB, and answers the reviewer console and review API only from `GATEWAY_REVIEW_FROM` (private networks by
-  default). Its access log replaces payment links, which are customers' credentials, with `/checkout/[link]` and
+  default); the merchants' page answers from anywhere. Its access log replaces payment links, which are customers' credentials, with `/checkout/[link]` and
   `/pay/[link]` (the smoke test checks both);
   authorisation headers are never logged. Responses are not compressed, so no secret shares a compressed response
   with attacker-chosen text.
@@ -647,8 +686,10 @@ The container setup (`Dockerfile`, `docker-compose.yml`, `deploy/`) puts the API
 ## Deliberately not built yet
 
 - Any real provider adapter, real KYC, real prices.
-- A console page for merchants (reviewers manage them through the API for now), and a merchant's own sign-in, where it makes its API
-  keys and sets its webhook: the next steps of milestone M6 in [own-gateway.md](own-gateway.md).
+- Checking a merchant's business before it is activated, and the merchant's balance, payments, refunds and disputes on its own page:
+  the next steps of milestone M6 in [own-gateway.md](own-gateway.md).
+- More than one sign-in for a merchant, with roles; recovery codes; a merchant changing its own password or authenticator without a
+  link from staff.
 - Closing a merchant's account for good. It can only be suspended.
 - An admin UI for reviewer accounts (configured through settings for now): reviewers changing their own password or authenticator,
   recovery codes, and a reviewer's role limits (for example who may release frozen money).
@@ -659,4 +700,3 @@ The container setup (`Dockerfile`, `docker-compose.yml`, `deploy/`) puts the API
   [compliance-backlog.md](compliance-backlog.md)).
 - Proof that a merchant controls a registered wallet (for example by signing a message), if the partner or the law requires it.
 - Reconciling provider payouts to the company's bank account.
-- Merchants registering their own webhook URLs (needs the private-address protection above; the next step of M6).
