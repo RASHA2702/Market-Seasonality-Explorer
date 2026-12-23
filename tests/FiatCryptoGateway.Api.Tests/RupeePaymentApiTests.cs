@@ -443,6 +443,44 @@ public sealed class RupeePaymentApiTests(GatewayApiFactory factory) : IClassFixt
     }
 
     [Fact]
+    public async Task ADecisionOnAPayoutTheNetworkHadAlreadyTaken_IsRefused_AndTheReviewerSeesWhereThatPayoutWent()
+    {
+        var network = new SwitchablePayoutNetwork();
+        using var host = Host(configure: builder => builder.ConfigureTestServices(services =>
+        {
+            services.AddSingleton(network);
+            services.AddSingleton<IPayoutNetwork>(provider => network.Over(provider.GetRequiredService<SandboxPayoutNetwork>()));
+        }));
+        using var merchant = CheckoutHosts.Merchant(host);
+        using var reviewer = await host.SignInReviewerAsync();
+        var first = await RegisterUpiAddressAsync(merchant, SandboxBeneficiaries.UpiPayoutReturned);
+        var created = await CreateAsync(merchant);
+        await ApiFlows.PostAsync<CryptoPaymentResponse>(merchant, $"/v1/sandbox/crypto-payments/{created.PaymentId}/deposit", new { });
+        var second = await RegisterUpiAddressAsync(merchant, SandboxBeneficiaries.UpiMatchingOther);
+        network.LoseAnswers = true;
+        using var lost = await reviewer.PostAsJsonAsync(
+            new Uri($"/v1/review/crypto-payments/{created.PaymentId}/redirect-payout", UriKind.Relative), new { reason = "The merchant changed its UPI address." });
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, lost.StatusCode);
+        network.LoseAnswers = false;
+
+        using var refused = await reviewer.PostAsJsonAsync(
+            new Uri($"/v1/review/crypto-payments/{created.PaymentId}/retry-payout", UriKind.Relative), new { reason = "The merchant wants the first address after all." });
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, refused.StatusCode);
+        var error = (await refused.Content.ReadFromJsonAsync<ErrorResponse>())!.Error;
+        var payment = (await reviewer.GetFromJsonAsync<ReviewCryptoPaymentResponse>($"/v1/review/crypto-payments/{created.PaymentId}"))!;
+        Assert.Equal(("PAYOUT_ALREADY_SENT", 2, 0), (error.Code, payment.Payouts.Count, payment.ReviewActions.Count));
+        Assert.Contains($"for {payment.Payouts[1].Destination}:", error.Message, StringComparison.Ordinal);
+        Assert.NotEqual(payment.Payouts[0].Destination, payment.Payouts[1].Destination);
+        Assert.Equal((first, second), (created.PayoutDestinationId, payment.Payment.PayoutDestinationId));
+
+        await host.Services.GetRequiredService<CryptoPaymentService>().ProcessPendingAsync(CancellationToken.None);
+        var done = (await merchant.GetFromJsonAsync<CryptoPaymentResponse>($"/v1/crypto-payments/{created.PaymentId}"))!;
+        Assert.Equal(("Completed", second, payment.Payouts[1].Destination), (done.Status, done.PayoutDestinationId, done.Payout!.Destination));
+        Assert.Equal(2, host.Services.GetRequiredService<SandboxPayoutNetwork>().PayoutCount);
+    }
+
+    [Fact]
     public async Task ADecisionThatCannotBeTaken_IsRefusedWithAStableCode_AndSendsNothing()
     {
         var clock = new ManualTimeProvider(Start);
@@ -503,10 +541,12 @@ public sealed class RupeePaymentApiTests(GatewayApiFactory factory) : IClassFixt
 
     // ---- helpers ----
 
-    /// <summary>The sandbox payout network, which can be made unreachable for sending.</summary>
+    /// <summary>The sandbox payout network, which can be made unreachable for sending, or take a payout while its answer is lost.</summary>
     private sealed class SwitchablePayoutNetwork
     {
         public bool Down { get; set; }
+
+        public bool LoseAnswers { get; set; }
 
         public IPayoutNetwork Over(IPayoutNetwork inner) => new Switched(this, inner);
 
@@ -514,8 +554,11 @@ public sealed class RupeePaymentApiTests(GatewayApiFactory factory) : IClassFixt
         {
             public string Name => inner.Name;
 
-            public Task<PayoutSent> SendAsync(PayoutRequest request, CancellationToken cancellationToken) =>
-                state.Down ? throw new HttpRequestException("The payout network did not answer.") : inner.SendAsync(request, cancellationToken);
+            public async Task<PayoutSent> SendAsync(PayoutRequest request, CancellationToken cancellationToken)
+            {
+                var sent = state.Down ? null : await inner.SendAsync(request, cancellationToken);
+                return sent is null || state.LoseAnswers ? throw new HttpRequestException("The payout network did not answer.") : sent;
+            }
 
             public Task<PayoutProgress> GetProgressAsync(string reference, CancellationToken cancellationToken) => inner.GetProgressAsync(reference, cancellationToken);
         }

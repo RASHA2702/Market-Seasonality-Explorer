@@ -3,6 +3,7 @@ using FiatCryptoGateway.Application.CryptoPayments;
 using FiatCryptoGateway.Application.Payouts;
 using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Application.Reconciliation;
+using FiatCryptoGateway.Domain;
 using FiatCryptoGateway.Domain.Compliance;
 using FiatCryptoGateway.Domain.CryptoPayments;
 using FiatCryptoGateway.Domain.Ledger;
@@ -212,6 +213,69 @@ public sealed class PostgresRupeePaymentTests(PostgresFixture fixture)
     }
 
     [Fact]
+    public async Task APayoutWhoseAnswerWasLost_IsStoredForTheAccountItWentTo_ThoughAPersonHasSinceSentItElsewhere()
+    {
+        var time = new ManualTimeProvider(Start);
+        await using var services = BuildLostAnswerServices(time);
+        var merchant = await NewRupeeMerchantAsync(services);
+        var service = services.GetRequiredService<CryptoPaymentService>();
+        var payouts = services.GetRequiredService<PayoutDestinationService>();
+        var payment = await service.CreateAsync(merchant, RupeeCommand(), None);
+        await LoseTheAnswerAsync(services, () => PayAsync(services, payment));             // the network took the gateway's first payout
+        await payouts.DisableByMerchantAsync(merchant, payment.PayoutDestinationId!.Value, None);
+        await payouts.RegisterBankAccountAsync(merchant, merchant, SandboxBeneficiaries.BankMatchingOther, SandboxBeneficiaries.TestIfsc, null, None);
+
+        var refusal = await Assert.ThrowsAsync<GatewayRuleException>(() => services.GetRequiredService<CryptoPaymentReviewService>().RedirectPayoutAsync(
+            payment.PaymentId, "officer", "The merchant withdrew its first account.", None));
+
+        Assert.Equal("PAYOUT_ALREADY_SENT", refusal.Code);
+        await using var other = BuildServices(time);
+        var reloaded = (await other.GetRequiredService<ICryptoPaymentStore>().FindAsync(payment.PaymentId, None))!;
+        Assert.Equal((CryptoPaymentStatus.PayoutInitiated, payment.PayoutDestinationId, "Test Bank XXXX0001"),
+            (reloaded.Status, reloaded.PayoutDestinationId, Assert.Single(reloaded.Payouts).DestinationLabel));
+        Assert.Empty(reloaded.ReviewActions);
+
+        time.Advance(TimeSpan.FromMinutes(1));
+        var done = await service.ProcessAsync(payment.PaymentId, None);
+        Assert.Equal((CryptoPaymentStatus.Completed, 1), (done.Status, services.GetRequiredService<SandboxPayoutNetwork>().PayoutCount));
+        var balances = LedgerBalances.Compute(await other.GetRequiredService<ILedgerStore>().ListAsync(payment.PaymentId, None));
+        Assert.Equal(0m, balances.Where(balance => balance.Account == "liabilities:payable_to_merchants").Sum(balance => balance.DebitMinusCredit));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]                                                                     // the database lets a payment move only to an approved account
+    public async Task ARedirectWhoseAnswerWasLost_IsStoredWithItsPayout_WhenTheGatewayThenSendsToTheFirstAccount(bool withdrawn)
+    {
+        var time = new ManualTimeProvider(Start);
+        await using var services = BuildLostAnswerServices(time);
+        var merchant = await NewRupeeMerchantAsync(services, SandboxBeneficiaries.BankPayoutFailsOnce);
+        var service = services.GetRequiredService<CryptoPaymentService>();
+        var payouts = services.GetRequiredService<PayoutDestinationService>();
+        var payment = await service.CreateAsync(merchant, RupeeCommand(), None);
+        await PayAsync(services, payment);
+        time.Advance(TimeSpan.FromMinutes(1));
+        await service.ProcessAsync(payment.PaymentId, None);                               // failed, and worth another try later
+        var (second, _) = await payouts.RegisterBankAccountAsync(
+            merchant, merchant, SandboxBeneficiaries.BankMatchingOther, SandboxBeneficiaries.TestIfsc, null, None);
+        await LoseTheAnswerAsync(services, () => services.GetRequiredService<CryptoPaymentReviewService>().RedirectPayoutAsync(
+            payment.PaymentId, "officer", "The merchant has a new account.", None));
+        if (withdrawn)
+        {
+            await payouts.DisableByMerchantAsync(merchant, second.DestinationId, None);
+        }
+
+        time.Advance(TimeSpan.FromMinutes(15));
+        await service.ProcessAsync(payment.PaymentId, None);                               // the gateway's own retry finds it, gone through by now
+
+        await using var other = BuildServices(time);
+        var reloaded = (await other.GetRequiredService<ICryptoPaymentStore>().FindAsync(payment.PaymentId, None))!;
+        Assert.Equal((CryptoPaymentStatus.Completed, withdrawn ? payment.PayoutDestinationId : second.DestinationId), (reloaded.Status, reloaded.PayoutDestinationId));
+        Assert.Equal(["Test Bank XXXX0009", "Test Bank XXXX0007"], reloaded.Payouts.Select(payout => payout.DestinationLabel));
+        Assert.Equal(2, services.GetRequiredService<SandboxPayoutNetwork>().PayoutCount);
+    }
+
+    [Fact]
     public async Task APayoutDecisionTheDatabaseRefuses_LeavesThePaymentAsItWas()
     {
         // The database's own guard: a destination change from a payment whose payout is on its way is refused there too.
@@ -374,6 +438,28 @@ public sealed class PostgresRupeePaymentTests(PostgresFixture fixture)
                 ? null
                 : services => services.AddSingleton<IPayoutNetwork>(provider => new SlowClockPayoutNetwork(provider.GetRequiredService<SandboxPayoutNetwork>(), offset)));
 
+    /// <summary>The same, with a payout network whose answers a test can lose (<see cref="LoseTheAnswerAsync"/>).</summary>
+    private ServiceProvider BuildLostAnswerServices(TimeProvider time) =>
+        fixture.BuildServices(
+            time,
+            settings: new Dictionary<string, string?> { ["Gateway:Payouts:CoolingOffHours"] = "0" },
+            configure: services =>
+            {
+                services.AddSingleton<LostAnswerPayoutNetwork>();
+                services.AddSingleton<IPayoutNetwork>(provider => provider.GetRequiredService<LostAnswerPayoutNetwork>());
+            });
+
+    /// <summary>Runs <paramref name="send"/> while the network takes the payout it is sent and its answer is lost.</summary>
+    private static async Task LoseTheAnswerAsync(ServiceProvider services, Func<Task> send)
+    {
+        var network = services.GetRequiredService<LostAnswerPayoutNetwork>();
+        var taken = services.GetRequiredService<SandboxPayoutNetwork>().PayoutCount;
+        network.LoseAnswers = true;
+        Assert.NotNull(await Record.ExceptionAsync(send));
+        network.LoseAnswers = false;
+        Assert.Equal(taken + 1, services.GetRequiredService<SandboxPayoutNetwork>().PayoutCount);
+    }
+
     private static CreateCryptoPaymentCommand RupeeCommand() =>
         new("INR", 10_000m, "USDC@ethereum", SandboxCustomerDirectory.Verified, "INR");
 
@@ -445,4 +531,20 @@ public sealed class SlowClockPayoutNetwork(SandboxPayoutNetwork inner, TimeSpan 
         var progress = await inner.GetProgressAsync(reference, cancellationToken);
         return progress with { At = progress.At - behind };
     }
+}
+
+/// <summary>The sandbox payout network, which takes the payouts it is sent while its answers get lost.</summary>
+public sealed class LostAnswerPayoutNetwork(SandboxPayoutNetwork inner) : IPayoutNetwork
+{
+    public bool LoseAnswers { get; set; }
+
+    public string Name => inner.Name;
+
+    public async Task<PayoutSent> SendAsync(PayoutRequest request, CancellationToken cancellationToken)
+    {
+        var sent = await inner.SendAsync(request, cancellationToken);
+        return LoseAnswers ? throw new TimeoutException("The payout network did not answer.") : sent;
+    }
+
+    public Task<PayoutProgress> GetProgressAsync(string reference, CancellationToken cancellationToken) => inner.GetProgressAsync(reference, cancellationToken);
 }

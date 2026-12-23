@@ -66,8 +66,9 @@ public sealed class SandboxExchange(IPriceFeed prices, TimeProvider time) : IExc
 /// <summary>
 /// The simulated payout network. It takes each rail's own time (UPI at once, IMPS a minute, RTGS five minutes, NEFT half an hour,
 /// by the clock it is given) and charges what the default settings assume, and it fails payouts to the published test accounts
-/// that fail (see <see cref="SandboxBeneficiaries"/>). Idempotent per payment and attempt. It forgets everything when the
-/// gateway restarts, like the other sandbox partners, so a payout in flight then can no longer be followed.
+/// that fail (see <see cref="SandboxBeneficiaries"/>). Idempotent per payment and attempt: asked again, for whichever beneficiary, it
+/// answers with the payout it took first. It forgets everything when the gateway restarts, like the other sandbox partners, so a
+/// payout in flight then can no longer be followed.
 /// </summary>
 public sealed class SandboxPayoutNetwork(SandboxBeneficiaryDirectory beneficiaries, AssetCatalog catalog, TimeProvider time) : IPayoutNetwork
 {
@@ -192,7 +193,12 @@ public sealed class SandboxPayoutNetwork(SandboxBeneficiaryDirectory beneficiari
     };
 
     private static PayoutSent Sent(Instruction instruction, Asset rupees) =>
-        new(ProviderName, instruction.Reference, new Money(Charge(instruction.Request.Rail), rupees), instruction.InitiatedAt);
+        new(
+            ProviderName,
+            instruction.Reference,
+            instruction.Request.BeneficiaryReference,
+            new Money(Charge(instruction.Request.Rail), rupees),
+            instruction.InitiatedAt);
 
     private sealed record Instruction(PayoutRequest Request, string Reference, DateTimeOffset InitiatedAt, PayoutBehavior Behavior);
 }

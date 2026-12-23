@@ -181,6 +181,21 @@ public sealed class SandboxPayoutNetworkTests
     }
 
     [Fact]
+    public async Task AnAttempt_IsTakenForTheFirstBeneficiaryItIsAskedFor_AndTheAnswerNamesThatOneFromThenOn()
+    {
+        var (network, directory, _, first) = await SetUpAsync(PayoutRail.Imps);
+        var second = await ReferenceAsync(directory, SandboxBeneficiaries.BankMatchingOther, upi: false);
+        var request = Request(first, PayoutRail.Imps);
+
+        var taken = await network.SendAsync(request, None);
+        var elsewhere = await network.SendAsync(request with { BeneficiaryReference = second }, None);
+        var next = await network.SendAsync(request with { Attempt = 2, BeneficiaryReference = second }, None);
+
+        Assert.Equal((first, taken), (taken.BeneficiaryReference, elsewhere));
+        Assert.Equal((second, 2), (next.BeneficiaryReference, network.PayoutCount));
+    }
+
+    [Fact]
     public async Task AReference_IsTheSameWhateverTheTime_ForTheSamePaymentAndAttempt()
     {
         var (first, _, _, firstReference) = await SetUpAsync(PayoutRail.Upi);

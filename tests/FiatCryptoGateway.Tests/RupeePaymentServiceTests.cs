@@ -758,6 +758,12 @@ public sealed class ScriptedPayoutNetwork(SandboxPayoutNetwork inner) : IPayoutN
     /// <summary>While set, sending a payout fails, as it does when the network cannot be reached.</summary>
     public bool SendDown { get; set; }
 
+    /// <summary>While set, the network takes a payout, and its answer is lost on the way back: sending fails all the same.</summary>
+    public bool LoseAnswers { get; set; }
+
+    /// <summary>While set, the network's answer names this beneficiary, whomever the payout is for: a mix-up at the payout partner.</summary>
+    public string? AnswerNames { get; set; }
+
     /// <summary>While set, asking how a payout is going fails.</summary>
     public bool ProgressDown { get; set; }
 
@@ -804,7 +810,12 @@ public sealed class ScriptedPayoutNetwork(SandboxPayoutNetwork inner) : IPayoutN
         }
 
         var sent = await inner.SendAsync(request, cancellationToken);
-        return sent with { InitiatedAt = sent.InitiatedAt + ClockOffset };
+        if (LoseAnswers)
+        {
+            throw Failure();
+        }
+
+        return sent with { InitiatedAt = sent.InitiatedAt + ClockOffset, BeneficiaryReference = AnswerNames ?? sent.BeneficiaryReference };
     }
 
     public async Task<PayoutProgress> GetProgressAsync(string reference, CancellationToken cancellationToken)

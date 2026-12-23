@@ -26,8 +26,12 @@ public interface IExchangeProvider
 /// </summary>
 public sealed record PayoutRequest(Guid PaymentId, int Attempt, PayoutRail Rail, Money Amount, string BeneficiaryReference, string DestinationLabel);
 
-/// <summary>A payout the network accepted: its own reference for it (a UTR, for example), and what it charged for it.</summary>
-public sealed record PayoutSent(string Provider, string Reference, Money NetworkFeePaid, DateTimeOffset InitiatedAt);
+/// <summary>
+/// A payout the network accepted: its own reference for it (a UTR, for example), the beneficiary it pays, and what it charged for it.
+/// <see cref="BeneficiaryReference"/> is the one the network holds the payout for. That is not the one just asked for when the network
+/// had taken the same attempt before, for another.
+/// </summary>
+public sealed record PayoutSent(string Provider, string Reference, string BeneficiaryReference, Money NetworkFeePaid, DateTimeOffset InitiatedAt);
 
 public enum PayoutOutcome
 {
@@ -55,8 +59,9 @@ public interface IPayoutNetwork
 
     /// <summary>
     /// Sends the rupees. Idempotent per payment and attempt: the same <see cref="PayoutRequest.Attempt"/> asked again returns the
-    /// payout already accepted. Throws when the network cannot be reached or does not answer in time. It may have accepted the payout
-    /// all the same, and asking again for the same attempt finds it.
+    /// payout already accepted, even when it is asked for another beneficiary this time; <see cref="PayoutSent.BeneficiaryReference"/>
+    /// says whom it pays. Throws when the network cannot be reached or does not answer in time. It may have accepted the payout all the
+    /// same, and asking again for the same attempt finds it.
     /// </summary>
     Task<PayoutSent> SendAsync(PayoutRequest request, CancellationToken cancellationToken);
 

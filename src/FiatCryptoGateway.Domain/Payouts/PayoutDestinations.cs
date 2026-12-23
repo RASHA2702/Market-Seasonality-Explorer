@@ -232,6 +232,16 @@ public sealed class MerchantPayouts
     public PayoutDestination? Find(Guid destinationId) => _destinations.FirstOrDefault(destination => destination.DestinationId == destinationId);
 
     /// <summary>
+    /// The destination the payout partner knows as <paramref name="reference"/>, in any state. An account that was withdrawn and
+    /// registered again is there more than once: an approved one goes before the others, then the latest.
+    /// </summary>
+    public PayoutDestination? FindByReference(string reference) =>
+        _destinations
+            .Where(destination => string.Equals(destination.Reference, reference, StringComparison.Ordinal))
+            .OrderBy(destination => destination.Status == PayoutDestinationStatus.Approved)
+            .LastOrDefault();
+
+    /// <summary>
     /// Registers a destination the partner has checked. Registering one that is already in use or waiting returns it unchanged
     /// (<paramref name="created"/> is false). A destination in the merchant's own name, with a clean screening, is approved at
     /// once; any other waits for a reviewer.
