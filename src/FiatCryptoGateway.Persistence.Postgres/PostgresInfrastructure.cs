@@ -253,6 +253,7 @@ public static class PostgresServiceCollectionExtensions
         services.AddSingleton<PostgresLedgerStore>();
         services.AddSingleton<ILedgerStore>(provider => provider.GetRequiredService<PostgresLedgerStore>());
         services.AddSingleton<Application.Merchants.IMerchantLedger>(provider => provider.GetRequiredService<PostgresLedgerStore>());
+        services.AddSingleton<Application.Merchants.IMerchantPaymentList, PostgresMerchantPaymentList>();
         services.AddSingleton<IIdempotencyStore, PostgresIdempotencyStore>();
         services.AddSingleton<IWebhookInbox, PostgresWebhookInbox>();
         services.AddSingleton<IOrderLocks, PostgresOrderLocks>();

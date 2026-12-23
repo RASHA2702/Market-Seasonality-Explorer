@@ -508,6 +508,9 @@ public sealed class FlakyRefundStore(IMerchantRefundStore inner) : IMerchantRefu
 
     public Task<IReadOnlyList<MerchantRefund>> ListForOrderAsync(Guid orderId, CancellationToken cancellationToken) => inner.ListForOrderAsync(orderId, cancellationToken);
 
+    public Task<IReadOnlyList<MerchantRefund>> ListForMerchantAsync(string clientId, ListPosition? after, int limit, CancellationToken cancellationToken) =>
+        inner.ListForMerchantAsync(clientId, after, limit, cancellationToken);
+
     public Task<IReadOnlyList<MerchantRefund>> ListPendingAsync(int limit, CancellationToken cancellationToken) => inner.ListPendingAsync(limit, cancellationToken);
 
     public Task<IReadOnlyList<MerchantRefund>> ListRefundedBetweenAsync(DateTimeOffset windowStart, DateTimeOffset windowEnd, CancellationToken cancellationToken) =>

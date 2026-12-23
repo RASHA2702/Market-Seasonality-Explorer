@@ -23,16 +23,20 @@ public sealed record MerchantRefundPolicy(TimeSpan Window, decimal MaxOwedByMerc
 
 /// <summary>
 /// What a merchant's refund is judged on: the payment taken and when, how much of it earlier refunds already give back
-/// (pending or done), what the merchant owes the gateway now (refunds paid and disputes open or lost, and refunds still waiting),
-/// and the refund asked for.
+/// (pending or done), and what the merchant owes the gateway now (refunds paid and disputes open or lost, and refunds still waiting).
 /// </summary>
 public sealed record MerchantRefundFacts(
     Money Taken,
     DateTimeOffset TakenAt,
     decimal AlreadyRefunded,
     decimal OwedByMerchant,
-    Money Requested,
     DateTimeOffset Now);
+
+/// <summary>
+/// How much of a payment its merchant can still refund: what is left of it, the most one refund may be now (less than what is left
+/// when the merchant would come to owe the gateway more than it may; zero when no refund is possible), and until when.
+/// </summary>
+public sealed record MerchantRefundAllowance(Money Left, Money Most, DateTimeOffset Until);
 
 /// <summary>The rules a merchant's refund must pass before anything is recorded or sent.</summary>
 public static class MerchantRefundRules
@@ -64,17 +68,33 @@ public static class MerchantRefundRules
         }
     }
 
-    public static void EnsureAllowed(MerchantRefundPolicy policy, MerchantRefundFacts facts)
+    /// <summary>
+    /// How much of the payment can still be refunded, by the same rules as <see cref="EnsureAllowed"/>: a refund of
+    /// <see cref="MerchantRefundAllowance.Most"/> passes them, and one of any more does not.
+    /// </summary>
+    public static MerchantRefundAllowance Allowance(MerchantRefundPolicy policy, MerchantRefundFacts facts)
     {
         ArgumentNullException.ThrowIfNull(policy);
         ArgumentNullException.ThrowIfNull(facts);
+        var until = facts.TakenAt + policy.Window;
+        var left = facts.Taken.Amount - facts.AlreadyRefunded;
+        var most = facts.Now > until ? 0m : Math.Max(0m, Math.Min(left, policy.MaxOwedByMerchant - facts.OwedByMerchant));
+        return new MerchantRefundAllowance(new Money(left, facts.Taken.Asset), Money.RoundDown(most, facts.Taken.Asset), until);
+    }
 
-        if (facts.Requested.Asset.Id != facts.Taken.Asset.Id)
+    /// <summary>Refuses a refund of <paramref name="requested"/> that breaks a rule, for the rule it breaks.</summary>
+    public static void EnsureAllowed(MerchantRefundPolicy policy, MerchantRefundFacts facts, Money requested)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        ArgumentNullException.ThrowIfNull(facts);
+        ArgumentNullException.ThrowIfNull(requested);
+
+        if (requested.Asset.Id != facts.Taken.Asset.Id)
         {
             throw new GatewayRuleException("REFUND_CURRENCY_MISMATCH", $"A refund is made in the currency the customer paid in ({facts.Taken.Asset.Id}).");
         }
 
-        if (!facts.Requested.IsPositive)
+        if (!requested.IsPositive)
         {
             throw new GatewayRuleException("INVALID_REQUEST", "amount must be more than zero.");
         }
@@ -87,13 +107,14 @@ public static class MerchantRefundRules
         }
 
         var left = facts.Taken.Amount - facts.AlreadyRefunded;
-        if (facts.Requested.Amount > left)
+        if (requested.Amount > left)
         {
             throw new GatewayRuleException(
-                "REFUND_EXCEEDS_PAYMENT", $"Only {new Money(left, facts.Taken.Asset)} of this payment is left to refund.");
+                "REFUND_EXCEEDS_PAYMENT",
+                left > 0 ? $"Only {new Money(left, facts.Taken.Asset)} of this payment is left to refund." : "All of this payment has been refunded.");
         }
 
-        if (facts.OwedByMerchant + facts.Requested.Amount > policy.MaxOwedByMerchant)
+        if (facts.OwedByMerchant + requested.Amount > policy.MaxOwedByMerchant)
         {
             throw new GatewayRuleException(
                 "MERCHANT_REFUND_LIMIT",

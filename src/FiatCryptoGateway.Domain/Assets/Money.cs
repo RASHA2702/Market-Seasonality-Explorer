@@ -34,6 +34,13 @@ public sealed record Money
 
     public static Money Zero(Asset asset) => new(0m, asset);
 
+    /// <summary>The smallest amount of the asset there is: one paisa of a rupee.</summary>
+    public static Money Smallest(Asset asset)
+    {
+        ArgumentNullException.ThrowIfNull(asset);
+        return new Money(new decimal(1, 0, 0, isNegative: false, (byte)asset.Scale), asset);
+    }
+
     /// <summary>Rounds toward positive infinity at the asset's scale.</summary>
     public static Money RoundUp(decimal amount, Asset asset)
     {

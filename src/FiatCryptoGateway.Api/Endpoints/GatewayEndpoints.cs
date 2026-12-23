@@ -351,7 +351,7 @@ public static class GatewayEndpoints
         return (await outbox.ListForAggregateAsync(orderId, cancellationToken)).Select(WebhookDeliveryResponse.From);
     }
 
-    private static async Task<IEnumerable<SettlementWalletResponse>> ListSettlementWallets(
+    internal static async Task<IEnumerable<SettlementWalletResponse>> ListSettlementWallets(
         ClaimsPrincipal user,
         SettlementService settlement,
         TimeProvider time,

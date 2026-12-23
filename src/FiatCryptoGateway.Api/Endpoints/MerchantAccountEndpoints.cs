@@ -44,7 +44,7 @@ public static class MerchantAccountEndpoints
         return SettlementScheduleResponse.From(await schedules.ForAsync(clientId, cancellationToken), terms.Schedule.IsCustom);
     }
 
-    private static async Task<MerchantBalanceResponse> GetBalance(ClaimsPrincipal user, MerchantAccountService accounts, CancellationToken cancellationToken) =>
+    internal static async Task<MerchantBalanceResponse> GetBalance(ClaimsPrincipal user, MerchantAccountService accounts, CancellationToken cancellationToken) =>
         MerchantBalanceResponse.From(await accounts.GetBalanceAsync(user.GetClientId(), cancellationToken));
 
     /// <summary>
@@ -52,7 +52,7 @@ public static class MerchantAccountEndpoints
     /// daily report): the last 30 days unless asked. <paramref name="limit"/> movements (100 unless asked, 1 to 500) after the
     /// first <paramref name="skip"/>.
     /// </summary>
-    private static async Task<StatementResponse> GetStatement(
+    internal static async Task<StatementResponse> GetStatement(
         string? from,
         string? to,
         int? skip,

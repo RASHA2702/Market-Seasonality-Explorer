@@ -75,7 +75,7 @@ public static class PayoutDestinationEndpoints
         return ReviewPayoutDestinationResponse.From(destination, await merchants.NameAsync(destination.ClientId, cancellationToken), time.GetUtcNow());
     }
 
-    private static async Task<IEnumerable<PayoutDestinationResponse>> List(
+    internal static async Task<IEnumerable<PayoutDestinationResponse>> List(
         ClaimsPrincipal user,
         PayoutDestinationService payouts,
         TimeProvider time,

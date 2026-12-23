@@ -57,6 +57,7 @@ public static class GatewayServiceCollectionExtensions
         services.AddSingleton<Merchants.MerchantRegistry>();
         services.AddSingleton<Merchants.MerchantKeySignIn>();
         services.AddSingleton<Merchants.MerchantAccountService>();
+        services.AddSingleton<Merchants.MerchantPaymentService>();
         services.AddSingleton<IValidateOptions<Merchants.MerchantAccessOptions>, Merchants.MerchantAccessOptionsValidator>();
         services.AddOptions<Merchants.MerchantAccessOptions>()
             .Bind(configuration.GetSection(Merchants.MerchantAccessOptions.SectionName))

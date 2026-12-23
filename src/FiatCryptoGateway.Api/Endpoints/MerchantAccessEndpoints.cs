@@ -33,6 +33,7 @@ public static class MerchantAccessEndpoints
         merchant.MapPost("/sign-out", SignOut);
         merchant.MapGet("/", Get);
         merchant.MapMerchantSettings();
+        merchant.MapMerchantDashboard();
         return app;
     }
 

@@ -5,6 +5,7 @@ using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Domain;
 using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Domain.Ledger;
+using FiatCryptoGateway.Domain.Orders;
 using FiatCryptoGateway.Domain.Payments;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -86,6 +87,12 @@ public interface IMerchantRefundStore
     /// <summary>The order's refunds, oldest first.</summary>
     Task<IReadOnlyList<MerchantRefund>> ListForOrderAsync(Guid orderId, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// The merchant's latest <paramref name="limit"/> refunds, whichever payment they are of, newest first: only those that come after
+    /// <paramref name="after"/> when it is given.
+    /// </summary>
+    Task<IReadOnlyList<MerchantRefund>> ListForMerchantAsync(string clientId, ListPosition? after, int limit, CancellationToken cancellationToken);
+
     /// <summary>Refunds the payment network has not yet confirmed, oldest first.</summary>
     Task<IReadOnlyList<MerchantRefund>> ListPendingAsync(int limit, CancellationToken cancellationToken);
 
@@ -101,6 +108,19 @@ public interface IMerchantRefundStore
 
 /// <summary>A merchant's request to refund all or part of a payment: the amount in the currency the customer paid, and why.</summary>
 public sealed record RefundCommand(decimal Amount, string Currency, string Reason);
+
+/// <summary>Why something a merchant would ask for is refused: the code and the words the refusal would have.</summary>
+public sealed record RuleRefusal(string Code, string Message);
+
+/// <summary>
+/// Whether a merchant can refund a payment now, and how much of it. <see cref="Refusal"/> says why it cannot, exactly as a refund would be
+/// refused; it is null when it can. <see cref="Allowance"/> is null for a payment that is not refunded by its merchant at all, whatever
+/// the amount: one it has not been paid for, one the processor did not take, or a disputed one.
+/// </summary>
+public sealed record RefundAllowanceView(MerchantRefundAllowance? Allowance, RuleRefusal? Refusal);
+
+/// <summary>Part of a merchant's list of refunds, and whether more follow it.</summary>
+public sealed record MerchantRefundPage(IReadOnlyList<MerchantRefund> Refunds, bool HasMore);
 
 /// <summary>What one sweep of pending refunds did: how many the network completed and how many still wait.</summary>
 public sealed record RefundSweepResult(int Refunded, int StillPending);
@@ -124,6 +144,10 @@ public sealed partial class MerchantRefundService(
     TimeProvider time,
     ILogger<MerchantRefundService> logger)
 {
+    public const int DefaultLimit = 25;
+
+    public const int MaxLimit = 100;
+
     private const int SweepBatch = 50;
 
     public async Task<MerchantRefund> RefundAsync(string clientId, Guid orderId, RefundCommand command, CancellationToken cancellationToken)
@@ -135,36 +159,13 @@ public sealed partial class MerchantRefundService(
         MerchantRefund refund;
         await using (await locks.AcquireAsync(OrderLockKeys.Refunds(clientId), cancellationToken))
         {
-            var order = await orders.FindAsync(orderId, cancellationToken);
-            if (order is null || !string.Equals(order.ClientId, clientId, StringComparison.Ordinal))
-            {
-                throw new ResourceNotFoundException("ORDER_NOT_FOUND", "The order does not exist.");
-            }
-
-            MerchantRefundRules.EnsureMerchantPaid(order.Status);
-            var taken = await attempts.FindCapturedForOrderAsync(orderId, cancellationToken);
-            if (taken is not { Status: PaymentAttemptStatus.Captured, CapturedAt: { } takenAt })
-            {
-                throw new GatewayRuleException(
-                    "REFUND_NOT_SUPPORTED", "This payment was not taken by the gateway's own processor, so it cannot be refunded here.");
-            }
-
-            MerchantRefundRules.EnsureNotDisputed(await disputes.FindForAttemptAsync(taken.AttemptId, cancellationToken) is not null);
-            var earlier = await refunds.ListForOrderAsync(orderId, cancellationToken);
-
-            // What the merchant owes is what the books say (refunds paid, disputes the network took back, less anything won back or taken
-            // from a settlement) and the refunds still waiting. The waiting ones are read first: if one is booked between the two reads it
-            // is counted twice for a moment, which only makes the limit stricter, never looser.
-            var waiting = await refunds.GetPendingAmountAsync(clientId, taken.Amount.Asset.Id, cancellationToken);
-            var owed = waiting + await ledger.OwedAsync(clientId, taken.Amount.Asset.Id, cancellationToken);
-            var now = time.GetUtcNow();
-            MerchantRefundRules.EnsureAllowed(
-                options.Value.ToPolicy(),
-                new MerchantRefundFacts(taken.Amount, takenAt, earlier.Sum(earlierRefund => earlierRefund.Amount.Amount), owed, requested, now));
+            var order = await FindOwnAsync(clientId, orderId, cancellationToken);
+            var (taken, facts) = await ReadFactsAsync(order, cancellationToken);
+            MerchantRefundRules.EnsureAllowed(options.Value.ToPolicy(), facts, requested);
 
             var refundId = Guid.NewGuid();
             refund = MerchantRefund.Request(
-                refundId, orderId, taken.AttemptId, clientId, requested, command.Reason, PaymentIdentifiers.MerchantRefund(refundId), now);
+                refundId, orderId, taken.AttemptId, clientId, requested, command.Reason, PaymentIdentifiers.MerchantRefund(refundId), facts.Now);
             await refunds.AddAsync(refund, cancellationToken);
         }
 
@@ -174,15 +175,37 @@ public sealed partial class MerchantRefundService(
         return await TrySendAsync(refund, cancellationToken);
     }
 
+    /// <summary>
+    /// How much of a payment the merchant could refund now, or why it could not: judged on the same facts, by the same rules and in the
+    /// same order as a refund. It promises nothing: a refund is judged again when it is made.
+    /// </summary>
+    public async Task<RefundAllowanceView> GetAllowanceAsync(string clientId, Guid orderId, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(clientId);
+        var order = await FindOwnAsync(clientId, orderId, cancellationToken);
+        MerchantRefundAllowance? allowance = null;
+        try
+        {
+            var policy = options.Value.ToPolicy();
+            var (_, facts) = await ReadFactsAsync(order, cancellationToken);
+            allowance = MerchantRefundRules.Allowance(policy, facts);
+            if (!allowance.Most.IsPositive)
+            {
+                MerchantRefundRules.EnsureAllowed(policy, facts, Money.Smallest(facts.Taken.Asset)); // why not even that
+            }
+
+            return new RefundAllowanceView(allowance, Refusal: null);
+        }
+        catch (GatewayRuleException refusal)
+        {
+            return new RefundAllowanceView(allowance, new RuleRefusal(refusal.Code, refusal.Message));
+        }
+    }
+
     public async Task<IReadOnlyList<MerchantRefund>> ListAsync(string clientId, Guid orderId, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(clientId);
-        var order = await orders.FindAsync(orderId, cancellationToken);
-        if (order is null || !string.Equals(order.ClientId, clientId, StringComparison.Ordinal))
-        {
-            throw new ResourceNotFoundException("ORDER_NOT_FOUND", "The order does not exist.");
-        }
-
+        await FindOwnAsync(clientId, orderId, cancellationToken);
         return await refunds.ListForOrderAsync(orderId, cancellationToken);
     }
 
@@ -254,6 +277,57 @@ public sealed partial class MerchantRefundService(
             await refunds.SaveAsync(refund, [MerchantRefundPostings.Refunded(refund, GatewayProcessorProvider.ProviderName, now)], cancellationToken);
             return refund;
         }
+    }
+
+    /// <summary>
+    /// The merchant's refunds of all its payments, newest first, <paramref name="limit"/> at a time (25 unless asked, 1 to 100).
+    /// <paramref name="before"/> is the ID of the last refund shown: the ones after it follow.
+    /// </summary>
+    public async Task<MerchantRefundPage> ListForMerchantAsync(string clientId, Guid? before, int? limit, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(clientId);
+        ListPosition? after = null;
+        if (before is { } shown)
+        {
+            var last = await refunds.FindAsync(shown, cancellationToken);
+            after = last is not null && string.Equals(last.ClientId, clientId, StringComparison.Ordinal)
+                ? new ListPosition(last.CreatedAt, last.RefundId)
+                : throw new GatewayRuleException("INVALID_REQUEST", "before is the ID of a refund of yours.");
+        }
+
+        var size = Math.Clamp(limit ?? DefaultLimit, 1, MaxLimit);
+        var rows = await refunds.ListForMerchantAsync(clientId, after, size + 1, cancellationToken); // one more, to know whether any follow
+        return new MerchantRefundPage([.. rows.Take(size)], rows.Count > size);
+    }
+
+    private async Task<PaymentOrder> FindOwnAsync(string clientId, Guid orderId, CancellationToken cancellationToken) =>
+        await orders.FindAsync(orderId, cancellationToken) is { } order && string.Equals(order.ClientId, clientId, StringComparison.Ordinal)
+            ? order
+            : throw new ResourceNotFoundException("ORDER_NOT_FOUND", "The order does not exist.");
+
+    /// <summary>
+    /// The payment taken for the order and what a refund of it is judged on. A payment its merchant cannot refund whatever the amount is
+    /// refused here: one it has not been paid for, one the processor did not take, or one the customer's bank has disputed.
+    /// </summary>
+    private async Task<(PaymentAttempt Taken, MerchantRefundFacts Facts)> ReadFactsAsync(PaymentOrder order, CancellationToken cancellationToken)
+    {
+        MerchantRefundRules.EnsureMerchantPaid(order.Status);
+        var taken = await attempts.FindCapturedForOrderAsync(order.OrderId, cancellationToken);
+        if (taken is not { Status: PaymentAttemptStatus.Captured, CapturedAt: { } takenAt })
+        {
+            throw new GatewayRuleException(
+                "REFUND_NOT_SUPPORTED", "This payment was not taken by the gateway's own processor, so it cannot be refunded here.");
+        }
+
+        MerchantRefundRules.EnsureNotDisputed(await disputes.FindForAttemptAsync(taken.AttemptId, cancellationToken) is not null);
+        var earlier = await refunds.ListForOrderAsync(order.OrderId, cancellationToken);
+
+        // What the merchant owes is what the books say (refunds paid, disputes the network took back, less anything won back or taken
+        // from a settlement) and the refunds still waiting. The waiting ones are read first: if one is booked between the two reads it
+        // is counted twice for a moment, which only makes the limit stricter, never looser.
+        var waiting = await refunds.GetPendingAmountAsync(order.ClientId, taken.Amount.Asset.Id, cancellationToken);
+        var owed = waiting + await ledger.OwedAsync(order.ClientId, taken.Amount.Asset.Id, cancellationToken);
+        return (taken, new MerchantRefundFacts(taken.Amount, takenAt, earlier.Sum(refund => refund.Amount.Amount), owed, time.GetUtcNow()));
     }
 
     /// <summary>The currency asked for, as the gateway knows it. A malformed or unknown code is refused like anywhere else in the API.</summary>

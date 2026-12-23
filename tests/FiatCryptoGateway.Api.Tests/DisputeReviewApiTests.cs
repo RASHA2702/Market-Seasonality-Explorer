@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using FiatCryptoGateway.Api.Contracts;
+using FiatCryptoGateway.Application;
 using FiatCryptoGateway.Application.Payments;
 using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Application.Webhooks;
@@ -394,6 +395,9 @@ public sealed class DisputeReviewApiTests(GatewayApiFactory factory) : IClassFix
         public Task<MerchantRefund?> FindAsync(Guid refundId, CancellationToken cancellationToken) => Task.FromResult<MerchantRefund?>(null);
 
         public Task<IReadOnlyList<MerchantRefund>> ListForOrderAsync(Guid orderId, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<MerchantRefund>>([]);
+
+        public Task<IReadOnlyList<MerchantRefund>> ListForMerchantAsync(string clientId, ListPosition? after, int limit, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<MerchantRefund>>([]);
 
         public Task<IReadOnlyList<MerchantRefund>> ListPendingAsync(int limit, CancellationToken cancellationToken)

@@ -203,6 +203,10 @@ public sealed class InMemoryCryptoPaymentStore(InMemoryLedgerStore ledger, InMem
     /// <summary>The merchant that owns the payment, or null if there is no such payment.</summary>
     internal string? ClientOf(Guid paymentId) => _payments.TryGetValue(paymentId, out var payment) ? payment.ClientId : null;
 
+    /// <summary>The merchant's payments in crypto, in no order.</summary>
+    internal IEnumerable<CryptoPaymentOrder> OfMerchant(string clientId) =>
+        _payments.Values.Where(payment => string.Equals(payment.ClientId, clientId, StringComparison.Ordinal));
+
     /// <summary>
     /// The earliest time one of the merchant's payments in a stablecoin, approved and not yet sent, falls due to be paid: null if none
     /// waits, and one the gateway has not yet looked at, which has no time, is not counted.

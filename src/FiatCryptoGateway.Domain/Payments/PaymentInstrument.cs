@@ -67,6 +67,12 @@ public sealed record PaymentInstrument
     /// <summary>Shown to the customer and reviewers, for example <c>Visa ····1111</c>, <c>success@sandbox</c> or <c>Sandbox Bank</c>.</summary>
     public string Label { get; }
 
+    /// <summary>
+    /// The label as the merchant sees it: enough to answer a customer who asks which card, account or bank they paid with, and no more. A
+    /// UPI address identifies the person who paid, so only its first letter and the bank it is at are shown (<c>s···@sandbox</c>).
+    /// </summary>
+    public string MerchantLabel => Method == PaymentMethod.Upi ? MaskAddress(Label) : Label;
+
     public string? Brand { get; }
 
     public string? Last4 { get; }
@@ -76,6 +82,12 @@ public sealed record PaymentInstrument
     /// IN); null when it is not known. Never set for UPI, which is domestic.
     /// </summary>
     public string? IssuerCountry { get; }
+
+    private static string MaskAddress(string address)
+    {
+        var at = address.LastIndexOf('@');
+        return at > 0 ? $"{address[0]}···{address[at..]}" : "···";
+    }
 }
 
 /// <summary>Card number rules shared by everything that must recognise, and refuse to keep, a card number.</summary>
