@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using FiatCryptoGateway.Application.Access;
 using FiatCryptoGateway.Application.Reviewers;
 using FiatCryptoGateway.Sandbox;
@@ -74,6 +76,24 @@ public sealed class ReviewerAccessTests
     }
 
     [Fact]
+    public async Task AfterAPause_TheNextOneTakesAsManyFailuresAgain()
+    {
+        var access = Access();
+        foreach (var fails in new[] { 5, 4 })
+        {
+            for (var attempt = 1; attempt <= fails; attempt++)
+            {
+                Assert.Null(await access.SignInAsync(Username, "wrong password here", Code(), None));
+            }
+
+            _time.Advance(TimeSpan.FromMinutes(15));
+        }
+
+        Assert.Equal(new AccessGuard(4, _time.GetUtcNow().AddMinutes(-15), 0, 0), await _store.GetGuardAsync(Username, None));
+        Assert.Single(await Events(), entry => entry.Kind == AccessEventKind.LockedOut);
+    }
+
+    [Fact]
     public async Task RepeatedFailures_PauseSignIn_ThenTheReviewerIsToldOnNextSignIn()
     {
         var access = Access();
@@ -135,6 +155,25 @@ public sealed class ReviewerAccessTests
         Assert.NotNull(await access.AuthenticateAsync(token, None));
         _time.Advance(TimeSpan.FromMinutes(31));
         Assert.Null(await access.AuthenticateAsync(token, None));
+    }
+
+    [Fact]
+    public async Task ASession_IsFoundOnlyByTheHashOfItsToken_AndItsUseIsNotedOnceAMinute()
+    {
+        var access = Access();
+        var token = (await access.SignInAsync(Username, Password, Code(), None))!.Token;
+        var opened = _time.GetUtcNow();
+
+        Assert.Null(await _store.FindSessionAsync(Encoding.UTF8.GetBytes(token), None));
+        Assert.Equal(opened, (await SessionAsync(token)).LastSeenAt);
+
+        _time.Advance(TimeSpan.FromSeconds(59)); // a busy page does not write to the storage with each request
+        Assert.NotNull(await access.AuthenticateAsync(token, None));
+        Assert.Equal(opened, (await SessionAsync(token)).LastSeenAt);
+
+        _time.Advance(TimeSpan.FromSeconds(1));
+        Assert.NotNull(await access.AuthenticateAsync(token, None));
+        Assert.Equal(opened.AddMinutes(1), (await SessionAsync(token)).LastSeenAt);
     }
 
     [Fact]
@@ -206,4 +245,7 @@ public sealed class ReviewerAccessTests
     private string Code() => Totp.Code(Base32.TryDecode(Secret), Totp.StepAt(_time.GetUtcNow()));
 
     private Task<IReadOnlyList<AccessEvent>> Events() => _store.ListEventsAsync(Username, 100, None);
+
+    private async Task<AccessSession> SessionAsync(string token) =>
+        (await _store.FindSessionAsync(SHA256.HashData(Encoding.UTF8.GetBytes(token)), None))!;
 }

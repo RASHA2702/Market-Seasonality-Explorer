@@ -387,6 +387,17 @@ public sealed class MerchantTests
         Assert.True(merchant.RemoveWebhook("acme", null, Now));
         Assert.True(merchant.RemoveReturnUrl("acme", null, Now));
         Assert.Equal(8, merchant.History.Count);
+
+        // Staff say why even when there turns out to be nothing left to take away.
+        foreach (var change in new Action[]
+        {
+            () => merchant.RevokeKey(key, "asha", null, Now),
+            () => merchant.RemoveWebhook("asha", null, Now),
+            () => merchant.RemoveReturnUrl("asha", null, Now),
+        })
+        {
+            Assert.Equal("REASON_REQUIRED", Refused(change));
+        }
     }
 
     [Fact]

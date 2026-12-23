@@ -99,7 +99,7 @@ public sealed class MerchantAccessApiTests(GatewayApiFactory factory) : IClassFi
 
         Assert.Equal((HttpStatusCode.OK, "no-store"), (response.StatusCode, response.Headers.CacheControl!.ToString()));
         var signIn = (await response.Content.ReadFromJsonAsync<MerchantSignInResponse>())!;
-        Assert.Equal((before, new FailedSignInsResponse(1, 2)), (signIn.PreviousSignInAt, signIn.FailedSincePrevious));
+        Assert.Equal((before, new FailedSignInsResponse(1, 2), 30), (signIn.PreviousSignInAt, signIn.FailedSincePrevious, signIn.IdleMinutes));
     }
 
     [Fact]
@@ -248,9 +248,33 @@ public sealed class MerchantAccessApiTests(GatewayApiFactory factory) : IClassFi
 
         beingChecked.SetResult("the first");
         Assert.Equal(["the first", "the second"], await Task.WhenAll(first, second));
+    }
 
-        static EndpointFilterInvocationContext Request(IServiceProvider services) =>
-            EndpointFilterInvocationContext.Create(new DefaultHttpContext { RequestServices = services });
+    [Fact]
+    public async Task HalfTheProcessors_CheckPasswords_AndSixteenMoreWait()
+    {
+        using var host = Host(_ => { }); // its own, so that nobody else is taking turns
+        var beingChecked = new TaskCompletionSource<object?>();
+        var atOnce = Math.Max(1, Environment.ProcessorCount / 2);
+        var begun = 0;
+
+        var requests = Enumerable.Range(0, atOnce + 16 + 1)
+            .Select(_ => PublicPasswordChecks.TakeTurnsAsync(
+                Request(host.Services),
+                _ =>
+                {
+                    Interlocked.Increment(ref begun);
+                    return new ValueTask<object?>(beingChecked.Task);
+                }).AsTask())
+            .ToList();
+
+        Assert.Equal(atOnce, begun);
+        var refused = await Assert.Single(requests, request => request.IsCompleted);
+        Assert.Equal(StatusCodes.Status503ServiceUnavailable, Assert.IsAssignableFrom<IStatusCodeHttpResult>(refused).StatusCode);
+
+        beingChecked.SetResult(null);
+        await Task.WhenAll(requests);
+        Assert.Equal(atOnce + 16, begun);
     }
 
     [Fact]
@@ -282,6 +306,9 @@ public sealed class MerchantAccessApiTests(GatewayApiFactory factory) : IClassFi
 
         Assert.Equal(1, store.Listed);
     }
+
+    private static EndpointFilterInvocationContext Request(IServiceProvider services) =>
+        EndpointFilterInvocationContext.Create(new DefaultHttpContext { RequestServices = services });
 
     private static Task<HttpResponseMessage> PostAsync(HttpClient client, string path, object body) =>
         client.PostAsJsonAsync(new Uri(path, UriKind.Relative), body);

@@ -71,6 +71,20 @@ public sealed class MerchantWebhookDeliveryTests
     }
 
     [Fact]
+    public async Task WhereANotificationGoes_IsNotWrittenInTheLog()
+    {
+        await using var site = await Site.StartAsync();
+        using var logs = new CapturedLogs();
+        await using var services = Services(logs: logs);
+        var url = new Uri(site.Url, "of-a-merchant");
+
+        Assert.True((await SendAsync(services, url, onTheInternetOnly: false)).Succeeded);
+        Assert.False((await SendAsync(services, url, onTheInternetOnly: true)).Succeeded);
+
+        Assert.DoesNotContain(logs.Lines, line => line.Contains(url.AbsolutePath, StringComparison.Ordinal) || line.Contains(url.Authority, StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task TheConnection_GoesToTheAddressesThatWereChecked_AndToNoOther()
     {
         if (OperatingSystem.IsMacOS())
@@ -165,9 +179,14 @@ public sealed class MerchantWebhookDeliveryTests
         services.GetRequiredService<IWebhookSender>().SendAsync(url, onTheInternetOnly, EventId, Body, Signature, None);
 
     /// <summary>The sender as the gateway registers it.</summary>
-    private static ServiceProvider Services(int timeoutSeconds = 10)
+    private static ServiceProvider Services(int timeoutSeconds = 10, CapturedLogs? logs = null)
     {
         var services = new ServiceCollection();
+        if (logs is not null)
+        {
+            services.AddLogging(logging => logging.SetMinimumLevel(LogLevel.Trace).AddProvider(logs));
+        }
+
         services.Configure<WebhookOptions>(options => options.SendTimeoutSeconds = timeoutSeconds);
         services.AddMerchantWebhookDelivery();
         return services.BuildServiceProvider();

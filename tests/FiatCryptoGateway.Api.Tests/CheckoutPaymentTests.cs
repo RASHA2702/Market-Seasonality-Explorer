@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -79,7 +78,7 @@ public sealed partial class CheckoutPaymentTests(GatewayApiFactory factory) : IC
     [Fact]
     public async Task ACardWithoutAFurtherCheck_IsPaid_AndNothingTypedComesBack()
     {
-        var logs = new CapturingLogs();
+        var logs = new CapturedLogs();
         using var host = Host(logs: logs);
         using var merchant = Merchant(host);
         var order = await ApiFlows.CreateOrderAsync(merchant);
@@ -673,7 +672,7 @@ public sealed partial class CheckoutPaymentTests(GatewayApiFactory factory) : IC
         Assert.DoesNotContain("nothing was charged", page, StringComparison.OrdinalIgnoreCase);
     }
 
-    private WebApplicationFactory<Program> Host(string provider = "Processor", ManualTimeProvider? clock = null, CapturingLogs? logs = null) =>
+    private WebApplicationFactory<Program> Host(string provider = "Processor", ManualTimeProvider? clock = null, CapturedLogs? logs = null) =>
         factory.WithWebHostBuilder(builder =>
         {
             builder.UseSetting("Gateway:Fiat:Provider", provider);
@@ -724,29 +723,4 @@ public sealed partial class CheckoutPaymentTests(GatewayApiFactory factory) : IC
 
     [GeneratedRegex("<details class=\"sandbox-help\">.*?</details>", RegexOptions.Singleline | RegexOptions.CultureInvariant)]
     private static partial Regex SandboxHelp();
-
-    /// <summary>Everything the host logged, kept so a test can check that nothing a customer typed was written down.</summary>
-    private sealed class CapturingLogs : ILoggerProvider
-    {
-        private readonly ConcurrentQueue<string> _lines = new();
-
-        public IReadOnlyList<string> Lines => [.. _lines];
-
-        public ILogger CreateLogger(string categoryName) => new Capture(_lines);
-
-        public void Dispose()
-        {
-        }
-
-        private sealed class Capture(ConcurrentQueue<string> lines) : ILogger
-        {
-            public IDisposable? BeginScope<TState>(TState state)
-                where TState : notnull => null;
-
-            public bool IsEnabled(LogLevel logLevel) => true;
-
-            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
-                lines.Enqueue($"{formatter(state, exception)} {exception}");
-        }
-    }
 }

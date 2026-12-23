@@ -34,7 +34,6 @@ public sealed class PublicAddressesTests
     [InlineData("203.0.112.255")]
     [InlineData("203.0.114.0")]
     [InlineData("223.255.255.255")]
-    [InlineData("::ffff:8.8.8.8")]          // the same address, written as IPv6
     [InlineData("2000::1")]
     [InlineData("2001:200::1")]             // the first block after the protocol assignments
     [InlineData("2001:db7:ffff::1")]
@@ -46,6 +45,7 @@ public sealed class PublicAddressesTests
     public void AddressesOnTheInternet_ArePublic(string address)
     {
         Assert.True(PublicAddresses.IsPublic(IPAddress.Parse(address)));
+        Assert.True(PublicAddresses.IsPublic(IPAddress.Parse(address).MapToIPv6())); // an IPv4 address, written as IPv6
     }
 
     [Theory]
@@ -68,23 +68,24 @@ public sealed class PublicAddressesTests
     [InlineData("192.0.0.192")]             // Oracle's
     [InlineData("192.0.0.255")]
     [InlineData("192.0.2.1")]
+    [InlineData("192.0.2.255")]
     [InlineData("192.88.99.1")]
+    [InlineData("192.88.99.255")]
     [InlineData("192.168.0.0")]
     [InlineData("192.168.255.255")]
     [InlineData("198.18.0.0")]
     [InlineData("198.19.255.255")]
     [InlineData("198.51.100.1")]
+    [InlineData("198.51.100.255")]
     [InlineData("203.0.113.1")]
+    [InlineData("203.0.113.255")]
     [InlineData("224.0.0.1")]
     [InlineData("239.255.255.255")]
     [InlineData("240.0.0.1")]
     [InlineData("255.255.255.255")]
     [InlineData("::")]
     [InlineData("::1")]
-    [InlineData("::ffff:127.0.0.1")]        // these three carry an IPv4 address that is not public
-    [InlineData("::ffff:10.0.0.1")]
-    [InlineData("::ffff:169.254.169.254")]
-    [InlineData("::10.0.0.1")]
+    [InlineData("::10.0.0.1")]              // an old way to carry an IPv4 address
     [InlineData("64:ff9b::a9fe:a9fe")]      // 169.254.169.254 through a NAT64 gateway
     [InlineData("64:ff9b:1::1")]
     [InlineData("100::1")]
@@ -92,7 +93,9 @@ public sealed class PublicAddressesTests
     [InlineData("2001::1")]
     [InlineData("2001:1ff:ffff::1")]
     [InlineData("2001:db8::1")]
+    [InlineData("2001:db8:ffff::1")]
     [InlineData("2002:a9fe:a9fe::1")]
+    [InlineData("2002:ffff::1")]
     [InlineData("3fff::1")]
     [InlineData("3fff:fff:ffff::1")]
     [InlineData("4000::1")]
@@ -105,5 +108,6 @@ public sealed class PublicAddressesTests
     public void EveryOtherAddress_IsNot(string address)
     {
         Assert.False(PublicAddresses.IsPublic(IPAddress.Parse(address)));
+        Assert.False(PublicAddresses.IsPublic(IPAddress.Parse(address).MapToIPv6()));
     }
 }

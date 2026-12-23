@@ -39,8 +39,10 @@ public sealed class PostgresMerchantAccessTests(PostgresFixture fixture)
         time.Advance(TimeSpan.FromHours(1));
         var access = second.GetRequiredService<MerchantAccessService>();
         var key = (await access.OpenInvitationAsync(TokenIn(link), None)).AuthenticatorKey;
+        Assert.Equal(id, await first.GetRequiredService<IMerchantStore>().FindInvitedAsync(MerchantApiKeys.Hash(TokenIn(link)), None));
         var signIn = await access.AcceptInvitationAsync(TokenIn(link), Password, key, CodeFor(key, time), None);
 
+        Assert.Null(await first.GetRequiredService<IMerchantStore>().FindInvitedAsync(MerchantApiKeys.Hash(TokenIn(link)), None));
         Assert.Equal(signIn.Identity, await first.GetRequiredService<MerchantAccessService>().AuthenticateAsync(signIn.Token, None));
         var merchant = await StoredAsync(first, id);
         Assert.Null(merchant.Invitation);
@@ -73,6 +75,7 @@ public sealed class PostgresMerchantAccessTests(PostgresFixture fixture)
 
         time.Advance(TimeSpan.FromMinutes(1));
         await access.InviteAsync(id, "asha", Why, None);
+        Assert.Equal(["wiped +2", "kept"], await SignInsAsync(id)); // until the link is used
         await services.GetRequiredService<MerchantRegistry>().RemoveSignInAsync(id, "asha", "Left the company.", None);
 
         Assert.Equal(["closed +1", "closed +1", "closed +2", "closed +3"], await RowsAsync("merchant_invitation", "created_at, invitation_id", "closed_at", id));
@@ -150,6 +153,15 @@ public sealed class PostgresMerchantAccessTests(PostgresFixture fixture)
     }
 
     [Fact]
+    public async Task WhatCannotBeAnId_FailsToSignInLikeAnyOther()
+    {
+        await using var services = Instance(new ManualTimeProvider(Start));
+
+        // PostgreSQL refuses a text with a zero byte in it, so anyone could cause a server error if this were looked up.
+        Assert.Null(await services.GetRequiredService<MerchantAccessService>().SignInAsync("acme\0books", Password, "123456", None));
+    }
+
+    [Fact]
     public async Task WrongPasswords_AreAllCounted_UntilTheNextSignIn()
     {
         await using var first = Instance(TimeProvider.System);
@@ -184,10 +196,28 @@ public sealed class PostgresMerchantAccessTests(PostgresFixture fixture)
         await store.RecordBlockedAsync(id, Start.AddMinutes(2), None);
 
         Assert.Equal(new AccessHistory(Start, 13, 0), await store.ReadHistoryAsync(id, None));
+
+        // The next sign-in starts both counts again, and is the last one from then on.
+        Assert.Equal(12, (await store.GetGuardAsync(id, None)).FailedAttempts);
+        Assert.True(await store.OpenSessionAsync(Session(id, Start.AddMinutes(3)), 2, None));
+        Assert.Equal(new AccessGuard(0, null, 2, 0), await store.GetGuardAsync(id, None));
+        Assert.Equal(new AccessHistory(Start.AddMinutes(3), 0, 0), await store.ReadHistoryAsync(id, None));
     }
 
     [Fact]
-    public async Task StartingAfresh_ForgetsThePauseAndTheUsedCodes_AndNothingElse()
+    public async Task WithALimitOfOne_TheVeryFirstFailurePausesSignIn()
+    {
+        await using var services = Instance(TimeProvider.System);
+        var id = await OpenMerchantAsync(services);
+        var store = services.GetRequiredService<IMerchantAccessStore>();
+
+        Assert.True(await store.RecordFailureAsync(id, Start, 1, Start.AddMinutes(15), None));
+
+        Assert.Equal(new AccessGuard(0, Start.AddMinutes(15), 0, 0), await store.GetGuardAsync(id, None));
+    }
+
+    [Fact]
+    public async Task StartingAfresh_ForgetsThePauseTheFailuresAndTheUsedCodes_AndNothingElse()
     {
         await using var services = Instance(TimeProvider.System);
         var id = await OpenMerchantAsync(services);
@@ -198,13 +228,14 @@ public sealed class PostgresMerchantAccessTests(PostgresFixture fixture)
             Assert.True(await store.OpenSessionAsync(Session(client, Start), 7, None));
             await store.CountWrongPasswordAsync(client, None);
             await store.RecordFailureAsync(client, Start, 1, Start.AddMinutes(15), None);
+            await store.RecordFailureAsync(client, Start, 1000, Start.AddMinutes(15), None); // one that counts towards the next pause
         }
 
         await store.StartAfreshAsync(id, None);
 
         Assert.Equal(new AccessGuard(0, null, 0, 1), await store.GetGuardAsync(id, None));
-        Assert.Equal(new AccessGuard(0, Start.AddMinutes(15), 7, 1), await store.GetGuardAsync(other, None));
-        Assert.Equal(new AccessHistory(Start, 1, 1), await store.ReadHistoryAsync(id, None));
+        Assert.Equal(new AccessGuard(1, Start.AddMinutes(15), 7, 1), await store.GetGuardAsync(other, None));
+        Assert.Equal(new AccessHistory(Start, 2, 1), await store.ReadHistoryAsync(id, None));
         Assert.True(await store.OpenSessionAsync(Session(id, Start), 7, None)); // the same half minute, with another key
     }
 

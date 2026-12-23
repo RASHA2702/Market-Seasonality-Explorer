@@ -213,6 +213,7 @@ public sealed class MerchantAccessTests
     {
         var access = await OpenAcmeAsync();
         await SetUpAsync(access);
+        Assert.Null(await access.SignInAsync(Acme, Wrong, "000000", None));
         for (var attempt = 0; attempt < 5; attempt++)
         {
             Assert.Null(await access.SignInAsync(Acme, Password, "000000", None));
@@ -222,7 +223,7 @@ public sealed class MerchantAccessTests
         var key = (await access.OpenInvitationAsync(TokenIn(link), None)).AuthenticatorKey;
         var signIn = await access.AcceptInvitationAsync(TokenIn(link), "another long password", key, CodeFor(key), None);
 
-        Assert.Equal(5, signIn.History.FailedAttempts); // still told what happened
+        Assert.Equal((5, 1), (signIn.History.FailedAttempts, signIn.History.WrongPasswords)); // still told what happened
         Assert.Equal(AccessGuard.Fresh with { LastTotpStep = Totp.StepAt(_time.GetUtcNow()) }, await _store.GetGuardAsync(Acme, None));
     }
 
@@ -236,6 +237,8 @@ public sealed class MerchantAccessTests
 
         await Registry().RemoveSignInAsync(Acme, "asha", "Left the company.", None);
 
+        var last = (await _merchants.FindAsync(Acme, None))!.History[^1];
+        Assert.Equal((MerchantActionKind.SignInRemoved, "asha", "Left the company."), (last.Kind, last.Actor, last.Reason));
         Assert.Null(await access.AuthenticateAsync(session.Token, None));
         _time.Advance(TimeSpan.FromSeconds(Totp.StepSeconds));
         Assert.Null(await access.SignInAsync(Acme, Password, CodeFor(key), None));

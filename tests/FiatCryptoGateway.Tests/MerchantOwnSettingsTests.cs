@@ -205,6 +205,7 @@ public sealed class MerchantOwnSettingsTests
             ("an authenticator's key", "the same secret, under another key", merchant.Version),
             (after.SignIn!.AuthenticatorKey, after.Webhook!.Secret, after.Version));
         Assert.True(await _store.ReplaceSecretAsync(listed[0], "the same key, under another", None));
+        Assert.False(await _store.ReplaceSecretAsync(listed[0], "too late", None));
         Assert.Equal("the same key, under another", (await GetAsync()).SignIn!.AuthenticatorKey);
     }
 
@@ -233,6 +234,14 @@ public sealed class MerchantOwnSettingsTests
         Assert.Equal(!starts, result.FailureMessage?.Contains("Gateway:MerchantSettings:AllowLocalUrls", StringComparison.Ordinal) ?? false);
     }
 
+    [Fact]
+    public void AGatewayAddressThatWillNotDo_IsReportedByTheCheckoutAlone()
+    {
+        var validator = new MerchantSettingsOptionsValidator(new RefusedCheckoutOptions());
+
+        Assert.True(validator.Validate(null, new MerchantSettingsOptions { AllowLocalUrls = true }).Succeeded);
+    }
+
     private async Task<MerchantOwnSettings> OpenAcmeAsync()
     {
         await Registry().OpenAsync(Acme, "Acme Books", MerchantFeeTerms.None, MerchantScheduleTerms.None, "asha", Why, None);
@@ -247,4 +256,10 @@ public sealed class MerchantOwnSettingsTests
     private async Task<Merchant> GetAsync() => (await _store.FindAsync(Acme, None))!;
 
     private static async Task<string> RefusalAsync(Func<Task> change) => (await Assert.ThrowsAsync<GatewayRuleException>(change)).Code;
+
+    /// <summary>The checkout's settings when its own check has refused them, which reading them then says each time.</summary>
+    private sealed class RefusedCheckoutOptions : IOptions<CheckoutOptions>
+    {
+        public CheckoutOptions Value => throw new OptionsValidationException(CheckoutOptions.SectionName, typeof(CheckoutOptions), ["BaseUrl must be an address."]);
+    }
 }

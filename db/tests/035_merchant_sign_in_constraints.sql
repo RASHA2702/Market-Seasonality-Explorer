@@ -98,6 +98,7 @@ BEGIN
         PERFORM pg_temp.must_refuse('an open invitation changed: ' || part, format(change, part), 'LG004 invitation');
         PERFORM pg_temp.must_refuse('an invitation changed as it closed: ' || part, format(change, part || ', closed_at = now()'), 'LG004 invitation');
     END LOOP;
+    PERFORM pg_temp.must_refuse('an open invitation written again as it is', format(change, 'closed_at = NULL'), 'LG004 invitation');
     EXECUTE format(change, $q$closed_at = '2026-12-23T00:00:00Z'$q$);
     PERFORM pg_temp.must_refuse('a closed invitation opened again', format(change, 'closed_at = NULL'), 'LG004 invitation');
     PERFORM pg_temp.must_refuse('a closed invitation closed again', format(change, 'closed_at = now()'), 'LG004 invitation');
