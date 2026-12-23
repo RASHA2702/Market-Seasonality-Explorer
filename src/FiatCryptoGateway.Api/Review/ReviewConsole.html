@@ -104,7 +104,7 @@ td button { padding: 4px 10px; font-size: 13px; }
 
     <section class="card" id="payouts">
       <h2>Payouts waiting for you</h2>
-      <p class="lead">Rupees owed to merchants that the gateway will not send by itself, longest first: the merchant withdrew the account the payment was for, or the payout failed in a way that waiting will not mend. Send it again to the same account, or to the account the merchant has in use now; you cannot choose another. Nothing is recorded unless the payout network takes the payout.</p>
+      <p class="lead">Rupees owed to merchants that the gateway will not send by itself, longest first: the merchant withdrew the account the payment was for, or the payout failed in a way that waiting will not mend. Send it again to the same account, or to the account the merchant has in use now; you cannot choose another. Nothing is recorded unless the payout network confirms that it took the payout.</p>
       <div id="payout-list"></div>
     </section>
 
@@ -415,7 +415,7 @@ td button { padding: 4px 10px; font-size: 13px; }
   const payoutProblems = { DESTINATION_WITHDRAWN: 'Account withdrawn', RETRIES_STOPPED: 'Not sent again by itself' };
   const payoutReasons = {
     PAYOUT_DESTINATION_REJECTED: 'The bank sent it back', PAYOUT_NETWORK_UNAVAILABLE: 'The payout network could not be reached',
-    PAYOUT_LIMIT_EXCEEDED: 'Over a limit of the payout network', PAYOUT_FAILED: 'It failed, with no reason given', CRYPTO_SOLD: 'Sold, not yet sent',
+    PAYOUT_LIMIT_EXCEEDED: 'Over a limit of the payout network', PAYOUT_FAILED: 'It failed, with no reason given', CRYPTO_SOLD: 'Sold, no payout on record',
   };
   const accountStates = {
     Active: 'in use', Replaced: 'replaced, still the merchant\'s', Disabled: 'withdrawn', NotAccepted: 'not accepted',
@@ -436,7 +436,7 @@ td button { padding: 4px 10px; font-size: 13px; }
         pairs([
           ['Merchant', item.merchant],
           ['Why', payoutReasons[item.reason] ?? item.reason],
-          ['Sent', item.attempts === 0 ? 'not yet' : item.attempts === 1 ? 'once' : item.attempts + ' times'],
+          ['Sent', item.attempts === 0 ? 'none on record' : item.attempts === 1 ? 'once' : item.attempts + ' times'],
           ['Account', item.destination
             ? [h('code', { text: item.destination }), ' (' + (accountStates[item.destinationStatus] ?? item.destinationStatus) + ')']
             : 'not found'],

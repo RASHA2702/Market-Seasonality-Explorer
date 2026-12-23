@@ -120,7 +120,7 @@ public sealed class RupeePayoutAlertTests
 
         Assert.Equal(($"crypto:stuck:{payment.PaymentId:N}:rupees", AlertSeverity.Urgent), (stuck.Key, stuck.Severity));
         Assert.Equal(
-            $"Payment {Short(payment.PaymentId)} (client-a) was sold 30 minutes ago, but the rupees have not been sent to the merchant. " +
+            $"Payment {Short(payment.PaymentId)} (client-a) was sold 30 minutes ago, but the payout network has not confirmed a payout to the merchant. " +
             "The gateway keeps trying; the payout network may be unreachable.",
             stuck.Text);
         AssertNoDetails(stuck.Text, payment, bank);
@@ -160,8 +160,8 @@ public sealed class RupeePayoutAlertTests
 
         Assert.Equal(($"crypto:stuck:{payment.PaymentId:N}:rupee-retry", AlertSeverity.Urgent), (stuck.Key, stuck.Severity));
         Assert.Equal(
-            $"The payout to client-a for payment {Short(payment.PaymentId)} failed {reportedAfter} minutes ago, and the gateway has not been able to send it again. " +
-            "It keeps trying; the payout network may be unreachable.",
+            $"The payout to client-a for payment {Short(payment.PaymentId)} failed {reportedAfter} minutes ago, and the payout network has not confirmed another one. " +
+            "The gateway keeps trying; the payout network may be unreachable.",
             stuck.Text);
         AssertNoDetails(stuck.Text, payment, upi);
 

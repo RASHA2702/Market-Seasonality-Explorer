@@ -8,6 +8,7 @@ using FiatCryptoGateway.Domain.Ledger;
 using FiatCryptoGateway.Domain.Orders;
 using FiatCryptoGateway.Sandbox;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace FiatCryptoGateway.Tests;
 
@@ -65,7 +66,8 @@ public sealed partial class CryptoPaymentServiceTests
             _services.GetRequiredService<FiatCryptoGateway.Application.Payouts.PayoutDestinationService>(),
             Microsoft.Extensions.Options.Options.Create(new FiatCryptoGateway.Application.Configuration.ComplianceOptions()),
             Microsoft.Extensions.Options.Options.Create(new RupeeSettlementOptions()),
-            _time);
+            _time,
+            NullLogger<CryptoPaymentReviewService>.Instance);
 
         var queue = await reviews.GetQueueAsync(None);
         var frozenNow = await reviews.GetFrozenAsync(None);

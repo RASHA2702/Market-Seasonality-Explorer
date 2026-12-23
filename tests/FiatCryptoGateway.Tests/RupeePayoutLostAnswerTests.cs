@@ -215,6 +215,37 @@ public sealed class RupeePayoutLostAnswerTests
         Assert.Equal(account.DestinationId, payment.PayoutDestinationId);
     }
 
+    [Theory]
+    [InlineData(true)]                                                                 // the network took the payout, and its answer was lost
+    [InlineData(false)]                                                                // it never heard of the payout; the gateway cannot tell
+    public async Task APersonWhosePayoutGotNoAnswer_IsToldOnlyWhatIsKnown_AndTheLogKeepsWhoDecidedWhat(bool taken)
+    {
+        var log = new LogSink();
+        await using var world = new RupeeWorld(configure: services =>
+            services.AddSingleton<ILogger<CryptoPaymentReviewService>>(new CapturingLogger<CryptoPaymentReviewService>(log)));
+        await world.UseBankAccountAsync(SandboxBeneficiaries.BankPayoutReturned);
+        var payment = await SentBackAsync(world);
+        var second = await world.UseBankAccountAsync(SandboxBeneficiaries.BankMatchingOther);
+        (world.NetworkSwitch.LoseAnswers, world.NetworkSwitch.SendDown) = (taken, !taken);
+
+        var refusal = await Assert.ThrowsAsync<GatewayRuleException>(
+            () => Reviews(world).RedirectPayoutAsync(payment.PaymentId, "officer", "Asha Rao rang from the new account.", None));
+
+        Assert.Equal("PAYOUT_NETWORK_UNAVAILABLE", refusal.Code);
+        Assert.Equal(
+            "The payout network did not confirm the payout, and nothing was recorded. The network may still have taken it. " +
+            "Try again shortly: a payout it took is found, not sent twice.",
+            refusal.Message);
+        Assert.Equal((taken ? 2 : 1, 1, 0), (world.Network.PayoutCount, payment.PayoutAttempts, payment.ReviewActions.Count));
+        var line = Assert.Single(log.Lines);
+        Assert.StartsWith(
+            $"Warning: Reviewer officer decided RedirectPayout on crypto payment {payment.PaymentId}, but the payout network did not confirm payout attempt 2 " +
+            $"to destination {second.DestinationId}. Nothing was recorded; the network may still have taken it. System.TimeoutException",
+            line,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain("Asha", line, StringComparison.Ordinal);                 // what a person writes can name a customer
+    }
+
     [Fact]
     public async Task APayoutFoundForAnotherAccount_IsWrittenToTheLog()
     {
