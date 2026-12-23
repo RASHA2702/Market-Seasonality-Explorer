@@ -202,7 +202,7 @@ public sealed partial class PayoutDestinationService(
         {
             check = await directory.CheckAsync(details, merchantName, cancellationToken);
         }
-        catch (Exception exception) when (exception is not (OperationCanceledException or GatewayRuleException))
+        catch (Exception exception) when (!exception.IsCancellationBy(cancellationToken) && exception is not GatewayRuleException)
         {
             LogCheckFailed(logger, details.Kind, exception);
             throw new GatewayRuleException(

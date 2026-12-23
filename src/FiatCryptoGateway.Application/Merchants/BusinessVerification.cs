@@ -72,7 +72,7 @@ public sealed partial class BusinessVerification(MerchantRegistry registry, IBus
         {
             return await verifier.CheckAsync(number, merchantName, cancellationToken);
         }
-        catch (Exception exception) when (exception is not (OperationCanceledException or GatewayRuleException))
+        catch (Exception exception) when (!exception.IsCancellationBy(cancellationToken) && exception is not GatewayRuleException)
         {
             LogNoAnswer(logger, clientId, exception);
             throw new GatewayRuleException(

@@ -190,7 +190,7 @@ public sealed class CryptoPaymentReviewService(
             {
                 payout = await service.SendPayoutForReviewerAsync(payment, destinationId, cancellationToken);
             }
-            catch (Exception exception) when (exception is not OperationCanceledException and not GatewayRuleException)
+            catch (Exception exception) when (!exception.IsCancellationBy(cancellationToken) && exception is not GatewayRuleException)
             {
                 throw new GatewayRuleException(
                     "PAYOUT_NETWORK_UNAVAILABLE", "The payout network could not be reached. Nothing was sent or recorded; try again shortly.");

@@ -225,22 +225,30 @@ public sealed class PayoutDestinationServiceTests
         Assert.Empty(await payouts.ListAsync(Fixtures.ClientId, None));
     }
 
-    [Fact]
-    public async Task EveryFailureOfThePartner_IsTreatedAsUnavailable_ButACancelledRequestAndARefusalAreNot()
+    [Theory]
+    [InlineData(typeof(InvalidOperationException))]
+    [InlineData(typeof(TaskCanceledException))] // how an HTTP client reports its own timeout
+    public async Task EveryFailureOfThePartner_IsTreatedAsUnavailable(Type error)
     {
-        var failing = new StubDirectory((_, _) => throw new InvalidOperationException("boom"));
-        await using (var services = BuildServices(new ManualTimeProvider(Fixtures.Start), failing))
-        {
-            var refusal = await Assert.ThrowsAsync<GatewayRuleException>(() =>
-                services.GetRequiredService<PayoutDestinationService>().RegisterUpiAddressAsync(Fixtures.ClientId, Merchant, SandboxBeneficiaries.UpiMatching, null, None));
-            Assert.Equal("PAYOUT_VERIFICATION_UNAVAILABLE", refusal.Code);
-        }
+        var failure = Failures.Of(error);
+        await using var services = BuildServices(new ManualTimeProvider(Fixtures.Start), new StubDirectory((_, _) => throw failure()));
 
-        var cancelling = new StubDirectory((_, _) => throw new OperationCanceledException());
+        var refusal = await Assert.ThrowsAsync<GatewayRuleException>(() =>
+            services.GetRequiredService<PayoutDestinationService>().RegisterUpiAddressAsync(Fixtures.ClientId, Merchant, SandboxBeneficiaries.UpiMatching, null, None));
+
+        Assert.Equal("PAYOUT_VERIFICATION_UNAVAILABLE", refusal.Code);
+    }
+
+    [Fact]
+    public async Task ACancelledRequestAndARefusal_AreNotTreatedAsUnavailable()
+    {
+        using var merchant = new CancellationTokenSource();
+        var givenUp = Failures.GivenUpBy(merchant);
+        var cancelling = new StubDirectory((_, _) => throw givenUp());
         await using (var services = BuildServices(new ManualTimeProvider(Fixtures.Start), cancelling))
         {
             await Assert.ThrowsAsync<OperationCanceledException>(() =>
-                services.GetRequiredService<PayoutDestinationService>().RegisterUpiAddressAsync(Fixtures.ClientId, Merchant, SandboxBeneficiaries.UpiMatching, null, None));
+                services.GetRequiredService<PayoutDestinationService>().RegisterUpiAddressAsync(Fixtures.ClientId, Merchant, SandboxBeneficiaries.UpiMatching, null, merchant.Token));
         }
 
         var refusing = new StubDirectory((_, _) => throw new GatewayRuleException("PARTNER_SAYS_NO", "No."));

@@ -232,6 +232,31 @@ public sealed class SettlementServiceTests
         Assert.Equal((status, risk, "ethereum", "Treasury"), (wallet.Status, wallet.Screening.Risk, wallet.Network, wallet.Label));
     }
 
+    [Theory]
+    [InlineData(typeof(HttpRequestException))]
+    [InlineData(typeof(TaskCanceledException))] // how an HTTP client reports its own timeout
+    public async Task AScreeningThatDoesNotAnswer_LeavesTheWalletForAReviewer(Type error)
+    {
+        await using var services = BuildServices(new ManualTimeProvider(Fixtures.Start), new UnreachableWalletScreening(Failures.Of(error)));
+
+        var (wallet, created) = await services.GetRequiredService<SettlementService>().RegisterAsync(Fixtures.ClientId, "ethereum", Wallet, null, None);
+
+        Assert.True(created);
+        Assert.Equal((SettlementWalletStatus.UnderReview, WalletRisk.Unknown), (wallet.Status, wallet.Screening.Risk));
+    }
+
+    [Fact]
+    public async Task AMerchantWhoGivesUpDuringTheScreening_RegistersNothing()
+    {
+        using var merchant = new CancellationTokenSource();
+        await using var services = BuildServices(new ManualTimeProvider(Fixtures.Start), new UnreachableWalletScreening(Failures.GivenUpBy(merchant)));
+        var settlement = services.GetRequiredService<SettlementService>();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => settlement.RegisterAsync(Fixtures.ClientId, "ethereum", Wallet, null, merchant.Token));
+
+        Assert.Empty(await settlement.ListAsync(Fixtures.ClientId, None));
+    }
+
     [Fact]
     public async Task ReviewerApproval_MakesARiskyWalletUsableAfterItsCoolingOffPeriod()
     {
@@ -303,7 +328,7 @@ public sealed class SettlementServiceTests
         Assert.True(new SettlementOptionsValidator(Fixtures.Catalog).Validate(null, new SettlementOptions()).Succeeded);
     }
 
-    private static ServiceProvider BuildServices(TimeProvider time)
+    private static ServiceProvider BuildServices(TimeProvider time, IWalletScreening? screening = null)
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["Gateway:Fiat:Provider"] = "SandboxPartner" })
@@ -314,6 +339,11 @@ public sealed class SettlementServiceTests
         services.AddGatewayCore(configuration);
         services.AddSandboxProviders(configuration);
         services.AddInMemoryStores();
+        if (screening is not null)
+        {
+            services.AddSingleton(screening);
+        }
+
         return services.BuildServiceProvider(validateScopes: true);
     }
 }

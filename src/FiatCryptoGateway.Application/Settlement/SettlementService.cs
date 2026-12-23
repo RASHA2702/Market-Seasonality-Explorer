@@ -248,7 +248,7 @@ public sealed partial class SettlementService(
         {
             return await screening.ScreenAsync(network, address, cancellationToken);
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (Exception exception) when (!exception.IsCancellationBy(cancellationToken))
         {
             LogScreeningFailed(logger, network.Id.Network ?? "?", exception);
             return new WalletScreeningResult(WalletRisk.Unknown, ScreeningUnavailable, null);
