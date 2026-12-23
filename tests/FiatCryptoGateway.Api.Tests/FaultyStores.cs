@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
 using Microsoft.Extensions.DependencyInjection;
@@ -6,8 +7,8 @@ using Microsoft.Extensions.DependencyInjection;
 namespace FiatCryptoGateway.Api.Tests;
 
 /// <summary>
-/// A real store with chosen calls made to fail, and every call noted. It does what the store it wraps does, until a test asks
-/// for one of its methods to fail (by name, every overload) and until it is asked to work again. Make one with
+/// A real store with chosen calls made to fail or to wait for ever, and every call noted. It does what the store it wraps does, until a
+/// test asks for one of its methods to fail (by name, every overload) and until it is asked to work again. Make one with
 /// <see cref="FaultyStores.Intercept{T}"/> and find it again with <see cref="FaultyStores.ControlOf{T}"/>.
 /// </summary>
 /// <typeparam name="T">The interface the store is used through.</typeparam>
@@ -15,6 +16,7 @@ public class Faulty<T> : DispatchProxy
     where T : class
 {
     private readonly ConcurrentDictionary<string, Func<object?[], Exception?>> _failing = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, TaskCompletionSource> _hanging = new(StringComparer.Ordinal);
     private readonly ConcurrentQueue<(string Method, object?[] Arguments)> _calls = new();
 
     internal T? Inner { get; set; }
@@ -38,6 +40,13 @@ public class Faulty<T> : DispatchProxy
 
     public void Mend(string method) => _failing.TryRemove(method, out _);
 
+    /// <summary>
+    /// Every call to <paramref name="method"/> waits for an answer that never comes, and ends only when the token it was given is
+    /// cancelled. The task returned is done as soon as a call is waiting.
+    /// </summary>
+    public Task Hang(string method) =>
+        _hanging.GetOrAdd(method, _ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
+
     /// <summary>How many times <paramref name="method"/> was called, failed or not.</summary>
     public int CountOf(string method) => _calls.Count(call => call.Method == method);
 
@@ -53,6 +62,13 @@ public class Faulty<T> : DispatchProxy
             throw error;
         }
 
+        if (_hanging.TryGetValue(targetMethod.Name, out var waiting))
+        {
+            var answer = NeverAnswering(targetMethod.ReturnType, args!.OfType<CancellationToken>().Single());
+            waiting.TrySetResult();
+            return answer;
+        }
+
         try
         {
             return targetMethod.Invoke(Inner, args);
@@ -62,6 +78,18 @@ public class Faulty<T> : DispatchProxy
             ExceptionDispatchInfo.Capture(exception.InnerException).Throw();
             throw;
         }
+    }
+
+    /// <summary>A task of the type the call returns, a <see cref="Task{TResult}"/>, that never has a result.</summary>
+    private static object? NeverAnswering(Type returned, CancellationToken cancellationToken) =>
+        typeof(Faulty<T>).GetMethod(nameof(NeverAsync), BindingFlags.NonPublic | BindingFlags.Static)!
+            .MakeGenericMethod(returned.GenericTypeArguments.Single())
+            .Invoke(null, [cancellationToken]);
+
+    private static async Task<TResult> NeverAsync<TResult>(CancellationToken cancellationToken)
+    {
+        await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+        throw new UnreachableException();
     }
 }
 

@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using FiatCryptoGateway.Application;
 using FiatCryptoGateway.Application.CryptoPayments;
 using FiatCryptoGateway.Application.OnRamp;
 using Microsoft.Extensions.Options;
@@ -46,7 +47,7 @@ public sealed partial class OrderProcessingWorker(
                 await onRamp.ProcessPendingOrdersAsync(stoppingToken);
                 await cryptoPayments.ProcessPendingAsync(stoppingToken);
             }
-            catch (Exception exception) when (exception is not OperationCanceledException)
+            catch (Exception exception) when (!exception.IsCancellationBy(stoppingToken))
             {
                 LogCycleFailed(logger, exception);
             }

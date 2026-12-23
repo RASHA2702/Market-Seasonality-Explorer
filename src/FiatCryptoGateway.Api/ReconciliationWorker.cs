@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using FiatCryptoGateway.Application;
 using FiatCryptoGateway.Application.Reconciliation;
 using Microsoft.Extensions.Options;
 
@@ -33,7 +34,7 @@ public sealed partial class ReconciliationWorker(
             {
                 await reconciliation.RunDueAsync(stoppingToken);
             }
-            catch (Exception exception) when (exception is not OperationCanceledException)
+            catch (Exception exception) when (!exception.IsCancellationBy(stoppingToken))
             {
                 LogCheckFailed(logger, exception);
             }
