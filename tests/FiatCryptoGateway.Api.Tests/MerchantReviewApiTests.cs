@@ -81,6 +81,7 @@ public sealed class MerchantReviewApiTests(GatewayApiFactory factory) : IClassFi
         var kept = await KeptMerchants.OpenAsync(factory);
         using var merchant = kept.Client(factory);
         Assert.Equal("MERCHANT_NOT_ACTIVE", await QuoteAsync(merchant));
+        await KeptMerchants.VerifyBusinessAsync(factory, kept);
 
         Assert.Equal("Active", (await ChangeAsync(reviewer, kept.Id, "activate", new { reason = "Papers seen." })).Status);
         Assert.Null(await QuoteAsync(merchant));
@@ -94,8 +95,8 @@ public sealed class MerchantReviewApiTests(GatewayApiFactory factory) : IClassFi
         var resumed = await ChangeAsync(reviewer, kept.Id, "resume", new { reason = "Sorted out." });
         Assert.Null(await QuoteAsync(merchant));
         Assert.Equal(
-            [("Opened", TestReviewer.Username, Why), ("KeyCreated", kept.Id, null), ("Activated", TestReviewer.Username, "Papers seen."),
-             ("Suspended", TestReviewer.Username, "Complaints from customers."), ("Resumed", TestReviewer.Username, "Sorted out.")],
+            [("Opened", TestReviewer.Username, Why), ("KeyCreated", kept.Id, null), ("BusinessSent", kept.Id, null),
+             ("Activated", TestReviewer.Username, "Papers seen."), ("Suspended", TestReviewer.Username, "Complaints from customers."), ("Resumed", TestReviewer.Username, "Sorted out.")],
             resumed.History.Select(action => (action.Action, action.Actor, action.Reason)));
     }
 
@@ -124,8 +125,8 @@ public sealed class MerchantReviewApiTests(GatewayApiFactory factory) : IClassFi
             [("Renamed", "Initech Books"), ("TierChanged", "Verified"),
              ("TermsChanged", "Fees: minimum fee ₹25.50. Payouts: daily, 1 day after the cut-off."),
              ("TermsChanged", "Fees: the gateway's. Payouts: the gateway's schedule.")],
-            standard.History.Skip(3).Select(action => (action.Action, action.Detail)));
-        Assert.All(standard.History.Skip(3), action => Assert.Equal((TestReviewer.Username, Why), (action.Actor, action.Reason)));
+            standard.History.Skip(4).Select(action => (action.Action, action.Detail)));
+        Assert.All(standard.History.Skip(4), action => Assert.Equal((TestReviewer.Username, Why), (action.Actor, action.Reason)));
     }
 
     [Theory]
@@ -191,7 +192,7 @@ public sealed class MerchantReviewApiTests(GatewayApiFactory factory) : IClassFi
     public async Task EveryChange_NeedsAReason()
     {
         using var reviewer = await factory.SignInReviewerAsync();
-        var kept = await KeptMerchants.OpenAsync(factory);
+        var kept = await KeptMerchants.VerifiedAsync(factory);
         var active = await KeptMerchants.ActiveAsync(factory);
         var suspended = await KeptMerchants.ActiveAsync(factory);
         await KeptMerchants.SuspendAsync(factory, suspended);
@@ -224,7 +225,7 @@ public sealed class MerchantReviewApiTests(GatewayApiFactory factory) : IClassFi
         Assert.Equal("INVALID_MERCHANT_NAME", await RefusalAsync(reviewer, kept.Id, "name", new { reason = Why }));
         Assert.Equal("INVALID_REQUEST", await RefusalAsync(reviewer, kept.Id, "name", new { name = "Another", reason = Why, tier = "Verified" })); // one thing at a time
         Assert.Equal("INVALID_REQUEST", await RefusalAsync(reviewer, kept.Id, "tier", new { tier = "Verified", reason = Why, name = "Another" }));
-        Assert.Equal(["Opened", "KeyCreated"], (await GetAsync(reviewer, kept.Id)).History.Select(action => action.Action));
+        Assert.Equal(["Opened", "KeyCreated", "BusinessSent"], (await GetAsync(reviewer, kept.Id)).History.Select(action => action.Action));
         Assert.Equal(("Active", "Suspended"), ((await GetAsync(reviewer, active.Id)).Status, (await GetAsync(reviewer, suspended.Id)).Status));
     }
 

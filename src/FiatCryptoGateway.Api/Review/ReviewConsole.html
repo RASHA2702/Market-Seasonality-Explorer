@@ -747,7 +747,7 @@ td button { padding: 4px 10px; font-size: 13px; }
       waits && !business.canBeApproved ? h('p', { class: 'help', text: 'A business that is on a sanctions list, or whose owner is, cannot be approved.' }) : null,
       verified && !canBeTakenBack ? h('p', { class: 'help', text: 'To take the approval back, suspend the merchant and put it on the standard limits first.' }) : null,
       h('div', { class: 'decisions' },
-        waits && business.canBeApproved ? decision('Approve', base + '/business/' + business.checkId + '/approve', { note: 'The merchant’s business is verified then.' }) : null,
+        waits && business.canBeApproved ? decision('Approve', base + '/business/' + business.checkId + '/approve', { note: 'Its business is verified then. Letting it take payments is a decision of its own.' }) : null,
         waits ? decision('Reject', base + '/business/' + business.checkId + '/reject', {
           danger: true, note: 'The merchant is told that its business was not accepted, and not why. It can send another.' }) : null,
         verified && canBeTakenBack ? decision('Take the approval back', base + '/business/' + business.checkId + '/revoke', {
@@ -759,6 +759,7 @@ td button { padding: 4px 10px; font-size: 13px; }
     if (merchant?.clientId !== shownMerchant) { return; }
     const base = merchantPath(merchant.clientId);
     const kept = merchant.keptIn === 'Gateway';
+    const verified = merchant.business?.status === 'Approved';
     const by = (actor) => (actor === merchant.clientId ? 'the merchant' : actor);
     const whose = (terms) => (terms.customTerms ? ' (its own terms)' : ' (the gateway’s rules)');
     const link = merchant.invitation;
@@ -782,18 +783,19 @@ td button { padding: 4px 10px; font-size: 13px; }
           ['Notifications go to', merchant.webhook ? h('code', { text: merchant.webhook.site }) : 'Nowhere yet'],
           ['Customers return to', merchant.returnUrl ? h('code', { text: merchant.returnUrl }) : 'Nowhere yet'],
         ]),
+        kept && !verified ? h('p', { class: 'help', text: 'Until its business is verified, it cannot be activated, resumed or put on the higher limits.' }) : null,
         kept ? h('div', { class: 'decisions' },
-          merchant.status === 'Onboarding' ? decision('Activate', base + '/activate', { note: 'It can take payments from then on.' }) : null,
+          merchant.status === 'Onboarding' && verified ? decision('Activate', base + '/activate', { note: 'It can take payments from then on.' }) : null,
           merchant.status === 'Active' ? decision('Suspend', base + '/suspend', {
             danger: true, note: 'It takes no new payments until you resume it. Payments it has taken go on as usual, and it can still refund them.' }) : null,
-          merchant.status === 'Suspended' ? decision('Resume', base + '/resume', { note: 'It can take payments again.' }) : null,
+          merchant.status === 'Suspended' && verified ? decision('Resume', base + '/resume', { note: 'It can take payments again.' }) : null,
           decision(merchant.signInSetAt ? 'Make a link for a new sign-in' : 'Make a sign-in link', base + '/invitation', {
             quiet: true, done: showLink, note: 'Any earlier link stops working.' + (merchant.signInSetAt ? ' The sign-in it has works until the new link is used.' : '') }),
           merchant.signInSetAt ? decision('Remove the sign-in', base + '/sign-in/remove', {
             quiet: true, danger: true, note: 'It cannot sign in until you make it a new link, and a link not used yet stops working too. Its API keys go on working.' }) : null,
           linkWorks && !merchant.signInSetAt ? decision('Cancel the link', base + '/sign-in/remove', { quiet: true, danger: true, note: 'Nobody can use it any more.' }) : null,
           decision('Change the name', base + '/name', { quiet: true, fields: () => nameField(merchant) }),
-          decision('Change the limits', base + '/tier', { quiet: true, fields: () => limitsField(merchant) }),
+          verified || merchant.tier !== 'Standard' ? decision('Change the limits', base + '/tier', { quiet: true, fields: () => limitsField(merchant) }) : null,
           decision('Change the terms', base + '/terms', { quiet: true, fields: () => termsFields(merchant), note: 'New fees count for payments quoted from then on, and a new schedule for payments bought from then on.' }),
           merchant.webhook ? decision('Stop its notifications', base + '/webhook/remove', { quiet: true, danger: true, note: 'Its server is told nothing until it sets an address again.' }) : null,
           merchant.returnUrl ? decision('Remove the return address', base + '/return-url/remove', { quiet: true, danger: true, note: 'The payment page then shows its customers no way back.' }) : null) : null),

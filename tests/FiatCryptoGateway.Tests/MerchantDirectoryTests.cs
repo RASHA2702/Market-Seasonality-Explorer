@@ -54,7 +54,7 @@ public sealed class MerchantDirectoryTests
             await directory.FindAsync("globex", None));
         Assert.Null(await directory.FindAsync("GLOBEX", None));
 
-        globex.Activate("asha", "Checked.", Now);
+        globex.WithVerifiedBusiness(Now).Activate("asha", "Checked.", Now);
         globex.SetTier(MerchantTier.Verified, "asha", "Full checks.", Now);
         globex.Rename("Globex Tea and Coffee", "asha", "New name.", Now);
         globex.SetTerms(new MerchantFeeTerms(80), MerchantScheduleTerms.None, "asha", "Agreed.", Now);

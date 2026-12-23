@@ -15,6 +15,9 @@ namespace FiatCryptoGateway.Persistence.Tests;
 [Collection(SharedPostgres.Name)]
 public sealed class PostgresMerchantBusinessTests(PostgresFixture fixture)
 {
+    private const string TakeBack = "UPDATE gateway.merchant_business_check SET status = 'REVOKED' WHERE client_id = @client";
+    private const string Activate = "UPDATE gateway.merchant SET status = 'ACTIVE', row_version = row_version + 1 WHERE client_id = @client";
+    private const string Raise = "UPDATE gateway.merchant SET tier = 'VERIFIED', row_version = row_version + 1 WHERE client_id = @client";
     private const string Why = "Spoke to the owner.";
     private static readonly CancellationToken None = CancellationToken.None;
     private static readonly DateTimeOffset Start = new(2026, 12, 23, 9, 30, 0, 123, 456, TimeSpan.Zero);
@@ -156,6 +159,85 @@ public sealed class PostgresMerchantBusinessTests(PostgresFixture fixture)
 
         Assert.Equal(["REJECTED"], await StatusesAsync(id));
         Assert.Equal(3, (await StoredAsync(services, id)).History.Count);
+    }
+
+    [Fact]
+    public async Task OfActivatingAMerchant_AndTakingItsApprovalBackAtOnce_OnlyOneHappens()
+    {
+        await using var one = fixture.BuildServices(new ManualTimeProvider(Start));
+        await using var two = fixture.BuildServices(new ManualTimeProvider(Start));
+        for (var round = 0; round < 10; round++)
+        {
+            var id = await OpenMerchantAsync(one);
+            var sent = await Verification(one).SendAsync(id, SandboxBusinesses.Clean, None);
+
+            var outcomes = await Task.WhenAll(
+                OutcomeAsync(() => one.GetRequiredService<MerchantRegistry>().ActivateAsync(id, "asha", Why, None)),
+                OutcomeAsync(() => Verification(two).RevokeApprovalAsync(id, sent.CheckId, "ravi", Why, None)));
+
+            var kept = await StoredAsync(one, id);
+            Assert.Contains(
+                (outcomes[0], outcomes[1], kept.Status, kept.Business!.Status),
+                new[]
+                {
+                    ("done", "MERCHANT_STILL_ACTIVE", MerchantStatus.Active, BusinessCheckStatus.Approved),
+                    ("BUSINESS_NOT_VERIFIED", "done", MerchantStatus.Onboarding, BusinessCheckStatus.Revoked),
+                });
+        }
+
+        static Task<string> OutcomeAsync(Func<Task<Merchant>> change) => Task.Run(async () =>
+        {
+            try
+            {
+                await change();
+                return "done";
+            }
+            catch (GatewayRuleException refusal)
+            {
+                return refusal.Code;
+            }
+        });
+    }
+
+    /// <summary>The database keeps the two apart by itself too, whatever wrote them: the later one waits, and then sees what the first did.</summary>
+    [Theory]
+    [InlineData(TakeBack, Activate, "its business must be verified first")]
+    [InlineData(Activate, TakeBack, "is active or on the higher limits")]
+    [InlineData(TakeBack, Raise, "its business must be verified first")]
+    [InlineData(Raise, TakeBack, "is active or on the higher limits")]
+    public async Task InTheDatabase_TheLaterOfTheTwoWaits_AndIsRefused(string first, string later, string refusal)
+    {
+        await using var services = fixture.BuildServices(new ManualTimeProvider(Start));
+        var id = await OpenMerchantAsync(services);
+        await Verification(services).SendAsync(id, SandboxBusinesses.Clean, None);
+        await using var one = new NpgsqlConnection(fixture.ConnectionString);
+        await using var two = new NpgsqlConnection(fixture.ConnectionString);
+        await using var watching = new NpgsqlConnection(fixture.ConnectionString);
+        await Task.WhenAll(one.OpenAsync(None), two.OpenAsync(None), watching.OpenAsync(None));
+
+        await using var transaction = await one.BeginTransactionAsync(None);
+        Assert.Equal(1, await ChangeAsync(one, first));
+        var waiting = ChangeAsync(two, later);
+        await using var blocked = new NpgsqlCommand($"SELECT cardinality(pg_blocking_pids({two.ProcessID})) > 0", watching);
+        for (var look = 0; !(bool)(await blocked.ExecuteScalarAsync(None))!; look++)
+        {
+            Assert.False(waiting.IsCompleted, "It did not wait for the first.");
+            Assert.True(look < 500, "It neither ended nor waited for the first.");
+            await Task.Delay(20, None);
+        }
+
+        await transaction.CommitAsync(None);
+
+        var error = await Assert.ThrowsAsync<PostgresException>(() => waiting);
+        Assert.Equal("LG004", error.SqlState);
+        Assert.Contains(refusal, error.MessageText, StringComparison.Ordinal);
+
+        async Task<int> ChangeAsync(NpgsqlConnection connection, string change)
+        {
+            await using var command = new NpgsqlCommand(change, connection);
+            command.Parameters.AddWithValue("client", id);
+            return await command.ExecuteNonQueryAsync(None);
+        }
     }
 
     [Fact]

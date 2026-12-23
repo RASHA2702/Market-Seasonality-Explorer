@@ -163,6 +163,7 @@ public sealed class MerchantAccessApiTests(GatewayApiFactory factory) : IClassFi
     public async Task ASuspendedMerchant_SignsIn_AndSeesThatItIs()
     {
         var (kept, key) = await SignedUpAsync();
+        await KeptMerchants.VerifyBusinessAsync(factory, kept);
         await KeptMerchants.Registry(factory).ActivateAsync(kept.Id, TestReviewer.Username, Why, CancellationToken.None);
         await KeptMerchants.SuspendAsync(factory, kept);
         NextCode();

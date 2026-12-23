@@ -4,7 +4,6 @@ using System.Text.RegularExpressions;
 using FiatCryptoGateway.Domain.Merchants;
 using FiatCryptoGateway.Domain.Pricing;
 using FiatCryptoGateway.Domain.Settlement;
-using FiatCryptoGateway.Sandbox;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -39,6 +38,18 @@ public sealed partial class ReviewConsoleMerchantTests(GatewayApiFactory factory
     }
 
     [Fact]
+    public async Task WhatNeedsAVerifiedBusiness_IsOfferedOnlyWithOne()
+    {
+        var account = Function(await PageAsync(), "renderAccount");
+
+        Assert.Contains("const verified = merchant.business?.status === 'Approved';", account, StringComparison.Ordinal);
+        Assert.Contains("merchant.status === 'Onboarding' && verified ? decision('Activate',", account, StringComparison.Ordinal);
+        Assert.Contains("merchant.status === 'Suspended' && verified ? decision('Resume',", account, StringComparison.Ordinal);
+        Assert.Contains("verified || merchant.tier !== 'Standard' ? decision('Change the limits',", account, StringComparison.Ordinal);
+        Assert.Contains("kept && !verified ? h('p', { class: 'help', text: 'Until its business is verified, it cannot be", account, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task AnAccount_IsShownFromWhatTheApiSays()
     {
         var kept = await KeptMerchants.ActiveAsync(factory);
@@ -49,8 +60,6 @@ public sealed partial class ReviewConsoleMerchantTests(GatewayApiFactory factory
             set.EnsureSuccessStatusCode();
         }
 
-        using var sent = await merchant.PostAsJsonAsync(new Uri("/v1/account/business", UriKind.Relative), new { registrationNumber = SandboxBusinesses.AddressNotConfirmed });
-        sent.EnsureSuccessStatusCode();
         using var reviewer = await factory.SignInReviewerAsync();
         await ApiFlows.PostAsync<JsonElement>(reviewer, $"{Merchants}/{kept.Id}/invitation", new { reason = KeptMerchants.Why });
         var shown = await reviewer.GetFromJsonAsync<JsonElement>(new Uri($"{Merchants}/{kept.Id}", UriKind.Relative));

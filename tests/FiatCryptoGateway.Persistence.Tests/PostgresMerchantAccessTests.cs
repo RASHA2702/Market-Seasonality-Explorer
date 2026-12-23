@@ -6,6 +6,7 @@ using FiatCryptoGateway.Domain;
 using FiatCryptoGateway.Domain.Merchants;
 using FiatCryptoGateway.Domain.Pricing;
 using FiatCryptoGateway.Domain.Settlement;
+using FiatCryptoGateway.Sandbox;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
@@ -117,6 +118,7 @@ public sealed class PostgresMerchantAccessTests(PostgresFixture fixture)
         await services.GetRequiredService<MerchantAccessService>().InviteAsync(id, "asha", Why, None);
         var before = await StoredAsync(services, id);
 
+        await services.GetRequiredService<BusinessVerification>().SendAsync(id, SandboxBusinesses.Clean, None);
         await services.GetRequiredService<MerchantRegistry>().ActivateAsync(id, "asha", Why, None);
 
         var after = await StoredAsync(services, id);

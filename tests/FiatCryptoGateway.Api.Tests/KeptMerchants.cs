@@ -4,6 +4,7 @@ using FiatCryptoGateway.Application.Access;
 using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Domain.Pricing;
 using FiatCryptoGateway.Domain.Settlement;
+using FiatCryptoGateway.Sandbox;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -44,12 +45,27 @@ internal static class KeptMerchants
         return new KeptMerchant(id, secret, key.KeyId);
     }
 
+    /// <summary>A new merchant with a key and a verified business, which staff have yet to activate.</summary>
+    public static async Task<KeptMerchant> VerifiedAsync(WebApplicationFactory<Program> host)
+    {
+        var merchant = await OpenAsync(host);
+        await VerifyBusinessAsync(host, merchant);
+        return merchant;
+    }
+
     /// <summary>A new merchant with a key that may take payments.</summary>
     public static async Task<KeptMerchant> ActiveAsync(WebApplicationFactory<Program> host)
     {
-        var merchant = await OpenAsync(host);
+        var merchant = await VerifiedAsync(host);
         await Registry(host).ActivateAsync(merchant.Id, TestReviewer.Username, Why, None);
         return merchant;
+    }
+
+    /// <summary>The merchant sends a business in its own name, with which nothing is wrong.</summary>
+    public static Task VerifyBusinessAsync(WebApplicationFactory<Program> host, KeptMerchant merchant)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        return host.Services.GetRequiredService<BusinessVerification>().SendAsync(merchant.Id, SandboxBusinesses.Clean, None);
     }
 
     public static Task SuspendAsync(WebApplicationFactory<Program> host, KeptMerchant merchant) =>

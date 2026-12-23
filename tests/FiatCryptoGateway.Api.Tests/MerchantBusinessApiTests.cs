@@ -120,6 +120,41 @@ public sealed class MerchantBusinessApiTests(GatewayApiFactory factory) : IClass
     }
 
     [Fact]
+    public async Task AMerchantTakesPayments_AndGetsTheHigherLimits_OnlyOnceItsBusinessIsVerified()
+    {
+        var kept = await KeptMerchants.OpenAsync(factory);
+        using var merchant = await KeptMerchantSignIns.SignedInAsync(factory, kept);
+        using var reviewer = await factory.SignInReviewerAsync();
+        await AssertMustWaitAsync(); // it has sent none
+        await StatusAsync(merchant, SandboxBusinesses.SimilarName);
+        await AssertMustWaitAsync(); // a reviewer has yet to decide
+
+        await DecideAsync(reviewer, kept, (await ReviewAsync(reviewer, kept)).Business!.CheckId, "approve", Why);
+        Assert.Equal("Onboarding", (await ReviewAsync(reviewer, kept)).Status); // staff activate it in a step of its own
+        using var raised = await ChangeAsync("tier");
+        using var activated = await ChangeAsync("activate");
+
+        Assert.Equal((HttpStatusCode.OK, HttpStatusCode.OK), (raised.StatusCode, activated.StatusCode));
+        Assert.Equal(("Active", "Verified"), ((await ReviewAsync(reviewer, kept)).Status, (await ReviewAsync(reviewer, kept)).Tier));
+        using var server = kept.Client(factory);
+        using var quote = await server.PostAsJsonAsync("/v1/quotes", new { sourceCurrency = "INR", sourceAmount = "5000.00", destinationAsset = "USDC@ethereum" });
+        Assert.Equal(HttpStatusCode.Created, quote.StatusCode);
+
+        async Task AssertMustWaitAsync()
+        {
+            foreach (var step in new[] { "activate", "tier" })
+            {
+                using var refused = await ChangeAsync(step);
+                Assert.Equal(
+                    (step, HttpStatusCode.UnprocessableEntity, "BUSINESS_NOT_VERIFIED"), (step, refused.StatusCode, await DisputeFlows.CodeAsync(refused)));
+            }
+        }
+
+        Task<HttpResponseMessage> ChangeAsync(string step) => reviewer.PostAsJsonAsync(
+            $"/v1/review/merchants/{kept.Id}/{step}", step == "tier" ? new { tier = "Verified", reason = Why } : new { reason = Why } as object);
+    }
+
+    [Fact]
     public async Task WhatCannotBeChecked_IsRefused_AndLeavesNoBusiness()
     {
         var kept = await KeptMerchants.OpenAsync(factory);

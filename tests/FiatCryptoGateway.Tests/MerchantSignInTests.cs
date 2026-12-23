@@ -134,7 +134,7 @@ public sealed class MerchantSignInTests
     [Fact]
     public void ASuspendedMerchant_CanBeInvited_AndCanSetItsSignIn()
     {
-        var merchant = Open();
+        var merchant = Open().WithVerifiedBusiness(Now);
         merchant.Activate("asha", Why, Now);
         merchant.Suspend("asha", "Complaints.", Now);
 

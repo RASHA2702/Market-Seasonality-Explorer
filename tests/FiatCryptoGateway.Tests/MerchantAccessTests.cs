@@ -249,6 +249,7 @@ public sealed class MerchantAccessTests
     {
         var access = await OpenAcmeAsync();
         var key = await SetUpAsync(access);
+        await _merchants.VerifyBusinessAsync(Acme, _time.GetUtcNow());
         await Registry().ActivateAsync(Acme, "asha", Why, None);
         await Registry().SuspendAsync(Acme, "asha", "Complaints.", None);
 

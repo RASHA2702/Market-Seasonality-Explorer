@@ -61,6 +61,7 @@ public sealed class MerchantRegistryTests
     {
         var registry = Registry();
         await registry.OpenAsync("acme", "Acme", MerchantFeeTerms.None, MerchantScheduleTerms.None, "asha", Why, None);
+        await _store.VerifyBusinessAsync("acme", Start);
 
         await registry.ActivateAsync("acme", "asha", "Checked.", None);
         await registry.SetTierAsync("acme", MerchantTier.Verified, "asha", "Full checks.", None);
@@ -74,12 +75,12 @@ public sealed class MerchantRegistryTests
             after.Details);
         var stored = await registry.GetAsync("acme", None);
         Assert.Equal(after.Details, stored.Details);
-        Assert.Equal(7, stored.Version);
+        Assert.Equal(8, stored.Version);
         Assert.Equal(
             [
-                (MerchantActionKind.Opened, "asha"), (MerchantActionKind.Activated, "asha"), (MerchantActionKind.TierChanged, "asha"),
-                (MerchantActionKind.TermsChanged, "asha"), (MerchantActionKind.Renamed, "asha"), (MerchantActionKind.Suspended, "ravi"),
-                (MerchantActionKind.Resumed, "asha"),
+                (MerchantActionKind.Opened, "asha"), (MerchantActionKind.BusinessSent, "acme"), (MerchantActionKind.Activated, "asha"),
+                (MerchantActionKind.TierChanged, "asha"), (MerchantActionKind.TermsChanged, "asha"), (MerchantActionKind.Renamed, "asha"),
+                (MerchantActionKind.Suspended, "ravi"), (MerchantActionKind.Resumed, "asha"),
             ],
             stored.History.Select(action => (action.Kind, action.Actor)));
     }
@@ -212,7 +213,7 @@ public sealed class MerchantRegistryTests
         await signIn.FindMerchantAsync(secret, None);
         Assert.Equal(Start.AddMinutes(1), await LastUseAsync());
 
-        held.Activate("asha", Why, _time.GetUtcNow()); // read before the key was used, saved after: using a key is not a change to the merchant
+        held.Rename("Another", "asha", Why, _time.GetUtcNow()); // read before the key was used, saved after: using a key is not a change to the merchant
         await _store.SaveAsync(held, None);
         Assert.Equal(Start.AddMinutes(1), await LastUseAsync());
 
@@ -233,7 +234,7 @@ public sealed class MerchantRegistryTests
     [Fact]
     public async Task AStaleCopy_CannotOverwriteANewerChange_AndACopyIsNotTheStoredOne()
     {
-        var opened = Merchant.Open("acme", "Acme", MerchantFeeTerms.None, MerchantScheduleTerms.None, "asha", Why, Start);
+        var opened = Merchant.Open("acme", "Acme", MerchantFeeTerms.None, MerchantScheduleTerms.None, "asha", Why, Start).WithVerifiedBusiness(Start);
         Assert.True(await _store.AddAsync(opened, None));
         Assert.Equal(1, opened.Version);
         opened.Activate("asha", Why, Start);

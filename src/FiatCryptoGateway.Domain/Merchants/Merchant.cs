@@ -10,7 +10,7 @@ public enum MerchantStatus
     /// <summary>Opened by staff, and not allowed to take payments yet.</summary>
     Onboarding,
 
-    /// <summary>Allowed to take payments.</summary>
+    /// <summary>Allowed to take payments: its business is verified, and staff decided so.</summary>
     Active,
 
     /// <summary>Stopped by staff: no new business, while what it has already taken goes on as usual.</summary>
@@ -113,7 +113,8 @@ public sealed record MerchantDetails(
 /// <summary>
 /// A merchant kept by the gateway itself (the ones written in its settings are not). Staff open the account, decide when it may take
 /// payments, and set its limits and commercial terms. Its API keys, where its notifications go and where its customers return to are its
-/// own: staff can take them away and never set them. It sends its business to be checked, and staff decide when the check alone does not.
+/// own: staff can take them away and never set them. It sends its business to be checked, and staff decide when the check alone does not:
+/// until its business is verified it takes no payments and stays on the standard limits.
 /// Everything done to it is kept in <see cref="History"/> with who did it and, for everything staff do, why. Nothing in the history is
 /// ever changed.
 /// </summary>
@@ -209,10 +210,11 @@ public sealed class Merchant
         return merchant;
     }
 
-    /// <summary>Lets the merchant start taking payments.</summary>
+    /// <summary>Lets the merchant start taking payments. Its business must be verified by then.</summary>
     public void Activate(string reviewer, string? reason, DateTimeOffset now)
     {
         Require(MerchantStatus.Onboarding, "MERCHANT_NOT_ONBOARDING", "Only a merchant that is still onboarding can be activated.");
+        RequireVerifiedBusiness("it cannot be activated");
         Change(Details with { Status = MerchantStatus.Active }, MerchantActionKind.Activated, reviewer, reason, null, now);
     }
 
@@ -223,9 +225,11 @@ public sealed class Merchant
         Change(Details with { Status = MerchantStatus.Suspended }, MerchantActionKind.Suspended, reviewer, reason, null, now);
     }
 
+    /// <summary>Lets a suspended merchant take payments again, if its business is still verified: an approval can have been taken back.</summary>
     public void Resume(string reviewer, string? reason, DateTimeOffset now)
     {
         Require(MerchantStatus.Suspended, "MERCHANT_NOT_SUSPENDED", "Only a suspended merchant can be resumed.");
+        RequireVerifiedBusiness("it cannot be resumed");
         Change(Details with { Status = MerchantStatus.Active }, MerchantActionKind.Resumed, reviewer, reason, null, now);
     }
 
@@ -239,12 +243,20 @@ public sealed class Merchant
         return ChangeIfNew(Details with { Name = name! }, MerchantActionKind.Renamed, reviewer, reason, name, now);
     }
 
-    /// <summary>Puts the merchant on other limits. False, with nothing recorded, when it is already on them.</summary>
+    /// <summary>
+    /// Puts the merchant on other limits: the higher ones only when its business is verified. False, with nothing recorded, when it is
+    /// already on them.
+    /// </summary>
     public bool SetTier(MerchantTier tier, string reviewer, string? reason, DateTimeOffset now)
     {
         if (!Enum.IsDefined(tier))
         {
             throw new ArgumentOutOfRangeException(nameof(tier), tier, "Not a known tier.");
+        }
+
+        if (tier != Details.Tier && tier != MerchantTier.Standard)
+        {
+            RequireVerifiedBusiness("it cannot have the higher limits");
         }
 
         return ChangeIfNew(Details with { Tier = tier }, MerchantActionKind.TierChanged, reviewer, reason, tier.ToString(), now);
@@ -582,6 +594,15 @@ public sealed class Merchant
         if (Status != status)
         {
             throw new GatewayRuleException(code, message);
+        }
+    }
+
+    /// <summary><paramref name="so"/> completes "The merchant's business is not verified, so ...".</summary>
+    private void RequireVerifiedBusiness(string so)
+    {
+        if (Business is not { Status: BusinessCheckStatus.Approved })
+        {
+            throw new GatewayRuleException("BUSINESS_NOT_VERIFIED", $"The merchant's business is not verified, so {so}.");
         }
     }
 

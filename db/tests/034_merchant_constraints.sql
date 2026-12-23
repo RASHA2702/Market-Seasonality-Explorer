@@ -160,6 +160,10 @@ BEGIN
 END $$;
 
 SELECT pg_temp.new_merchant('merchant-034');
+-- Its business is verified, without which it could be neither active nor on the higher limits (038).
+INSERT INTO gateway.merchant_business_check (
+    check_id, client_id, status, registration, provider, reference, registered_name, name_match, findings, sent_at, since)
+VALUES (gen_random_uuid(), 'merchant-034', 'APPROVED', 'XXXX0001', 'a-company', 'chk_1', 'Acme Books', 'MATCHED', '{}', now(), now());
 
 DO $$
 DECLARE

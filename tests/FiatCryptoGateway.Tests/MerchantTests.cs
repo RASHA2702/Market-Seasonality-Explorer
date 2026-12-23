@@ -117,7 +117,7 @@ public sealed class MerchantTests
     [Fact]
     public void TheStatus_MovesOneStepAtATime()
     {
-        var merchant = Open();
+        var merchant = Open().WithVerifiedBusiness(Now);
         Assert.Equal("MERCHANT_NOT_ACTIVE", Refused(() => merchant.Suspend("asha", Why, Now)));
         Assert.Equal("MERCHANT_NOT_SUSPENDED", Refused(() => merchant.Resume("asha", Why, Now)));
 
@@ -135,17 +135,17 @@ public sealed class MerchantTests
         Assert.Equal(MerchantStatus.Active, merchant.Status);
         Assert.Equal(
             [
-                (2, MerchantActionKind.Activated, "asha", Why, Now),
-                (3, MerchantActionKind.Suspended, "ravi", "Complaints from customers.", Now.AddDays(1)),
-                (4, MerchantActionKind.Resumed, "asha", "Settled with the customers.", Now.AddDays(2)),
+                (3, MerchantActionKind.Activated, "asha", Why, Now),
+                (4, MerchantActionKind.Suspended, "ravi", "Complaints from customers.", Now.AddDays(1)),
+                (5, MerchantActionKind.Resumed, "asha", "Settled with the customers.", Now.AddDays(2)),
             ],
-            merchant.History.Skip(1).Select(action => (action.Sequence, action.Kind, action.Actor, action.Reason!, action.OccurredAt)));
+            merchant.History.Skip(2).Select(action => (action.Sequence, action.Kind, action.Actor, action.Reason!, action.OccurredAt)));
     }
 
     [Fact]
     public void EveryChangeByStaff_NeedsAReason_AndChangesNothingWithoutOne()
     {
-        var merchant = Open();
+        var merchant = Open().WithVerifiedBusiness(Now);
         var before = merchant.Details;
         string?[] missing = [null, "", "  ", new string('x', Merchant.MaxReasonLength + 1)];
         foreach (var reason in missing)
@@ -161,7 +161,7 @@ public sealed class MerchantTests
         }
 
         Assert.Equal(before, merchant.Details);
-        Assert.Single(merchant.History);
+        Assert.Equal(2, merchant.History.Count);
 
         merchant.Activate("asha", new string('x', Merchant.MaxReasonLength), Now);
         foreach (var reason in missing)
@@ -176,13 +176,13 @@ public sealed class MerchantTests
         }
 
         Assert.Equal(MerchantStatus.Suspended, merchant.Status);
-        Assert.Equal(3, merchant.History.Count);
+        Assert.Equal(4, merchant.History.Count);
     }
 
     [Fact]
     public void TheNameTheLimitsAndTheTerms_AreSetByStaff_AndTheHistorySaysToWhat()
     {
-        var merchant = Open();
+        var merchant = Open().WithVerifiedBusiness(Now);
         var fees = new MerchantFeeTerms(150, 2m, 5.5m);
         var schedule = new MerchantScheduleTerms(SettlementMode.Daily, new TimeOnly(12, 30), 1);
 
@@ -198,7 +198,7 @@ public sealed class MerchantTests
                 (MerchantActionKind.TierChanged, "Verified"),
                 (MerchantActionKind.TermsChanged, "Fees: 1.50%, fixed fee ₹2.00, minimum fee ₹5.50. Payouts: daily, cut-off 12:30 UTC, 1 day after the cut-off."),
             ],
-            merchant.History.Skip(1).Select(action => (action.Kind, action.Detail!)));
+            merchant.History.Skip(2).Select(action => (action.Kind, action.Detail!)));
     }
 
     [Fact]
@@ -314,7 +314,7 @@ public sealed class MerchantTests
     [Fact]
     public void ASuspendedMerchant_MakesNoKeys_ButOneCanStillBeRevoked()
     {
-        var merchant = Open();
+        var merchant = Open().WithVerifiedBusiness(Now);
         var key = merchant.AddKey(Guid.NewGuid(), Hash('a'), "x9Zk", null, Now).KeyId;
         merchant.Activate("asha", Why, Now);
         merchant.Suspend("asha", Why, Now);
@@ -359,7 +359,7 @@ public sealed class MerchantTests
     [Fact]
     public void OnlyWhatAMerchantDoesItself_CanGoWithoutAReason()
     {
-        var merchant = Open();
+        var merchant = Open().WithVerifiedBusiness(Now);
         merchant.SetWebhook(Guid.NewGuid(), "https://acme.example/hooks", "secret", Now);
         merchant.SetReturnUrl("https://acme.example/thanks", Now);
         var key = merchant.AddKey(Guid.NewGuid(), Hash('a'), "x9Zk", null, Now).KeyId;
@@ -382,11 +382,11 @@ public sealed class MerchantTests
             Assert.Equal("REASON_REQUIRED", Refused(change));
         }
 
-        Assert.Equal(5, merchant.History.Count);
+        Assert.Equal(6, merchant.History.Count);
         merchant.RevokeKey(key, "acme", null, Now);
         Assert.True(merchant.RemoveWebhook("acme", null, Now));
         Assert.True(merchant.RemoveReturnUrl("acme", null, Now));
-        Assert.Equal(8, merchant.History.Count);
+        Assert.Equal(9, merchant.History.Count);
 
         // Staff say why even when there turns out to be nothing left to take away.
         foreach (var change in new Action[]
@@ -403,7 +403,7 @@ public sealed class MerchantTests
     [Fact]
     public void ACopy_DoesNotChangeWithTheOriginal()
     {
-        var merchant = Open();
+        var merchant = Open().WithVerifiedBusiness(Now);
         merchant.SetWebhook(Guid.NewGuid(), "https://acme.example/hooks", "secret", Now);
         var copy = merchant.Copy();
 
@@ -414,7 +414,7 @@ public sealed class MerchantTests
         Assert.Equal(MerchantStatus.Onboarding, copy.Status);
         Assert.Equal("https://acme.example/hooks", copy.Webhook!.Url);
         Assert.Empty(copy.Keys);
-        Assert.Equal(2, copy.History.Count);
+        Assert.Equal(3, copy.History.Count);
     }
 
     private static Merchant Open(string? id = "acme") =>

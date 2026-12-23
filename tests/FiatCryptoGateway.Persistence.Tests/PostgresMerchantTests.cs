@@ -7,6 +7,7 @@ using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Domain.Merchants;
 using FiatCryptoGateway.Domain.Pricing;
 using FiatCryptoGateway.Domain.Settlement;
+using FiatCryptoGateway.Sandbox;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
@@ -31,6 +32,7 @@ public sealed class PostgresMerchantTests(PostgresFixture fixture)
         var schedule = new MerchantScheduleTerms(SettlementMode.Daily, new TimeOnly(12, 30), 1);
         await registry.OpenAsync(id, "आचार्य Books", fees, schedule, "asha", Why, None);
         time.Advance(TimeSpan.FromMinutes(1));
+        await first.GetRequiredService<BusinessVerification>().SendAsync(id, SandboxBusinesses.Clean, None);
         await registry.ActivateAsync(id, "asha", "Checked.", None);
         await registry.SetTierAsync(id, MerchantTier.Verified, "ravi", "Full checks.", None);
         var (site, _) = await registry.CreateKeyAsync(id, "Website", None);
@@ -45,17 +47,18 @@ public sealed class PostgresMerchantTests(PostgresFixture fixture)
 
         Assert.Equal(new MerchantDetails(id, "आचार्य Books", MerchantStatus.Suspended, MerchantTier.Verified, fees, schedule, Start), merchant.Details);
         Assert.Equal("5.50", merchant.Details.Fees.MinimumFee!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)); // as it was written
-        Assert.Equal(7, merchant.Version);
+        Assert.Equal(8, merchant.Version);
         Assert.Equal([site with { RevokedAt = Start.AddMinutes(2), RevokedBy = "asha" }, app], merchant.Keys);
         Assert.Equal(
             [
                 new(1, MerchantActionKind.Opened, "asha", Why, "आचार्य Books. Fees: 1.50%, fixed fee ₹2.00, minimum fee ₹5.50. Payouts: daily, cut-off 12:30 UTC, 1 day after the cut-off.", Start),
-                new(2, MerchantActionKind.Activated, "asha", "Checked.", null, Start.AddMinutes(1)),
-                new(3, MerchantActionKind.TierChanged, "ravi", "Full checks.", "Verified", Start.AddMinutes(1)),
-                new(4, MerchantActionKind.KeyCreated, id, null, $"Key ending {site.Hint} (Website)", Start.AddMinutes(1)),
-                new(5, MerchantActionKind.KeyCreated, id, null, $"Key ending {app.Hint}", Start.AddMinutes(1)),
-                new(6, MerchantActionKind.KeyRevoked, "asha", "Seen in a public place.", $"Key ending {site.Hint} (Website)", Start.AddMinutes(2)),
-                new MerchantAction(7, MerchantActionKind.Suspended, "asha", "Complaints.", null, Start.AddMinutes(2)),
+                new(2, MerchantActionKind.BusinessSent, id, null, "XXXX0001, registered as आचार्य Books: nothing to look at, so it is verified", Start.AddMinutes(1)),
+                new(3, MerchantActionKind.Activated, "asha", "Checked.", null, Start.AddMinutes(1)),
+                new(4, MerchantActionKind.TierChanged, "ravi", "Full checks.", "Verified", Start.AddMinutes(1)),
+                new(5, MerchantActionKind.KeyCreated, id, null, $"Key ending {site.Hint} (Website)", Start.AddMinutes(1)),
+                new(6, MerchantActionKind.KeyCreated, id, null, $"Key ending {app.Hint}", Start.AddMinutes(1)),
+                new(7, MerchantActionKind.KeyRevoked, "asha", "Seen in a public place.", $"Key ending {site.Hint} (Website)", Start.AddMinutes(2)),
+                new MerchantAction(8, MerchantActionKind.Suspended, "asha", "Complaints.", null, Start.AddMinutes(2)),
             ],
             merchant.History);
     }
@@ -161,7 +164,7 @@ public sealed class PostgresMerchantTests(PostgresFixture fixture)
         var first = Open(id);
         await store.AddAsync(first, None); // which can be changed and saved without reading it back
         var second = (await store.FindAsync(id, None))!;
-        first.Activate("asha", Why, Start);
+        first.SetTerms(new MerchantFeeTerms(80), MerchantScheduleTerms.None, "asha", Why, Start);
         second.Rename("Another", "asha", Why, Start);
 
         await store.SaveAsync(first, None);
@@ -169,7 +172,7 @@ public sealed class PostgresMerchantTests(PostgresFixture fixture)
         await Assert.ThrowsAsync<MerchantConcurrencyException>(() => store.SaveAsync(Open(NewId()), None)); // never kept
 
         var stored = (await store.FindAsync(id, None))!;
-        Assert.Equal(("Acme", MerchantStatus.Active, 2, 2), (stored.Details.Name, stored.Status, stored.Version, stored.History.Count));
+        Assert.Equal(("Acme", new MerchantFeeTerms(80), 2, 2), (stored.Details.Name, stored.Details.Fees, stored.Version, stored.History.Count));
         Assert.Equal((2, 1), (first.Version, second.Version));
     }
 
@@ -223,7 +226,7 @@ public sealed class PostgresMerchantTests(PostgresFixture fixture)
         Assert.Equal(Start.AddMinutes(1), await LastUseAsync());
 
         var store = one.GetRequiredService<IMerchantStore>();
-        held.Activate("asha", Why, time.GetUtcNow()); // read before the key was used, saved after: using a key is not a change to the merchant
+        held.Rename("Another", "asha", Why, time.GetUtcNow()); // read before the key was used, saved after: using a key is not a change to the merchant
         await store.SaveAsync(held, None);
         await store.RecordKeyUseAsync(key.KeyId, Start, None); // an instance whose note arrives late
         Assert.Equal(Start.AddMinutes(1), await LastUseAsync());

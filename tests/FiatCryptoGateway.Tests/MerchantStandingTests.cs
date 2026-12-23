@@ -39,6 +39,8 @@ public sealed class MerchantStandingTests : IDisposable
 
     private MerchantRegistry Registry => _h.Services.GetRequiredService<MerchantRegistry>();
 
+    private BusinessVerification Businesses => _h.Services.GetRequiredService<BusinessVerification>();
+
     private SettlementService Wallets => _h.Services.GetRequiredService<SettlementService>();
 
     private PayoutDestinationService Payouts => _h.Services.GetRequiredService<PayoutDestinationService>();
@@ -64,6 +66,7 @@ public sealed class MerchantStandingTests : IDisposable
             Assert.Contains("still being set up", refusal.Message, StringComparison.Ordinal);
         }
 
+        await Businesses.SendAsync(Client, SandboxBusinesses.Clean, None);
         await Registry.ActivateAsync(Client, Officer, Why, None);
 
         Assert.Equal(OrderStatus.AwaitingFiatPayment, (await _h.CreateOrderAsync()).Status);
@@ -237,6 +240,7 @@ public sealed class MerchantStandingTests : IDisposable
     private async Task ActiveMerchantAsync()
     {
         await Registry.OpenAsync(Client, "Globex Tea", MerchantFeeTerms.None, MerchantScheduleTerms.None, Officer, Why, None);
+        await Businesses.SendAsync(Client, SandboxBusinesses.Clean, None);
         await Registry.ActivateAsync(Client, Officer, Why, None);
     }
 

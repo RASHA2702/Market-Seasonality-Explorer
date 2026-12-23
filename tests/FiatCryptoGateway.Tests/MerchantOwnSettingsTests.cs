@@ -141,6 +141,7 @@ public sealed class MerchantOwnSettingsTests
         var settings = await OpenAcmeAsync();
         var (_, first) = await settings.SetWebhookAsync(Acme, Hooks, None);
         await settings.SetReturnUrlAsync(Acme, "https://shop.example.com/thanks", None);
+        await _store.VerifyBusinessAsync(Acme, _time.GetUtcNow());
         await Registry().ActivateAsync(Acme, "asha", Why, None);
         await Registry().SuspendAsync(Acme, "asha", "Under investigation.", None);
 

@@ -271,6 +271,73 @@ public sealed class MerchantBusinessTests
     }
 
     [Fact]
+    public void WithoutAVerifiedBusiness_AMerchantIsNotActivated_AndStaysOnTheStandardLimits()
+    {
+        var merchant = Open();
+        AssertMustWait(); // it has sent none
+        var different = merchant.SendBusiness(Guid.NewGuid(), Number, Report("Globex Tea"), Now);
+        AssertMustWait(); // a reviewer has yet to decide
+        merchant.RejectBusiness(different.CheckId, "asha", Why, Now);
+        AssertMustWait();
+        var clean = merchant.SendBusiness(Guid.NewGuid(), Number, Report("Acme Books"), Now);
+        merchant.RevokeBusinessApproval(clean.CheckId, "asha", Why, Now);
+        AssertMustWait();
+
+        merchant.SendBusiness(Guid.NewGuid(), Number, Report("Acme Books"), Now);
+        Assert.True(merchant.SetTier(MerchantTier.Verified, "asha", Why, Now));
+        merchant.Activate("asha", Why, Now);
+        Assert.Equal((MerchantStatus.Active, MerchantTier.Verified), (merchant.Status, merchant.Details.Tier));
+
+        void AssertMustWait()
+        {
+            var history = merchant.History.Count;
+            Assert.Equal(
+                "BUSINESS_NOT_VERIFIED: The merchant's business is not verified, so it cannot be activated.", Refusal(() => merchant.Activate("asha", Why, Now)));
+            Assert.Equal(
+                "BUSINESS_NOT_VERIFIED: The merchant's business is not verified, so it cannot have the higher limits.",
+                Refusal(() => merchant.SetTier(MerchantTier.Verified, "asha", Why, Now)));
+            Assert.False(merchant.SetTier(MerchantTier.Standard, "asha", Why, Now));
+            Assert.Equal((MerchantStatus.Onboarding, MerchantTier.Standard, history), (merchant.Status, merchant.Details.Tier, merchant.History.Count));
+        }
+    }
+
+    [Fact]
+    public void ASuspendedMerchant_IsResumedOnlyWithAVerifiedBusiness()
+    {
+        var merchant = Open();
+        var check = merchant.SendBusiness(Guid.NewGuid(), Number, Report("Acme Books"), Now);
+        merchant.Activate("asha", Why, Now);
+        merchant.Suspend("asha", Why, Now);
+        merchant.Resume("asha", Why, Now); // it is verified still
+        merchant.Suspend("asha", Why, Now);
+        merchant.RevokeBusinessApproval(check.CheckId, "asha", Why, Now);
+
+        Assert.Equal(
+            "BUSINESS_NOT_VERIFIED: The merchant's business is not verified, so it cannot be resumed.", Refusal(() => merchant.Resume("asha", Why, Now)));
+        Assert.Equal(MerchantStatus.Suspended, merchant.Status);
+
+        merchant.SendBusiness(Guid.NewGuid(), Number, Report("Acme Books"), Now);
+        merchant.Resume("asha", Why, Now);
+        Assert.Equal(MerchantStatus.Active, merchant.Status);
+    }
+
+    [Fact]
+    public void AMerchantFromBeforeThereWasACheck_StaysAsItIs_UntilItIsChanged()
+    {
+        var details = Open().Details with { Status = MerchantStatus.Active, Tier = MerchantTier.Verified };
+        var merchant = Merchant.Restore(details, invitation: null, signIn: null, webhook: null, business: null, [], [], version: 3);
+
+        Assert.True(merchant.Rename("Globex Tea", "asha", Why, Now));
+        Assert.False(merchant.SetTier(MerchantTier.Verified, "asha", Why, Now)); // nothing changes, so there is nothing to refuse
+        Assert.Equal((MerchantStatus.Active, MerchantTier.Verified), (merchant.Status, merchant.Details.Tier));
+
+        merchant.Suspend("asha", Why, Now);
+        Assert.True(merchant.SetTier(MerchantTier.Standard, "asha", Why, Now));
+        Assert.Equal("BUSINESS_NOT_VERIFIED", Refused(() => merchant.Resume("asha", Why, Now)));
+        Assert.Equal("BUSINESS_NOT_VERIFIED", Refused(() => merchant.SetTier(MerchantTier.Verified, "asha", Why, Now)));
+    }
+
+    [Fact]
     public void ASuspendedMerchant_CanSendItsBusiness()
     {
         var merchant = Open();
@@ -320,4 +387,10 @@ public sealed class MerchantBusinessTests
     private static BusinessReport Report(string registeredName, params BusinessFinding[] findings) => new("a-company", "chk_1", registeredName, findings);
 
     private static string Refused(Action change) => Assert.Throws<GatewayRuleException>(change).Code;
+
+    private static string Refusal(Action change)
+    {
+        var refusal = Assert.Throws<GatewayRuleException>(change);
+        return $"{refusal.Code}: {refusal.Message}";
+    }
 }
