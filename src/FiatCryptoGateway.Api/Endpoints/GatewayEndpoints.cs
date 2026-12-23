@@ -362,7 +362,7 @@ public static class GatewayEndpoints
     }
 
     /// <summary>Registers a wallet: 201 when new, 200 when the same wallet was already registered and is in use or waiting.</summary>
-    private static async Task<IResult> RegisterSettlementWallet(
+    internal static async Task<IResult> RegisterSettlementWallet(
         RegisterWalletRequest? request,
         ClaimsPrincipal user,
         SettlementService settlement,
@@ -374,7 +374,7 @@ public static class GatewayEndpoints
         return created ? Results.Json(response, statusCode: StatusCodes.Status201Created) : Results.Ok(response);
     }
 
-    private static async Task<SettlementWalletResponse> DisableSettlementWallet(
+    internal static async Task<SettlementWalletResponse> DisableSettlementWallet(
         Guid walletId,
         ClaimsPrincipal user,
         SettlementService settlement,

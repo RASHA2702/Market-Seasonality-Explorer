@@ -46,7 +46,7 @@ public static class RefundEndpoints
     /// Refunds exactly once per Idempotency-Key. A retry with the same key and body replays the first response, so a merchant
     /// whose connection dropped can ask again without refunding twice.
     /// </summary>
-    private static Task<IResult> Create(
+    internal static Task<IResult> Create(
         Guid orderId,
         HttpContext http,
         MerchantRefundService refunds,

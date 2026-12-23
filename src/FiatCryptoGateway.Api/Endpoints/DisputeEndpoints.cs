@@ -96,12 +96,12 @@ public static class DisputeEndpoints
     /// The merchant answers the dispute with its evidence, in its own words, before the network's deadline. The same answer sent
     /// again is the same answer; a different one is refused, because an answer is final.
     /// </summary>
-    private static async Task<DisputeResponse> Answer(
+    internal static async Task<DisputeResponse> Answer(
         Guid disputeId, AnswerDisputeRequest? request, ClaimsPrincipal user, CardDisputeService disputes, CancellationToken cancellationToken) =>
         DisputeResponse.From(await disputes.AnswerAsync(user.GetClientId(), disputeId, request?.Text, cancellationToken));
 
     /// <summary>The merchant does not contest the dispute, which is lost at once. Accepting again changes nothing.</summary>
-    private static async Task<DisputeResponse> Accept(Guid disputeId, ClaimsPrincipal user, CardDisputeService disputes, CancellationToken cancellationToken) =>
+    internal static async Task<DisputeResponse> Accept(Guid disputeId, ClaimsPrincipal user, CardDisputeService disputes, CancellationToken cancellationToken) =>
         DisputeResponse.From(await disputes.AcceptAsync(user.GetClientId(), disputeId, cancellationToken));
 
     /// <summary>

@@ -49,8 +49,9 @@ public sealed class ReviewerSessionAuthenticationHandler(
 }
 
 /// <summary>
-/// <c>Authorization: Bearer mcs_…</c>: a person who signed in for a merchant. It is another role than the merchant's API key has: a person
-/// manages the account, a key takes payments, and neither can do the other's work.
+/// <c>Authorization: Bearer mcs_…</c>: a person who signed in for a merchant. It is another role than the merchant's API key has. A person
+/// manages the account and never takes a payment; a key takes payments and never touches the account's keys, notifications or sign-in, so
+/// that one that got out cannot make another. Looking after what was paid (refunds, disputes, where the merchant is paid) is for both.
 /// </summary>
 public sealed class MerchantSessionAuthenticationHandler(
     IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder, MerchantAccessService access)

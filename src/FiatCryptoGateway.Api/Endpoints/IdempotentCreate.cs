@@ -10,9 +10,9 @@ using Microsoft.Extensions.Options;
 namespace FiatCryptoGateway.Api.Endpoints;
 
 /// <summary>
-/// Creates something exactly once per Idempotency-Key. A retry with the same key and body replays the first response; the same
-/// key with a different body is refused; a key whose first request is still running is refused until it finishes. A request
-/// that fails without producing a response frees its key, so the client can retry.
+/// Creates something exactly once per Idempotency-Key. A retry, so the same key with the same body at the same address, replays the
+/// first response; the same key with anything else is refused; a key whose first request is still running is refused until it
+/// finishes. A request that fails without producing a response frees its key, so the client can retry.
 /// </summary>
 internal static class IdempotentCreate
 {
@@ -44,11 +44,14 @@ internal static class IdempotentCreate
             body = await reader.ReadToEndAsync(cancellationToken);
         }
 
-        var requestHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(body)));
+        // The address says what the body is about: two payments refunded alike have the same body, and are two refunds.
+        var requestHash = Hash($"{http.Request.Method} {http.Request.Path}\n{body}");
         var existing = await idempotency.TryClaimAsync(clientId, key, requestHash, cancellationToken);
         if (existing is not null)
         {
-            if (!string.Equals(existing.RequestHash, requestHash, StringComparison.Ordinal))
+            // A key first used before the address counted has the hash of its body alone. It is replayed as it would have been then:
+            // refusing it could make the merchant ask again with a new key, and refund twice. No such key is left a day after the change.
+            if (existing.RequestHash != requestHash && existing.RequestHash != Hash(body))
             {
                 return Error(StatusCodes.Status422UnprocessableEntity, "IDEMPOTENCY_KEY_REUSED", "This Idempotency-Key was used with a different request.");
             }
@@ -81,6 +84,8 @@ internal static class IdempotentCreate
     /// <summary>A response to store for replay: an error with its stable code.</summary>
     public static StoredResponse Failure(JsonSerializerOptions json, int status, string code, string message) =>
         new(status, JsonSerializer.Serialize(new ErrorResponse(new ErrorDetail(code, message)), json));
+
+    private static string Hash(string text) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 
     private static IResult Error(int status, string code, string message) =>
         Results.Json(new ErrorResponse(new ErrorDetail(code, message)), statusCode: status);

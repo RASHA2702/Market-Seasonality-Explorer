@@ -8,9 +8,9 @@ using FiatCryptoGateway.Application.Payments;
 namespace FiatCryptoGateway.Api.Endpoints;
 
 /// <summary>
-/// What a merchant's person sees of its money once signed in: the balance, the statement, its payments, refunds and disputes, and where it is
-/// paid. Everything its server has a route for is answered by that route's own handler, so the two can never disagree; the lists of
-/// payments and of refunds are the page's own.
+/// A merchant's money on its own page: the balance, the statement, its payments, refunds and disputes, and where it is paid. A person who has
+/// signed in may do here what the merchant's server may do with a key, except take payments. Each of these is the server's own handler, so
+/// neither can do or see anything the other could not, and no limit is another's; the lists of payments and of refunds are the page's own.
 /// </summary>
 internal static class MerchantDashboardEndpoints
 {
@@ -20,10 +20,20 @@ internal static class MerchantDashboardEndpoints
         merchant.MapGet("/statement", MerchantAccountEndpoints.GetStatement);
         merchant.MapGet("/payments", ListPayments);
         merchant.MapGet("/payments/{paymentId:guid}", GetPayment);
+        merchant.MapPost("/payments/{orderId:guid}/refunds", RefundEndpoints.Create);
         merchant.MapGet("/refunds", ListRefunds);
+
         merchant.MapGet("/disputes", DisputeEndpoints.List);
+        merchant.MapPost("/disputes/{disputeId:guid}/evidence", DisputeEndpoints.Answer);
+        merchant.MapPost("/disputes/{disputeId:guid}/accept", DisputeEndpoints.Accept);
+
         merchant.MapGet("/settlement/wallets", GatewayEndpoints.ListSettlementWallets);
+        merchant.MapPost("/settlement/wallets", GatewayEndpoints.RegisterSettlementWallet);
+        merchant.MapPost("/settlement/wallets/{walletId:guid}/disable", GatewayEndpoints.DisableSettlementWallet);
+
         merchant.MapGet("/payout-destinations", PayoutDestinationEndpoints.List);
+        merchant.MapPost("/payout-destinations", PayoutDestinationEndpoints.Register);
+        merchant.MapPost("/payout-destinations/{destinationId:guid}/disable", PayoutDestinationEndpoints.Disable);
     }
 
     /// <summary>

@@ -97,6 +97,22 @@ internal sealed record SignedInMerchant(WebApplicationFactory<Program> Host, Kep
     public async Task<MerchantPaymentPageResponse> PaymentsAsync(string query = "") =>
         (await Person.GetFromJsonAsync<MerchantPaymentPageResponse>($"{Account}/payments{query}"))!;
 
+    /// <summary>What the person signed in is answered: the refusal's code, or null when it is not one.</summary>
+    public async Task<(HttpStatusCode Status, string? Code)> PostAsync(string path, object body)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri($"{Account}{path}", UriKind.Relative)) { Content = JsonContent.Create(body) };
+        request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+        using var response = await Person.SendAsync(request);
+        return (response.StatusCode, response.IsSuccessStatusCode ? null : await DisputeFlows.CodeAsync(response));
+    }
+
+    public async Task<(HttpStatusCode Status, T Answer)> PostAsync<T>(string path, object body)
+    {
+        using var response = await Person.PostAsJsonAsync(new Uri($"{Account}{path}", UriKind.Relative), body);
+        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+        return (response.StatusCode, (await response.Content.ReadFromJsonAsync<T>())!);
+    }
+
     public async Task<(HttpStatusCode Status, string Code)> RefusalAsync(string path)
     {
         using var response = await Person.GetAsync(new Uri($"{Account}{path}", UriKind.Relative));

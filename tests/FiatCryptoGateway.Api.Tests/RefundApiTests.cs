@@ -53,6 +53,27 @@ public sealed class RefundApiTests(GatewayApiFactory factory) : IClassFixture<Ga
         Assert.Single((await ListAsync(merchant, order.OrderId))!);
     }
 
+    [Fact]
+    public async Task TheKeyOfOnePaymentsRefund_IsRefusedForAnotherPayment_NotAnsweredWithTheFirstOnesRefund()
+    {
+        using var host = Host();
+        using var merchant = Client(host, GatewayApiFactory.ClientAKey);
+        var order = await CompletedOrderAsync(merchant);
+        var another = await CompletedOrderAsync(merchant);
+        var key = Guid.NewGuid().ToString();
+        using var first = await PostRefundAsync(merchant, order.OrderId, Body, key);
+        Assert.Equal(HttpStatusCode.Created, first.StatusCode);
+
+        // The same amount for the same reason, so the same body; only the address says that it is another payment.
+        using var second = await PostRefundAsync(merchant, another.OrderId, Body, key);
+
+        var answer = await second.Content.ReadAsStringAsync();
+        Assert.DoesNotContain(order.OrderId.ToString(), answer, StringComparison.Ordinal);
+        Assert.Equal((HttpStatusCode.UnprocessableEntity, "IDEMPOTENCY_KEY_REUSED"), (second.StatusCode, await CodeAsync(second)));
+        Assert.Empty((await ListAsync(merchant, another.OrderId))!);
+        Assert.Single((await ListAsync(merchant, order.OrderId))!);
+    }
+
     [Theory]
     [InlineData("""{ "amount": "20000.00", "currency": "INR", "reason": "Returned." }""", HttpStatusCode.UnprocessableEntity, "REFUND_EXCEEDS_PAYMENT")]
     [InlineData("""{ "amount": "1.001", "currency": "INR", "reason": "Returned." }""", HttpStatusCode.UnprocessableEntity, "AMOUNT_PRECISION")]

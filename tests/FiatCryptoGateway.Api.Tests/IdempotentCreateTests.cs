@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using FiatCryptoGateway.Api.Auth;
@@ -71,6 +72,42 @@ public sealed class IdempotentCreateTests
         var different = await RunAsync(store, "client-a", "key-1", """{"amount":20000}""", Succeeding(() => ++executed));
 
         Assert.Equal(1, executed);
+        Assert.Equal((StatusCodes.Status422UnprocessableEntity, "IDEMPOTENCY_KEY_REUSED"), (StatusOf(different), ErrorCodeOf(different)));
+    }
+
+    [Theory]
+    [InlineData("POST", "/v1/orders/2/refunds")]
+    [InlineData("POST", "/v1/orders")]
+    [InlineData("PUT", "/v1/orders/1/refunds")]
+    public async Task AKeyUsedAtAnotherAddress_IsRefused_EvenWithTheSameBody(string method, string path)
+    {
+        var store = new InMemoryIdempotencyStore();
+        var executed = 0;
+        await IdempotentCreate.RunAsync(
+            Request("client-a", "key-1", Body, path: "/v1/orders/1/refunds"), store, Json, Succeeding(() => ++executed), CancellationToken.None);
+
+        var elsewhere = await IdempotentCreate.RunAsync(
+            Request("client-a", "key-1", Body, method, path), store, Json, Succeeding(() => ++executed), CancellationToken.None);
+
+        Assert.Equal(1, executed);
+        Assert.Equal((StatusCodes.Status422UnprocessableEntity, "IDEMPOTENCY_KEY_REUSED"), (StatusOf(elsewhere), ErrorCodeOf(elsewhere)));
+    }
+
+    [Fact]
+    public async Task AKeyFirstUsedBeforeTheAddressCounted_IsStillReplayed_AndOnlyWithItsOwnBody()
+    {
+        // As such a key was kept: with the SHA-256 of its body alone.
+        var store = new InMemoryIdempotencyStore();
+        var ofTheBody = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Body)));
+        Assert.Null(await store.TryClaimAsync("client-a", "key-1", ofTheBody, CancellationToken.None));
+        await store.CompleteAsync("client-a", "key-1", new StoredResponse(StatusCodes.Status201Created, "{\"created\":\"before\"}"), CancellationToken.None);
+        var executed = 0;
+
+        var retried = await RunAsync(store, "client-a", "key-1", Body, Succeeding(() => ++executed));
+        var different = await RunAsync(store, "client-a", "key-1", """{"amount":20000}""", Succeeding(() => ++executed));
+
+        Assert.Equal(0, executed);
+        Assert.Equal((StatusCodes.Status201Created, "{\"created\":\"before\"}"), (StatusOf(retried), BodyOf(retried)));
         Assert.Equal((StatusCodes.Status422UnprocessableEntity, "IDEMPOTENCY_KEY_REUSED"), (StatusOf(different), ErrorCodeOf(different)));
     }
 
@@ -160,12 +197,14 @@ public sealed class IdempotentCreateTests
         Func<string, JsonSerializerOptions, CancellationToken, Task<StoredResponse>> execute) =>
         IdempotentCreate.RunAsync(Request(clientId, key, body), store, Json, execute, CancellationToken.None);
 
-    private static DefaultHttpContext Request(string clientId, string key, string body)
+    private static DefaultHttpContext Request(string clientId, string key, string body, string method = "POST", string path = "/v1/orders")
     {
         var http = new DefaultHttpContext
         {
             User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ApiKeyAuthenticationHandler.ClientIdClaim, clientId)], "test")),
         };
+        http.Request.Method = method;
+        http.Request.Path = path;
         http.Request.Headers[IdempotentCreate.IdempotencyKeyHeader] = key;
         http.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(body));
         return http;

@@ -86,7 +86,7 @@ public static class PayoutDestinationEndpoints
     }
 
     /// <summary>Registers a destination: 201 when new, 200 when the same account was already registered and is in use or waiting.</summary>
-    private static async Task<IResult> Register(
+    internal static async Task<IResult> Register(
         RegisterPayoutDestinationRequest? request,
         ClaimsPrincipal user,
         PayoutDestinationService payouts,
@@ -104,7 +104,7 @@ public static class PayoutDestinationEndpoints
         return created ? Results.Json(response, statusCode: StatusCodes.Status201Created) : Results.Ok(response);
     }
 
-    private static async Task<PayoutDestinationResponse> Disable(
+    internal static async Task<PayoutDestinationResponse> Disable(
         Guid destinationId,
         ClaimsPrincipal user,
         PayoutDestinationService payouts,
