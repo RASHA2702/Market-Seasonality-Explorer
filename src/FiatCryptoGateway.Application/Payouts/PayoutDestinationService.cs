@@ -1,3 +1,4 @@
+using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Application.OnRamp;
 using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Domain;
@@ -51,6 +52,7 @@ public static class PayoutDestinationView
 public sealed partial class PayoutDestinationService(
     IPayoutDestinationStore store,
     IBeneficiaryDirectory directory,
+    MerchantDirectory merchants,
     IOrderLocks locks,
     IOptions<PayoutOptions> options,
     TimeProvider time,
@@ -59,7 +61,7 @@ public sealed partial class PayoutDestinationService(
     /// <summary>
     /// Registers a bank account after checking its shape and asking the payout partner about it. One in the merchant's own
     /// name, with a clean screening, can be paid into after the cooling-off period; anything else waits for a reviewer.
-    /// Registering the same account again returns it.
+    /// Registering the same account again returns it. A suspended merchant cannot register one.
     /// </summary>
     public Task<(PayoutDestination Destination, bool Created)> RegisterBankAccountAsync(
         string clientId,
@@ -163,6 +165,7 @@ public sealed partial class PayoutDestinationService(
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(clientId);
         ArgumentException.ThrowIfNullOrWhiteSpace(merchantName);
+        await merchants.RequireNotSuspendedAsync(clientId, "register a payout destination", cancellationToken);
         var cleanLabel = string.IsNullOrWhiteSpace(label) ? null : label.Trim();
 
         // The partner is asked before the merchant's destinations are locked: nothing shared is touched while it answers.

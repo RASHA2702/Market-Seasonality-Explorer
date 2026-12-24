@@ -1,4 +1,5 @@
 using System.Globalization;
+using FiatCryptoGateway.Domain.Merchants;
 using FiatCryptoGateway.Domain.Payments;
 using Microsoft.Extensions.Options;
 
@@ -49,8 +50,8 @@ public sealed class RiskOptions
     public int MerchantWindowMinutes { get; set; } = 10;
 
     /// <summary>
-    /// Comma-separated IDs of merchants that have passed full business verification (KYB), who get the higher limits.
-    /// Nobody is verified by default. Until merchant onboarding is built, this is how a merchant is marked verified.
+    /// Comma-separated IDs of the merchants in the gateway's settings that have passed full business verification (KYB), who get
+    /// the higher limits. Nobody is verified by default.
     /// </summary>
     public string? VerifiedMerchants { get; set; }
 
@@ -82,10 +83,13 @@ public sealed class RiskOptions
             TimeSpan.FromMinutes(InstrumentWindowMinutes),
             MaxTriesPerMerchant,
             TimeSpan.FromMinutes(MerchantWindowMinutes),
-            List(VerifiedMerchants).ToHashSet(StringComparer.Ordinal),
             HoldPaymentsFromAmount,
             VerifiedHoldPaymentsFromAmount,
             HoldAfterDeclines);
+
+    /// <summary>The limits a merchant in the gateway's settings is on: the higher ones only when <see cref="VerifiedMerchants"/> names it exactly.</summary>
+    public MerchantTier TierOf(string clientId) =>
+        List(VerifiedMerchants).Contains(clientId, StringComparer.Ordinal) ? MerchantTier.Verified : MerchantTier.Standard;
 
     internal static IEnumerable<string> List(string? commaSeparated) =>
         (commaSeparated ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);

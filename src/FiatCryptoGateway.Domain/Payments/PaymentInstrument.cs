@@ -1,15 +1,25 @@
 namespace FiatCryptoGateway.Domain.Payments;
 
-/// <summary>How a customer pays. Netbanking and bank transfer join these later.</summary>
+/// <summary>How a customer pays.</summary>
 public enum PaymentMethod
 {
     Card,
     Upi,
+
+    /// <summary>The customer approves the payment at their own bank, which holds the account it comes from.</summary>
+    Netbanking,
+
+    /// <summary>
+    /// The customer sends the money from their own bank to an account made for this one payment, over IMPS, NEFT or RTGS. Nothing is
+    /// asked of the customer on our page: the payment is taken when the money arrives and matches.
+    /// </summary>
+    BankTransfer,
 }
 
 /// <summary>
 /// What is kept about the way a customer paid. Never a card number or security code: a card is described by its brand,
-/// last four digits and the country of the bank that issued it, a UPI payment by its address. The label and last digits
+/// last four digits and the country of the bank that issued it, a UPI payment by its address, a netbanking payment by the name of
+/// the bank. No bank login is ever asked for or kept: the customer signs in at their own bank. The label and last digits
 /// are checked here, so no code path can store something that looks like a full card number in a payment attempt.
 /// </summary>
 public sealed record PaymentInstrument
@@ -48,8 +58,20 @@ public sealed record PaymentInstrument
 
     public PaymentMethod Method { get; }
 
-    /// <summary>Shown to the customer and reviewers, for example <c>Visa ····1111</c> or <c>success@sandbox</c>.</summary>
+    /// <summary>
+    /// Whether the label tells this customer's card or UPI address from every other customer's. The name of a bank, for netbanking,
+    /// does not: all its customers share it, so a limit on tries by it, or a count of declines by it, would fall on all of them at once.
+    /// </summary>
+    public bool IdentifiesCustomer => Method is PaymentMethod.Card or PaymentMethod.Upi;
+
+    /// <summary>Shown to the customer and reviewers, for example <c>Visa ····1111</c>, <c>success@sandbox</c> or <c>Sandbox Bank</c>.</summary>
     public string Label { get; }
+
+    /// <summary>
+    /// The label as the merchant sees it: enough to answer a customer who asks which card, account or bank they paid with, and no more. A
+    /// UPI address identifies the person who paid, so only its first letter and the bank it is at are shown (<c>s···@sandbox</c>).
+    /// </summary>
+    public string MerchantLabel => Method == PaymentMethod.Upi ? MaskAddress(Label) : Label;
 
     public string? Brand { get; }
 
@@ -60,6 +82,12 @@ public sealed record PaymentInstrument
     /// IN); null when it is not known. Never set for UPI, which is domestic.
     /// </summary>
     public string? IssuerCountry { get; }
+
+    private static string MaskAddress(string address)
+    {
+        var at = address.LastIndexOf('@');
+        return at > 0 ? $"{address[0]}···{address[at..]}" : "···";
+    }
 }
 
 /// <summary>Card number rules shared by everything that must recognise, and refuse to keep, a card number.</summary>

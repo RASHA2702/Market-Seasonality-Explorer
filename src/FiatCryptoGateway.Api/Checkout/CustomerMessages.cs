@@ -1,3 +1,4 @@
+using FiatCryptoGateway.Application.Payments;
 using FiatCryptoGateway.Domain.Payments;
 
 namespace FiatCryptoGateway.Api.Checkout;
@@ -24,8 +25,8 @@ public static class CustomerMessages
 
     private static readonly Dictionary<string, string> Declines = new(StringComparer.Ordinal)
     {
-        [DeclineCodes.DoNotHonor] = "Your bank declined this payment. Try another card or a different way to pay.",
-        [DeclineCodes.InsufficientFunds] = "There was not enough money available. Try another card or a different way to pay.",
+        [DeclineCodes.DoNotHonor] = "Your bank declined this payment. Try a different way to pay.",
+        [DeclineCodes.InsufficientFunds] = "There was not enough money available. Try a different way to pay.",
         [DeclineCodes.ExpiredCard] = "This card has expired. Try another card.",
         [DeclineCodes.IncorrectSecurityCode] = "The security code was not accepted. Check it and try again.",
         [DeclineCodes.InvalidUpiAddress] = "That UPI address could not be found. Check it and try again.",
@@ -55,11 +56,14 @@ public static class CustomerMessages
         ["INVALID_SECURITY_CODE"] = "The security code is not valid. It has 3 digits, or 4 on American Express.",
         ["INVALID_INSTRUMENT"] = "Those payment details could not be read. Check them and try again.",
         ["INVALID_UPI_ADDRESS"] = "A UPI address looks like name@bank.",
+        ["INVALID_BANK"] = "Choose your bank from the list.",
+        ["TEST_BANK_ONLY"] = "This is a sandbox, so only the listed test banks work. Your choice was not accepted and nothing was kept.",
         ["WRONG_CODE"] = "That code was not right. Check the message from your bank and try again.",
         ["TEST_UPI_ONLY"] = "This is a sandbox, so only the listed test UPI addresses work. Your address was not accepted and nothing was kept.",
         ["PAYMENT_METHOD_UNAVAILABLE"] = "That way of paying is not available.",
         ["ORDER_NOT_PAYABLE"] = "This payment can no longer be made. Ask the merchant for a new payment link.",
         ["ORDER_ALREADY_PAID"] = "This order has already been paid.",
+        ["MERCHANT_NOT_ACTIVE"] = "This merchant cannot take payments right now. Please contact the merchant.",
         ["PAYMENT_IN_PROGRESS"] = "Your payment is being completed. This page updates by itself.",
         ["TOO_MANY_ATTEMPTS"] = "There have been too many attempts for this order. Ask the merchant for a new payment link.",
     };
@@ -72,6 +76,35 @@ public static class CustomerMessages
 
     /// <summary>Why an attempt ended. An unknown code gets the general message and never claims anything about charges.</summary>
     public static string ForDecline(string? code) => code is not null && Declines.TryGetValue(code, out var text) ? text : Fallback;
+
+    /// <summary>
+    /// Why a bank transfer ended. Running out of time means no money had reached us: money that arrives later is sent back, so the
+    /// customer who did send it is told that, and never that nothing was charged.
+    /// </summary>
+    public static string ForTransferDecline(string? code) =>
+        code == DeclineCodes.TimedOut
+            ? "We did not receive your bank transfer in time. If you have sent it and it arrives late, it will be sent back to you."
+            : ForDecline(code);
+
+    /// <summary>
+    /// What a customer is told about money that reached us for their order and pays nothing: how much (<paramref name="amount"/>,
+    /// already formatted), why, and whether it has gone back yet, with the reference of the return once it has.
+    /// </summary>
+    public static string ForMoneyBack(HeldTransfer held, string amount)
+    {
+        ArgumentNullException.ThrowIfNull(held);
+        var why = held.Reason switch
+        {
+            BankCreditReturnReasons.WrongAmount => $"{amount} reached us, which is not the amount due",
+            BankCreditReturnReasons.AlreadyPaid => $"{amount} reached us after this order was already paid",
+            BankCreditReturnReasons.LateOrClosed => $"{amount} reached us too late, or after that way of paying was closed",
+            BankCreditReturnReasons.OrderClosed => $"{amount} reached us after this order had closed",
+            _ => $"{amount} reached us and could not be used to pay",
+        };
+        return held.ReturnedAt is null
+            ? $"{why}, so it is being sent back to you."
+            : $"{why}, so it has been sent back to you. Return reference: {held.ReturnReference}.";
+    }
 
     /// <summary>Why the form was refused. Takes the code from the address bar, so an unknown code gets the general message.</summary>
     public static string ForRefusal(string? code) => code is not null && Refusals.TryGetValue(code, out var text) ? text : Fallback;

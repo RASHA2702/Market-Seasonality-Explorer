@@ -1,6 +1,6 @@
 using System.Text;
 using System.Text.RegularExpressions;
-using FiatCryptoGateway.Application.Reviewers;
+using FiatCryptoGateway.Application.Access;
 
 namespace FiatCryptoGateway.Tests;
 

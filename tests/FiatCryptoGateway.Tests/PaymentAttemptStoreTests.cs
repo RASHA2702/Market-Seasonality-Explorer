@@ -308,6 +308,62 @@ public sealed class PaymentAttemptStoreTests
         Assert.DoesNotContain(atTheEnd.AttemptId, settled.Select(attempt => attempt.AttemptId));
     }
 
+    [Fact]
+    public async Task ABankTransfer_IsFoundByItsAccount_AsACopy_AndOnlyByThatAccount()
+    {
+        var transfer = await Transfer("9200000000000001");
+        await Transfer("9200000000000002");
+
+        var found = (await _store.FindBankTransferByAccountAsync("9200000000000001", None))!;
+        found.Authorize("9200000000000001", Start.AddSeconds(1)); // not saved
+
+        Assert.Equal((transfer.AttemptId, PaymentMethod.BankTransfer, PaymentAttemptStatus.AwaitingAuthentication), (found.AttemptId, found.Method, (await _store.FindAsync(transfer.AttemptId, None))!.Status));
+        Assert.Null(await _store.FindBankTransferByAccountAsync("9200000000000003", None));
+        Assert.Null(await _store.FindBankTransferByAccountAsync("920000000000000", None));      // an account is matched whole, never by a part of it
+        Assert.Null(await _store.FindBankTransferByAccountAsync(" 9200000000000001", None));
+    }
+
+    [Fact]
+    public async Task AnAttemptOfAnotherKind_IsNeverFoundAsABankTransfer_EvenWithTheSameReference()
+    {
+        var upi = New(Guid.NewGuid(), Start);
+        await _store.AddAsync(upi, None);
+        upi.RequireAuthentication("9200000000000001", ChallengeKind.UpiApproval, 3, Start);
+        await _store.SaveAsync(upi, None);
+
+        Assert.Null(await _store.FindBankTransferByAccountAsync("9200000000000001", None));
+        _ = await Transfer("9200000000000001"); // the same reference on a UPI attempt does not stand in the way of a transfer's account
+        Assert.NotNull(await _store.FindBankTransferByAccountAsync("9200000000000001", None));
+    }
+
+    [Fact]
+    public async Task AnAccount_IsMadeForOneBankTransferOnly_AsInTheDatabase()
+    {
+        await Transfer("9200000000000001");
+        var second = PaymentAttempt.Start(
+            Guid.NewGuid(), Guid.NewGuid(), Fixtures.ClientId, new Money(10_000m, Fixtures.Inr), new PaymentInstrument(PaymentMethod.BankTransfer, "Bank transfer"), Start, Window);
+        await _store.AddAsync(second, None);
+        second.RequireAuthentication("9200000000000001", ChallengeKind.BankTransfer, 3, Start);
+
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => _store.SaveAsync(second, None));
+
+        Assert.Contains("bank account", refusal.Message, StringComparison.Ordinal);
+        Assert.Equal(PaymentAttemptStatus.Started, (await _store.FindAsync(second.AttemptId, None))!.Status);   // the refused save changed nothing
+        var third = await Transfer("9200000000000002");                                                       // another account is fine
+        Assert.Equal(third.AttemptId, (await _store.FindBankTransferByAccountAsync("9200000000000002", None))!.AttemptId);
+        Assert.NotEqual(second.AttemptId, (await _store.FindBankTransferByAccountAsync("9200000000000001", None))!.AttemptId);
+    }
+
+    private async Task<PaymentAttempt> Transfer(string account)
+    {
+        var attempt = PaymentAttempt.Start(
+            Guid.NewGuid(), Guid.NewGuid(), Fixtures.ClientId, new Money(10_000m, Fixtures.Inr), new PaymentInstrument(PaymentMethod.BankTransfer, "Bank transfer"), Start, Window);
+        await _store.AddAsync(attempt, None);
+        attempt.RequireAuthentication(account, ChallengeKind.BankTransfer, 3, Start);
+        await _store.SaveAsync(attempt, None);
+        return attempt;
+    }
+
     private static PaymentAttempt New(Guid orderId, DateTimeOffset at) =>
         PaymentAttempt.Start(
             Guid.NewGuid(), orderId, Fixtures.ClientId, new Money(10_000m, Fixtures.Inr),

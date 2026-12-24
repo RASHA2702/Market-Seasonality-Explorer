@@ -47,9 +47,10 @@ Flows, in the build order from question 1:
 
 Other changes:
 
-- **Merchant settlement settings** (wallets built; bank accounts later): each merchant registers where it is paid: a wallet per network (screened
-  when registered) or, for flow 3, a bank account. Payments go there, never to the gateway (built for wallets: an
-  order pays out only to the merchant's active wallet for its network).
+- **Merchant settlement settings** (built, in the sandbox): each merchant registers where it is paid: a wallet per network (screened
+  when registered) or, for flow 3, a bank account. Payments go there, never to the gateway: an order
+  pays out only to the merchant's active wallet for its network, and a payment settled in rupees (M9) only to the merchant's
+  own registered account.
 - **Ledger**: the gateway's books mirror what the partner reports (amounts collected, delivered, fees), in
   partner-clearing accounts, with no company wallet accounts. The daily reconciliation (built) compares the two.
 - **Checkout**: the gateway's hosted page (built) keeps showing the order and its status; its Pay step hands over

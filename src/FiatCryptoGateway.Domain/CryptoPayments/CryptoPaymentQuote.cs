@@ -7,7 +7,11 @@ namespace FiatCryptoGateway.Domain.CryptoPayments;
 /// How a merchant is paid for a payment the customer made in crypto. Only <see cref="CryptoPaymentQuoteCalculator"/>
 /// creates these, so the figures always add up.
 /// </summary>
-public abstract record SettlementTerms;
+public abstract record SettlementTerms
+{
+    /// <summary>What the merchant receives, in the asset it is paid in.</summary>
+    public abstract Money Amount { get; init; }
+}
 
 /// <summary>
 /// The merchant is paid in the stablecoin the customer sent, to its settlement wallet on the same network. The service

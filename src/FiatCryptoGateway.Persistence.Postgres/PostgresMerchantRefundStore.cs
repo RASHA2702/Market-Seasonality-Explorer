@@ -1,4 +1,5 @@
 using System.Data;
+using FiatCryptoGateway.Application;
 using FiatCryptoGateway.Application.Payments;
 using FiatCryptoGateway.Application.Webhooks;
 using FiatCryptoGateway.Domain.Assets;
@@ -111,6 +112,16 @@ public sealed class PostgresMerchantRefundStore(NpgsqlDataSource dataSource, Ass
 
     public Task<IReadOnlyList<MerchantRefund>> ListForOrderAsync(Guid orderId, CancellationToken cancellationToken) =>
         QueryAsync("WHERE order_id = @order", "created_at, refund_id", int.MaxValue, command => command.With("order", orderId), cancellationToken);
+
+    public Task<IReadOnlyList<MerchantRefund>> ListForMerchantAsync(string clientId, ListPosition? after, int limit, CancellationToken cancellationToken) =>
+        after is null
+            ? QueryAsync("WHERE client_id = @client", "created_at DESC, refund_id DESC", limit, command => command.With("client", clientId), cancellationToken)
+            : QueryAsync(
+                "WHERE client_id = @client AND (created_at, refund_id) < (@after_at, @after_id)",
+                "created_at DESC, refund_id DESC",
+                limit,
+                command => command.With("client", clientId).With("after_at", after.CreatedAt.Utc()).With("after_id", after.Id),
+                cancellationToken);
 
     public Task<IReadOnlyList<MerchantRefund>> ListPendingAsync(int limit, CancellationToken cancellationToken) =>
         QueryAsync("WHERE status = 'PENDING'", "created_at, refund_id", limit, _ => { }, cancellationToken);

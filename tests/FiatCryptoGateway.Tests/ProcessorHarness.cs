@@ -4,6 +4,7 @@ using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Application.OnRamp;
 using FiatCryptoGateway.Application.Payments;
 using FiatCryptoGateway.Application.Ports;
+using FiatCryptoGateway.Application.Reconciliation;
 using FiatCryptoGateway.Application.Settlement;
 using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Domain.Ledger;
@@ -142,6 +143,9 @@ public sealed class FlakyAttemptStore(IPaymentAttemptStore inner) : IPaymentAtte
     public Task<IReadOnlyList<PaymentAttempt>> ListForOrderAsync(Guid orderId, CancellationToken cancellationToken) => inner.ListForOrderAsync(orderId, cancellationToken);
 
     public Task<PaymentAttempt?> FindCapturedForOrderAsync(Guid orderId, CancellationToken cancellationToken) => inner.FindCapturedForOrderAsync(orderId, cancellationToken);
+
+    public Task<PaymentAttempt?> FindBankTransferByAccountAsync(string accountNumber, CancellationToken cancellationToken) =>
+        inner.FindBankTransferByAccountAsync(accountNumber, cancellationToken);
 
     public Task<IReadOnlyList<PaymentAttempt>> ListCapturedByRailReferenceAsync(PaymentMethod method, string railReference, CancellationToken cancellationToken) =>
         inner.ListCapturedByRailReferenceAsync(method, railReference, cancellationToken);
@@ -286,6 +290,201 @@ public sealed class FlakyRail(IPaymentRail inner) : IPaymentRail
     }
 }
 
+/// <summary>
+/// The store of bank credits, which can fail on demand, answer a conflict as if another sweep had changed the credit, and let a test
+/// act between the moment the sweep lists credits and the moment it reads each one again, as a second sweep would.
+/// </summary>
+public sealed class FlakyBankCreditStore(IBankCreditStore inner) : IBankCreditStore
+{
+    public Task<BankCredit?> FindLatestHeldForOrderAsync(Guid orderId, CancellationToken cancellationToken) => inner.FindLatestHeldForOrderAsync(orderId, cancellationToken);
+
+    /// <summary>How many of the next attempts to keep a credit fail as the database not answering.</summary>
+    public int FailAdds { get; set; }
+
+    /// <summary>How many of the next lists of credits fail as the database not answering.</summary>
+    public int FailLists { get; set; }
+
+    /// <summary>The next save of a credit this matches fails as the database not answering, and then this is cleared.</summary>
+    public Func<BankCredit, bool>? FailNextSaveWhen { get; set; }
+
+    /// <summary>The next save of a credit this matches is refused as a change made since it was read, and then this is cleared.</summary>
+    public Func<BankCredit, bool>? ConflictNextSaveWhen { get; set; }
+
+    /// <summary>Runs after a list of credits with that status was read, before the sweep looks at any of them.</summary>
+    public Func<BankCreditStatus, IReadOnlyList<BankCredit>, Task>? AfterList { get; set; }
+
+    public Task<BankCreditAdded> AddIfNewAsync(BankCredit credit, CancellationToken cancellationToken)
+    {
+        if (FailAdds > 0)
+        {
+            FailAdds--;
+            throw new TimeoutException("The database did not answer.");
+        }
+
+        return inner.AddIfNewAsync(credit, cancellationToken);
+    }
+
+    public Task SaveAsync(BankCredit credit, IReadOnlyList<JournalEntry> journalEntries, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(credit);
+        if (FailNextSaveWhen is { } fails && fails(credit))
+        {
+            FailNextSaveWhen = null;
+            throw new TimeoutException("The database did not answer.");
+        }
+
+        if (ConflictNextSaveWhen is { } conflicts && conflicts(credit))
+        {
+            ConflictNextSaveWhen = null;
+            throw new BankCreditConcurrencyException();
+        }
+
+        return inner.SaveAsync(credit, journalEntries, cancellationToken);
+    }
+
+    public Task<BankCredit?> FindAsync(Guid creditId, CancellationToken cancellationToken) => inner.FindAsync(creditId, cancellationToken);
+
+    public Task<BankCredit?> FindByBankIdAsync(string bankCreditId, CancellationToken cancellationToken) => inner.FindByBankIdAsync(bankCreditId, cancellationToken);
+
+    public Task<BankCredit?> FindMatchedForAttemptAsync(Guid attemptId, CancellationToken cancellationToken) =>
+        inner.FindMatchedForAttemptAsync(attemptId, cancellationToken);
+
+    public Task<IReadOnlyList<BankCredit>> ListUnfinishedAsync(int limit, CancellationToken cancellationToken) =>
+        inner.ListUnfinishedAsync(limit, cancellationToken);
+
+    public Task<IReadOnlyList<BankCredit>> ListLatestReturnedAsync(int limit, CancellationToken cancellationToken) =>
+        inner.ListLatestReturnedAsync(limit, cancellationToken);
+
+    public async Task<IReadOnlyList<BankCredit>> ListByStatusAsync(BankCreditStatus status, int limit, CancellationToken cancellationToken)
+    {
+        if (FailLists > 0)
+        {
+            FailLists--;
+            throw new TimeoutException("The database did not answer.");
+        }
+
+        var listed = await inner.ListByStatusAsync(status, limit, cancellationToken);
+        if (AfterList is { } after)
+        {
+            await after(status, listed);
+        }
+
+        return listed;
+    }
+
+    public Task<IReadOnlyList<BankCredit>> ListReceivedBetweenAsync(DateTimeOffset windowStart, DateTimeOffset windowEnd, CancellationToken cancellationToken) =>
+        inner.ListReceivedBetweenAsync(windowStart, windowEnd, cancellationToken);
+
+    public Task<IReadOnlyList<BankCredit>> ListHeldBetweenAsync(DateTimeOffset windowStart, DateTimeOffset windowEnd, CancellationToken cancellationToken) =>
+        inner.ListHeldBetweenAsync(windowStart, windowEnd, cancellationToken);
+
+    public Task<IReadOnlyList<BankCredit>> ListReturnedBetweenAsync(DateTimeOffset windowStart, DateTimeOffset windowEnd, CancellationToken cancellationToken) =>
+        inner.ListReturnedBetweenAsync(windowStart, windowEnd, cancellationToken);
+}
+
+/// <summary>
+/// The bank-transfer network, which can be made to fail when it is read, acknowledged, asked to capture or asked to send money back,
+/// to report credits the gateway cannot keep, and which counts how often it was asked to capture and to send money back.
+/// </summary>
+public sealed class FlakyTransferRail(SandboxBankTransferRail inner) : IBankTransferRail
+{
+    private int _captureCalls;
+    private int _returnCalls;
+
+    /// <summary>How many of the next captures fail with a network error.</summary>
+    public int FailCaptures { get; set; }
+
+    /// <summary>How many of the next requests to send money back fail with a network error.</summary>
+    public int FailReturns { get; set; }
+
+    /// <summary>How many of the next reads of the bank's credits fail with a network error.</summary>
+    public int FailPolls { get; set; }
+
+    /// <summary>How many of the next acknowledgements fail with a network error.</summary>
+    public int FailAcknowledgements { get; set; }
+
+    /// <summary>Credits the bank reports besides the ones sent to it, until each is acknowledged: for credits the gateway cannot keep.</summary>
+    public List<IncomingBankCredit> Injected { get; } = [];
+
+    /// <summary>How far the bank's clock is from ours when it says when it captured a payment (negative: behind).</summary>
+    public TimeSpan CaptureClockShift { get; set; }
+
+    public int CaptureCalls => Volatile.Read(ref _captureCalls);
+
+    public int ReturnCalls => Volatile.Read(ref _returnCalls);
+
+    public string Name => inner.Name;
+
+    public PaymentMethod Method => inner.Method;
+
+    public bool IsSandbox => inner.IsSandbox;
+
+    public InstrumentCheck Check(PaymentInstrumentInput input, DateTimeOffset now) => inner.Check(input, now);
+
+    public Task<RailResponse> StartAsync(RailPaymentRequest request, CancellationToken cancellationToken) => inner.StartAsync(request, cancellationToken);
+
+    public Task<RailResponse> CompleteAuthenticationAsync(string railReference, AuthenticationResponse response, CancellationToken cancellationToken) =>
+        inner.CompleteAuthenticationAsync(railReference, response, cancellationToken);
+
+    public Task<DateTimeOffset> CaptureAsync(string railReference, Money amount, CancellationToken cancellationToken)
+    {
+        Interlocked.Increment(ref _captureCalls);
+        if (FailCaptures > 0)
+        {
+            FailCaptures--;
+            throw new HttpRequestException("The bank did not answer.");
+        }
+
+        return ShiftedAsync(inner.CaptureAsync(railReference, amount, cancellationToken));
+    }
+
+    private async Task<DateTimeOffset> ShiftedAsync(Task<DateTimeOffset> captured) => await captured + CaptureClockShift;
+
+    public Task<DateTimeOffset> RefundAsync(string railReference, Money amount, string idempotencyKey, CancellationToken cancellationToken) =>
+        inner.RefundAsync(railReference, amount, idempotencyKey, cancellationToken);
+
+    public BankTransferInstructions InstructionsFor(string accountNumber, Money amount) => inner.InstructionsFor(accountNumber, amount);
+
+    public Task<IReadOnlyList<SettlementLine>> GetStatementAsync(DateTimeOffset windowStart, DateTimeOffset windowEnd, CancellationToken cancellationToken) =>
+        inner.GetStatementAsync(windowStart, windowEnd, cancellationToken);
+
+    public async Task<IReadOnlyList<IncomingBankCredit>> PollCreditsAsync(int limit, CancellationToken cancellationToken)
+    {
+        if (FailPolls > 0)
+        {
+            FailPolls--;
+            throw new HttpRequestException("The bank did not answer.");
+        }
+
+        var reported = await inner.PollCreditsAsync(limit, cancellationToken);
+        return [.. reported, .. Injected];
+    }
+
+    public Task AcknowledgeCreditsAsync(IReadOnlyList<string> bankCreditIds, CancellationToken cancellationToken)
+    {
+        if (FailAcknowledgements > 0)
+        {
+            FailAcknowledgements--;
+            throw new HttpRequestException("The bank did not answer.");
+        }
+
+        Injected.RemoveAll(credit => bankCreditIds.Contains(credit.BankCreditId));
+        return inner.AcknowledgeCreditsAsync(bankCreditIds, cancellationToken);
+    }
+
+    public Task<BankCreditReturn> ReturnCreditAsync(string bankCreditId, Money amount, string reason, CancellationToken cancellationToken)
+    {
+        Interlocked.Increment(ref _returnCalls);
+        if (FailReturns > 0)
+        {
+            FailReturns--;
+            throw new HttpRequestException("The bank did not answer.");
+        }
+
+        return inner.ReturnCreditAsync(bankCreditId, amount, reason, cancellationToken);
+    }
+}
+
 /// <summary>Merchants' refunds with a save that can be made to fail once, as a database outage would.</summary>
 public sealed class FlakyRefundStore(IMerchantRefundStore inner) : IMerchantRefundStore
 {
@@ -308,6 +507,9 @@ public sealed class FlakyRefundStore(IMerchantRefundStore inner) : IMerchantRefu
     public Task<MerchantRefund?> FindAsync(Guid refundId, CancellationToken cancellationToken) => inner.FindAsync(refundId, cancellationToken);
 
     public Task<IReadOnlyList<MerchantRefund>> ListForOrderAsync(Guid orderId, CancellationToken cancellationToken) => inner.ListForOrderAsync(orderId, cancellationToken);
+
+    public Task<IReadOnlyList<MerchantRefund>> ListForMerchantAsync(string clientId, ListPosition? after, int limit, CancellationToken cancellationToken) =>
+        inner.ListForMerchantAsync(clientId, after, limit, cancellationToken);
 
     public Task<IReadOnlyList<MerchantRefund>> ListPendingAsync(int limit, CancellationToken cancellationToken) => inner.ListPendingAsync(limit, cancellationToken);
 
@@ -337,7 +539,7 @@ public sealed class ProcessorHarness : IDisposable
     /// than card and UPI orders (payments made in crypto, say), next to the refunds and disputes that give a merchant a debt.
     /// </summary>
     public ProcessorHarness(
-        IDictionary<string, string?>? settings = null, IMerchantTerms? terms = null, Action<IServiceCollection, IConfiguration>? configure = null)
+        IDictionary<string, string?>? settings = null, IConfiguredMerchants? terms = null, Action<IServiceCollection, IConfiguration>? configure = null)
     {
         // New settlement wallets are usable at once here; the cooling-off period has its own tests.
         var values = new Dictionary<string, string?> { ["Gateway:Settlement:CoolingOffHours"] = "0" };
@@ -350,6 +552,9 @@ public sealed class ProcessorHarness : IDisposable
         CardNetwork = new SandboxCardRail(Time);
         CardRail = new FlakyRail(CardNetwork);
         UpiRail = new FlakyRail(new SandboxUpiRail(Time));
+        NetbankingRail = new FlakyRail(new SandboxNetbankingRail(Time));
+        TransferNetwork = new SandboxBankTransferRail(Time);
+        TransferRail = new FlakyTransferRail(TransferNetwork);
         Locks = new LockWatch(new InMemoryOrderLocks());
         AttemptStore = new FlakyAttemptStore(new InMemoryPaymentAttemptStore());
         var services = new ServiceCollection();
@@ -358,7 +563,7 @@ public sealed class ProcessorHarness : IDisposable
         services.AddSingleton(typeof(ILogger<>), typeof(CapturingLogger<>));
         if (terms is not null)
         {
-            services.AddSingleton(terms); // registered first, so the gateway's own default (every merchant on the standard rules) is not used
+            services.AddSingleton(terms); // registered first, so the gateway's own default (any merchant, on the standard rules) is not used
         }
 
         services.AddGatewayCore(configuration);
@@ -367,12 +572,18 @@ public sealed class ProcessorHarness : IDisposable
         services.RemoveAll<IPaymentRail>();
         services.AddSingleton<IPaymentRail>(CardRail);
         services.AddSingleton<IPaymentRail>(UpiRail);
+        services.AddSingleton<IPaymentRail>(NetbankingRail);
+        services.AddSingleton<IPaymentRail>(TransferRail);
         services.RemoveAll<SandboxCardRail>();
+        services.RemoveAll<SandboxBankTransferRail>();
         services.AddSingleton(CardNetwork); // the network the disputes simulator asks is the one that took the payments
         services.RemoveAll<IOrderLocks>();
         services.AddSingleton<IOrderLocks>(Locks);
         services.RemoveAll<IPaymentAttemptStore>();
         services.AddSingleton<IPaymentAttemptStore>(AttemptStore);
+        services.RemoveAll<IBankCreditStore>();
+        services.AddSingleton(provider => new FlakyBankCreditStore(new InMemoryBankCreditStore(provider.GetRequiredService<InMemoryLedgerStore>())));
+        services.AddSingleton<IBankCreditStore>(provider => provider.GetRequiredService<FlakyBankCreditStore>());
         services.RemoveAll<IMerchantRefundStore>();
         services.AddSingleton<IMerchantRefundStore>(provider => new FlakyRefundStore(
             new InMemoryMerchantRefundStore(provider.GetRequiredService<InMemoryLedgerStore>(), provider.GetRequiredService<InMemoryOutbox>())));
@@ -393,6 +604,13 @@ public sealed class ProcessorHarness : IDisposable
 
     public FlakyRail UpiRail { get; }
 
+    public FlakyRail NetbankingRail { get; }
+
+    /// <summary>The sandbox bank itself, under <see cref="TransferRail"/>: money is "sent" to a bank transfer's account here.</summary>
+    public SandboxBankTransferRail TransferNetwork { get; }
+
+    public FlakyTransferRail TransferRail { get; }
+
     public LockWatch Locks { get; }
 
     public FlakyAttemptStore AttemptStore { get; }
@@ -412,6 +630,11 @@ public sealed class ProcessorHarness : IDisposable
     public OnRampService OnRamp => Services.GetRequiredService<OnRampService>();
 
     public ILedgerStore Ledger => Services.GetRequiredService<ILedgerStore>();
+
+    public IBankCreditStore Credits => Services.GetRequiredService<IBankCreditStore>();
+
+    /// <summary>The store of bank credits, with its faults and races to switch on.</summary>
+    public FlakyBankCreditStore CreditStore => Services.GetRequiredService<FlakyBankCreditStore>();
 
     public MerchantRefundService Refunds => Services.GetRequiredService<MerchantRefundService>();
 
@@ -445,15 +668,18 @@ public sealed class ProcessorHarness : IDisposable
     }
 
     /// <summary>
-    /// An order paid through the processor (by a card needing no code, or by UPI) and completed: the crypto reached the
+    /// An order paid through the processor (by a card needing no code, by UPI or by netbanking) and completed: the crypto reached the
     /// merchant's wallet, or went to what the merchant owed the gateway, so the merchant has been paid for it.
     /// </summary>
     public async Task<PaymentOrder> CompletedOrderAsync(decimal amount = 10_000m, PaymentMethod method = PaymentMethod.Card, string client = Client)
     {
         var order = await CreateOrderAsync(amount, client: client, address: client == Client ? Address : OtherAddress);
-        var paid = method == PaymentMethod.Card
-            ? await StartCardAsync(order, "4111 1111 1111 1111")
-            : await ApproveAsync(order, await StartUpiAsync(order));
+        var paid = method switch
+        {
+            PaymentMethod.Card => await StartCardAsync(order, "4111 1111 1111 1111"),
+            PaymentMethod.Netbanking => await ApproveAsync(order, await StartNetbankingAsync(order)),
+            _ => await ApproveAsync(order, await StartUpiAsync(order)),
+        };
         if (!paid.IsPaid)
         {
             throw new InvalidOperationException($"The test payment was not taken: {paid.Status}.");
@@ -477,6 +703,14 @@ public sealed class ProcessorHarness : IDisposable
 
     public Task<PaymentAttemptView> StartUpiAsync(PaymentOrder order, string address = SandboxTestInstruments.SuccessfulUpiAddress) =>
         Processor.StartAsync(order.OrderId, new UpiInput(address), None);
+
+    public Task<PaymentAttemptView> StartNetbankingAsync(PaymentOrder order, string bank = "sandbox-bank") =>
+        Processor.StartAsync(order.OrderId, new NetbankingInput(bank), None);
+
+    public Task<PaymentAttemptView> StartTransferAsync(PaymentOrder order) => Processor.StartAsync(order.OrderId, new BankTransferInput(), None);
+
+    /// <summary>The account the bank made for a bank transfer, as the gateway stored it.</summary>
+    public async Task<string> AccountOfAsync(PaymentAttemptView transfer) => (await StoredAsync(transfer)).RailReference!;
 
     public Task<PaymentAttemptView> AnswerAsync(PaymentOrder order, PaymentAttemptView attempt, AuthenticationResponse answer) =>
         Processor.AuthenticateAsync(order.OrderId, attempt.AttemptId, answer, None);

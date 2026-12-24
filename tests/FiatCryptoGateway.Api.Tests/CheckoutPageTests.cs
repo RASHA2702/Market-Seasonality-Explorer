@@ -27,6 +27,7 @@ public sealed class CheckoutPageTests(GatewayApiFactory factory) : IClassFixture
         Assert.Contains("₹10,000.00", page, StringComparison.Ordinal);
         Assert.Contains("Sandbox: no real money moves.", page, StringComparison.Ordinal);
         Assert.Contains("IST", page, StringComparison.Ordinal);
+        Assert.Contains(">Cancel and return to Acme Books</a>", page, StringComparison.Ordinal);
         Assert.Contains($"action=\"{order.CheckoutUrl.Segments[^1]}/sandbox-pay\"", page, StringComparison.Ordinal);
 
         using var paid = await PayAsync(browser, order);
@@ -37,7 +38,7 @@ public sealed class CheckoutPageTests(GatewayApiFactory factory) : IClassFixture
 
         page = await browser.GetStringAsync(order.CheckoutUrl.AbsolutePath);
         Assert.Contains("Payment received", page, StringComparison.Ordinal);
-        Assert.Contains($"href=\"https://merchant.example/return?from=checkout&amp;order={order.OrderId}\"", page, StringComparison.Ordinal);
+        Assert.Contains($"href=\"https://merchant.example/return?from=checkout&amp;order={order.OrderId}\">Back to Acme Books</a>", page, StringComparison.Ordinal);
         Assert.DoesNotContain("<form", page, StringComparison.Ordinal);
         var ledger = await merchant.GetFromJsonAsync<List<LedgerEntryResponse>>($"/v1/orders/{order.OrderId}/ledger");
         Assert.Single(ledger!, entry => entry.Kind == "FIAT_RECEIVED");

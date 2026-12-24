@@ -156,11 +156,11 @@ public sealed class CardPaymentAlertTests : IDisposable
         var problem = Assert.Single(await ProblemsAsync(h));
 
         Assert.Equal(($"refund:pending:{refund.RefundId:N}", AlertSeverity.Warning), (problem.Key, problem.Severity));
-        Assert.Equal($"A refund for order {Short(order.OrderId)} ({Client}) has waited 60 minutes for the card network. The gateway keeps sending it again.", problem.Text);
+        Assert.Equal($"A refund for order {Short(order.OrderId)} ({Client}) has waited 60 minutes for the payment network. The gateway keeps sending it again.", problem.Text);
         Assert.DoesNotContain("2500", problem.Text, StringComparison.Ordinal);
         h.Time.Advance(TimeSpan.FromHours(3));
         Assert.Equal(
-            $"A refund for order {Short(order.OrderId)} ({Client}) has waited 4 hours for the card network. The gateway keeps sending it again.",
+            $"A refund for order {Short(order.OrderId)} ({Client}) has waited 4 hours for the payment network. The gateway keeps sending it again.",
             Assert.Single(await ProblemsAsync(h)).Text);
 
         h.CardRail.FailRefunds = 0; // the network is back, and the gateway's own sweep sends it

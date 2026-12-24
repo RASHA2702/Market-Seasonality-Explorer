@@ -146,7 +146,8 @@ public sealed partial class PostgresMigrator(NpgsqlDataSource dataSource, ILogge
 
 /// <summary>
 /// Startup preparation: applies migrations (when enabled) and makes sure every catalogue asset and
-/// configured API client exists, because quotes, orders and ledger lines reference them.
+/// configured API client exists, because quotes, orders and ledger lines reference them. It never touches a merchant the
+/// gateway keeps itself: settings that name one stop the gateway from starting.
 /// </summary>
 public sealed class PostgresStorageInitializer(NpgsqlDataSource dataSource, PostgresMigrator migrator, bool applyMigrations)
     : IStorageInitializer
@@ -191,24 +192,47 @@ public sealed class PostgresStorageInitializer(NpgsqlDataSource dataSource, Post
             }
         }
 
+        await ApiClientIds.TakeTurnAsync(connection, transaction, cancellationToken);
         foreach (var client in clients)
         {
             await using var upsert = new NpgsqlCommand(
                 """
                 INSERT INTO gateway.api_client (client_id, display_name, key_sha256, role)
-                VALUES (@client, @client, @hash, @role)
+                SELECT @client, @client, @hash, @role
+                 WHERE NOT EXISTS (SELECT 1 FROM gateway.api_client WHERE source = 'GATEWAY' AND client_id = lower(@client))
                 ON CONFLICT (client_id) DO UPDATE SET key_sha256 = EXCLUDED.key_sha256, role = EXCLUDED.role, revoked_at = NULL
                 """,
                 connection,
                 transaction);
-            await upsert
+            var written = await upsert
                 .With("client", client.ClientId)
                 .With("hash", Convert.ToHexStringLower(Convert.FromHexString(client.KeySha256)))
                 .With("role", DbNames.Of(client.Role))
                 .ExecuteNonQueryAsync(cancellationToken);
+            if (written == 0)
+            {
+                throw new InvalidOperationException(
+                    $"The settings (Gateway:ApiKeys) name merchant '{client.ClientId}', but the gateway already keeps a merchant with that ID; " +
+                    "give the one in the settings another ID, or take it out.");
+            }
         }
 
         await transaction.CommitAsync(cancellationToken);
+    }
+}
+
+/// <summary>
+/// The IDs merchants have in the API and the books, whether they are kept in the settings or by the gateway. Whoever gives one out takes
+/// turns with everyone else who does, until the transaction ends. Otherwise two of them can both find an ID free: the table's unique
+/// rules then stop the second with an error instead of an answer, and no rule stops two IDs that differ only in their capitals.
+/// </summary>
+internal static class ApiClientIds
+{
+    public static async Task TakeTurnAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken cancellationToken)
+    {
+        // Reading, and referring to a merchant that is there, go on meanwhile: only another writer of this table waits.
+        await using var turn = new NpgsqlCommand("LOCK TABLE gateway.api_client IN SHARE ROW EXCLUSIVE MODE", connection, transaction);
+        await turn.ExecuteNonQueryAsync(cancellationToken);
     }
 }
 
@@ -229,6 +253,7 @@ public static class PostgresServiceCollectionExtensions
         services.AddSingleton<PostgresLedgerStore>();
         services.AddSingleton<ILedgerStore>(provider => provider.GetRequiredService<PostgresLedgerStore>());
         services.AddSingleton<Application.Merchants.IMerchantLedger>(provider => provider.GetRequiredService<PostgresLedgerStore>());
+        services.AddSingleton<Application.Merchants.IMerchantPaymentList, PostgresMerchantPaymentList>();
         services.AddSingleton<IIdempotencyStore, PostgresIdempotencyStore>();
         services.AddSingleton<IWebhookInbox, PostgresWebhookInbox>();
         services.AddSingleton<IOrderLocks, PostgresOrderLocks>();
@@ -236,11 +261,14 @@ public static class PostgresServiceCollectionExtensions
         services.AddSingleton<IReconciliationStore, PostgresReconciliationStore>();
         services.AddSingleton<ISettlementStore, PostgresSettlementStore>();
         services.AddSingleton<IPayoutDestinationStore, PostgresPayoutDestinationStore>();
+        services.AddSingleton<Application.Merchants.IMerchantStore, PostgresMerchantStore>();
+        services.AddSingleton<Application.Merchants.IMerchantAccessStore, PostgresMerchantAccessStore>();
         services.AddSingleton<Application.Reviewers.IReviewerAccessStore, PostgresReviewerAccessStore>();
         services.AddSingleton<Application.Alerts.IBackupRunStore, PostgresBackupRunStore>();
         services.AddSingleton<Application.Payments.IPaymentAttemptStore, PostgresPaymentAttemptStore>();
         services.AddSingleton<Application.Payments.IMerchantRefundStore, PostgresMerchantRefundStore>();
         services.AddSingleton<Application.Payments.ICardDisputeStore, PostgresCardDisputeStore>();
+        services.AddSingleton<Application.Payments.IBankCreditStore, PostgresBankCreditStore>();
         services.AddSingleton<Application.Alerts.IAlertLog, PostgresAlertLog>();
         services.AddSingleton<IStorageInitializer>(provider => new PostgresStorageInitializer(
             provider.GetRequiredService<NpgsqlDataSource>(),

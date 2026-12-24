@@ -13,7 +13,10 @@ public sealed class CheckoutOptions
 {
     public const string SectionName = "Gateway:Checkout";
 
-    /// <summary>The public address checkout pages are served from, used to build the links merchants send customers to.</summary>
+    /// <summary>
+    /// The public address the gateway's pages are served from, used to build the links merchants send customers to and the one that
+    /// invites a merchant to set up its sign-in.
+    /// </summary>
     public Uri BaseUrl { get; set; } = new("http://127.0.0.1:5080");
 
     /// <summary>
@@ -27,6 +30,9 @@ public sealed class CheckoutOptions
     public string TimeZone { get; set; } = "Asia/Kolkata";
 
     public TimeZoneInfo Zone => TimeZoneInfo.FindSystemTimeZoneById(TimeZone);
+
+    /// <summary>A page of the gateway at its public address, which may have a path of its own.</summary>
+    internal Uri PublicPage(string path) => new(new Uri(BaseUrl.ToString().TrimEnd('/') + "/"), path);
 }
 
 public sealed class CheckoutOptionsValidator : IValidateOptions<CheckoutOptions>
@@ -70,7 +76,7 @@ public sealed partial class CheckoutLinks
     private const string Purpose = "checkout-link\n";
     private const string CryptoPurpose = "crypto-payment-link\n";
     private readonly byte[] _secret;
-    private readonly Uri _baseUrl;
+    private readonly CheckoutOptions _options;
 
     public CheckoutLinks(IOptions<CheckoutOptions> options, ILogger<CheckoutLinks> logger)
     {
@@ -86,18 +92,17 @@ public sealed partial class CheckoutLinks
             _secret = Encoding.UTF8.GetBytes(configured);
         }
 
-        var baseUrl = options.Value.BaseUrl.ToString();
-        _baseUrl = new Uri(baseUrl.EndsWith('/') ? baseUrl : baseUrl + "/");
+        _options = options.Value;
     }
 
     public string Token(Guid orderId) => $"{orderId:N}.{Base64Url.EncodeToString(Mac(Purpose, orderId))}";
 
-    public Uri Url(Guid orderId) => new(_baseUrl, $"checkout/{Token(orderId)}");
+    public Uri Url(Guid orderId) => _options.PublicPage($"checkout/{Token(orderId)}");
 
     /// <summary>The link for a payment made in crypto. It is signed for that purpose alone, so it never opens an order.</summary>
     public string CryptoToken(Guid paymentId) => $"{paymentId:N}.{Base64Url.EncodeToString(Mac(CryptoPurpose, paymentId))}";
 
-    public Uri CryptoUrl(Guid paymentId) => new(_baseUrl, $"pay/{CryptoToken(paymentId)}");
+    public Uri CryptoUrl(Guid paymentId) => _options.PublicPage($"pay/{CryptoToken(paymentId)}");
 
     /// <summary>The order a link points to, if the link is one this gateway issued and was not altered.</summary>
     public bool TryRead(string? token, out Guid orderId) => TryRead(Purpose, token, out orderId);

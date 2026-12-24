@@ -149,6 +149,66 @@ public sealed class PaymentAttemptTests
         Assert.Equal(ChallengeKind.UpiApproval, copy.Challenge!.Kind);
     }
 
+    [Fact]
+    public void ACapture_IsDatedWhenTheGatewayDidIt_AndTheMoneyWhenItWasTaken()
+    {
+        var plain = NewAttempt();
+        plain.Authorize("rail_1", Start.AddSeconds(1));
+        plain.Capture("gp_pay_1", Start.AddSeconds(2));
+        var late = NewAttempt();
+        late.Authorize("rail_2", Start.AddSeconds(5));
+
+        late.Capture("gp_pay_2", Start.AddSeconds(6), takenAt: Start.AddSeconds(2)); // a bank transfer: the bank had the money before the gateway saw it
+
+        Assert.Equal((Start.AddSeconds(2), Start.AddSeconds(2)), (plain.CapturedAt, plain.UpdatedAt)); // taken when it was captured
+        Assert.Equal((Start.AddSeconds(2), Start.AddSeconds(6)), (late.CapturedAt, late.UpdatedAt));
+        Assert.Equal(Start.AddSeconds(6), late.Events[^1].OccurredAt); // the history says when the gateway did it
+    }
+
+    [Fact]
+    public void MoneyIsNotTakenAfterTheGatewayCapturedIt_AndNothingChangesWhenThatIsAsked()
+    {
+        var attempt = NewAttempt();
+        attempt.Authorize("rail_1", Start.AddSeconds(5));
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => attempt.Capture("gp_pay_1", Start.AddSeconds(6), takenAt: Start.AddSeconds(7)));
+
+        Assert.Equal(PaymentAttemptStatus.Authorized, attempt.Status);
+        Assert.Null(attempt.CapturedAt);
+        attempt.Capture("gp_pay_1", Start.AddSeconds(6), takenAt: Start.AddSeconds(6)); // the same moment is fine
+        Assert.Equal(Start.AddSeconds(6), attempt.CapturedAt);
+    }
+
+    [Fact]
+    public void ABankApproval_IsAChallengeLikeAnyOther_AndIsKeptInACopy()
+    {
+        var attempt = NewAttempt();
+        attempt.RequireAuthentication("nb_1", ChallengeKind.BankApproval, 1, Start.AddSeconds(1));
+        var copy = attempt.Copy();
+
+        attempt.Authorize("nb_1", Start.AddSeconds(2));
+        attempt.Capture("gp_pay_1", Start.AddSeconds(3));
+
+        Assert.Equal((PaymentAttemptStatus.AwaitingAuthentication, ChallengeKind.BankApproval), (copy.Status, copy.Challenge!.Kind));
+        Assert.True(attempt.WasCaptured);
+    }
+
+    [Theory]
+    [InlineData(PaymentMethod.Card, true)]
+    [InlineData(PaymentMethod.Upi, true)]
+    [InlineData(PaymentMethod.Netbanking, false)]   // the name of a bank is every one of its customers' label
+    public void OnlyACardOrAUpiAddress_TellsOneCustomerFromAnother(PaymentMethod method, bool identifies) =>
+        Assert.Equal(identifies, new PaymentInstrument(method, "Some label").IdentifiesCustomer);
+
+    [Fact]
+    public void ANetbankingInstrument_IsTheNameOfTheBankAndNothingElse()
+    {
+        var instrument = new PaymentInstrument(PaymentMethod.Netbanking, "Sandbox Bank");
+
+        Assert.Equal(("Sandbox Bank", null, null, null), (instrument.Label, instrument.Brand, instrument.Last4, instrument.IssuerCountry));
+        Assert.Throws<ArgumentException>(() => new PaymentInstrument(PaymentMethod.Netbanking, "Bank 4111 1111 1111 1111"));
+    }
+
     [Theory]
     [InlineData("Visa ····1111", true)]
     [InlineData("success@sandbox", true)]
@@ -178,6 +238,8 @@ public sealed class PaymentAttemptTests
     [InlineData(PaymentMethod.Card, "", false)]
     [InlineData(PaymentMethod.Upi, "IN", false)]                                       // UPI is domestic: it has no issuing country
     [InlineData(PaymentMethod.Upi, null, true)]
+    [InlineData(PaymentMethod.Netbanking, "IN", false)]                                // nor has a bank's customer
+    [InlineData(PaymentMethod.Netbanking, null, true)]
     public void TheIssuingCountry_IsATwoLetterCode_OnACardOnly(PaymentMethod method, string? country, bool allowed)
     {
         if (allowed)

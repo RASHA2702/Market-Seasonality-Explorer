@@ -61,6 +61,21 @@ public sealed class MerchantRefundServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task ANetbankingPayment_IsRefundedBackThroughItsBank_AndNotAPaisaMore()
+    {
+        var order = await _h.CompletedOrderAsync(method: PaymentMethod.Netbanking);
+
+        var first = await Refund(order, 2_500m);
+        var rest = await Refund(order, 7_500m);
+
+        Assert.Equal((MerchantRefundStatus.Succeeded, MerchantRefundStatus.Succeeded), (first.Status, rest.Status));
+        Assert.Equal("REFUND_EXCEEDS_PAYMENT", await RefusedAsync(() => Refund(order, 0.01m)));
+        Assert.Equal(2, _h.NetbankingRail.RefundCalls);
+        Assert.Equal(0, _h.CardRail.RefundCalls + _h.UpiRail.RefundCalls);
+        Assert.Equal(2, await _h.LedgerEntriesAsync(order, EntryKinds.FiatRefunded));
+    }
+
+    [Fact]
     public async Task AnOrderTheMerchantWasNotPaidFor_IsNotRefundedByTheMerchant()
     {
         var unpaid = await _h.CreateOrderAsync();
@@ -154,6 +169,99 @@ public sealed class MerchantRefundServiceTests : IDisposable
         Assert.Equal(
             "MERCHANT_REFUND_LIMIT",
             await RefusedAsync(() => h.Refunds.RefundAsync(Client, second.OrderId, new RefundCommand(0.01m, "INR", "Returned."), None)));
+    }
+
+    [Fact]
+    public async Task HowMuchCanBeRefunded_FollowsWhatWasRefunded_AndEndsWhenNothingIsLeft()
+    {
+        var order = await _h.CompletedOrderAsync();
+
+        var fresh = await Allowance(order);
+        await Refund(order, 2_500m);
+        var afterOne = await Allowance(order);
+        await Refund(order, afterOne.Allowance!.Most.Amount); // as much as it says goes through
+        var done = await Allowance(order);
+
+        Assert.Equal(("10000.00 INR", "10000.00 INR"), (fresh.Allowance!.Left.ToString(), fresh.Allowance.Most.ToString()));
+        Assert.Equal(_h.Time.GetUtcNow().AddDays(180), fresh.Allowance.Until);
+        Assert.Equal(("7500.00 INR", "7500.00 INR"), (afterOne.Allowance.Left.ToString(), afterOne.Allowance.Most.ToString()));
+        Assert.Null(fresh.Refusal);
+        Assert.Null(afterOne.Refusal);
+        Assert.Equal(("0.00 INR", "0.00 INR"), (done.Allowance!.Left.ToString(), done.Allowance.Most.ToString()));
+        Assert.Equal(new RuleRefusal("REFUND_EXCEEDS_PAYMENT", "All of this payment has been refunded."), done.Refusal);
+    }
+
+    [Fact]
+    public async Task HowMuchCanBeRefunded_CountsWhatTheMerchantOwes_WaitingRefundsToo()
+    {
+        var disputed = await _h.CompletedOrderAsync(18_000m);
+        var refunded = await _h.CompletedOrderAsync(18_000m);
+        var waiting = await _h.CompletedOrderAsync(18_000m);
+        var asked = await _h.CompletedOrderAsync(18_000m);
+        await _h.DisputeSimulator.OpenAsync(Client, disputed.OrderId, null, CardDisputeReason.Fraud, None);
+        await Refund(refunded, 15_000m);
+        _h.CardRail.FailRefunds = 1;
+        await Refund(waiting, 9_000m); // recorded, and not yet with the customer
+
+        var some = await Allowance(asked);
+        await Refund(asked, some.Allowance!.Most.Amount);
+        var none = await Allowance(asked);
+
+        Assert.Equal((18_000m, 8_000m), (some.Allowance.Left.Amount, some.Allowance.Most.Amount)); // 50,000 less the 18,000, 15,000 and 9,000
+        Assert.Null(some.Refusal);
+        Assert.Equal((10_000m, 0m), (none.Allowance!.Left.Amount, none.Allowance.Most.Amount));
+        Assert.Equal("MERCHANT_REFUND_LIMIT", none.Refusal!.Code);
+        Assert.Equal(none.Refusal.Message, (await Assert.ThrowsAsync<GatewayRuleException>(() => Refund(asked, 0.01m))).Message); // the refusal a refund gets
+    }
+
+    [Fact]
+    public async Task HowMuchCanBeRefunded_IsNothingOnceTheTimeHasPassed_AndTheReasonSaysSo()
+    {
+        var order = await _h.CompletedOrderAsync();
+        _h.Time.Advance(TimeSpan.FromDays(180));
+        var lastMoment = await Allowance(order);
+        _h.Time.Advance(TimeSpan.FromTicks(1));
+
+        var late = await Allowance(order);
+
+        Assert.Equal((10_000m, null), (lastMoment.Allowance!.Most.Amount, lastMoment.Refusal));
+        Assert.Equal((10_000m, 0m), (late.Allowance!.Left.Amount, late.Allowance.Most.Amount));
+        Assert.Equal("REFUND_WINDOW_CLOSED", late.Refusal!.Code);
+    }
+
+    [Fact]
+    public async Task APaymentItsMerchantDoesNotRefundAtAll_SaysWhy_WithNoAmounts()
+    {
+        var unpaid = await _h.CreateOrderAsync();
+        var disputed = await _h.CompletedOrderAsync();
+        await _h.DisputeSimulator.OpenAsync(Client, disputed.OrderId, 1_000m, CardDisputeReason.Fraud, None);
+        var byPartner = await _h.CreateOrderAsync();
+        await _h.OnRamp.RecordFiatPaymentAsync(
+            new FiatPaymentConfirmation("sandbox-fiat", "sbx_pay_1", byPartner.OrderId, byPartner.Quote.SourceAmount, _h.Time.GetUtcNow()), None);
+        var sent = (await _h.Orders.FindAsync(byPartner.OrderId, None))!;
+        await _h.OnRamp.RecordConfirmationsAsync(Client, byPartner.OrderId, sent.Transfer!.TransactionHash, 100, None);
+
+        var answers = new[] { await Allowance(unpaid), await Allowance(disputed), await Allowance(byPartner) };
+
+        Assert.Equal(["REFUND_NOT_ALLOWED", "PAYMENT_DISPUTED", "REFUND_NOT_SUPPORTED"], answers.Select(answer => answer.Refusal!.Code));
+        Assert.All(answers, answer => Assert.Null(answer.Allowance));
+        Assert.Equal(answers.Select(answer => answer.Refusal!.Message), new[]
+        {
+            (await Assert.ThrowsAsync<GatewayRuleException>(() => Refund(unpaid, 1m))).Message,
+            (await Assert.ThrowsAsync<GatewayRuleException>(() => Refund(disputed, 1m))).Message,
+            (await Assert.ThrowsAsync<GatewayRuleException>(() => Refund(byPartner, 1m))).Message,
+        });
+    }
+
+    [Fact]
+    public async Task HowMuchCanBeRefunded_IsForTheMerchantWhosePaymentItIs()
+    {
+        var order = await _h.CompletedOrderAsync();
+
+        var other = await Assert.ThrowsAsync<ResourceNotFoundException>(() => _h.Refunds.GetAllowanceAsync("client-b", order.OrderId, None));
+        var missing = await Assert.ThrowsAsync<ResourceNotFoundException>(() => _h.Refunds.GetAllowanceAsync(Client, Guid.NewGuid(), None));
+
+        Assert.Equal(("ORDER_NOT_FOUND", "ORDER_NOT_FOUND"), (other.Code, missing.Code));
     }
 
     [Fact]
@@ -366,6 +474,8 @@ public sealed class MerchantRefundServiceTests : IDisposable
 
         return settings;
     }
+
+    private Task<RefundAllowanceView> Allowance(PaymentOrder order) => _h.Refunds.GetAllowanceAsync(Client, order.OrderId, None);
 
     private Task<MerchantRefund> Refund(PaymentOrder order, decimal amount) =>
         _h.Refunds.RefundAsync(Client, order.OrderId, new RefundCommand(amount, "INR", "Item returned by the customer."), None);

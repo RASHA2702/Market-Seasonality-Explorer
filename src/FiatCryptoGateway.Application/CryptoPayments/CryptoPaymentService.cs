@@ -49,7 +49,7 @@ public sealed partial class CryptoPaymentService(
     PayoutDestinationService destinations,
     IOrderLocks locks,
     IOptions<PricingOptions> pricing,
-    IMerchantTerms merchants,
+    MerchantDirectory merchants,
     IMerchantLedger merchantLedger,
     SettlementSchedules schedules,
     IOptions<CryptoPaymentOptions> options,
@@ -72,6 +72,7 @@ public sealed partial class CryptoPaymentService(
             throw new GatewayRuleException("INVALID_REQUEST", "customerId is required (at most 128 characters).");
         }
 
+        var merchant = await merchants.RequireActiveAsync(clientId, cancellationToken);
         var settings = options.Value;
         var inRupees = SettlesInRupees(command.SettleIn);
         var priceCurrency = catalog.Get(AssetId.Parse(command.PriceCurrency));
@@ -87,7 +88,7 @@ public sealed partial class CryptoPaymentService(
         var wallet = inRupees ? null : await SettlementWalletAsync(clientId, payAsset, cancellationToken);
         var payouts = inRupees ? await UsablePayoutDestinationsAsync(clientId, cancellationToken) : null;
 
-        var policy = merchants.Find(clientId).Fees.ApplyTo(pricing.Value.ToPolicy(catalog), clientId);
+        var policy = merchant.Terms.Fees.ApplyTo(pricing.Value.ToPolicy(catalog), clientId);
         var route = await providers.Prices.GetRouteAsync(priceCurrency.Id, payAsset.Id, cancellationToken);
         var pivotRoute = await providers.Prices.GetRouteAsync(payAsset.Id, policy.PivotCurrency.Id, cancellationToken);
 
@@ -273,7 +274,7 @@ public sealed partial class CryptoPaymentService(
             {
                 // The first look at a payment that is ready to be paid: the merchant falls due when its payout schedule says, counted
                 // from now, and what is held for it is booked then. The payment is saved with that before anything is sent.
-                payment.ScheduleSettlement(schedules.For(payment.ClientId).DueAt(now), now);
+                payment.ScheduleSettlement((await schedules.ForAsync(payment.ClientId, cancellationToken)).DueAt(now), now);
                 return new Step([CryptoPaymentPostings.SettlementDue(payment, now)], Again: true);
             }
 

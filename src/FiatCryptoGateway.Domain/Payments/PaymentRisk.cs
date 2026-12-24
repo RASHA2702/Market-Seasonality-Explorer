@@ -1,12 +1,13 @@
 using FiatCryptoGateway.Domain.Assets;
+using FiatCryptoGateway.Domain.Merchants;
 
 namespace FiatCryptoGateway.Domain.Payments;
 
 /// <summary>
 /// The limits the payment risk rules apply, all taken from settings (<c>Gateway:Risk</c>). The figures start conservative
 /// and are placeholders for the lawyer and the accountant to replace; none is a statement of what the law requires. A
-/// merchant in <see cref="VerifiedMerchants"/> has passed full business verification (KYB) and gets the higher limits;
-/// nobody is verified unless the settings say so.
+/// merchant that has passed full business verification (KYB) is on the higher limits (<see cref="MerchantTier.Verified"/>);
+/// every other merchant is on the standard ones.
 /// </summary>
 /// <param name="AllowedCurrencies">The currencies a payment may be in, as ISO 4217 codes.</param>
 /// <param name="AllowedCardIssuerCountries">The countries a card may have been issued in, as ISO 3166 two-letter codes.</param>
@@ -18,7 +19,6 @@ namespace FiatCryptoGateway.Domain.Payments;
 /// <param name="InstrumentWindow">How far back a card's or address's tries are counted.</param>
 /// <param name="MaxTriesPerMerchant">The most tries all customers of one merchant get in <paramref name="MerchantWindow"/>.</param>
 /// <param name="MerchantWindow">How far back a merchant's tries are counted.</param>
-/// <param name="VerifiedMerchants">The merchants that have passed full business verification.</param>
 /// <param name="HoldFrom">A payment taken of at least this much waits for a reviewer before the merchant is settled.</param>
 /// <param name="VerifiedHoldFrom">The same, for a verified merchant.</param>
 /// <param name="HoldAfterDeclines">A payment taken with a card or UPI address declined at least this often in the instrument window just before it waits for a reviewer.</param>
@@ -33,30 +33,27 @@ public sealed record RiskPolicy(
     TimeSpan InstrumentWindow,
     int MaxTriesPerMerchant,
     TimeSpan MerchantWindow,
-    IReadOnlySet<string> VerifiedMerchants,
     decimal HoldFrom,
     decimal VerifiedHoldFrom,
-    int HoldAfterDeclines)
-{
-    public bool IsVerified(string clientId) => VerifiedMerchants.Contains(clientId);
-}
+    int HoldAfterDeclines);
 
 /// <summary>What the processor measured about one payment that is about to be tried.</summary>
-/// <param name="ClientId">The merchant the order belongs to.</param>
+/// <param name="Tier">The limits the merchant is on.</param>
 /// <param name="Amount">What the customer is about to pay.</param>
-/// <param name="Method">How: by card or UPI.</param>
+/// <param name="Method">How: by card, UPI or netbanking.</param>
 /// <param name="CardIssuerCountry">For a card, the country of the bank that issued it, if the card network said.</param>
-/// <param name="InstrumentTries">Earlier tries with this card or UPI address in the instrument window, however they ended.</param>
+/// <param name="InstrumentTries">Earlier tries with this card or UPI address in the instrument window, however they ended; none for a method with no instrument of the customer's own (netbanking).</param>
 /// <param name="MerchantTries">Earlier tries by any customer of this merchant in the merchant window.</param>
 /// <param name="MerchantVolume">What the merchant has taken, or has in progress, in the last 24 hours, in the payment's currency.</param>
 public sealed record RiskFacts(
-    string ClientId, Money Amount, PaymentMethod Method, string? CardIssuerCountry, int InstrumentTries, int MerchantTries, decimal MerchantVolume);
+    MerchantTier Tier, Money Amount, PaymentMethod Method, string? CardIssuerCountry, int InstrumentTries, int MerchantTries, decimal MerchantVolume);
 
 /// <summary>
-/// What is known about a payment that was taken: the merchant, the amount, and how often the card or UPI address it was paid with
-/// had been declined in the instrument window just before it (a customer declining their own UPI request does not count).
+/// What is known about a payment that was taken: the limits its merchant is on, the amount, and how often the card or UPI address
+/// it was paid with had been declined in the instrument window just before it (a customer declining their own UPI request does not
+/// count).
 /// </summary>
-public sealed record TakenPaymentFacts(string ClientId, Money Amount, int DeclinesJustBefore);
+public sealed record TakenPaymentFacts(MerchantTier Tier, Money Amount, int DeclinesJustBefore);
 
 /// <summary>
 /// Why a payment that was taken waits for a reviewer before the merchant is settled. Each begins with <c>RISK_</c>, so a hold made
@@ -95,7 +92,7 @@ public static class PaymentRiskRules
         ArgumentNullException.ThrowIfNull(policy);
         ArgumentNullException.ThrowIfNull(facts);
 
-        var verified = policy.IsVerified(facts.ClientId);
+        var verified = facts.Tier == MerchantTier.Verified;
 
         if (!policy.AllowedCurrencies.Contains(facts.Amount.Asset.Id.Code))
         {
@@ -141,7 +138,7 @@ public static class PaymentRiskRules
         ArgumentNullException.ThrowIfNull(facts);
 
         var reasons = new List<string>();
-        if (facts.Amount.Amount >= (policy.IsVerified(facts.ClientId) ? policy.VerifiedHoldFrom : policy.HoldFrom))
+        if (facts.Amount.Amount >= (facts.Tier == MerchantTier.Verified ? policy.VerifiedHoldFrom : policy.HoldFrom))
         {
             reasons.Add(RiskHoldReasons.LargePayment);
         }

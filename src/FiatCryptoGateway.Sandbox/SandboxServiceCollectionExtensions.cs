@@ -39,6 +39,9 @@ public static class SandboxServiceCollectionExtensions
         services.AddSingleton<SandboxCardRail>();
         services.AddSingleton<IPaymentRail>(provider => provider.GetRequiredService<SandboxCardRail>());
         services.AddSingleton<IPaymentRail, SandboxUpiRail>();
+        services.AddSingleton<IPaymentRail, SandboxNetbankingRail>();
+        services.AddSingleton<SandboxBankTransferRail>();
+        services.AddSingleton<IPaymentRail>(provider => provider.GetRequiredService<SandboxBankTransferRail>());
         services.AddSingleton<SandboxDisputeSimulator>();
         services.AddSingleton<SandboxLiquidityProvider>();
         services.AddSingleton<ILiquidityProvider>(provider => provider.GetRequiredService<SandboxLiquidityProvider>());
@@ -52,12 +55,14 @@ public static class SandboxServiceCollectionExtensions
         services.AddSingleton<IWalletScreening, SandboxWalletScreening>();
         services.AddSingleton<SandboxBeneficiaryDirectory>();                          // test accounts only; the payout network asks it who is who
         services.AddSingleton<IBeneficiaryDirectory>(provider => provider.GetRequiredService<SandboxBeneficiaryDirectory>());
+        services.AddSingleton<IBusinessVerifier, SandboxBusinessVerifier>();                 // test businesses only
         services.AddSingleton<SandboxExchange>();
         services.AddSingleton<IExchangeProvider>(provider => provider.GetRequiredService<SandboxExchange>());
         services.AddSingleton<SandboxPayoutNetwork>();
         services.AddSingleton<IPayoutNetwork>(provider => provider.GetRequiredService<SandboxPayoutNetwork>());
         services.AddSingleton<ISettlementReportSource, SandboxExchangeReport>();      // both reconciled with the books, like the custodian
         services.AddSingleton<ISettlementReportSource, SandboxPayoutReport>();
+        services.AddSingleton<ISettlementReportSource, BankStatementSource>();        // the bank's statement, checked against the transfers recorded
 
         services.AddSingleton<SandboxFiatWebhookHandler>();
         return services;
@@ -66,6 +71,8 @@ public static class SandboxServiceCollectionExtensions
     /// <summary>Process-memory storage: fast and dependency-free, lost on restart, single instance only.</summary>
     public static IServiceCollection AddInMemoryStores(this IServiceCollection services)
     {
+        // Nothing kept here outlives the gateway, so the key that encrypts it need not either.
+        services.AddSingleton<Application.Secrets.TemporarySecretsKey>();
         services.AddSingleton<InMemoryLedgerStore>();
         services.AddSingleton<ILedgerStore>(provider => provider.GetRequiredService<InMemoryLedgerStore>());
         services.AddSingleton<InMemoryOutbox>();
@@ -76,17 +83,21 @@ public static class SandboxServiceCollectionExtensions
         services.AddSingleton<InMemoryCryptoPaymentStore>();
         services.AddSingleton<ICryptoPaymentStore>(provider => provider.GetRequiredService<InMemoryCryptoPaymentStore>());
         services.AddSingleton<Application.Merchants.IMerchantLedger, InMemoryMerchantLedger>();
+        services.AddSingleton<Application.Merchants.IMerchantPaymentList, InMemoryMerchantPaymentList>();
         services.AddSingleton<IIdempotencyStore, InMemoryIdempotencyStore>();
         services.AddSingleton<IWebhookInbox, InMemoryWebhookInbox>();
         services.AddSingleton<IOrderLocks, InMemoryOrderLocks>();
         services.AddSingleton<IReconciliationStore, InMemoryReconciliationStore>();
         services.AddSingleton<ISettlementStore, InMemorySettlementStore>();
         services.AddSingleton<IPayoutDestinationStore, InMemoryPayoutDestinationStore>();
+        services.AddSingleton<Application.Merchants.IMerchantStore, InMemoryMerchantStore>();
+        services.AddSingleton<Application.Merchants.IMerchantAccessStore, InMemoryMerchantAccessStore>();
         services.AddSingleton<Application.Reviewers.IReviewerAccessStore, InMemoryReviewerAccessStore>();
         services.AddSingleton<Application.Alerts.IBackupRunStore, InMemoryBackupRunStore>();
         services.AddSingleton<Application.Payments.IPaymentAttemptStore, InMemoryPaymentAttemptStore>();
         services.AddSingleton<Application.Payments.IMerchantRefundStore, InMemoryMerchantRefundStore>();
         services.AddSingleton<Application.Payments.ICardDisputeStore, InMemoryCardDisputeStore>();
+        services.AddSingleton<Application.Payments.IBankCreditStore, InMemoryBankCreditStore>();
         services.AddSingleton<Application.Alerts.IAlertLog, InMemoryAlertLog>();
         services.AddSingleton<IStorageInitializer, InMemoryStorageInitializer>();
         return services;

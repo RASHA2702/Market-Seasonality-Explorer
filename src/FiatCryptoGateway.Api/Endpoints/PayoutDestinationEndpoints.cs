@@ -1,11 +1,11 @@
 using System.Security.Claims;
 using FiatCryptoGateway.Api.Auth;
 using FiatCryptoGateway.Api.Contracts;
+using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Application.Payouts;
 using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Domain;
 using FiatCryptoGateway.Domain.Payouts;
-using Microsoft.Extensions.Options;
 
 namespace FiatCryptoGateway.Api.Endpoints;
 
@@ -26,35 +26,36 @@ public static class PayoutDestinationEndpoints
         review.MapGet(string.Empty, ListForReview);
         review.MapGet("/{destinationId:guid}", GetForReview);
         review.MapGet("/{destinationId:guid}/webhooks", GetWebhookDeliveries);
-        review.MapPost("/{destinationId:guid}/approve", (Guid destinationId, ReasonRequest? request, ClaimsPrincipal user, PayoutDestinationService payouts, IOptions<ApiKeyOptions> merchants, TimeProvider time, CancellationToken ct) =>
-            Decide(payouts.ApproveAsync(destinationId, user.GetClientId(), request?.Reason, ct), merchants.Value, time));
-        review.MapPost("/{destinationId:guid}/reject", (Guid destinationId, ReasonRequest? request, ClaimsPrincipal user, PayoutDestinationService payouts, IOptions<ApiKeyOptions> merchants, TimeProvider time, CancellationToken ct) =>
-            Decide(payouts.RejectAsync(destinationId, user.GetClientId(), request?.Reason, ct), merchants.Value, time));
-        review.MapPost("/{destinationId:guid}/disable", (Guid destinationId, ReasonRequest? request, ClaimsPrincipal user, PayoutDestinationService payouts, IOptions<ApiKeyOptions> merchants, TimeProvider time, CancellationToken ct) =>
-            Decide(payouts.DisableByReviewerAsync(destinationId, user.GetClientId(), request?.Reason, ct), merchants.Value, time));
+        review.MapPost("/{destinationId:guid}/approve", (Guid destinationId, ReasonRequest? request, ClaimsPrincipal user, PayoutDestinationService payouts, MerchantDirectory merchants, TimeProvider time, CancellationToken ct) =>
+            Decide(payouts.ApproveAsync(destinationId, user.GetClientId(), request?.Reason, ct), merchants, time, ct));
+        review.MapPost("/{destinationId:guid}/reject", (Guid destinationId, ReasonRequest? request, ClaimsPrincipal user, PayoutDestinationService payouts, MerchantDirectory merchants, TimeProvider time, CancellationToken ct) =>
+            Decide(payouts.RejectAsync(destinationId, user.GetClientId(), request?.Reason, ct), merchants, time, ct));
+        review.MapPost("/{destinationId:guid}/disable", (Guid destinationId, ReasonRequest? request, ClaimsPrincipal user, PayoutDestinationService payouts, MerchantDirectory merchants, TimeProvider time, CancellationToken ct) =>
+            Decide(payouts.DisableByReviewerAsync(destinationId, user.GetClientId(), request?.Reason, ct), merchants, time, ct));
         return app;
     }
 
     private static async Task<IEnumerable<ReviewPayoutDestinationResponse>> ListForReview(
         PayoutDestinationService payouts,
-        IOptions<ApiKeyOptions> merchants,
+        MerchantDirectory merchants,
         TimeProvider time,
         CancellationToken cancellationToken)
     {
         var now = time.GetUtcNow();
-        return (await payouts.ListForReviewAsync(cancellationToken))
-            .Select(destination => ReviewPayoutDestinationResponse.From(destination, MerchantNames.Of(merchants.Value, destination.ClientId), now));
+        var waiting = await payouts.ListForReviewAsync(cancellationToken);
+        var names = await merchants.NamesAsync(waiting.Select(destination => destination.ClientId), cancellationToken);
+        return waiting.Select(destination => ReviewPayoutDestinationResponse.From(destination, names[destination.ClientId], now));
     }
 
     private static async Task<ReviewPayoutDestinationResponse> GetForReview(
         Guid destinationId,
         PayoutDestinationService payouts,
-        IOptions<ApiKeyOptions> merchants,
+        MerchantDirectory merchants,
         TimeProvider time,
         CancellationToken cancellationToken)
     {
         var destination = await payouts.GetForReviewAsync(destinationId, cancellationToken);
-        return ReviewPayoutDestinationResponse.From(destination, MerchantNames.Of(merchants.Value, destination.ClientId), time.GetUtcNow());
+        return ReviewPayoutDestinationResponse.From(destination, await merchants.NameAsync(destination.ClientId, cancellationToken), time.GetUtcNow());
     }
 
     private static async Task<IEnumerable<WebhookDeliveryResponse>> GetWebhookDeliveries(
@@ -67,13 +68,14 @@ public static class PayoutDestinationEndpoints
         return (await outbox.ListForAggregateAsync(destinationId, cancellationToken)).Select(WebhookDeliveryResponse.From);
     }
 
-    private static async Task<ReviewPayoutDestinationResponse> Decide(Task<PayoutDestination> decision, ApiKeyOptions merchants, TimeProvider time)
+    private static async Task<ReviewPayoutDestinationResponse> Decide(
+        Task<PayoutDestination> decision, MerchantDirectory merchants, TimeProvider time, CancellationToken cancellationToken)
     {
         var destination = await decision;
-        return ReviewPayoutDestinationResponse.From(destination, MerchantNames.Of(merchants, destination.ClientId), time.GetUtcNow());
+        return ReviewPayoutDestinationResponse.From(destination, await merchants.NameAsync(destination.ClientId, cancellationToken), time.GetUtcNow());
     }
 
-    private static async Task<IEnumerable<PayoutDestinationResponse>> List(
+    internal static async Task<IEnumerable<PayoutDestinationResponse>> List(
         ClaimsPrincipal user,
         PayoutDestinationService payouts,
         TimeProvider time,
@@ -84,16 +86,16 @@ public static class PayoutDestinationEndpoints
     }
 
     /// <summary>Registers a destination: 201 when new, 200 when the same account was already registered and is in use or waiting.</summary>
-    private static async Task<IResult> Register(
+    internal static async Task<IResult> Register(
         RegisterPayoutDestinationRequest? request,
         ClaimsPrincipal user,
         PayoutDestinationService payouts,
-        IOptions<ApiKeyOptions> merchants,
+        MerchantDirectory merchants,
         TimeProvider time,
         CancellationToken cancellationToken)
     {
         var clientId = user.GetClientId();
-        var merchantName = MerchantNames.Of(merchants.Value, clientId);
+        var merchantName = await merchants.NameAsync(clientId, cancellationToken);
         var kind = ParseKind(request);
         var (destination, created) = kind == PayoutDestinationKind.BankAccount
             ? await payouts.RegisterBankAccountAsync(clientId, merchantName, request!.AccountNumber, request.Ifsc, request.Label, cancellationToken)
@@ -102,7 +104,7 @@ public static class PayoutDestinationEndpoints
         return created ? Results.Json(response, statusCode: StatusCodes.Status201Created) : Results.Ok(response);
     }
 
-    private static async Task<PayoutDestinationResponse> Disable(
+    internal static async Task<PayoutDestinationResponse> Disable(
         Guid destinationId,
         ClaimsPrincipal user,
         PayoutDestinationService payouts,

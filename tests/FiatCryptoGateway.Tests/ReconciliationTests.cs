@@ -38,6 +38,8 @@ public sealed class ReconcilerTests
     [Fact]
     public void EachKindOfDifference_IsReportedWithWhatEachSideShows()
     {
+        var onlyInTheBooks = Entry(EntryKinds.FiatRefunded, "rfd_missing_in_report", 600m);
+        var wrongInTheBooks = Entry(EntryKinds.FiatReceived, "pay_amount", 1_999m);
         var result = Compare(
             [
                 Line(EntryKinds.FiatReceived, "pay_missing_in_books", 1_000m),
@@ -48,15 +50,20 @@ public sealed class ReconcilerTests
                 Line(EntryKinds.FiatReceived, "pay_ok", 5_000m),
             ],
             [
-                Entry(EntryKinds.FiatReceived, "pay_amount", 1_999m),
+                wrongInTheBooks,
                 Entry(EntryKinds.FiatReceived, "pay_twice_in_report", 3_000m),
                 Entry(EntryKinds.FiatReceived, "pay_twice_in_books", 4_000m),
                 Entry(EntryKinds.FiatReceived, "pay_twice_in_books", 4_000m),
                 Entry(EntryKinds.FiatReceived, "pay_ok", 5_000m),
-                Entry(EntryKinds.FiatRefunded, "rfd_missing_in_report", 600m),
+                onlyInTheBooks,
             ]);
 
         Assert.Equal(1, result.Matched);
+        // A difference names the order the books have it under.
+        Assert.Equal(
+            (onlyInTheBooks.OrderId, wrongInTheBooks.OrderId),
+            (result.Discrepancies.Single(d => d.Type == DiscrepancyType.MissingInReport).OrderId,
+                result.Discrepancies.Single(d => d.Type == DiscrepancyType.AmountMismatch).OrderId));
         Assert.Equal(
             [
                 (DiscrepancyType.MissingInLedger, "pay_missing_in_books", (decimal?)1_000m, (decimal?)null),
@@ -221,18 +228,18 @@ public sealed class ReconciliationServiceTests
 
         Assert.Equal(0, await reconciliation.RunDueAsync(None)); // reports may not be ready before 06:00
         time.Advance(TimeSpan.FromHours(1));
-        Assert.Equal(8, await reconciliation.RunDueAsync(None)); // the 24th, and the 23rd again, for each of the four providers
+        Assert.Equal(10, await reconciliation.RunDueAsync(None)); // the 24th, and the 23rd again, for each of the five providers
         Assert.Equal(0, await reconciliation.RunDueAsync(None)); // already done today
         time.Advance(TimeSpan.FromDays(1));
-        Assert.Equal(8, await reconciliation.RunDueAsync(None)); // the 25th, and the 24th again
+        Assert.Equal(10, await reconciliation.RunDueAsync(None)); // the 25th, and the 24th again
 
-        // The payment network's, the custodian's, the exchange's and the payout network's reports, each day.
-        var runs = await services.GetRequiredService<IReconciliationStore>().ListAsync(null, 20, None);
+        // The payment network's, the custodian's, the exchange's and the payout network's reports and the bank's statement, each day.
+        var runs = await services.GetRequiredService<IReconciliationStore>().ListAsync(null, 25, None);
         Assert.Equal(
-            [.. Enumerable.Repeat("11-23", 4), .. Enumerable.Repeat("11-24", 8), .. Enumerable.Repeat("11-25", 4)],
+            [.. Enumerable.Repeat("11-23", 5), .. Enumerable.Repeat("11-24", 10), .. Enumerable.Repeat("11-25", 5)],
             runs.Select(run => run.Day.ToString("MM-dd", CultureInfo.InvariantCulture)).Order(StringComparer.Ordinal));
         Assert.Equal(
-            ["sandbox-custody", "sandbox-exchange", "sandbox-fiat", "sandbox-payout-network"],
+            ["sandbox-bank-transfer-network", "sandbox-custody", "sandbox-exchange", "sandbox-fiat", "sandbox-payout-network"],
             runs.Select(run => run.Provider).Distinct().Order(StringComparer.Ordinal));
     }
 

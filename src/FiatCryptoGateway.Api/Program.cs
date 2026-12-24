@@ -2,6 +2,7 @@ using FiatCryptoGateway.Api;
 using FiatCryptoGateway.Api.Checkout;
 using FiatCryptoGateway.Api.Review;
 using FiatCryptoGateway.Api.Endpoints;
+using FiatCryptoGateway.Api.Pages;
 
 if (args is [HealthProbe.Argument, ..])
 {
@@ -22,12 +23,16 @@ app.MapHealthChecks("/health");
 app.MapGatewayEndpoints();
 app.MapPricingEndpoints();
 app.MapMerchantAccountEndpoints();
+app.MapMerchantReviewEndpoints();
+app.MapMerchantAccessEndpoints();
 app.MapCryptoPaymentEndpoints();
 app.MapPayoutDestinationEndpoints();
 app.MapRefundEndpoints();
 app.MapDisputeEndpoints();
+app.MapBankTransferEndpoints();
 app.MapCheckout();
 app.MapCryptoCheckout();
+app.MapMerchantPage();
 app.MapReviewConsole();
 app.MapReviewerAccess();
 

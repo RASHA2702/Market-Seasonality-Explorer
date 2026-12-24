@@ -22,11 +22,12 @@
 |---|---|---|
 | `IPriceFeed` | Fixed illustrative prices for 14 fiat currencies and 6 crypto assets | Exchange or FX rate feeds |
 | `IFiatPaymentProvider` | The gateway's own processor (default), or the earlier simulated partner with signed webhooks | The processor stays ours; a partner would be a different provider behind the same port |
-| `IPaymentRail` | A simulated card network and a simulated UPI network, test instruments only | A card network or acquirer; the UPI network through a sponsor bank |
+| `IPaymentRail` | A simulated card network, a simulated UPI network, a simulated netbanking network and a simulated bank transfer network, test instruments only | A card network or acquirer; the UPI network through a sponsor bank; the customer's own bank, reached through the partner |
 | `IPaymentAttemptStore` | In memory | PostgreSQL |
 | `ILiquidityProvider` | Fills at the sandbox market price | Exchange or OTC desk |
 | `ICustodyProvider` | Format-checks addresses, fakes broadcasts | Custodian or self-custody wallet service |
-| `ICustomerDirectory` | Five seeded test customers | KYC/KYB vendor |
+| `ICustomerDirectory` | Five seeded test customers | KYC vendor |
+| `IBusinessVerifier` | Eight published test businesses | KYB vendor, which holds the papers |
 | `IWalletScreening` | Three special addresses | Blockchain-analytics vendor |
 | Stores | In memory | PostgreSQL (`db/migrations`) |
 
@@ -81,10 +82,11 @@ none), on top of the fee so the merchant pays the fee plus the GST, rounded up t
 spread. The quote shows the fee and the GST as separate figures, and the figures always add up:
 paid = fee + GST + converted. Quotes made before this change carry no GST.
 
-A merchant can be given its own fee terms (`Gateway:ApiKeys:Clients:N:Fees`): a percentage in place of the gateway's, a fixed fee
-and a minimum fee in rupees, each replacing only its own part of the gateway's rules. The fee is then the percentage, rounded
-up, plus the fixed fee, and never less than the minimum; GST is charged on that whole fee. The terms reach the quote through one
-port (`IMerchantTerms`), are applied once, when the quote is made, and are marked on the quote's pricing version
+A merchant can be given its own fee terms (by a reviewer, or in `Gateway:ApiKeys:Clients:N:Fees` for a merchant kept in the
+settings): a percentage in place of the gateway's, a fixed fee and a minimum fee in rupees, each replacing only its own part of the
+gateway's rules. The fee is then the percentage, rounded
+up, plus the fixed fee, and never less than the minimum; GST is charged on that whole fee. The terms reach the quote through the
+merchant directory (`MerchantDirectory`), are applied once, when the quote is made, and are marked on the quote's pricing version
 (`sandbox-2/acme`), so every payment can be traced to the rules that priced it. The fixed and the minimum fee are in rupees: a
 payment priced in another currency pays the percentage only, and a payment in crypto converts them at the quote's market rate.
 
@@ -112,6 +114,33 @@ does nothing, and saves nothing, until the time comes. `GET /v1/balance` gives `
 merchant's waiting payments; it is read apart from the books, so the two can disagree for a moment around a payout. A payment
 in crypto settled in rupees (M9) is sold and paid at once and is not scheduled. A payment still waiting cannot be refunded or
 disputed, because both need a completed order (compliance backlog A16).
+
+What a merchant owes is taken out of its settlements. The rule is `SettlementSetOff.Calculate` in the domain (no I/O): given what
+the merchant owes in the currency the customer paid, the settlement in crypto and the payment's market rate, it says how much
+crypto is kept back and how much debt that repays (the debt at the rate rounded down when the settlement covers it, otherwise the
+whole settlement and what it is worth rounded up, never more than was owed). `OnRampService` (card and UPI orders) and
+`CryptoPaymentService` (payments in a stablecoin) apply it on the payment's first look once it is due, under the lock
+`OrderLockKeys.Refunds(clientId)` that also serialises the merchant's refunds and disputes, so a debt is taken by one payment only.
+The decision is saved on the payment (`set_off`, a JSONB column on `gateway.payment_order` and `gateway.crypto_payment`) before
+anything is sent, also when it takes nothing, and the send is for `AmountToSend`, the settlement less what was taken, so a retry
+after a failure sends the same amount. A settlement taken whole moves the payment straight to `Completed`
+(`SETTLED_BY_SET_OFF`). The postings are `SettlementSetOffPostings` in the domain: `SETTLEMENT_SET_OFF` debits what is payable to the
+merchant and credits what it owes, each against the clearing account `assets:merchant_set_off_clearing` in its own asset, and
+`SETTLEMENT_CLOSED` keeps the quoted network fee when nothing is sent; `CRYPTO_SENT` pays out only the rest and records the
+transfer for what was really sent, so the custody partner's report still matches. The database refuses a set-off that changes, one
+written at any other time than while the payment waits to be sent, one that takes more than the settlement or is in the wrong
+assets, and a send or a close that does not match it (migrations 029 and 030, guards OR009 to OR012). The refund limit reads
+`IMerchantLedger.OwedAsync`, the same figure the balance shows, so disputes count toward it.
+
+A merchant that owes and has nothing to take it from is flagged to a reviewer. `IMerchantLedger.ListOwingAsync` lists the merchants
+that owe (in PostgreSQL one grouped query over the receivable account, joined to the merchants' orders and payments in crypto, so no
+merchant's history is read), `MerchantBooks.OwedSince` works out from a merchant's entries when its present debt began, and
+`MerchantAccountService.ListOwingAsync` puts them together with `NextSettlementDueAsync`, the one that has owed longest first. The
+reviewer's `GET /v1/review/merchants/owing` and `MerchantDebtAlertChecks` read it; the alert only reads the merchants with no payment
+waiting, and so does not read the others' histories. Nothing is stored beside the ledger. The console reads the same list and marks a
+merchant with the alert's own rule (nothing waiting, and owed `MerchantOwesAfterDays` or more) on the server's clock; the setting
+reaches the page in the status response (`alerts.merchantOwesAfterDays`). The reviewer's ledger check (`merchantsAddUp`,
+`unattributedEntries`) is shown beside the ledger's own balance.
 
 ## Ledger postings for that order
 
@@ -197,20 +226,32 @@ for its tests. Only the chosen one is the order flow's provider and the source r
   steps happen: Started, then maybe AwaitingAuthentication, then Authorized, Captured and perhaps Refunded; or an
   end as Declined, AuthenticationFailed, Failed or Expired. A finished attempt never changes. An order has at most one
   captured payment: the code checks, and a unique index in PostgreSQL refuses a second.
-- **Rails.** One `IPaymentRail` per payment method (cards, UPI), each behind the interface a real network adapter will
-  implement. The sandbox rails take test instruments only, refuse any other number even if it passes the checksum,
+- **Rails.** One `IPaymentRail` per payment method (cards, UPI, netbanking, bank transfer), each behind the interface a real network adapter will
+  implement. A netbanking rail (`INetbankingRail`) also publishes the banks it offers, so the checkout lists exactly those; the
+  customer approves at their own bank (`BANK_APPROVAL`), so no bank login ever reaches the gateway. The sandbox rails take test instruments only, refuse any other number even if it passes the checksum,
   and say so without repeating what was typed. The API refuses to start if any rail is not a sandbox rail, if two
   rails serve one method, or if there are none.
+- **Bank transfers.** The customer is given an account made for the one attempt and sends the money from their own bank, so nothing
+  they type reaches the gateway. A transfer waits `TransferWindowMinutes` (never past the order's deadline), and the sweep, which
+  reads the bank's feed first, keeps each credit once (`IBankCreditStore`), matches it to the attempt by the account it was sent to
+  and nothing else (`BankCreditMatching.Judge`, in the domain), approves and captures that attempt, and applies the credit; money that
+  fits nothing is held in `liabilities:unmatched_bank_credits` and sent back. Each step is saved before the next, so a crash leaves a
+  state the next sweep finishes. The payment is dated when the bank received the money (`PaymentAttempt.Capture(..., takenAt)`), so
+  money that came in time is not made late by the sweep that noticed it. Matched money is never ended, replaced or given up
+  (the processor never lapses a transfer; the database refuses it too: migration 032). The checkout asks the processor what a
+  transfer is waiting for, whether its money is being applied, and the latest money for the order that was held or returned
+  (indexed by migration 033). In the sandbox, the page's buttons and `POST /v1/sandbox/orders/{id}/bank-transfer` play the
+  customer's bank and call `TakeBankCreditsAsync`, which reads the feed as a sweep does.
 - **What is never kept.** The processor passes what a customer typed to the rail once. An attempt keeps the brand and
-  last four digits (or the UPI address). The type, the code and the database all refuse text that looks like a card
+  last four digits (or the UPI address, or the bank's name). The type, the code and the database all refuse text that looks like a card
   number, nothing typed is logged, and a test looks for it in the logs and the records.
 - **Steps and crashes.** Each step is saved before the next outside call: the attempt is saved when the network
   approves (before the money is taken), again when captured (before the order is told), and marked once the order
   has it. A crash at any point leaves a state the background sweep finishes. It ends attempts past their time limit,
   captures approved payments (a network's capture is idempotent), records captured payments on their orders (checking
   first whether the order already has the payment), and gives up an approval that cannot be captured for
-  `AuthorizationLapseHours`, flagging it for a person. A payment captured while the exchange is down is still shown
-  to the customer as paid; the order moves on when its own worker retries.
+  `AuthorizationLapseHours`, flagging it for a person (never a bank transfer, whose money has already arrived). A payment
+  captured while the exchange is down is still shown to the customer as paid; the order moves on when its own worker retries.
 - **Locks.** Starting an attempt, answering the bank's check and capturing hold the order's *payment* lock, a key of
   its own that PostgreSQL shares across instances. Recording a payment takes the order's own lock inside
   `OnRampService`, and refunds are asked for under that lock. The processor never holds both, and the provider's
@@ -224,9 +265,11 @@ for its tests. Only the chosen one is the order flow's provider and the source r
   books do not have yet shows up as a difference until the sweep records it.
 - **Risk rules.** Before the network is asked, `PaymentRiskRules` judge the payment from settings under `Gateway:Risk`:
   only the allowed currencies (rupees), a cap on one payment, a limit on what the merchant has taken or has in progress
-  over a rolling 24 hours, how often one card or UPI address may be tried (across all merchants, to slow card testing), and
-  how many tries a merchant's customers get in a short window. A merchant listed in `VerifiedMerchants` (full business
-  verification) gets the higher caps; nobody is verified by default. The first rule that fails declines the payment: it is
+  over a rolling 24 hours, how often one card or UPI address may be tried (across all merchants, to slow card testing; a bank
+  is not counted, as all its customers share its name), and
+  how many tries a merchant's customers get in a short window. A merchant on the `Verified` tier (put there by a reviewer, which needs a
+  verified business, or named in `VerifiedMerchants` when it is kept in the settings) gets the higher caps; nobody is by
+  default. The first rule that fails declines the payment: it is
   saved as a declined attempt with the rule's own code (so a person can see which), the network is never asked, nothing is
   charged, and a waiting attempt of the same order is left alone. A merchant's payments are judged and saved one at a time
   under a merchant lock, taken inside the order's payment lock and let go before the network is asked, so two payments
@@ -294,14 +337,16 @@ for its tests. Only the chosen one is the order flow's provider and the source r
   customer's own transfer is the cause (the wrong amount, too late). The page only reads. In the sandbox two forms stand in
   for the customer's wallet and the network (`/pay/{link}/sandbox-pay`, `/sandbox-confirm`); a real custody partner
   replaces them, since the transfer is what moves the payment on.
-- **Paying.** The page offers a UPI form and a card form for the payment methods the processor has a network for, and
-  posts them to the gateway; what a customer types goes to the processor once. Every form is answered with a redirect
+- **Paying.** The page offers a form for each payment method the processor has a network for (a UPI address, a card, a bank
+  to approve the payment at, or a bank transfer), and posts it to the gateway; what a customer types goes to the processor
+  once. Every form is answered with a redirect
   back to the page (post, redirect, get), so a refresh or a double click pays once, and the only thing ever added to
   the address is a short code from a fixed list. The page chooses its message by code (`CustomerMessages`), never from
   text in the address bar or a form, so nothing typed can come back. Fields carry no value, the security code is
-  masked, and a form over 4 KB is refused before it is read. The bank's check is a code form or, for UPI, "approve in
-  your app"; in the sandbox, buttons stand in for the phone. With the earlier partner there is nothing to type, only the
-  sandbox button.
+  masked, and a form over 4 KB is refused before it is read. The bank's check is a code form, "approve in your app" for UPI,
+  or "approve the payment at your bank" for netbanking; in the sandbox, buttons stand in for the phone and the bank's page.
+  A bank transfer has no such check: the page shows the account made for the payment, with buttons to copy its details, and
+  says what became of money that paid nothing. With the earlier partner there is nothing to type, only the sandbox button.
 - **Customer messages.** One file holds every sentence a customer can be shown about a payment that did not go through.
   It says "nothing was charged" only where we know it is true: the customer said no, or the bank could not confirm it
   was them. Where the network may have acted without our hearing (it could not be reached, the request timed out, an
@@ -324,8 +369,17 @@ through the transactional outbox pattern. Each notification belongs to one aggre
   internal numbering cannot reveal hidden steps.
 - **Claiming.** A background worker claims due messages with `FOR UPDATE SKIP LOCKED` and a lease (it moves
   `next_attempt_at` forward). Two instances never claim the same message, and a message whose sender died
-  comes back once the lease ends. A batch is sent one message at a time, so startup refuses a lease shorter
-  than `BatchSize x SendTimeoutSeconds`.
+  comes back once the lease ends. A batch is sent side by side, so that an address that is slow to answer
+  does not hold up everyone else's; startup refuses a lease that is not at least 30 seconds longer than
+  `SendTimeoutSeconds`, which leaves time to record a message that timed out.
+- **Where they go.** To the URL in the settings, for a merchant that is written there. A merchant the gateway
+  keeps sets its own, and could name a place that is open to the gateway and to nobody outside, such as its
+  database or the address where a cloud machine finds its credentials. So that URL must be https with the name
+  of a site, and at each connection the gateway looks the name up itself, connects only to an address on the
+  public internet (`PublicAddresses`), and only to the very address it checked. These messages never go through
+  a proxy, which would look the name up again. For trying things out on your own machine,
+  `Gateway:MerchantSettings:AllowLocalUrls` lifts this; startup refuses it when `Gateway:Checkout:BaseUrl`
+  says that the gateway is anywhere else.
 - **Order.** Only the earliest undelivered message of each order or wallet can be claimed, so its notifications
   arrive in order. A message that is given up on no longer holds the order back.
 - **Retries.** Failures (a non-2xx answer, a redirect, a timeout, a connection error) are retried with
@@ -336,10 +390,8 @@ through the transactional outbox pattern. Each notification belongs to one aggre
   merchant without a webhook URL is recorded as `NO_WEBHOOK_CONFIGURED`, which is not a failure and is not listed.
 - **Signing.** Each message is signed when it is sent (not when the batch was claimed), with the merchant's
   own secret, using the same scheme as incoming webhooks.
-- **Outbound requests.** Webhook URLs come from the operator's configuration, not from merchants, and must
-  be HTTPS (HTTP only to localhost). The HTTP client follows no redirects, keeps no cookies and does not log
-  URLs. Before merchants can register their own URLs, outbound requests must also refuse private and
-  internal addresses (server-side request forgery).
+- **Outbound requests.** The HTTP clients follow no redirects, keep no cookies and do not log URLs, which can
+  hold a password in all but name. A URL in the settings must be HTTPS too (HTTP only to localhost).
 
 ## Settlement wallets
 
@@ -379,12 +431,16 @@ check, and changed under a per-merchant lock on every instance.
   day is its current state. Nothing is corrected automatically.
 - **Several instances.** A run holds a lock per provider and day, and the daily run skips a day already
   reconciled today, so instances do not repeat each other's work.
-- **Sources.** One `ISettlementReportSource` per provider. The sandbox payment provider builds its report from
-  its own records of captures and refunds, independent of the gateway's books. A partner adapter will fetch the
-  partner's report and map its transaction types to the entry kinds.
-- **Not covered yet.** The sandbox exchange and custodian publish no report (in the partner design, the
-  partner's report covers purchases and transfers), and provider payouts to the company's bank account are not
-  modelled.
+- **Sources.** One `ISettlementReportSource` per provider: whoever collects rupees, the custody partner, the
+  exchange, the payout network and the bank that receives bank transfers. Each sandbox partner builds its report from
+  its own records, independent of the gateway's books. A partner adapter will fetch the partner's report and map its
+  transaction types to the entry kinds.
+- **The bank's statement** is the one report not compared with the books. It is an `ISettlementRecordsSource`,
+  compared with the gateway's own record of each transfer (each credit by the bank's id, each return by its reference,
+  each refund of a transfer by the identifier it was asked for with), because the books do not carry the bank's id for
+  money that paid a payment. The processor's report ties those records to the books.
+- **Not covered yet.** Provider payouts to the company's bank account are not modelled, and the card, UPI and
+  netbanking networks publish no statement of their own to check the processor's records against.
 
 ## Reviewer console
 
@@ -401,13 +457,55 @@ check, and changed under a per-merchant lock on every instance.
   `form-action 'none'`: no form ever submits by itself, so a typed password can never end up in an address bar or
   a server log. Everything from the API is written into the page as text, never as HTML, so a merchant name, label
   or error message cannot add markup or script.
-- **What it shows.** Held and frozen payments, wallets under review, the latest reconciliation run per provider and
+- **What it shows.** Held and frozen payments, wallets under review, money that arrived by bank transfer and is not
+  finished with (and what was sent back last, both read only), the latest reconciliation run per provider and
   day with its differences, notifications given up on in the last 7 days (listed newest first from a partial index
-  on `dead_at`), whether the ledger balances, and `GET /v1/review/system`: backups, open problems and alert emails
-  (see Alerts). `Gateway:Review:ConsoleEnabled=false` turns the page off; the API is unaffected.
+  on `dead_at`), every merchant with what may be done to it, whether the ledger balances, and `GET /v1/review/system`:
+  backups, open problems and alert emails (see Alerts). `Gateway:Review:ConsoleEnabled=false` turns the page off; the
+  API is unaffected.
+- **Shared with the merchants' page.** This page and `GET /merchant` are each put together from their own file and one
+  common style sheet and script (`Pages/Common.css`, `Pages/Common.js`), which hold the session, the requests and how
+  things are shown. `EmbeddedPage` does that and sets the headers, so the rules above hold for both.
 - **Layout.** Cards, and tables that keep words whole and scroll sideways inside their card on a narrow screen, so
   the page itself never scrolls sideways. A tile is highlighted when its count is above zero, when it shows a bad
   state, or when its renderer says so explicitly (the backup tile shows an age as text, not a count).
+
+## Merchants
+
+A merchant is kept in one of two places: the gateway's settings (`Gateway:ApiKeys:Clients`, read when it starts), or the gateway's
+own storage, where a reviewer opens and changes its account while the gateway runs.
+
+- **One place to ask.** Whatever needs to know something about a merchant (its name, limits, terms, return address, or whether it may
+  take payments) asks `MerchantDirectory`, which answers for both kinds. Nothing about an account is cached, so a change by staff
+  counts from the next question on, on every instance. A merchant in the settings always counts as active.
+- **The account.** `Merchant` (in the domain, with no I/O) holds how the merchant is set up, its API keys and its history, and is
+  loaded and saved as a unit with a version check. `MerchantRegistry` makes one change to a merchant at a time, under a per-merchant
+  lock. An account starts onboarding, on the standard limits. It is activated once, and can then be suspended and resumed. Setting
+  something to what it already is records nothing.
+- **What a status stops.** An account that is not active is refused where new business starts: a quote, an order, a payment in crypto,
+  and a customer's try to pay an order made earlier (`RequireActiveAsync`, before the risk rules, so a refused try counts against
+  no card). A suspended one is also refused a new wallet, payout account or API key (`RequireNotSuspendedAsync`). Everything else goes
+  on: what was taken is settled, and the merchant can still read, refund and withdraw.
+- **API keys.** A key is `gwk_test_` and 256 random bits, shown once, to the merchant that made it. The gateway keeps its SHA-256, its
+  last four characters, a label, who made it and when it was last used (to the minute). Only text with a key's exact form is looked up.
+  A merchant has at most five keys in use; a revoked one stays on record and stops working with the next request. Staff can revoke a
+  key; they cannot make or see one.
+- **What a merchant sets itself.** Its keys, where its notifications go and where its customers return to (`MerchantOwnSettings`),
+  signed in on its page and never with an API key: the principal of a merchant's session has a role of its own, which the payment
+  endpoints do not accept, and an API key's role is not accepted here. Staff can take each of these away, with a reason, and set none.
+  An address is kept in plain ASCII, so that a name that only looks like another one is seen for what it is (`MerchantUrls`).
+  Reviewers, the merchant's history and the logs show only the site of a webhook.
+- **Secrets that must be read back.** A merchant's authenticator key and its webhook secret are encrypted before they are stored
+  (`SecretProtector`: AES-256-GCM with a random nonce, `v1.<key ID>.<text>`), with a key that is only in the settings
+  (`Gateway:Secrets:Key`), so whoever reads the database or a backup cannot use them. What a secret is for and whose it is are part of
+  the encryption: one merchant's secret copied to another's record, or a webhook secret to where an authenticator key belongs, does not
+  open. At start-up `SecretRenewal` encrypts what is still under an earlier key (`PreviousKeys`) again and logs what it cannot read,
+  which stops nothing else. In memory, a gateway without a key makes one for as long as it runs; with PostgreSQL it refuses to make a
+  link or a webhook until one is set.
+- **IDs.** One table (`gateway.api_client`) holds the ID of every merchant there ever was, with who keeps it (`source`, which never
+  changes). An ID is never given twice, nor to a reviewer's username or a name the gateway uses for itself, so a name in the books, a
+  history or a log means one party. The API does not start when its settings name a merchant it already keeps, or a reviewer who has
+  a merchant's ID.
 
 ## Reviewer sign-in
 
@@ -435,6 +533,48 @@ role stops startup). Accounts are settings under `Gateway:Review:Reviewers`, mad
   kept, and the database lets a session only be used and then ended once. A reviewer's decisions are recorded under
   their username. After sign-in the console shows the previous sign-in and how many attempts failed since, so a
   reviewer notices someone else trying.
+
+## Merchants' sign-in
+
+Merchants sign in at `GET /merchant` and `/v1/account/sign-in`. What makes a sign-in work is the same code as the reviewers'
+(`AccessService`: the two factors, the pause, the sessions, the log), over tables of its own (`ops.merchant_guard`, `merchant_session`,
+`merchant_access_event`). What differs:
+
+- **The account comes from the merchant's record,** not from the settings. Staff make a link (`MerchantAccessService.InviteAsync`); the
+  merchant opens it, is given a new authenticator key each time, and sends back a password with a code for that key. Only then is the
+  sign-in set and the link closed, in one save with a version check, so a link opens one sign-in however often it is tried at once.
+- **The link** is `/merchant#invitation=mci_...` with 256 random bits. What comes after the `#` is not sent to a server when the page is
+  opened, so it is in no log; the page posts it. Only its SHA-256 is stored. A merchant has one open link at most.
+- **A wrong password leads to no pause.** A merchant's ID is no secret, and a pause would let anyone keep the merchant out. Guessing is
+  slowed by the limit for each network address and by the length of a password (at least 12 characters). Wrong passwords are counted,
+  not logged one by one, because anyone could fill a log that is kept for ever; the merchant is told the count when it signs in. A
+  wrong code after the right password counts, is logged, and pauses sign-in as for a reviewer.
+- **Turns.** The page is open to the internet, and checking a password is slow on purpose. Half the processors at most check
+  passwords for it at one time and 16 more requests wait; any more get 503 with `Retry-After`, so a flood of them leaves the rest of the
+  gateway running.
+- **Sessions** are `mcs_` tokens, stored and ended by the same rules. Setting a new sign-in, or staff removing it, ends them with the
+  next request, because a session keeps a fingerprint of the password hash and the authenticator key it was opened with. A suspended
+  merchant can sign in.
+
+## Business checks
+
+`BusinessVerification` takes the number a merchant sends (`POST /v1/account/business`), asks the verification company (`IBusinessVerifier`)
+and keeps what comes of it on the merchant.
+
+- **Who decides.** The registered name is compared with the merchant's by the same rule as the holder of a payout account (`NameMatcher`).
+  Matched and with nothing found, the business is approved in the same save; anything else is `UnderReview` until a reviewer decides. One
+  on a sanctions list can only be rejected. A decision names the check it is about, so a reviewer never decides about a business sent
+  after the page was loaded.
+- **Asking comes first, then the lock.** The company is asked before the merchant is locked, so that a slow answer holds nobody up. The
+  rules (none waiting, none verified, 10 tries in 24 hours) are checked before asking, so that it is not asked for nothing, and again when
+  the answer is saved. No answer means that nothing is kept, and a 503.
+- **The gate.** `Merchant.Activate`, `Resume` and a higher tier need an approved business; an approval can be taken back only when the
+  merchant is not active and on the standard tier. The database has both rules (migrations 037 and 038). Taking an approval back reads the
+  merchant's row under a shared lock, and a change of the merchant locks that row, so of two such changes at once the later one waits,
+  sees what the first did and is refused.
+- **What goes where.** The whole number goes to the company and nowhere else: not to the database, the logs or an answer (`BusinessNumber`
+  writes itself masked). The findings, the registered name and the reasons are for reviewers. The merchant gets `BusinessCheckView`.
+- **Alert.** `BusinessCheckAlertChecks` warns when a business has waited `ReviewWarnAfterHours`, naming only the merchant.
 
 ## Persistence
 
@@ -471,13 +611,22 @@ The schema enforces in the database what the domain enforces in code:
   add up (what the customer sent is the fee, the GST, the network fee and the merchant's amount), a deposit address belongs
   to one payment, and a transaction can pay only one payment;
 - the states a payment in crypto passes through when the merchant is paid in rupees (sold, payout sent, payout failed) are in
-  the same state machine (migration 018), compared with the code by the same test. The tables do not store such a payment's
-  figures, its sale or its payout yet, so the database still refuses anything but stablecoin settlement;
+  the same state machine (migration 018), compared with the code by the same test. Such a payment's figures, its sale and every
+  payout sent for it are stored with it (migration 020): the figures add up to the price, and neither they nor the sale can change;
 - a merchant's payout destinations (migration 019) are kept like its settlement wallets: their history is append-only, only a
   destination's status and retirement can change, a closed one stays closed, an approved one can only be disabled, one whose
   holder is blocked can never be approved, and a reviewer's decision always has a reason. The masked form the gateway shows
   cannot hold more than four digits in a row, so a whole account number cannot be stored by mistake (the payout partner holds the
   details);
+- a merchant's account (migration 034) starts onboarding on the standard limits, moves one status at a time and one version at a
+  time, and is never deleted; its history is append-only, and every entry in it has a reason but those about what a merchant did
+  itself; an API key can only be used and then revoked once, its last use never moves back, and a revoked key never changes again;
+- a merchant's sign-in (migration 035) and its webhook (migration 036) are each one row in force at most. A change ends that row and
+  begins another; the ended row stays without its secrets. The columns take only a password's hash and an encrypted text, so neither
+  a password nor a secret can be stored as it is. A link can only be closed, once, and a session only be used and then ended once;
+- a business a merchant sent (migration 037) keeps what was sent and found as it was: only its status moves, forward, and one on a sanctions
+  list can never be approved. A merchant has one that waits or is approved at most. The number has a masked form only. A merchant becomes
+  active, or gets a higher tier, only with an approved one (migration 038), and none can be taken back while it is or has;
 - a journal entry belongs to an order or to a crypto payment: the foreign key to orders was replaced by a check at commit
   that the entry's subject exists in either table, so an entry for neither is refused (and its payment's change with it).
 
@@ -492,7 +641,25 @@ The schema enforces in the database what the domain enforces in code:
   captured payment its order has not recorded (each after `StuckPaymentAfterMinutes`), and an approval given up after
   `AuthorizationLapseHours` (for `LapsedApprovalReportDays` after it was given up; the customer may be debited, so a
   person checks the network's own report). The processor's sweep keeps trying meanwhile, so these appear only when it
-  cannot finish. The lapsed look-up has its own partial index (migration 014).
+  cannot finish. The lapsed look-up has its own partial index (migration 014). An approved bank transfer that is not captured is left
+  to `BankTransferAlertChecks`, which reports its money: that money stays matched until the payment is taken, so it is always found
+  there, and one stuck payment is one problem.
+- **Merchants that owe.** `MerchantDebtAlertChecks` (through `MerchantAccountService`, not the stores) warns for a merchant that has
+  owed the gateway money for `MerchantOwesAfterDays` (7) while none of its payments is waiting to be paid out, longest first. A
+  merchant paid as soon as it sells always owes something for a moment before its next settlement takes it, so only a debt that
+  stays is reported. The text names the merchant and the whole days, never an amount.
+- **Orders whose merchant has not been paid.** `OrderPayoutAlertChecks` (on `IOrderStore`) lists the orders waiting with their crypto
+  bought (`CryptoPurchased`), reads each again, since the sweep may have sent it since the list was made, and reports one urgently
+  once its merchant fell due `StuckPaymentAfterMinutes` ago or more. The wait is counted from the order's `SettlementDueAt` (its
+  last event, the purchase, for an order with none), so the days a payout schedule makes a payment wait are not a stuck payment. At most 200 are named, the
+  longest wait first, by short order ID and merchant. It reads every waiting order on each pass, which wants a "due by" filter at
+  volume, as the sweep does; an order whose crypto has not been bought has no check of its own. `AlertText.Length` words a length
+  of time for this check and for the card payments' checks.
+- **Bank transfer money.** `BankTransferAlertChecks` (on `IBankCreditStore`) looks at up to 200 credits the gateway has not finished
+  with, what arrived first first, and reports one that has waited past its step's time (`BankCreditWaits`, counted from when the
+  gateway recorded it): urgently while it is not yet matched or held, or pays a payment not yet completed, for
+  `StuckPaymentAfterMinutes`; as a warning while it waits to go back for `RefundPendingAfterMinutes`. The text names the merchant
+  and short IDs only, never the sender or the amount.
 - **When to email.** `AlertService` compares the problems with the last email in `ops.alert_log`: new keys mean an
   email; open problems are emailed again after `RemindAfterHours`; an empty list after problems means one "all
   clear". A failed send records nothing, so the next check tries again. The check holds a lock (the order lock, on an
@@ -518,7 +685,7 @@ The container setup (`Dockerfile`, `docker-compose.yml`, `deploy/`) puts the API
 - **Proxy.** Caddy terminates TLS with certificates it obtains and renews itself (a local authority for localhost,
   Let's Encrypt for a domain), redirects HTTP to HTTPS, sets HSTS, removes its `Server` header, caps request bodies
   at 1 MB, and answers the reviewer console and review API only from `GATEWAY_REVIEW_FROM` (private networks by
-  default). Its access log replaces payment links, which are customers' credentials, with `/checkout/[link]` and
+  default); the merchants' page answers from anywhere. Its access log replaces payment links, which are customers' credentials, with `/checkout/[link]` and
   `/pay/[link]` (the smoke test checks both);
   authorisation headers are never logged. Responses are not compressed, so no secret shares a compressed response
   with attacker-chosen text.
@@ -533,23 +700,28 @@ The container setup (`Dockerfile`, `docker-compose.yml`, `deploy/`) puts the API
 - **Backups.** A separate container (PostgreSQL's client tools at the server's version, age, rclone) dumps the
   database nightly and at start. The unencrypted dump exists only in memory (`/tmp` is a tmpfs). It is restored into a
   scratch database and checked before anything is kept: `verify.sql` (balanced ledger, whole journal entries, schema
-  version, append-only triggers present), and, for every append-only table, a row count between the counts taken
-  just before and just after the dump. Only then is it encrypted to the age recipients and saved with a SHA-256
+  version, append-only triggers present), and, for every table whose rows may not be deleted, a row count between the counts
+  taken just before and just after the dump. The database itself says which tables those are, so a new one is never left out,
+  and the copy must protect the same ones. Only then is it encrypted to the age recipients and saved with a SHA-256
   manifest. `gateway-restore` checks the manifest, decrypts, restores into a new database (it refuses the live one
   and any existing one), and runs the same checks. The container is unhealthy after a failed run or 26 hours without
   a success. Backups are point-in-time snapshots; continuous WAL archiving belongs with the managed database.
 
 ## Deliberately not built yet
 
-- Merchants settled in rupees (crypto to fiat), milestone M9 in [own-gateway.md](own-gateway.md): the quote, the payment's
-  states and the books exist; the merchant's bank account, the simulated exchange and payout network, storage, API and console
-  do not.
 - Any real provider adapter, real KYC, real prices.
-- An admin UI for merchants and their keys, and for reviewer accounts (all configured through settings for now):
-  reviewers changing their own password or authenticator, recovery codes, and a reviewer's role limits (for example
-  who may release frozen money).
+- The merchant's balance, payments, refunds and disputes on its own page: the next step of milestone M6 in
+  [own-gateway.md](own-gateway.md).
+- Checking a merchant's business again after some time, and a verification company that answers later instead of at once.
+- More than one sign-in for a merchant, with roles; recovery codes; a merchant changing its own password or authenticator without a
+  link from staff.
+- Closing a merchant's account for good. It can only be suspended.
+- An admin UI for reviewer accounts (configured through settings for now): reviewers changing their own password or authenticator,
+  recovery codes, and a reviewer's role limits (for example who may release frozen money).
 - Travel Rule data exchange.
-- Settlement to a merchant's bank account (flow 3), and proof that a merchant controls a registered wallet
-  (for example by signing a message), if the partner or the law requires it.
+- Settling an order paid in rupees to the merchant's bank account: an order pays stablecoins to the merchant's wallet, and only
+  a payment made in a stablecoin can be paid out in rupees (M9).
+- Returning to the customer rupees that cannot be delivered to the merchant (A11 in
+  [compliance-backlog.md](compliance-backlog.md)).
+- Proof that a merchant controls a registered wallet (for example by signing a message), if the partner or the law requires it.
 - Reconciling provider payouts to the company's bank account.
-- Merchants registering their own webhook URLs (needs the private-address protection above).

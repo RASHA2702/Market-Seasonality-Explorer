@@ -76,9 +76,9 @@ Customer ─► hosted checkout (card | UPI | netbanking | bank transfer)
 
 | Direction | The customer pays | The merchant is settled | Status |
 |---|---|---|---|
-| Fiat to crypto | Rupees, by card or UPI | Stablecoins, to the merchant's wallet | Built in the sandbox (M1, M2) |
+| Fiat to crypto | Rupees, by UPI, card, netbanking or bank transfer | Stablecoins, to the merchant's wallet | Built in the sandbox (M1, M2, M5) |
 | Crypto to crypto | Stablecoins, to a deposit address | Stablecoins, to the merchant's wallet | Built in the sandbox (M8) |
-| Crypto to fiat | Stablecoins, to a deposit address | Rupees, to the merchant's bank account or UPI address | Started (M9: the quote, the payment's states and the books, the merchant's bank account, the simulated exchange and payout network, the steps that use them, their storage in PostgreSQL and the merchant API are built; the console, alerts and reconciliation are next; M8 is its first half) |
+| Crypto to fiat | Stablecoins, to a deposit address | Rupees, to the merchant's bank account or UPI address | Built in the sandbox (M9, with M8 as its first half); rupees that cannot be delivered are not returned to the customer yet (A11) |
 
 **What "like Visa and Mastercard" means here** (an assumption; say if you meant something else). Visa and Mastercard are
 card networks: licensed schemes that connect thousands of banks, with rules, fees and settlement between them. A start-up
@@ -88,7 +88,7 @@ over the existing networks. That is what this gateway is, and the two directions
 crypto (a crypto-funded Visa or Mastercard card) is a further option. It needs a licensed card issuer as a partner, so it
 is a question for the lawyer and for partner talks, not the next piece of code.
 
-**What the missing direction needs** (milestones M8 and M9 below):
+**What the second direction needed** (milestones M8 and M9 below, both built in the sandbox):
 
 - A deposit address for each order on the network the customer chooses, watched for the transfer and its confirmations,
   with rules for too little, too much and too late; the paying wallet screened, and the data the Travel Rule asks for; a
@@ -101,7 +101,8 @@ is a question for the lawyer and for partner talks, not the next piece of code.
   ourselves; in the sandbox the simulated partner receives, sells and pays out.
 
 **Recommended order:** the held-payments part of M2, then M8 and M9 (without them only one direction of the goal exists),
-then M3 (refunds and disputes), M4 (balances, fees and the payout schedule, which M9 feeds), M5, M6 and M7.
+then M3 (refunds and disputes), M4 (balances, fees and the payout schedule, which M9 feeds), M5, M6 and M7. It was followed:
+M1 to M5, M8 and M9 are built, in the sandbox (2026-12-22); M6 is under way, and M7 remains.
 
 ## Milestones
 
@@ -161,13 +162,14 @@ charged.
 | Daily limit per merchant | What the merchant has taken or has in progress over a rolling 24 hours, with this payment, may not pass the limit. | ₹100,000 (`MerchantDailyLimit`); ₹1,000,000 for a verified merchant (`VerifiedMerchantDailyLimit`) |
 | Velocity | One card or UPI address may be tried only so often, across all merchants (card testing), and so may one merchant's customers together. | 5 tries in 60 minutes (`MaxTriesPerInstrument`, `InstrumentWindowMinutes`); 60 tries in 10 minutes (`MaxTriesPerMerchant`, `MerchantWindowMinutes`) |
 
-- **Verified merchants.** The higher tier is for merchants that have passed full business verification (KYB). Until onboarding
-  is built (M6) you name them in `VerifiedMerchants`; nobody is verified by default.
+- **Verified merchants.** The higher tier is for merchants that have passed full business verification (KYB). A reviewer puts a
+  merchant the gateway keeps itself on it, with a reason, once its business is verified (M6); one kept in the settings is named in
+  `VerifiedMerchants`, which stays a person's word. Nobody is verified by default.
 - **Decline reasons.** Each rule has its own code and its own customer wording, which says what to do next without giving
   the limit away. Because the network was never asked, those messages may say nothing was charged. A person sees which rule
   declined a payment in the attempt's history.
-- **Held payments are not built yet.** These caps keep a rupee order far below the compliance amount threshold (5,000 USD),
-  so what holds a payment for review today is the wallet screening and the customer limits, not its size.
+- **Holding risky payments came later** (third slice, below). These caps keep a rupee order far below the compliance
+  amount threshold (5,000 USD), so before that only the wallet screening and the customer limits held a payment for review.
 
 **Built (first slice):** the rules, their settings and the checks at startup, the declines recorded as attempts, the
 merchant lock that makes two payments of one merchant be judged one at a time, the customer wording, and two indexes for the
@@ -352,9 +354,9 @@ simulated stablecoin transfer to the merchant's wallet is sent.
 spread). Every payment settles the moment its crypto is bought, as one transfer. No merchant has a balance: the books know what a
 payment owes its merchant only for the seconds before the transfer. What merchants owe for refunds and disputes only grows.
 
-1. **Terms live with the merchant's other settings** (`Gateway:ApiKeys:Clients:N:Fees` and `...:SettlementSchedule`) until M6
-   moves them into the product. A merchant can read its own terms and cannot change them. A merchant with none gets the global
-   rules.
+1. **Terms live with the merchant's other settings** (`Gateway:ApiKeys:Clients:N:Fees` and `...:SettlementSchedule`), and, for a
+   merchant the gateway keeps itself (M6), in its account, where a reviewer sets them. A merchant can read its own terms and cannot
+   change them. A merchant with none gets the global rules.
 2. **Fee terms.** A merchant's percentage replaces the global one. An optional fixed fee and an optional minimum fee are in
    rupees; the minimum is a floor on the percentage fee plus the fixed fee. GST stays at the global rate and is charged on the
    whole fee. Fixed and minimum fees apply to payments priced in rupees (the only currency cards and UPI take here); a payment
@@ -387,9 +389,9 @@ The fee is the percentage (rounded up) plus the fixed fee, never less than the m
 The fixed and the minimum fee are in rupees, so they apply to payments priced in rupees (card and UPI orders, and payments in
 crypto priced in rupees, converted at the quote's market rate and rounded up); a payment in another currency pays the percentage
 only. The gateway's own rules take the same two figures (`Gateway:Pricing:FixedServiceFee` and `MinimumServiceFee`, 0 to start).
-They are checked when the API starts, are read through the `IMerchantTerms` port (the API fills it from the merchant's settings;
-M6 will fill it from the product), are applied when a quote is made, and are marked on the quote's pricing version
-(`sandbox-2/acme`). A merchant reads its terms with `GET /v1/pricing`. Nothing in the database changed.
+They are checked when the API starts, are read through the merchant directory (`MerchantDirectory`, which answers from the
+merchant's settings and, since M6, from the accounts the gateway keeps itself), are applied when a quote is made, and are marked on
+the quote's pricing version (`sandbox-2/acme`). A merchant reads its terms with `GET /v1/pricing`. Nothing in the database changed.
 
 **Built (second part, 4b, 2026-12-18): a merchant's balance and statement.** `GET /v1/balance` and `GET /v1/statement` show a
 merchant what the gateway is holding for it (`waitingToSettle`, the payable account) and what it owes the gateway
@@ -399,7 +401,7 @@ to a merchant through the order or payment they belong to (a join: no new column
 accounts are shown to the merchant (payable, receivable, service fees, GST and network fee) and the gateway's own margin (spread,
 exchange gain or loss) is kept out; a line none of the eight named types explains is shown as `Other`. The reviewer's ledger check
 also reports whether every entry that touches one of those accounts belongs to a merchant (`merchantsAddUp` and
-`unattributedEntries`); the console shows it in 4e. **Known limits:** a payment in crypto settled in stablecoins (M8) was posted
+`unattributedEntries`); the console shows it as a tile (4e, below). **Known limits:** a payment in crypto settled in stablecoins (M8) was posted
 as one entry with no payable leg, so it showed its fee, GST and network fee but no settlement rows (4c, below, split it into due
 and sent); the fee kept from a customer's refund of a payment in crypto is shown as `Other`; a statement reads a merchant's whole
 history, which wants a stored balance before real volumes.
@@ -417,10 +419,10 @@ and 028, guards OR003 to OR008); the sweep sends a payment on its first run at o
 waiting payment is not stuck: the payout alert counts from the later of the approval and the day the merchant falls due. A
 merchant's balance gains `nextSettlementAt`. Payments paid out in rupees are not scheduled (assumption 4). **Known limits:** the
 sweep reads every waiting payment on each run (it wants a "due by" filter at volume); the cut-off is in UTC with no holiday
-calendar; a waiting card or UPI order cannot be refunded or disputed (assumption 5; A16); a late card or UPI order has no alert
-until 4e; `nextSettlementAt` is read apart from the books.
+calendar; a waiting card or UPI order cannot be refunded or disputed (assumption 5; A16); a late card or UPI order is reported by an
+alert (4e, below); `nextSettlementAt` is read apart from the books.
 
-**Built (fourth part, 4d, steps 1 to 3, 2026-12-18 to 2026-12-20): what merchants owe.** Step 1: the ₹50,000 limit on what a
+**Built (fourth part, 4d, steps 1 to 4, 2026-12-18 to 2026-12-20): what merchants owe.** Step 1: the ₹50,000 limit on what a
 merchant may owe is judged on the books (refunds and card disputes, less what was won back or repaid) plus refunds still waiting
 for the network. Step 2: what a merchant owes is taken out of its card and UPI settlements (assumption 7). When an order falls
 due to be paid, the gateway decides once, under the lock on the merchant's refunds and disputes, how much of the stablecoins it
@@ -444,12 +446,270 @@ rest, since the payment's books already split what is due from what is sent), an
 merchant sees `setOff` on the payment next to its `settlement` (the transfer that was really sent), and the custody partner's
 report still matches the books, because the books record the transfer for what it sent. The database refuses a payment's
 set-off that changes, is written at any other time than while it waits to be sent, or takes more than the settlement, and a send
-or a close that does not match it. **Known limits:** payments paid out in rupees (M9) are not set off, because they are sold
-and paid through the exchange and the payout network rather than sent in a stablecoin; a debt in a currency the payment was not
-made in is left for one that is; a merchant that owes and has no settlement to take it from is not yet flagged to a reviewer (step 4,
-with the console); a settlement taken whole keeps the quoted network fee though nothing was sent, which is the accountant's to
-confirm (D8); and two settlements cannot take the same debt only because they take the same lock, which holds across instances in
-PostgreSQL.
+or a close that does not match it. Step 4: a merchant that owes and has no settlement to take it from is flagged to a reviewer
+(assumption 7). A merchant paid as soon as it sells always owes something for a moment before its next settlement takes it, so the
+flag is for a debt that stays: `MerchantBooks.OwedSince` works out from a merchant's entries when its present debt began (the
+movement that took what it owes above nothing; repaying part of it, or owing more on top, does not begin a new one), and
+`MerchantAccountService.ListOwingAsync` lists the merchants that owe (`IMerchantLedger.ListOwingAsync`: in PostgreSQL one grouped
+query over the receivable account, joined to the merchants' orders and payments), the one that has owed longest first, with what
+each owes in each currency, since when, and when its next payment falls due (`nextSettlementAt`; none means nothing waits to take
+the debt from). A reviewer reads it at `GET /v1/review/merchants/owing`. `MerchantDebtAlertChecks` warns when a merchant has owed
+`Gateway:Alerts:MerchantOwesAfterDays` (7, 1 to 365: a working assumption until the lawyer says how long the gateway may wait, A4)
+and none of its payments is waiting to be paid out; the text names the merchant and the days, never an amount. A reviewer cannot
+record a repayment or write a debt off yet (D8), so the debt stays on the books until a settlement takes it. **Known limits:**
+payments paid out in rupees (M9) are not set off, because they are sold and paid through the exchange and the payout network
+rather than sent in a stablecoin; a debt in a currency the payment was not made in is left for one that is; a settlement taken
+whole keeps the quoted network fee though nothing was sent, which is the accountant's to confirm (D8); two settlements cannot take
+the same debt only because they take the same lock, which holds across instances in PostgreSQL; the list of merchants that owe
+reads each owing merchant's whole history to find since when (as a statement does), which wants a stored balance at volume.
+
+**Built (fifth part, 4e, 2026-12-21): the console, an alert for a late order and the reconciliation line.** Step 1:
+`OrderPayoutAlertChecks` reports a card or UPI order whose crypto was bought and whose merchant fell due to be paid
+`Gateway:Alerts:StuckPaymentAfterMinutes` (30) ago or more and has not been paid, as URGENT (key `order:stuck:{orderId}:payout`):
+the gateway's sweep sends within seconds, so the custody partner or the database is down, or the merchant has no wallet the crypto
+can go to. An order only waiting for its due time is never reported, however long: the wait is counted from the
+time the merchant fell due, so a merchant on a daily schedule is not reported for the days its payment was meant to wait, and an
+order with no due time (bought before schedules existed) is counted from its last change. The text names a short
+order ID, the merchant and the time, never an amount or a customer; at most 200 orders are named, the longest wait first. The
+email's summary (`AlertKeys`) names the new kind and the merchants that owe with nothing to take it from, and the wording of a
+length of time (`AlertText.Length`) is shared with the card payments' checks. Nothing in the database changed. Step 2: the
+console lists the merchants that owe (`GET /v1/review/merchants/owing`, in the order the server gives: the one that has owed
+longest first, never sorted by the page) with a tile that counts them and says how many have owed too long, marked by the
+alert's own rule (nothing waiting, and owed `MerchantOwesAfterDays` or more, on the server's clock; the setting reaches the page
+as `alerts.merchantOwesAfterDays` in the status), and a "Merchants' books" tile that says whether the merchants' figures add up
+to the ledger (`merchantsAddUp`) and how many entries belong to no merchant. The reconciliation line now names the newest day
+checked clean: it named the first clean run in the list, which is the run made last, so a day checked again after a newer one
+was named instead of the newest. **Known limits:** an order whose crypto has not been bought yet (paid for, but the sweep cannot
+buy it) has no alert of its own; the check reads every order waiting to be paid out on each pass (it wants a "due by" filter at
+volume, as the sweep does); a reviewer cannot record a repayment or write a debt off from the console (D8).
+
+**M4 is built.** **Next:** M5, netbanking and bank transfer (the last two payment methods), then M6 (merchant onboarding and
+dashboard) and M7 (the startup readiness pack).
+
+### M5: netbanking and bank transfer (started 2026-12-21, built 2026-12-22)
+
+**WORKING ASSUMPTIONS** (the plan of 2026-12-21), for the lawyer, the accountant and the partner bank to confirm or replace.
+Every figure is a setting, and none is a statement of what the law or the banks require. All of it stays in the sandbox: there is
+no real bank, a "bank" is a name on a test list, and a customer's approval at it is a button on the checkout.
+
+**Where it starts.** Two payment methods, card and UPI, each a rail behind the one processor. The processor, the risk rules,
+refunds, the books and the settlement do not care which method a customer used.
+
+**Netbanking (built, 5a).**
+
+1. **Built like UPI.** The customer picks a bank on our checkout. The rail starts the payment and asks the customer to approve it at
+   their own bank (`BANK_APPROVAL`); the bank's answer authorises or declines it; the processor captures it as for any method.
+2. **We keep only the bank's name.** All that is kept of a netbanking payment is the bank's name, as the instrument's label: no brand,
+   no last digits, no issuing country, and never a bank login, which is typed only at the customer's own bank. The database refuses a
+   netbanking payment that has a brand or last digits, and any name that looks like a card number.
+3. **Four test banks, and only those.** The checkout lists exactly the rail's own banks: `sandbox-bank` approves; `sandbox-bank-low`
+   (the customer approves, the bank declines: `INSUFFICIENT_FUNDS`); `sandbox-bank-silent` never answers (the payment times out);
+   `sandbox-bank-offline` cannot be reached (`RAIL_UNAVAILABLE`). Any other code is refused (`TEST_BANK_ONLY`), exactly as written and
+   never repeated back. The "bank's page" is two buttons on the checkout, Approve and Decline, with nothing to type, and it says it
+   is a sandbox stand-in.
+4. **Risk.** A bank's name is shared by all its customers, so the rules that count the tries or the declines of one card or address
+   do not apply to a bank (`MaxTriesPerInstrument`, and holding a payment after earlier declines of the same instrument). The cap on
+   one payment, the merchant's daily limit and its velocity limit apply as to every method.
+5. **Refunds and disputes.** A merchant's refund of a netbanking payment goes back through the bank, as a UPI refund does. Disputes
+   stay card-only: a netbanking payment is refused as `DISPUTE_NOT_SUPPORTED`.
+6. **Database.** Migration 031 allows the new method and kind of approval, and adds two rules: a netbanking payment has no brand or
+   last digits, and only a netbanking payment waits for a bank's approval. Attempts already stored are unchanged.
+
+**Bank transfer (built in 5b to 5d, on the working assumptions of items 7 to 13).**
+
+7. **Instructions, not a login.** The checkout shows where to send the money: the beneficiary (a placeholder name), a **virtual
+   account number made for this one payment attempt**, its IFSC and bank, the exact amount, the deadline, and the networks that may
+   be used (IMPS, NEFT, RTGS).
+8. **The virtual account is the payment reference.** A credit is matched to a payment by the account it was sent to, never by a
+   remark the customer types. It is accepted only when its account exists, its attempt is still waiting, the amount is exact and the
+   order can still be paid. Anything else is returned to the sender, with a reason (unknown reference, wrong amount, late or closed,
+   already paid, order closed); nothing is guessed.
+9. **The window.** A transfer attempt waits longer than the 10 minutes of a card or UPI attempt, but never past the order's payment
+   deadline (15 minutes by default). Whether a real NEFT credit can arrive inside it is for the partner bank (A17): a late credit is
+   returned.
+10. **Credits arrive by a feed** that the processor's sweep polls, read at least once and acknowledged, each credit handled once by
+    its id.
+11. **Books.** A matched credit is booked as money received, as for any method. An unmatched credit is held in its own liability
+    account until it is returned; both appear in the daily report and the reconciliation.
+12. **The sandbox bank** limits each network as placeholders (IMPS up to ₹5,00,000, RTGS from ₹2,00,000, NEFT any amount) and delays
+    credits; a sandbox endpoint and checkout buttons stand in for the customer's bank app.
+13. **Refunds** of a transfer go back to the sending account through the rail; disputes stay card-only.
+
+**Slices.** 5a netbanking end to end (built). 5b the core of bank transfer with its PostgreSQL storage: virtual accounts, the credit
+feed, matching, returns and the books (migration 032). 5c bank transfer on the checkout, the sandbox transfer endpoint and refunds
+of transfers. 5d the console section, alerts and reconciliation. 5e docs, a real run with pictures and the summary. The storage is
+part of 5b rather than a slice of its own, so that the in-memory and the PostgreSQL modes never differ between two commits.
+
+**Built (first part, 5a, 2026-12-21): netbanking.** `PaymentMethod.Netbanking` and `ChallengeKind.BankApproval` join the domain; the
+rail is `INetbankingRail` (`SandboxNetbankingRail`, `sandbox-netbanking-network`), whose `Banks` the checkout lists, so the page and
+the rail cannot disagree; the processor is unchanged, as it never reads what a challenge means. `PaymentInstrument.IdentifiesCustomer`
+says whether an instrument is one customer's (a card or a UPI address) and the risk rules count tries and declines only for those.
+The checkout has a "Pay with netbanking" form (a bank list and one button), a step "Approve the payment at your bank" that updates by
+itself, and the test banks in the sandbox help. **Known limits:** no real bank is reached; a real bank page means sending the
+customer to the bank and receiving its signed return, which is for the partner bank (A17); the sandbox's four banks are a test list.
+
+**Built (second part, 5b, 2026-12-22): the bank transfer core.** Migration 032 and the credit store (5b-1); the rail port
+(`IBankTransferRail`), the sandbox bank (`SandboxBankTransferRail`) and the account lookup (5b-2a); and the processor (5b-2b),
+which starts a transfer with `BankTransferInput`, reads the bank's feed first in every sweep, and takes each credit through
+received, matched or held, applied or returned, one step at a time. The window is `Gateway:Processor:TransferWindowMinutes`
+(30, never past the order's deadline). A payment is dated when the money reached the bank, so money that came in time is honoured
+even when it is noticed later; money that did not is sent back. Matched money is never ended, replaced or given up. **Known
+limits:** NEFT's half-hour batches rarely fit a 15-minute order window, so a
+NEFT transfer needs the windows raised; the sandbox bank forgets its accounts and credits when the API restarts; the sweep has
+no "due by" filter yet; the bank's limits, delays and feed are placeholders for the partner bank (A17).
+
+**Built (third part, 5c, 2026-12-22): bank transfer on the checkout.** The page offers it, shows the account made for the
+payment with copy buttons, warns about NEFT, and says what became of money that paid nothing (sent back or being sent back, with
+the bank's reference). In the sandbox the page's two buttons and `POST /v1/sandbox/orders/{id}/bank-transfer` send the money, and
+the gateway reads the bank at once. Refunds of a transfer go back through its rail, by the merchant or by a reviewer of a payment
+held for risk; disputes stay card-only. Migration 033 indexes held money by order. **Known limits:** the page names only the latest
+money that paid nothing; no real bank is reached.
+
+**Built (fourth part, 5d, 2026-12-22): seeing and checking bank transfers.** The reviewer console lists the money that arrived
+by bank transfer and is not finished with, and the money sent back last (`GET /v1/review/bank-credits` and `/returned`). Alerts
+report it when it waits too long: urgently while a customer's money is not matched or its payment not completed (30 minutes), as a
+warning while money that pays nothing has not gone back (60 minutes). The daily reconciliation checks the bank's statement against
+the gateway's record of each credit, return and refund, so money the bank's feed lost is found the next morning. No database
+change. **Known limits:** the console shows this money but cannot act on it; the sandbox bank forgets when the API restarts; what
+statement a real bank gives is for the partner bank (A17).
+
+**Built (last part, 5e, 2026-12-22): M5 checked as a whole.** The container check CI runs on every push now also pays an order by
+netbanking and one by bank transfer on the hosted page, through the HTTPS proxy and PostgreSQL, after a wrong amount that must go
+back, and compares the restored backup with those payments and transfers. The console says a held payment may have been paid by any
+method, and the documents say what is built. In one run on PostgreSQL, a customer paid an order by each of the four methods on a
+phone-sized page and every order completed; part of each was refunded, and the ₹2,000 the merchant then owed came out of the
+settlement of a later bank transfer; a wrong amount and a second transfer went back; a ₹20,000 transfer waited for a reviewer; the
+ledger balanced, the merchant's figures added up to it, and every notification arrived in order and verified. When the day ended,
+every provider's day was clean: the processor's 15 movements, the custody partner's 6 and the 9 on the bank's statement all matched.
+The API was then stopped and started again on the newer build: every order and the balance were as they had been, the reviewer
+approved the waiting transfer and it completed, and new payments were taken. **The run found one fault, now fixed:** a transfer that
+could not be completed was reported twice, and one of the two said the gateway gives an approval up after 24 hours, which is never
+true of money that has already arrived. `AlertChecks` now leaves an approved bank transfer to `BankTransferAlertChecks`, so one stuck
+payment is one problem.
+
+**M5 is built: all four methods work end to end, in the sandbox.** What all of it still leaves open:
+
+- **No real bank is reached.** A real bank's page and its signed return, an account for each payment, a feed of the money that
+  arrives and a daily statement are for the partner bank (A17), as are which banks, what they charge and what they limit.
+- **NEFT rarely fits.** It is paid in half-hour batches and the customer has 15 minutes, so a NEFT transfer usually goes back.
+- **RTGS cannot be used yet.** It carries ₹2,00,000 and more, above the cap on one payment (₹25,000, or ₹1,00,000 for a verified
+  merchant), so the page offers IMPS and NEFT until the caps are raised.
+- **The sandbox networks forget when the API restarts.** A real network would not. The gateway's own records are kept (with
+  PostgreSQL), but in the run a netbanking approval begun before the restart failed, and the customer paid by trying again; money sent
+  to an account made before the restart was matched but could not be taken; and a refund of a transfer paid before it stayed pending.
+  The gateway keeps trying the last two, and each is reported to a person once it has waited too long.
+
+**Next:** M6, merchant onboarding and dashboard, then M7, the startup readiness pack.
+
+### M6: merchant onboarding and dashboard (started 2026-12-22)
+
+**WORKING ASSUMPTIONS** (the plan of 2026-12-22), for the lawyer and for you to confirm or replace. None is a statement of what the
+law requires. All of it stays in the sandbox: the businesses that can be verified are names on a published test list, and no real
+person's or company's papers are ever asked for.
+
+**Where it starts.** A merchant is an entry in the gateway's settings (`Gateway:ApiKeys:Clients`): its ID, the hash of its key, its
+name, return address, webhook, fees and payout schedule. Another setting lists who is verified (`Gateway:Risk:VerifiedMerchants`).
+Adding or changing a merchant means editing the settings and restarting the gateway.
+
+1. **Merchants in settings keep working, unchanged.** New merchants are kept by the gateway itself, in its storage. The two never
+   share an ID: a new merchant cannot take the ID of one in the settings, of an earlier one with payments in the books, or a
+   reviewer's name, and the gateway does not start if its settings name a merchant it already keeps.
+2. **Staff invite; nobody signs up by themselves.** A reviewer opens the account and hands over a one-time link that lasts 7 days. The
+   gateway sends no email to merchants. A merchant that loses its password or phone gets a new link. Open sign-up is a later choice.
+3. **No payments until the merchant is active.** An account goes from onboarding to active once its business is verified and a
+   reviewer agrees, and can be suspended and resumed. Every step is kept with who did it, when and why. Closing an account for good
+   is not built: what must happen to its money and records first is a question for the lawyer.
+4. **Suspended means no new business.** No new quotes, orders or payments in crypto. For an order made earlier, the checkout says that
+   the merchant cannot take payments and offers no way to pay, and a try is refused before any payment network is asked. New wallets,
+   payout accounts, API keys and webhook changes are refused too. What had already begun goes on: a payment the customer had started,
+   money sent to a payment's own bank account, and crypto sent for a payment made earlier. The merchant can still read everything,
+   refund its customers, answer disputes and withdraw a wallet, a payout account or a key, and money already taken is settled as usual:
+   whether the gateway may hold it back is a question for the lawyer (A4).
+5. **The higher limits are given to one merchant at a time**, by a reviewer, with a reason, and (from 6c) only with a verified business.
+   Every merchant passes the same check, whatever its limits: lighter checks for small merchants are a question for the lawyer. The
+   settings list still works for the merchants in the settings.
+6. **Fees, the payout schedule and the merchant's name are set by staff**; the merchant reads them. The name is not the merchant's to
+   change because the holder of a bank account is compared with it: someone who got into a merchant's sign-in could otherwise make
+   it match their own account.
+7. **API keys belong to the merchant.** Only the merchant's own signed-in person can make one. It is shown once and kept only as a
+   hash, with its last four characters, a label and when it was last used. Staff never see a key; they can only revoke one. A stolen
+   API key cannot make another key or change the webhook, because those need the signed-in person.
+8. **Secrets the gateway must read back** (a webhook's signing secret, a merchant's authenticator secret) are encrypted before they are
+   stored, with a key taken only from an environment variable (`Gateway__Secrets__Key`), so a copy of the database does not reveal
+   them. The key can be replaced without losing what the old one encrypted.
+9. **Business verification is simulated.** A stand-in for a verification company knows a published list of test businesses: clean ones,
+   ones that need a person, and ones it cannot find or that are on a sanctions list. The verification company holds the papers; the
+   gateway keeps its reference, a masked form of the identifiers and the result.
+10. **One reviewer may both invite and approve.** Whether approval needs a second person is for you and the lawyer.
+11. **A clear answer needs nobody to accept it** (6c). A business registered under the merchant's own name, about which nothing is found, is
+    verified at once; a reviewer still activates the account. Anything else waits for a reviewer. A business on a sanctions list, or whose
+    owner is, can never be approved. An approval can be taken back only when the merchant is not active and is on the standard limits,
+    so that an active merchant always has a verified business.
+12. **The merchant is told the outcome, never the reason** (6c): not what was found, not why a reviewer decided so, not who did. What must
+    be said to it, and what must not, is a question for the lawyer.
+
+**Slices.** 6a merchants kept by the gateway: the account with its history, API keys, terms and tier, one directory that answers for
+the merchants of the settings and of the storage alike, payments only for active merchants, and the reviewer's API (migration 034).
+6b the merchant signs in: the invitation, a password and an authenticator app, and a page for its API keys, webhook and return
+address, with the secrets among them encrypted (migrations 035 and 036); the console opens and invites merchants. 6c business verification on test
+businesses, the reviewer's decision and the higher tier (migrations 037 and 038). 6d the merchant's dashboard: balance, payments,
+refunds, disputes and payouts. 6e docs, a real run with pictures and the summary.
+
+**Built (first part, 6a, 2026-12-22): merchants kept by the gateway.** A reviewer opens a merchant's account through the API
+(`/v1/review/merchants`), activates, suspends and resumes it, and sets its name, its limits, its fees and its payout schedule,
+each time with a reason. Nothing is edited in the settings and nothing restarts: a change counts from the next request, on every
+instance. Everything done to an account stays in its history. Migration 034 keeps the account, the history and the API keys, and
+the database refuses what the code refuses. Every part of the gateway asks one place about a merchant (`MerchantDirectory`), so
+a merchant in the settings and one kept here are treated alike. Only an active merchant takes payments: the check is made for a
+quote, an order, a payment in crypto, and each time a customer starts to pay. The code that makes, shows and revokes API keys is
+built and tested, and the API accepts such a key; the merchant's own page for them comes in 6b. The nightly backup check now
+asks the database which tables must never lose a row, instead of keeping a list of eight: it compares 32, the merchants' among
+them. **Known limits:** an account opened here cannot be used from outside until 6b, because only the merchant can make a key;
+it has no webhook and no return address until then. Activating an account is the reviewer's own word until 6c. A merchant in the
+settings cannot be suspended, only taken out of them, after which its customers cannot pay. A checkout page left open does not
+notice that a merchant was resumed until it is loaded again. Accounts cannot be closed, the list shows every merchant at once,
+and the console has no page for merchants yet.
+
+**Built (second part, 6b, 2026-12-23): the merchant's own sign-in and settings.** Staff make a merchant a link on the console; it works
+once, for 7 days. The merchant opens it on `/merchant`, chooses a password and adds the account to an authenticator app, and from then
+on signs in with its ID, its password and a code. There it makes and revokes its API keys, says where its notifications go and gets
+the secret they are signed with, and sets the address its customers return to. The console has a section for merchants: open an
+account, make the link, activate, suspend and resume, change the name, the limits and the terms, take away a sign-in, a webhook or a
+return address, and revoke a key, each with a reason; it shows a merchant's whole history. So a merchant is taken on and takes a test
+payment without anyone editing a setting (6c puts the check of its business in between). Reviewers and merchants sign in with the
+same code; the difference is that a wrong password never pauses a merchant's sign-in, because its ID is no secret and anyone could
+keep it out. What the gateway must read back is encrypted with `Gateway__Secrets__Key`, which can be replaced without losing anything.
+A merchant's notifications go only to addresses on the public internet, checked at each connection. Migration 035 keeps the links, the
+sign-ins, the sessions and their log, and migration 036 the webhook and the return address.
+**Known limits:** a merchant has one sign-in, not one for each of its people, and no recovery codes: with a lost phone it asks for a new
+link. Until a link is used, whoever has it can set up the sign-in, so it must reach the merchant and nobody else. Making a key asks for
+no new code. Reloading the page signs the merchant out. The merchant cannot see on its page whether its notifications arrive; staff can.
+A merchant in the settings has no sign-in and stays as it is.
+
+**Built (third part, 6c, 2026-12-23): business checks.** On its page a merchant sends the number its business is registered under. A
+stand-in for a verification company (`IBusinessVerifier`) answers with the name the business is registered under and what it found. In the
+merchant's own name with nothing found, the business is verified at once; otherwise it waits for a reviewer, who approves or rejects it on
+the console with a reason, and may take an approval back later. Activating a merchant, resuming it and the higher limits now need a
+verified business, in the code and in the database (migration 038), also when an approval is taken back at the very moment the merchant is
+activated. Of a business the gateway keeps a masked number, the registered name, the findings, the company's reference and every
+decision (migration 037); never the whole number and no papers. The merchant sees only whether it is being looked at, verified or not
+accepted. A business that has waited 18 hours for a reviewer is reported by email. Only eight published test businesses can be checked;
+any other number is refused before it goes anywhere.
+**Known limits:** nothing repeats a check later. A new name for the merchant is not compared with its business. The gateway does not say
+when two merchants send the same business. The merchant is not told of a decision; its page shows it. A real company often answers later
+and not at once, which needs a state of its own ("being checked") and a way for the company to call back. Merchants that were active before
+stay active until they are suspended, and those in the settings are not checked.
+
+**For the lawyer** (A7, and question 18 on the verification company): what checks the RBI's rules for payment aggregators and its
+KYC rules ask for on a merchant (which documents, which owners and signatories, whether the address must be visited, lighter checks
+for small merchants, how often to repeat them); how long the records are kept and what the Digital Personal Data Protection Act
+asks of us; whether a suspended merchant's money may be held; whether approving a merchant needs two people. The starting point is
+the RBI's [Master Direction on Regulation of Payment Aggregators of 15 September 2025](https://rbi.org.in/Scripts/BS_ViewMasDirections.aspx?id=12896),
+found by a web search and not checked by us. From 6b: what must be done, and who must be told, if a merchant's sign-in or API key is
+stolen; and how long the log of a merchant's sign-ins may be kept (it holds the merchant's ID and the times, no addresses). From 6c: whether
+a clean answer may verify a business without a person; what to do, and whom to tell, when a business or its owner is on a sanctions list,
+and what the merchant may then be told; what follows for a merchant's money when an approval is taken back; and when a business must be
+checked again (after some time, after a new name, after a change of owners).
 
 ### M8: customers pay in stablecoins (started 2026-12-01)
 

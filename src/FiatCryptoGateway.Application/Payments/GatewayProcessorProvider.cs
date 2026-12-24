@@ -11,8 +11,8 @@ namespace FiatCryptoGateway.Application.Payments;
 /// The gateway's own processor, seen by the order flow as its payment provider. It makes no checkout session of its own
 /// (customers pay on the gateway's hosted page), refunds the payment the processor captured, and publishes a settlement
 /// report from the processor's own records (payments taken, refunds, whether the gateway or the merchant made them, card
-/// disputes the network took back, and the amount it gave back for a dispute it ruled for the merchant), which reconciliation
-/// compares with the gateway's books.
+/// disputes the network took back, the amount it gave back for a dispute it ruled for the merchant, and the money that reached its
+/// bank for no payment to apply it to, held and then sent back), which reconciliation compares with the gateway's books.
 /// </summary>
 /// <remarks>
 /// It takes no payment lock. Refunds are asked for while the order's own lock is held, and the processor takes the
@@ -23,6 +23,7 @@ public sealed class GatewayProcessorProvider(
     IPaymentAttemptStore attempts,
     IMerchantRefundStore merchantRefunds,
     ICardDisputeStore disputes,
+    IBankCreditStore bankCredits,
     PaymentRailSet rails) : IFiatPaymentProvider, ISettlementReportSource
 {
     public const string ProviderName = "gateway-processor";
@@ -113,6 +114,18 @@ public sealed class GatewayProcessorProvider(
             {
                 lines.Add(new SettlementLine(EntryKinds.ChargebackReversed, dispute.NetworkCaseId, dispute.OrderId, dispute.Amount, decidedAt));
             }
+        }
+
+        // Money that reached the bank for no payment to apply it to: held from the day it arrived (by the bank's clock), and sent back
+        // on the day the bank says it went. Money that pays a bank transfer is reported as any payment is, as money received.
+        foreach (var credit in await bankCredits.ListHeldBetweenAsync(windowStart, windowEnd, cancellationToken))
+        {
+            lines.Add(new SettlementLine(EntryKinds.BankCreditHeld, credit.BankCreditId, credit.OrderId, credit.Amount, credit.ReceivedAt));
+        }
+
+        foreach (var credit in await bankCredits.ListReturnedBetweenAsync(windowStart, windowEnd, cancellationToken))
+        {
+            lines.Add(new SettlementLine(EntryKinds.BankCreditReturned, credit.ReturnReference!, credit.OrderId, credit.Amount, credit.ReturnedAt!.Value));
         }
 
         return new SettlementReport(

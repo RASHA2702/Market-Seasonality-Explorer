@@ -42,6 +42,13 @@ public sealed class ProcessorOptions
     /// </summary>
     public int AttemptWindowMinutes { get; set; } = 10;
 
+    /// <summary>
+    /// Minutes a customer has to send the money for a bank transfer, from the moment the account is made. It is longer than
+    /// <see cref="AttemptWindowMinutes"/> because the money is sent from the customer's own bank, over IMPS, NEFT or RTGS, and a
+    /// bank's NEFT batches come half an hour apart. Like any attempt it never outlives its order's own payment deadline.
+    /// </summary>
+    public int TransferWindowMinutes { get; set; } = 30;
+
     /// <summary>Tries a customer gets to answer their bank's check before the attempt fails.</summary>
     public int AuthenticationTries { get; set; } = 3;
 
@@ -53,7 +60,8 @@ public sealed class ProcessorOptions
 
     /// <summary>
     /// Hours after which an approved payment that still cannot be captured is given up and flagged, rather than retried
-    /// for ever. A real network drops an unused approval after about this long.
+    /// for ever. A real network drops an unused approval after about this long. A bank transfer is never given up this way: its
+    /// money has already arrived.
     /// </summary>
     public int AuthorizationLapseHours { get; set; } = 24;
 
@@ -68,6 +76,7 @@ public sealed class ProcessorOptionsValidator : IValidateOptions<ProcessorOption
         ArgumentNullException.ThrowIfNull(options);
         var failures = new List<string>();
         Check(options.AttemptWindowMinutes, 1, 60, nameof(options.AttemptWindowMinutes), failures);
+        Check(options.TransferWindowMinutes, 1, 1_440, nameof(options.TransferWindowMinutes), failures);
         Check(options.AuthenticationTries, 1, 10, nameof(options.AuthenticationTries), failures);
         Check(options.MaxAttemptsPerOrder, 1, 100, nameof(options.MaxAttemptsPerOrder), failures);
         Check(options.StuckAfterSeconds, 5, 3_600, nameof(options.StuckAfterSeconds), failures);
@@ -108,6 +117,9 @@ public sealed class PaymentRailGuard(IEnumerable<IPaymentRail> rails) : IValidat
             all.GroupBy(rail => rail.Method)
                 .Where(group => group.Count() > 1)
                 .Select(group => $"More than one payment rail is registered for {group.Key}."));
+        failures.AddRange(
+            all.Where(rail => rail.Method == PaymentMethod.BankTransfer && rail is not IBankTransferRail)
+                .Select(rail => $"Payment rail '{rail.Name}' serves bank transfers but cannot read the money that arrives at the bank or send it back."));
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
     }
 }
@@ -129,6 +141,12 @@ public sealed class PaymentRailSet
     public IReadOnlyCollection<IPaymentRail> All => _rails.Values;
 
     public IPaymentRail? For(PaymentMethod method) => _rails.GetValueOrDefault(method);
+
+    /// <summary>
+    /// The rail for bank transfers, which is also how the money that arrives at the bank is read and sent back, or null if there is
+    /// none. (A rail for that method that cannot do this is refused at startup by <see cref="PaymentRailGuard"/>.)
+    /// </summary>
+    public IBankTransferRail? BankTransfers => For(PaymentMethod.BankTransfer) as IBankTransferRail;
 
     public IPaymentRail Require(PaymentMethod method) =>
         For(method) ?? throw new Domain.GatewayRuleException("PAYMENT_METHOD_UNAVAILABLE", "That way of paying is not available.");

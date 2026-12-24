@@ -1,4 +1,5 @@
 using System.Text;
+using FiatCryptoGateway.Application.Access;
 using FiatCryptoGateway.Application.Reviewers;
 using FiatCryptoGateway.ReviewerSetup;
 using Microsoft.Extensions.Configuration;

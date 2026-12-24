@@ -152,10 +152,12 @@ public sealed class CryptoCheckoutPageRenderTests
 
         var awaiting = Render(Model(returnUrl: returnUrl));
         var paid = Render(Model(CryptoCustomerStatus.PaymentReceived, returnUrl: returnUrl));
+        var closed = Render(Model(returnUrl: returnUrl) with { TakesPayments = false }); // its merchant takes no payments now
         var none = Render(Model());
 
         Assert.Contains("href=\"https://merchant.example/return?payment=abc&amp;from=pay\">Cancel and return to Acme Books</a>", awaiting, StringComparison.Ordinal);
         Assert.Contains("href=\"https://merchant.example/return?payment=abc&amp;from=pay\">Back to Acme Books</a>", paid, StringComparison.Ordinal);
+        Assert.Contains(">Back to Acme Books</a>", closed, StringComparison.Ordinal);
         Assert.DoesNotContain("class=\"return\"", none, StringComparison.Ordinal);
     }
 

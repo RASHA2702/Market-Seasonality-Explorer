@@ -1,12 +1,12 @@
 using System.Security.Claims;
 using FiatCryptoGateway.Api.Auth;
 using FiatCryptoGateway.Api.Contracts;
+using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Application.Payments;
 using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Domain;
 using FiatCryptoGateway.Domain.Payments;
 using FiatCryptoGateway.Sandbox;
-using Microsoft.Extensions.Options;
 
 namespace FiatCryptoGateway.Api.Endpoints;
 
@@ -50,7 +50,7 @@ public static class DisputeEndpoints
     }
 
     /// <summary>The merchant's disputes, newest first: <paramref name="limit"/> of them (50 unless asked, 1 to 200).</summary>
-    private static async Task<IEnumerable<DisputeResponse>> List(int? limit, ClaimsPrincipal user, CardDisputeService disputes, CancellationToken cancellationToken) =>
+    internal static async Task<IEnumerable<DisputeResponse>> List(int? limit, ClaimsPrincipal user, CardDisputeService disputes, CancellationToken cancellationToken) =>
         (await disputes.ListAsync(user.GetClientId(), Math.Clamp(limit ?? DefaultLimit, 1, MaxLimit), cancellationToken)).Select(DisputeResponse.From);
 
     private static async Task<DisputeResponse> Get(Guid disputeId, ClaimsPrincipal user, CardDisputeService disputes, CancellationToken cancellationToken) =>
@@ -62,27 +62,26 @@ public static class DisputeEndpoints
 
     /// <summary>The disputes still going, of every merchant: those the merchant may still answer and those the network is deciding, the nearest deadline first.</summary>
     private static async Task<IEnumerable<ReviewDisputeResponse>> ListOngoingForReview(
-        CardDisputeService disputes, IOptions<ApiKeyOptions> merchants, TimeProvider time, CancellationToken cancellationToken)
-    {
-        var now = time.GetUtcNow();
-        return (await disputes.ListOngoingAsync(ReviewOngoingLimit, cancellationToken))
-            .Select(dispute => ReviewDisputeResponse.From(dispute, MerchantNames.Of(merchants.Value, dispute.ClientId), now));
-    }
+        CardDisputeService disputes, MerchantDirectory merchants, TimeProvider time, CancellationToken cancellationToken) =>
+        await ForReviewAsync(await disputes.ListOngoingAsync(ReviewOngoingLimit, cancellationToken), merchants, time.GetUtcNow(), cancellationToken);
 
     /// <summary>The latest disputes that ended (won or lost), of every merchant, the one that ended last first.</summary>
     private static async Task<IEnumerable<ReviewDisputeResponse>> ListEndedForReview(
-        CardDisputeService disputes, IOptions<ApiKeyOptions> merchants, TimeProvider time, CancellationToken cancellationToken)
+        CardDisputeService disputes, MerchantDirectory merchants, TimeProvider time, CancellationToken cancellationToken) =>
+        await ForReviewAsync(await disputes.ListEndedAsync(ReviewEndedLimit, cancellationToken), merchants, time.GetUtcNow(), cancellationToken);
+
+    private static async Task<IEnumerable<ReviewDisputeResponse>> ForReviewAsync(
+        IReadOnlyList<CardDispute> found, MerchantDirectory merchants, DateTimeOffset now, CancellationToken cancellationToken)
     {
-        var now = time.GetUtcNow();
-        return (await disputes.ListEndedAsync(ReviewEndedLimit, cancellationToken))
-            .Select(dispute => ReviewDisputeResponse.From(dispute, MerchantNames.Of(merchants.Value, dispute.ClientId), now));
+        var names = await merchants.NamesAsync(found.Select(dispute => dispute.ClientId), cancellationToken);
+        return found.Select(dispute => ReviewDisputeResponse.From(dispute, names[dispute.ClientId], now));
     }
 
     private static async Task<ReviewDisputeResponse> GetForReview(
-        Guid disputeId, CardDisputeService disputes, IOptions<ApiKeyOptions> merchants, TimeProvider time, CancellationToken cancellationToken)
+        Guid disputeId, CardDisputeService disputes, MerchantDirectory merchants, TimeProvider time, CancellationToken cancellationToken)
     {
         var dispute = await disputes.GetForReviewAsync(disputeId, cancellationToken);
-        return ReviewDisputeResponse.From(dispute, MerchantNames.Of(merchants.Value, dispute.ClientId), time.GetUtcNow());
+        return ReviewDisputeResponse.From(dispute, await merchants.NameAsync(dispute.ClientId, cancellationToken), time.GetUtcNow());
     }
 
     /// <summary>How each notification to the merchant about the dispute went.</summary>
@@ -97,12 +96,12 @@ public static class DisputeEndpoints
     /// The merchant answers the dispute with its evidence, in its own words, before the network's deadline. The same answer sent
     /// again is the same answer; a different one is refused, because an answer is final.
     /// </summary>
-    private static async Task<DisputeResponse> Answer(
+    internal static async Task<DisputeResponse> Answer(
         Guid disputeId, AnswerDisputeRequest? request, ClaimsPrincipal user, CardDisputeService disputes, CancellationToken cancellationToken) =>
         DisputeResponse.From(await disputes.AnswerAsync(user.GetClientId(), disputeId, request?.Text, cancellationToken));
 
     /// <summary>The merchant does not contest the dispute, which is lost at once. Accepting again changes nothing.</summary>
-    private static async Task<DisputeResponse> Accept(Guid disputeId, ClaimsPrincipal user, CardDisputeService disputes, CancellationToken cancellationToken) =>
+    internal static async Task<DisputeResponse> Accept(Guid disputeId, ClaimsPrincipal user, CardDisputeService disputes, CancellationToken cancellationToken) =>
         DisputeResponse.From(await disputes.AcceptAsync(user.GetClientId(), disputeId, cancellationToken));
 
     /// <summary>
@@ -133,19 +132,8 @@ public static class DisputeEndpoints
     }
 
     private static CardDisputeReason ParseReason(string? text) =>
-        text is null ? CardDisputeReason.Fraud : ParseName<CardDisputeReason>("reason", text);
+        text is null ? CardDisputeReason.Fraud : EnumNames.Parse<CardDisputeReason>("reason", text);
 
-    private static CardDisputeOutcome ParseOutcome(string? text) => ParseName<CardDisputeOutcome>("outcome", text ?? string.Empty);
+    private static CardDisputeOutcome ParseOutcome(string? text) => EnumNames.Parse<CardDisputeOutcome>("outcome", text ?? string.Empty);
 
-    /// <summary>One of the enumeration's names, in any case and with or without spaces around it, and nothing else.</summary>
-    private static T ParseName<T>(string field, string text)
-        where T : struct, Enum
-    {
-        // By name only: Enum.TryParse would also take numbers and lists of names.
-        var named = Enum.GetValues<T>().Where(value => string.Equals(value.ToString(), text.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
-        return named.Count == 1
-            ? named[0]
-            : throw new GatewayRuleException(
-                "INVALID_REQUEST", $"{field} must be one of {string.Join(", ", Enum.GetNames<T>().Select(name => $"\"{name}\""))}.");
-    }
 }

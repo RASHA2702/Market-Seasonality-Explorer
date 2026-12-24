@@ -46,7 +46,7 @@ public sealed partial class PaymentProcessingWorker(
             var result = await processor.SweepAsync(cancellationToken);
             if (result.Total > 0)
             {
-                LogSwept(logger, result.Expired, result.Captured, result.Recorded, result.Lapsed, result.Failed);
+                LogSwept(logger, result.Expired, result.Captured, result.Recorded, result.Lapsed, result.Credits, result.Failed);
             }
         });
 
@@ -79,8 +79,8 @@ public sealed partial class PaymentProcessingWorker(
         }
     }
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Payment sweep: {Expired} attempts ended, {Captured} payments captured, {Recorded} recorded on their orders, {Lapsed} approvals given up, {Failed} failed.")]
-    private static partial void LogSwept(ILogger logger, int expired, int captured, int recorded, int lapsed, int failed);
+    [LoggerMessage(Level = LogLevel.Information, Message = "Payment sweep: {Expired} attempts ended, {Captured} payments captured, {Recorded} recorded on their orders, {Lapsed} approvals given up, {Credits} bank credit steps taken, {Failed} failed.")]
+    private static partial void LogSwept(ILogger logger, int expired, int captured, int recorded, int lapsed, int credits, int failed);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Refund sweep: {Refunded} refunds returned to customers, {StillPending} still waiting for the payment network.")]
     private static partial void LogRefundsSwept(ILogger logger, int refunded, int stillPending);

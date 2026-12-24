@@ -30,12 +30,21 @@ public interface IMerchantLedger
     Task<decimal> OwedAsync(string clientId, AssetId asset, CancellationToken cancellationToken);
 
     /// <summary>
+    /// Every merchant that owes the gateway something as the books stand: one row for each merchant and asset in which it owes more
+    /// than nothing (the same figure as <see cref="OwedAsync"/>), ordered by merchant and then asset.
+    /// </summary>
+    Task<IReadOnlyList<MerchantOwed>> ListOwingAsync(CancellationToken cancellationToken);
+
+    /// <summary>
     /// The earliest time at which one of the merchant's payments falls due to be paid, among those still waiting for it: a card or UPI
     /// payment whose crypto is bought and not yet sent, and a payment in a stablecoin that is approved and not yet sent, each with a
     /// time fixed. Null when none waits. A time that has already passed belongs to a payment that is due and about to be sent.
     /// </summary>
     Task<DateTimeOffset?> NextSettlementDueAsync(string clientId, CancellationToken cancellationToken);
 }
+
+/// <summary>What one merchant owes the gateway in one asset.</summary>
+public sealed record MerchantOwed(string ClientId, Money Owed);
 
 /// <summary>
 /// What the gateway holds for a merchant and what the merchant owes it, as of <paramref name="AsOf"/>, and when the merchant is next
@@ -51,6 +60,21 @@ public sealed record MerchantStatementView(string TimeZone, DateOnly FirstDay, D
 {
     /// <summary>Whether movements remain after this page.</summary>
     public bool HasMore => Skip + Statement.Movements.Count < Statement.MovementCount;
+}
+
+/// <summary>What a merchant owes the gateway in one asset, and since when it has owed something in it without a break.</summary>
+public sealed record MerchantDebtView(Money Owed, DateTimeOffset Since);
+
+/// <summary>
+/// A merchant that owes the gateway something: what it owes in each asset and since when, the time it has owed longest
+/// (<paramref name="OwingSince"/>), and when its next payment falls due (<paramref name="NextSettlementAt"/>), which is what will take the
+/// debt out of its settlement. With no payment waiting there is nothing to take it from yet, and the debt stays until the merchant is
+/// paid again or repays it, which a reviewer cannot record yet (D8).
+/// </summary>
+public sealed record OwingMerchantView(string ClientId, IReadOnlyList<MerchantDebtView> Debts, DateTimeOffset OwingSince, DateTimeOffset? NextSettlementAt)
+{
+    /// <summary>Whether no payment of the merchant is waiting to be paid, so that nothing can take its debt out of a settlement.</summary>
+    public bool NothingWaiting => NextSettlementAt is null;
 }
 
 /// <summary>Whether every line on a merchant's account belongs to some merchant, and the entries that do not.</summary>
@@ -117,6 +141,42 @@ public sealed class MerchantAccountService(IMerchantLedger ledger, IOptions<Reco
             skipped,
             page);
         return new MerchantStatementView(reconciliation.Value.TimeZone, first, last, skipped, page, statement);
+    }
+
+    /// <summary>
+    /// The merchants that owe the gateway something, the one that has owed longest first (then by merchant): what each owes, since
+    /// when, and when its next payment falls due. With <paramref name="nothingWaitingOnly"/> only the merchants with no payment waiting
+    /// to be paid are listed, and the history of the others is not read.
+    /// </summary>
+    public async Task<IReadOnlyList<OwingMerchantView>> ListOwingAsync(bool nothingWaitingOnly, CancellationToken cancellationToken)
+    {
+        var views = new List<OwingMerchantView>();
+        foreach (var merchant in (await ledger.ListOwingAsync(cancellationToken)).GroupBy(row => row.ClientId, StringComparer.Ordinal))
+        {
+            var next = await ledger.NextSettlementDueAsync(merchant.Key, cancellationToken);
+            if (nothingWaitingOnly && next is not null)
+            {
+                continue;
+            }
+
+            var movements = MerchantBooks.Movements(await ledger.ListEntriesAsync(merchant.Key, cancellationToken));
+            var debts = new List<MerchantDebtView>();
+            foreach (var row in merchant)
+            {
+                // The debt may have been repaid between the two reads; it is then no debt at all.
+                if (MerchantBooks.OwedSince(movements, row.Owed.Asset.Id) is { } since)
+                {
+                    debts.Add(new MerchantDebtView(row.Owed, since));
+                }
+            }
+
+            if (debts.Count > 0)
+            {
+                views.Add(new OwingMerchantView(merchant.Key, debts, debts.Min(debt => debt.Since), next));
+            }
+        }
+
+        return [.. views.OrderBy(view => view.OwingSince).ThenBy(view => view.ClientId, StringComparer.Ordinal)];
     }
 
     /// <summary>Checks that every line on a merchant's account in the books belongs to a merchant's payment.</summary>

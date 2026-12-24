@@ -2,8 +2,10 @@ using FiatCryptoGateway.Application;
 using FiatCryptoGateway.Application.CryptoPayments;
 using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Application.OnRamp;
+using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Application.Settlement;
 using FiatCryptoGateway.Domain.CryptoPayments;
+using FiatCryptoGateway.Domain.Merchants;
 using FiatCryptoGateway.Domain.Pricing;
 using FiatCryptoGateway.Domain.Settlement;
 using FiatCryptoGateway.Sandbox;
@@ -40,8 +42,8 @@ public sealed class MerchantFeeTermsServiceTests : IDisposable
         services.AddSingleton<TimeProvider>(new ManualTimeProvider(Fixtures.Start));
         services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
 
-        // Registered first, so the gateway's own default (everyone on the standard rules) does not replace it.
-        services.AddSingleton<IMerchantTerms>(new FakeTerms(new Dictionary<string, MerchantFeeTerms>
+        // Registered first, so the gateway's own default (any merchant, on the standard rules) does not replace it.
+        services.AddSingleton<IConfiguredMerchants>(new FeeTerms(new Dictionary<string, MerchantFeeTerms>
         {
             [Custom] = new(ServiceFeeBasisPoints: 100, FixedFee: 2m),
         }));
@@ -80,16 +82,18 @@ public sealed class MerchantFeeTermsServiceTests : IDisposable
     }
 
     [Fact]
-    public void WithNothingToSayOtherwise_EveryMerchantIsOnTheStandardRules()
+    public async Task WithNothingToSayOtherwise_EveryMerchantIsOnTheStandardRules()
     {
         var services = new ServiceCollection();
         services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         services.AddGatewayCore(new ConfigurationBuilder().Build());
+        services.AddInMemoryStores();
         using var provider = services.BuildServiceProvider();
 
-        var terms = provider.GetRequiredService<IMerchantTerms>().Find("anyone");
+        var terms = await provider.GetRequiredService<MerchantDirectory>().TermsAsync("anyone", None);
 
         Assert.False(terms.Fees.IsCustom);
+        Assert.False(terms.Schedule.IsCustom);
     }
 
     private static StablecoinTerms Terms(CryptoPaymentOrder payment) => (StablecoinTerms)payment.Quote.Settlement;
@@ -107,8 +111,13 @@ public sealed class MerchantFeeTermsServiceTests : IDisposable
             clientId, new CreateCryptoPaymentCommand("INR", 10_000m, "USDC@ethereum", SandboxCustomerDirectory.Verified), None);
     }
 
-    private sealed class FakeTerms(IReadOnlyDictionary<string, MerchantFeeTerms> fees) : IMerchantTerms
+    private sealed class FeeTerms(IReadOnlyDictionary<string, MerchantFeeTerms> fees) : IConfiguredMerchants
     {
-        public MerchantTerms Find(string clientId) => fees.TryGetValue(clientId, out var terms) ? new MerchantTerms(terms) : MerchantTerms.Standard;
+        public IReadOnlyList<MerchantProfile> All => [];
+
+        public MerchantProfile? Find(string clientId) =>
+            new(clientId, clientId, MerchantTier.Standard, fees.TryGetValue(clientId, out var terms) ? new MerchantTerms(terms) : MerchantTerms.Standard);
+
+        public MerchantWebhookTarget? WebhookTarget(string clientId) => null;
     }
 }

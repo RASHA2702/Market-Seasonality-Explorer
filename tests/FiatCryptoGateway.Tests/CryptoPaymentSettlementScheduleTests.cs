@@ -261,8 +261,8 @@ public sealed class CryptoPaymentSettlementScheduleTests : IAsyncDisposable
 
     private static void UseTerms(IServiceCollection services, ScheduleTerms terms)
     {
-        services.RemoveAll<IMerchantTerms>();
-        services.AddSingleton<IMerchantTerms>(terms);
+        services.RemoveAll<IConfiguredMerchants>();
+        services.AddSingleton<IConfiguredMerchants>(terms);
     }
 
     private static Dictionary<string, string?> Settings() => new() { ["Gateway:Settlement:CoolingOffHours"] = "0" };

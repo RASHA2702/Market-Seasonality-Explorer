@@ -39,6 +39,36 @@ public sealed record MerchantBalanceResponse(
     internal static IReadOnlyList<AmountResponse> Amounts(IReadOnlyList<Money> amounts) => [.. amounts.Select(AmountResponse.From)];
 }
 
+/// <summary>What a merchant owes the gateway in one asset, and since when it has owed something in it without a break.</summary>
+public sealed record MerchantDebtResponse(AmountResponse Owes, DateTimeOffset Since);
+
+/// <summary>
+/// A merchant that owes the gateway something, as a reviewer sees it: what it owes in each asset, since when it has owed longest
+/// (<c>OwingSince</c>), and when its next payment falls due (<c>NextSettlementAt</c>; null when none waits). <c>NothingWaiting</c> is
+/// true when no payment of the merchant waits to be paid out, so that nothing can take the debt out of a settlement and a person
+/// has to ask the merchant for the money. A reviewer cannot record a repayment or write a debt off yet (D8).
+/// </summary>
+public sealed record OwingMerchantResponse(
+    string Merchant,
+    string ClientId,
+    IReadOnlyList<MerchantDebtResponse> Debts,
+    DateTimeOffset OwingSince,
+    DateTimeOffset? NextSettlementAt,
+    bool NothingWaiting)
+{
+    public static OwingMerchantResponse From(OwingMerchantView view, string merchant)
+    {
+        ArgumentNullException.ThrowIfNull(view);
+        return new OwingMerchantResponse(
+            merchant,
+            view.ClientId,
+            [.. view.Debts.Select(debt => new MerchantDebtResponse(AmountResponse.From(debt.Owed), debt.Since))],
+            view.OwingSince,
+            view.NextSettlementAt,
+            view.NothingWaiting);
+    }
+}
+
 /// <summary>
 /// When the merchant is paid. <c>Immediate</c>: as soon as the stablecoins are bought. <c>Daily</c>: a payment bought up to
 /// <c>CutOffUtc</c> (a time of day in UTC, <c>HH:mm</c>) is paid at that cut-off plus <c>DelayDays</c> days, and one bought after

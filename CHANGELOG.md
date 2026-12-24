@@ -1,5 +1,287 @@
 # Change log
 
+## 2026-12-23 — M6, third part: a merchant's business is checked before it takes payments
+
+- **No payments without a verified business.** On its page a merchant sends the number its business is registered under, and a
+  verification company says what it knows about it. In the merchant's own name with nothing found, the business is verified at once.
+  Otherwise a reviewer approves or rejects it on the console, with a reason. A business on a sanctions list, or whose owner is, can never
+  be approved.
+- **Activating a merchant, resuming it and the higher limits need it,** in the code and in the database. An approval can be taken back once
+  the merchant is suspended (or not active yet) and on the standard limits.
+- **All of it is simulated.** Only eight published test businesses (`TESTBIZ0001` to `TESTBIZ0008`) can be checked. Any other number is
+  refused before it goes anywhere, so that nobody sends a real one. No papers are asked for.
+- **Little is kept, and little is told.** The gateway keeps the last four characters of the number, the registered name, what was found, the
+  company's reference and every decision. The merchant sees whether its business is being looked at, verified or not accepted, and never why.
+- **The console says who needs something:** businesses to decide about, and merchants that are ready to activate. An email goes out when a
+  business has waited 18 hours (`ReviewWarnAfterHours`).
+- **Merchants that take payments already go on.** One that is suspended needs a verified business to come back. Merchants in the settings
+  are not checked by the gateway.
+- **New in the API:** `POST /v1/account/business`, `POST /v1/review/merchants/{clientId}/business/{checkId}/approve`, `/reject` and
+  `/revoke`, and `business` in the answers about a merchant.
+- **Migrations 037 and 038** keep the checks, and refuse what the code refuses.
+- **Known limits:** nothing repeats a check later; a new name for the merchant is not compared with its business; the gateway does not say
+  when two merchants send the same business; the merchant is not told of a decision, its page shows it.
+
+## 2026-12-23 — M6, second part: merchants sign in and look after their own settings
+
+- **A merchant is taken on from the console, without a setting or a restart.** The reviewer console has a section for merchants: open an
+  account, make a link to set up the sign-in, activate, suspend and resume, change the name, the limits and the terms, revoke a key, and
+  read the whole history. Every decision needs a reason, as in the API.
+- **A merchant has a page of its own** (`/merchant`), for a phone or a computer. With the link staff made, which works once and for 7
+  days, it chooses a password and adds the account to an authenticator app. It then makes and revokes its API keys (each shown once, five
+  in use at most), says where its notifications go and is shown the secret they are signed with, and sets the address the payment page
+  sends customers back to.
+- **An API key cannot do any of this,** so a stolen key cannot make another key or send the notifications elsewhere. The other way round, a
+  merchant's session does not work on the payment endpoints.
+- **One sign-in, two kinds of people.** Reviewers and merchants sign in by the same rules: a password, a code that works once, sessions
+  that end. Unlike a reviewer's, a merchant's sign-in is never paused by wrong passwords: its ID is no secret, and anyone could otherwise
+  keep it out. They are counted and shown to it instead. The page is open to the internet, so only some passwords are checked at once and
+  a flood of attempts leaves payments running.
+- **New setting to make: `Gateway__Secrets__Key`** (32 random bytes in base64: `openssl rand -base64 32`). It encrypts what the gateway must
+  read back for these merchants, their authenticator keys and webhook secrets, so that a copy of the database does not give them away. It
+  can be replaced step by step without losing anything. No link can be made before it is set, except in memory.
+- **Notifications to an address a merchant chose go only to the public internet.** The gateway looks the name up itself at each connection
+  and refuses an address inside its own network. Notifications are now sent side by side, so a slow address no longer holds up the others;
+  `LeaseSeconds` must be 30 more than `SendTimeoutSeconds`, and no longer grows with the batch.
+- **Migrations 035 and 036** keep the links, sign-ins, sessions, their log and the webhooks, and refuse what the code refuses.
+- **Known limits:** one sign-in for a merchant and no recovery codes; whoever has an unused link can set up the sign-in; reloading the page
+  signs the merchant out; the balance, payments and refunds are not on the page yet; nothing checks the merchant's business yet.
+
+## 2026-12-22 — M6, first part: merchants the gateway keeps itself
+
+- **A merchant can be added without editing settings or restarting.** A reviewer opens its account through the API
+  (`/v1/review/merchants`). The account takes no payments until a reviewer activates it, and can be suspended and resumed. The
+  reviewer also sets its name, its limits, its fees and its payout schedule. Every change needs a reason, counts from the next request
+  on, on every instance, and is kept in the merchant's history with who made it and when.
+- **Only an active merchant takes payments.** While a merchant is suspended it gets no new quotes, orders or payments in crypto, and the
+  checkout page of an order it made earlier says that it cannot take payments and offers no way to pay. What had already begun goes
+  on and is settled as usual, and the merchant can still read everything, refund its customers and answer disputes.
+- **API keys of its own.** The gateway can make, recognise and revoke a merchant's API keys (`gwk_test_...`). It keeps a key's hash and
+  last four characters, never the key; staff can revoke one and cannot make or see one. The merchant's own page for them comes next.
+- **Merchants in the settings work as before.** The two kinds never share an ID, and the API does not start when its settings name a
+  merchant it already keeps. Everything in the gateway that needs to know something about a merchant now asks one place.
+- **Migration 034** keeps the accounts, their history and the API keys, and refuses what the code refuses.
+- **Corrected afterwards:** when two reviewers opened the same ID at the very same moment, one of them could get a server error instead
+  of being told that the ID is taken, and when two instances first started on a new database at the same moment, one could stop.
+  Nothing was ever kept twice. Whoever gives out an ID now takes turns with everyone else who does.
+- **The nightly backup check covers every table that must not lose a row.** It compared row counts for a fixed list of eight tables that
+  had not grown with the gateway, so a copy that lost, say, a merchant's history would have passed. It now asks the database which
+  tables may never have a row deleted (32 today), compares them all, and fails when the copy does not protect the same ones.
+- **Known limits:** an account opened here cannot be used from outside yet, because only the merchant can make an API key, on a sign-in
+  that is the next part; its webhook and return address come with it. Nothing checks the merchant's business yet: activating an
+  account is the reviewer's own word. Accounts cannot be closed, the list shows every merchant at once, and the console has no page
+  for merchants.
+
+## 2026-12-22 — M5, last part: all four payment methods checked together
+
+- **The container check pays by netbanking and bank transfer too.** CI starts the real image behind the HTTPS proxy with PostgreSQL,
+  pays an order by each on the hosted page (a wrong transfer first, which must go back), backs the database up, restores it and
+  compares the payments and transfers in the copy.
+- **The console names every way to pay.** A held payment was described as paid "by card or UPI, or in crypto", and only a card or UPI
+  payment as one that can be refunded at once; both are true of any payment in rupees. A test fails if a method is added and the page
+  does not name it.
+- **One stuck bank transfer is one problem.** The last real run found that a transfer that could not be completed was reported twice,
+  and that one of the two said the gateway gives an approval up after 24 hours. It never gives up money that has already arrived, so
+  that alert now leaves bank transfers to the one that reports their money.
+- **Documents:** milestone M9 is no longer called in progress; the plan's table of directions, the decision on payment methods and the
+  architecture's list of what is not built say what is true now.
+- **Known limits of M5:** no real bank is reached; NEFT's half-hour batches rarely fit the 15 minutes a customer has; RTGS carries
+  ₹2,00,000 and more, above the cap on one payment, so it cannot be used until the caps are raised; the sandbox networks forget when
+  the API restarts.
+
+## 2026-12-22 — M5, fourth part: bank transfers in the console, alerts and the daily check
+
+- **The console shows bank transfer money** the gateway has not finished with (not matched yet, paying a payment not completed,
+  or waiting to go back) and the money sent back last, with the bank's references. Reviewers can read it, not act on it.
+- **Alerts report it when it waits too long:** urgently for a customer's money not matched, or its payment not completed, after 30
+  minutes; as a warning for money not sent back after 60.
+- **The bank's statement is checked every morning** against the gateway's record of each credit, return and refund of a transfer,
+  so money the gateway never heard of shows as a difference. The sandbox bank publishes the statement; NEFT money is not on it
+  before its batch has run.
+- **Wording:** a refund that waits is described as waiting for the payment network, not the card network.
+- **Known limits:** the sandbox bank forgets when the API restarts, so earlier transfers then show as missing from its statement;
+  no real bank is reached.
+
+## 2026-12-22 — M5, third part: bank transfer on the checkout page
+
+- **Customers can pay by bank transfer.** The checkout shows the account made for the payment (beneficiary, account number, IFSC and
+  bank), the exact amount, the time it must arrive by and the networks that may be used, with copy buttons, and updates by itself when
+  the money arrives. While a transfer waits, another way to pay can be chosen, but not a second transfer. A transfer that ran out of
+  time says the money was not received in time and goes back if it arrives late, never that nothing was charged.
+- **Money that pays nothing is said on the page**, with whether it has been sent back and the bank's return reference.
+- **The sandbox's customer bank:** two buttons on the page send the exact amount or a wrong one, and
+  `POST /v1/sandbox/orders/{id}/bank-transfer` sends a transfer for an order (optional `amount` and `network`) and says whether it paid,
+  was sent back or is still on its way.
+- **Refunds of a transfer** go back over the transfer network, by the merchant once it has been paid and by a reviewer while it is held
+  for risk; a transfer cannot be disputed.
+- **For the page,** the processor can say what arrived for an order and was held or returned, and whether a transfer's money is being
+  applied, and it can read the bank at once. Migration 033 indexes the held money by order.
+- **Known limits:** NEFT pays in half-hour batches, so it can arrive after the 15-minute order window and be sent back; the page shows
+  only the latest money that paid nothing; the sandbox bank forgets its accounts when the API restarts; no real bank is reached.
+
+## 2026-12-22 — M5, second part, second half, second step: the processor takes bank transfers
+
+- **The processor can start a bank transfer.** It asks the bank for an account made for that one payment, and the payment waits for money
+  to arrive in it from the customer's own bank. A transfer has a window of its own, `Gateway:Processor:TransferWindowMinutes` (30 by
+  default, 1 to 1,440), because the money is sent from another bank and takes longer than a card or UPI approval; the order's deadline
+  still caps it. The instructions (account, IFSC, amount) are given only for a transfer that is still waiting for its money.
+- **The sweep reads the bank before it ends anything.** It asks the bank for the credits it reports and keeps each once, and tells the bank
+  which it has kept, so a credit the gateway could not keep is reported again, is logged without its values and counted as a failure, and
+  never holds up the others. Each credit is then taken one step at a time, each step saved before the next: money that fits its payment
+  is matched, the payment is approved and captured, and the credit is applied; money that fits nothing is held and sent back, with the
+  bank's own reference and the books of both steps. A step that fails is tried again by the next sweep, and a credit sent back
+  already is recorded as it was, never sent back twice.
+- **A payment is judged on the bank's clock.** Money that reached the bank in time pays the order even when the sweep sees it after the
+  payment's time was up, and the payment is dated, in its record, its books and the daily report, on the day the money arrived, not the
+  day it was noticed. Money that arrived after the attempt ended, or after the order's deadline, is sent back as late.
+- **Matched money is never left to time out.** While money is matched to a transfer, the transfer cannot be ended by the sweep or replaced
+  by another way to pay (that is refused as a payment in progress), and a transfer whose capture keeps failing is retried on every sweep
+  for ever, not given up after `AuthorizationLapseHours` like a card approval: the stuck-payment alert is what tells a person.
+- **What a customer types cannot pay or end a transfer.** Answering one only reports where it stands.
+- **The sandbox bank is registered**, so the sweep reads it, and a sweep's result and its log line say how many bank credit steps were
+  taken. The checkout does not offer bank transfer yet, and nothing reaches a transfer from outside the processor.
+- **Known limits:** money that reaches the bank in time but is reported after the attempt ended is still honoured, but money the bank
+  reports after the order was closed is sent back; NEFT's half-hour batches rarely fit the 15-minute order window by default, so a NEFT
+  transfer is usually sent back as late unless the windows are raised; the sandbox bank forgets its accounts and credits when the API
+  restarts; the sweep reads every credit still undecided and has no "due by" filter yet; the bank's limits and delays are placeholders (A17).
+
+## 2026-12-22 — M5, second part, second half, first step: the bank's side of a bank transfer
+
+- **A bank transfer rail has its own port.** Besides taking a payment's account and refunding it like any rail, it says where the customer
+  should send the money (the beneficiary, the account, the IFSC code, the bank, and which of IMPS, NEFT and RTGS can carry that amount),
+  delivers the credits the bank reports (at least once, until the gateway acknowledges each), and sends a credit back whole, at most once
+  however often it is asked. A rail that serves bank transfers without all this is refused at startup, as a rail that is not a sandbox
+  rail already is.
+- **The sandbox has a bank.** It makes a 16-digit account for each payment (the same payment always gets the same account, and no two
+  share one), takes money "sent" to any account, ours or not, as a real bank does, and reports it in the feed until it is acknowledged.
+  Its networks keep to placeholder limits until the partner bank gives the real ones: IMPS up to ₹5,00,000, RTGS from ₹2,00,000, NEFT
+  any amount but credited only at the next half-hour batch, so a NEFT credit is not in the feed before then. Money sent back is answered
+  with the bank's reference and time, once per credit.
+- **A payment is found by its account**, in memory and in PostgreSQL, whole and exactly: never by a part of it, and never an attempt of
+  another kind that happens to share the reference. An account is made for one bank transfer only, and a second use is refused as the
+  mistake it is, not mistaken for a lost race.
+- **The daily report lists money held and money sent back**, on the day the bank received it and the day the bank sent it back. Without
+  these lines reconciliation would flag the books' entries for that money as missing from the report; with them the books and the report
+  agree, and a held credit that was later sent back is held on its first day and returned on its second.
+- **Nothing behaves differently yet.** The sandbox bank is not registered and nothing reads its feed: matching, paying, holding and
+  returning money in the sweep are the next step. Payments already stored are unchanged.
+- **Known limits:** the bank's limits and delays are placeholders (A17); the sandbox bank forgets its accounts and credits when the API
+  restarts, like the other sandbox networks.
+
+## 2026-12-22 — M5, second part, first half: money a bank reports is kept
+
+- **A credit is the record of money the bank says it received.** It carries the bank's own identifier for it, the account it was sent
+  to, how much, over IMPS, NEFT or RTGS, a masked sender (never a full account number) and the time by the bank's clock. The gateway
+  keeps it once, however many times the bank reports it, and its history is only ever added to: it is first *received*; then it is
+  either *matched* to the bank transfer waiting for it and *applied* once that payment is taken, or *held* for one of five reasons
+  (the account is none of ours, the amount is not the amount asked for, the payment ended first, it was paid already, the order is
+  closed) and *returned* to the sender with the bank's reference. The rules that decide which it is live in one place: money is matched
+  by the account it was sent to, never by a remark, and pays only when the amount is exact, the payment still waits, it came in time and
+  the order can still be paid. Nothing is guessed, and money that does not fit is not made to.
+- **Money that pays nothing is in the books.** A held credit and a returned one are booked in a liability account of their own,
+  `liabilities:unmatched_bank_credits`, against the clearing account at the partner, so the books always say how much of the money in
+  the bank is not yet anyone's.
+- **Two stores, one set of answers.** The sandbox keeps credits in memory and the PostgreSQL store keeps them in the database; the same
+  tests run against both, including the order the lists come back in and that a bank identifier in another case is another credit.
+- **The database holds the rules, whatever the code does** (migration 032). A payment attempt may now be a bank transfer, whose account
+  (9 to 18 digits) is made for that one attempt, with no card brand or last digits, waiting for its money and for nothing else. A credit
+  pays only the bank transfer whose account it was sent to, of the same order and merchant, for exactly the amount asked, while that
+  payment waits, if it came before the payment timed out and before the order's deadline (to the second); one credit pays a payment; a
+  bank transfer is approved only for money matched to it; money that was matched is applied and never left to time out, fail or be
+  replaced, while money merely *held* for a payment keeps neither the right money from paying it nor the payment from timing out; and the
+  payment's row is locked first, so what is decided about it is decided one at a time. Credits and their history are never deleted,
+  truncated or rewritten, and the books of money held and returned belong to the credit.
+- **Nothing behaves differently yet.** No rail issues an account and nothing reads the bank's feed: the rail, the sandbox bank, the
+  matching and the sweep are the next part. Payments already stored are unchanged.
+- **Known limits:** the credit store reads a whole credit's history with it, and the lists the sweep will read have no "due by" filter
+  yet; a real bank's feed, and what it costs, is for the partner bank (A17).
+
+## 2026-12-21 — M5, first part: netbanking
+
+- **A customer can pay by netbanking.** The checkout has a third form, "Pay with netbanking": the customer picks a bank from a list and
+  presses one button. The page then asks them to approve the payment at their own bank and updates by itself once they have. The
+  gateway never sees a bank login: all that is kept of the payment is the bank's name. In the sandbox there are four test banks (one
+  approves, one approves and then declines for insufficient funds, one never answers, one is offline), and the "bank's page" is two
+  buttons, Approve and Decline, with nothing to type, labelled as a sandbox stand-in. Any other bank is refused without being repeated
+  back, and the page lists exactly the banks the rail has.
+- **It is a payment like any other.** The processor, the books, refunds, the settlement schedule, set-off and the alerts handle it
+  unchanged: a merchant's refund of a netbanking payment goes back through the bank. Disputes stay card-only, so a netbanking payment
+  is refused as `DISPUTE_NOT_SUPPORTED`.
+- **A bank's decline no longer says "try another card".** The two messages that every way of paying shares (the bank declined, and not
+  enough money) told a UPI customer, and now a netbanking customer, to "try another card or a different way to pay". They now say "try a
+  different way to pay", and a test pins that no message a card, a UPI address or a bank can all meet names a kind of payment.
+- **Risk.** A bank's name is shared by all its customers, so the rules that count one card's or address's tries and declines
+  (`MaxTriesPerInstrument`, `RISK_AFTER_DECLINES`) do not apply to a bank; the cap on one payment and the merchant's daily and burst limits
+  do.
+- **The database.** Migration 031 allows the new method and the new kind of approval, and adds two rules: a netbanking payment has no
+  card brand and no last digits (an issuing country was already refused for anything but a card), and only a netbanking payment waits for
+  a bank's approval. Payments already stored are unchanged.
+- **Plan.** The rest of M5 (bank transfer, with virtual accounts, matching and returns) is planned in `docs/own-gateway.md` as working
+  assumptions, with its PostgreSQL storage built together with the code that uses it. The partner bank's side is flagged as A17 in the
+  compliance backlog.
+- **Known limits:** no real bank is reached; the four banks are a test list; a real bank page is for the partner bank (A17).
+
+## 2026-12-21 — M4, fifth part: the console shows who owes, and a late order is reported
+
+- **An order whose merchant has not been paid is reported.** A card or UPI order waits with its crypto bought until its merchant
+  falls due on the payout schedule, and the gateway's own sweep then sends within seconds. An order still waiting
+  `Gateway:Alerts:StuckPaymentAfterMinutes` (30) after that is an URGENT alert: the custody partner or the database may be down, or
+  the merchant has no wallet the crypto can go to. An order that is only waiting for a due time still to come is never reported,
+  however long that is: the wait is counted from the time the merchant fell due. The text names a short
+  order ID, the merchant and how long ago the merchant fell due, never an amount or a customer; at most 200 orders are named, the
+  longest wait first. The alert email's summary now names this kind, and the merchants that owe with nothing to take it from, in
+  words. Nothing in the database changed.
+- **The console lists the merchants that owe.** A new section and tile, "Merchants that owe", show every merchant that owes the
+  gateway, the one that has owed longest first, as the server gives them: what it owes in each currency, since when, for how many days,
+  when its next payment falls due, and whether any of its payments is waiting. A merchant with nothing waiting that has owed the days
+  the alert goes by (`MerchantOwesAfterDays`) or more is outlined with a warning badge, counted on the gateway's clock; the status
+  response carries the setting for it as `alerts.merchantOwesAfterDays`. A reviewer cannot yet record a repayment or write a debt off.
+- **The console says whether the merchants' books add up.** A new "Merchants' books" tile beside the ledger's says `Add up` when every
+  entry on a merchant's account belongs to one merchant's payment, and otherwise `Do not add up` and how many entries belong to no
+  merchant.
+- **Fixed: the console's reconciliation line.** With no differences it named "the latest clean run", which was the run made last: a
+  day checked again after a newer one was named instead of the newest. It now names the newest day checked clean.
+- **Known limits:** an order whose crypto has not been bought yet (paid for, but the sweep cannot buy it) has no alert of its own; the
+  check reads every order waiting to be paid out on each pass, which wants a "due by" filter at volume, as the sweep does; a reviewer
+  cannot record a repayment or write a debt off (the accountant's, D8).
+
+## 2026-12-20 — M4, fourth part: what a merchant owes is taken out of its settlements
+
+- **Disputes count toward the refund limit.** The most a merchant may owe the gateway at a time (`Gateway:Refunds:MaxOwedByMerchant`,
+  ₹50,000) is judged on what the books say the merchant owes, plus refunds still waiting for the network: a card dispute counts from
+  the moment the network takes the money until the merchant wins it, and a dispute lost keeps counting. The refusal says what it
+  counts; its code, `MERCHANT_REFUND_LIMIT`, is the same. Nothing was changed in the database for this.
+- **What a merchant owes is taken out of its next settlement.** When a card or UPI order, or a payment made in a stablecoin, falls
+  due to be paid out, the gateway decides once, under the lock on the merchant's refunds and disputes, how much of the settlement
+  goes to the debt in the currency the customer paid: the debt at the payment's market rate, rounded down, when the settlement
+  covers it, otherwise the whole settlement, repaying what it is worth rounded up and never more than was owed. The decision is
+  saved on the order or the payment (`set_off`) before anything is sent, also when it takes nothing, so a send repeated after a
+  failure sends the same amount. The merchant is sent the rest; a settlement taken whole leaves nothing to send, and the order or
+  payment completes at once (`SETTLED_BY_SET_OFF`).
+- **The books and what the merchant sees.** `SETTLEMENT_SET_OFF` takes the crypto out of what is payable to the merchant and the
+  debt out of what it owes, each through the gateway's own clearing account (`assets:merchant_set_off_clearing`) in its own asset;
+  `CRYPTO_SENT` then pays out only the rest, and a settlement taken whole gets `SETTLEMENT_CLOSED`, which keeps the network fee the
+  quote charged. A payment's transfer is still recorded for what was really sent, so the custody partner's report still matches.
+  An order or a payment shows what was taken as `setOff` (`owedCurrency`, `owedRepaid`, `taken`, `amountSent`), and the statement
+  gains two types, `SettlementSetOff` and `OwedRepaid`.
+- **A merchant that owes and has nothing to take it from is flagged.** `GET /v1/review/merchants/owing` (reviewers only) lists the
+  merchants that owe, the one that has owed longest first: what each owes in each currency and since when (a debt begins when the
+  merchant's balance goes above nothing; repaying part of it or owing more on top does not begin a new one), when its next payment
+  falls due, and `nothingWaiting`. An email alert warns when a merchant has owed for `Gateway:Alerts:MerchantOwesAfterDays` days
+  (7, from 1 to 365) and none of its payments is waiting to be paid out, so no settlement will take it; it names the merchant and
+  the days, never an amount. A reviewer cannot record a repayment or write a debt off yet.
+- **Database:** two migrations, `029_order_settlement_set_off` and `030_crypto_payment_settlement_set_off`: a `set_off` column on
+  orders and on payments in crypto, and guards that hold whatever the code does (`OR009` to `OR012`): a set-off is written once,
+  only while the payment waits to be sent, in its own two assets and never taking more than the merchant would be sent; a send
+  needs the decision first and is for exactly what is left; a close with nothing sent needs all of it taken and the merchant to
+  have fallen due. A payment in a stablecoin can now move from ready-to-settle straight to completed. The database tests prove each
+  guard by its code and its words.
+- **Known limits:** a payment paid out in rupees (M9) is not set off; a debt in a currency the payment was not made in is left for a
+  payment that is; a settlement taken whole keeps the quoted network fee though nothing was sent (the accountant's, D8); the list of
+  merchants that owe reads each owing merchant's whole history, which wants a stored balance at volume; the console does not show
+  the list yet (M4's console part). Whether and when the gateway may take a merchant's money, and how long it may wait, are for the
+  lawyer (A4, A16); how a set-off, a lost dispute and a debt never repaid are booked and taxed is for the accountant (D8).
+
 ## 2026-12-18 — M4, third part: a merchant is paid on a payout schedule
 
 - **How soon a merchant is paid is now a setting.** The gateway has a default (`Gateway:Settlement:Schedule`) and a merchant can

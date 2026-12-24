@@ -45,11 +45,14 @@ public sealed class ProcessorSettingsTests
         Assert.True(new ProcessorOptionsValidator().Validate(null, new ProcessorOptions()).Succeeded);
         Assert.True(new FiatProviderOptionsValidator().Validate(null, new FiatProviderOptions()).Succeeded);
         Assert.Equal(FiatProviderChoice.Processor, new FiatProviderOptions().Provider);
+        Assert.Equal((10, 30), (new ProcessorOptions().AttemptWindowMinutes, new ProcessorOptions().TransferWindowMinutes)); // a transfer is sent from the customer's own bank, so it gets longer
     }
 
     [Theory]
     [InlineData("AttemptWindowMinutes", "0")]
     [InlineData("AttemptWindowMinutes", "61")]
+    [InlineData("TransferWindowMinutes", "0")]
+    [InlineData("TransferWindowMinutes", "1441")]
     [InlineData("AuthenticationTries", "0")]
     [InlineData("AuthenticationTries", "11")]
     [InlineData("MaxAttemptsPerOrder", "0")]
@@ -73,6 +76,8 @@ public sealed class ProcessorSettingsTests
     [Theory]
     [InlineData("AttemptWindowMinutes", "1")]
     [InlineData("AttemptWindowMinutes", "60")]
+    [InlineData("TransferWindowMinutes", "1")]
+    [InlineData("TransferWindowMinutes", "1440")]
     [InlineData("AuthenticationTries", "1")]
     [InlineData("AuthenticationTries", "10")]
     [InlineData("MaxAttemptsPerOrder", "1")]
@@ -130,10 +135,11 @@ public sealed class ProcessorSettingsTests
         Assert.IsType(expected, provider);
         Assert.Same(provider, Assert.Single(sources.OfType<IFiatPaymentProvider>()));      // the other way of collecting rupees is not reported
         Assert.Same(provider, services.GetRequiredService<OnRampProviders>().Fiat);
-        Assert.Equal(4, sources.Count);                                                      // the fiat provider, the custody partner, the exchange and the payout network
+        Assert.Equal(5, sources.Count);                                  // the fiat provider, the custody partner, the exchange, the payout network and the bank
         Assert.Single(sources.OfType<SandboxCustodyReport>());
         Assert.Single(sources.OfType<SandboxExchangeReport>());
         Assert.Single(sources.OfType<SandboxPayoutReport>());
+        Assert.Single(sources.OfType<BankStatementSource>());
     }
 
     // ---- the sandbox-only guard for payment rails ----
@@ -165,6 +171,29 @@ public sealed class ProcessorSettingsTests
 
         Assert.True(result.Failed);
         Assert.Contains("More than one payment rail is registered for Card", Assert.Single(result.Failures!), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ARailForBankTransfers_ThatCannotReadAndReturnTheMoney_IsRefused_ByName()
+    {
+        var result = new PaymentRailGuard([new SandboxCardRail(Time), new DescribedRail("transfer-without-a-feed", PaymentMethod.BankTransfer, isSandbox: true)])
+            .Validate(null, new ProcessorOptions());
+
+        Assert.True(result.Failed);
+        var failure = Assert.Single(result.Failures!);
+        Assert.Contains("transfer-without-a-feed", failure, StringComparison.Ordinal);
+        Assert.Contains("cannot read the money that arrives at the bank", failure, StringComparison.Ordinal);
+        Assert.True(new PaymentRailGuard([new SandboxCardRail(Time), new SandboxBankTransferRail(Time)]).Validate(null, new ProcessorOptions()).Succeeded);
+    }
+
+    [Fact]
+    public void TheRailSet_OffersTheBankTransferRail_AsOneThatReadsAndReturnsTheMoney_OrNone()
+    {
+        var transfers = new SandboxBankTransferRail(Time);
+
+        Assert.Same(transfers, new PaymentRailSet([new SandboxCardRail(Time), transfers]).BankTransfers);
+        Assert.Null(new PaymentRailSet([new SandboxCardRail(Time)]).BankTransfers);
+        Assert.Null(new PaymentRailSet([new DescribedRail("transfer-without-a-feed", PaymentMethod.BankTransfer, isSandbox: true)]).BankTransfers);
     }
 
     [Fact]

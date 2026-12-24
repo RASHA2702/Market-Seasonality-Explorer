@@ -39,29 +39,29 @@ public sealed class MerchantRefundTests
     [Fact]
     public void ARefund_IsAllowed_UpToTheLastDayOfTheWindow_AndNotAMomentLater()
     {
-        MerchantRefundRules.EnsureAllowed(Policy, Facts(now: TakenAt.AddDays(180)));
+        Judge(now: TakenAt.AddDays(180));
 
-        Assert.Equal("REFUND_WINDOW_CLOSED", Refused(() => MerchantRefundRules.EnsureAllowed(Policy, Facts(now: TakenAt.AddDays(180).AddTicks(1)))));
+        Assert.Equal("REFUND_WINDOW_CLOSED", Refused(() => Judge(now: TakenAt.AddDays(180).AddTicks(1))));
     }
 
     [Fact]
     public void Refunds_AddUpToNoMoreThanWasTaken()
     {
-        MerchantRefundRules.EnsureAllowed(Policy, Facts(alreadyRefunded: 4_000m, requested: 6_000m));
+        Judge(alreadyRefunded: 4_000m, requested: 6_000m);
 
-        var message = Assert.Throws<GatewayRuleException>(
-            () => MerchantRefundRules.EnsureAllowed(Policy, Facts(alreadyRefunded: 4_000m, requested: 6_000.01m)));
-        Assert.Equal("REFUND_EXCEEDS_PAYMENT", message.Code);
-        Assert.Contains("6000.00 INR", message.Message, StringComparison.Ordinal); // says how much is left
-        Assert.Equal("REFUND_EXCEEDS_PAYMENT", Refused(() => MerchantRefundRules.EnsureAllowed(Policy, Facts(alreadyRefunded: 10_000m, requested: 0.01m))));
+        var tooMuch = Assert.Throws<GatewayRuleException>(() => Judge(alreadyRefunded: 4_000m, requested: 6_000.01m));
+        var nothingLeft = Assert.Throws<GatewayRuleException>(() => Judge(alreadyRefunded: 10_000m, requested: 0.01m));
+        Assert.Equal(("REFUND_EXCEEDS_PAYMENT", "REFUND_EXCEEDS_PAYMENT"), (tooMuch.Code, nothingLeft.Code));
+        Assert.Contains("6000.00 INR", tooMuch.Message, StringComparison.Ordinal); // says how much is left
+        Assert.Equal("All of this payment has been refunded.", nothingLeft.Message);
     }
 
     [Fact]
     public void AMerchant_OwesTheGatewayNoMoreThanTheLimit_PendingRefundsIncluded()
     {
-        MerchantRefundRules.EnsureAllowed(Policy, Facts(owed: 49_000m, requested: 1_000m));
+        Judge(owed: 49_000m, requested: 1_000m);
 
-        var refused = Assert.Throws<GatewayRuleException>(() => MerchantRefundRules.EnsureAllowed(Policy, Facts(owed: 49_000m, requested: 1_000.01m)));
+        var refused = Assert.Throws<GatewayRuleException>(() => Judge(owed: 49_000m, requested: 1_000.01m));
         Assert.Equal("MERCHANT_REFUND_LIMIT", refused.Code);
         Assert.Contains("50000 INR", refused.Message, StringComparison.Ordinal);
     }
@@ -69,8 +69,8 @@ public sealed class MerchantRefundTests
     [Fact]
     public void ARefund_IsInTheCurrencyThePaymentWasTakenIn_AndForMoreThanNothing()
     {
-        Assert.Equal("REFUND_CURRENCY_MISMATCH", Refused(() => MerchantRefundRules.EnsureAllowed(Policy, Facts(requested: new Money(10m, Fixtures.Usd)))));
-        Assert.Equal("INVALID_REQUEST", Refused(() => MerchantRefundRules.EnsureAllowed(Policy, Facts(requested: 0m))));
+        Assert.Equal("REFUND_CURRENCY_MISMATCH", Refused(() => Judge(requested: new Money(10m, Fixtures.Usd))));
+        Assert.Equal("INVALID_REQUEST", Refused(() => Judge(requested: 0m)));
     }
 
     [Fact]
@@ -79,8 +79,48 @@ public sealed class MerchantRefundTests
         // A refund in another currency is a currency mismatch, not "too much" or "too late", however large or late it is.
         Assert.Equal(
             "REFUND_CURRENCY_MISMATCH",
-            Refused(() => MerchantRefundRules.EnsureAllowed(Policy, Facts(requested: new Money(1_000_000m, Fixtures.Usd), now: TakenAt.AddDays(400)))));
-        Assert.Equal("REFUND_WINDOW_CLOSED", Refused(() => MerchantRefundRules.EnsureAllowed(Policy, Facts(requested: 20_000m, now: TakenAt.AddDays(181)))));
+            Refused(() => Judge(requested: new Money(1_000_000m, Fixtures.Usd), now: TakenAt.AddDays(400))));
+        Assert.Equal("REFUND_WINDOW_CLOSED", Refused(() => Judge(requested: 20_000m, now: TakenAt.AddDays(181))));
+    }
+
+    [Theory]
+    [InlineData(0, 0, 1, 10_000, 10_000)]             // nothing refunded, nothing owed: all of it
+    [InlineData(4_000, 0, 1, 6_000, 6_000)]           // what is left of the payment
+    [InlineData(4_000, 49_000, 1, 6_000, 1_000)]      // what the merchant may still owe is less than what is left
+    [InlineData(4_000, 44_000, 1, 6_000, 6_000)]      // exactly as much as is left
+    [InlineData(0, 49_999.99, 1, 10_000, 0.01)]       // one more paisa
+    [InlineData(0, 50_000, 1, 10_000, 0)]             // the merchant owes all it may
+    [InlineData(0, 72_000, 1, 10_000, 0)]             // or more, for disputes the network took back
+    [InlineData(10_000, 0, 1, 0, 0)]                  // all of it is refunded
+    [InlineData(4_000, 0, 180, 6_000, 6_000)]         // the last moment of the time to refund
+    [InlineData(4_000, 0, 180.0001, 6_000, 0)]        // and after it
+    public void WhatCanStillBeRefunded_IsWhatTheRulesWouldLetThrough_AndNotAPaisaMore(
+        decimal alreadyRefunded, decimal owed, double daysAfter, decimal left, decimal most)
+    {
+        var facts = Facts(alreadyRefunded, owed, TakenAt.AddDays(daysAfter));
+
+        var allowance = MerchantRefundRules.Allowance(Policy, facts);
+
+        Assert.Equal((left, most), (allowance.Left.Amount, allowance.Most.Amount));
+        Assert.Equal((Fixtures.Inr, Fixtures.Inr), (allowance.Left.Asset, allowance.Most.Asset));
+        Assert.Equal(TakenAt.AddDays(180), allowance.Until);
+        if (allowance.Most.IsPositive)
+        {
+            MerchantRefundRules.EnsureAllowed(Policy, facts, allowance.Most);
+        }
+
+        Assert.Throws<GatewayRuleException>(
+            () => MerchantRefundRules.EnsureAllowed(Policy, facts, allowance.Most.Add(Money.Smallest(Fixtures.Inr))));
+    }
+
+    [Fact]
+    public void WhatCanStillBeRefunded_IsRoundedDownToWhatTheCurrencyHas()
+    {
+        // A limit in whole paise leaves no fraction in rupees; a currency without decimals shows the rounding.
+        var yen = Asset.Fiat("JPY", 0, "Japanese yen");
+        var facts = new MerchantRefundFacts(new Money(10_000m, yen), TakenAt, 0m, 49_000.5m, TakenAt);
+
+        Assert.Equal(999m, MerchantRefundRules.Allowance(Policy, facts).Most.Amount);
     }
 
     // ---- the refund ----
@@ -238,12 +278,14 @@ public sealed class MerchantRefundTests
         Assert.DoesNotContain("Asha", Assert.Single(MerchantRefundNotifications.ForNewEvents(refund, storedEvents: 0)).Payload, StringComparison.Ordinal);
     }
 
-    private static MerchantRefundFacts Facts(
-        decimal alreadyRefunded = 0m, decimal owed = 0m, decimal requested = 1_000m, DateTimeOffset? now = null) =>
-        Facts(new Money(requested, Fixtures.Inr), alreadyRefunded, owed, now);
+    private static void Judge(decimal requested = 1_000m, decimal alreadyRefunded = 0m, decimal owed = 0m, DateTimeOffset? now = null) =>
+        Judge(new Money(requested, Fixtures.Inr), alreadyRefunded, owed, now);
 
-    private static MerchantRefundFacts Facts(Money requested, decimal alreadyRefunded = 0m, decimal owed = 0m, DateTimeOffset? now = null) =>
-        new(new Money(10_000m, Fixtures.Inr), TakenAt, alreadyRefunded, owed, requested, now ?? TakenAt.AddDays(1));
+    private static void Judge(Money requested, decimal alreadyRefunded = 0m, decimal owed = 0m, DateTimeOffset? now = null) =>
+        MerchantRefundRules.EnsureAllowed(Policy, Facts(alreadyRefunded, owed, now), requested);
+
+    private static MerchantRefundFacts Facts(decimal alreadyRefunded = 0m, decimal owed = 0m, DateTimeOffset? now = null) =>
+        new(new Money(10_000m, Fixtures.Inr), TakenAt, alreadyRefunded, owed, now ?? TakenAt.AddDays(1));
 
     private static MerchantRefund NewRefund(decimal amount = 1_000m, string reason = "Item returned by the customer.")
     {

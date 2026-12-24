@@ -21,6 +21,25 @@ public sealed class InMemoryMerchantLedger(ILedgerStore ledger, InMemoryOrderSto
     public async Task<decimal> OwedAsync(string clientId, AssetId asset, CancellationToken cancellationToken) =>
         MerchantBooks.Owed(await ListEntriesAsync(clientId, cancellationToken), asset);
 
+    public async Task<IReadOnlyList<MerchantOwed>> ListOwingAsync(CancellationToken cancellationToken)
+    {
+        var entries = await ledger.ListAsync(orderId: null, cancellationToken);
+        var owing = new List<MerchantOwed>();
+        foreach (var merchant in entries
+            .Where(entry => entry.OrderId is not null)
+            .Select(entry => (Entry: entry, ClientId: MerchantOf(entry.OrderId!.Value)))
+            .Where(pair => pair.ClientId is not null)
+            .GroupBy(pair => pair.ClientId!, StringComparer.Ordinal)
+            .OrderBy(group => group.Key, StringComparer.Ordinal))
+        {
+            owing.AddRange(MerchantBooks.Balance(MerchantBooks.Movements(merchant.Select(pair => pair.Entry))).OwedToGateway
+                .Where(money => money.IsPositive)
+                .Select(money => new MerchantOwed(merchant.Key, money)));
+        }
+
+        return owing;
+    }
+
     public async Task<IReadOnlyList<JournalEntry>> ListUnattributedAsync(CancellationToken cancellationToken)
     {
         var entries = await ledger.ListAsync(orderId: null, cancellationToken);

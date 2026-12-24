@@ -35,6 +35,12 @@ public enum ChallengeKind
 
     /// <summary>The customer approves a UPI collect request in their UPI app.</summary>
     UpiApproval,
+
+    /// <summary>The customer signs in at their own bank and approves the payment there (netbanking).</summary>
+    BankApproval,
+
+    /// <summary>The customer sends the money from their own bank to the account made for this payment (bank transfer). It is the money arriving that answers.</summary>
+    BankTransfer,
 }
 
 public sealed record AttemptEvent(int Sequence, PaymentAttemptStatus? From, PaymentAttemptStatus To, DateTimeOffset OccurredAt, string Reason);
@@ -278,12 +284,24 @@ public sealed partial class PaymentAttempt
         DeclineCode = code;
     }
 
-    public void Capture(string providerPaymentId, DateTimeOffset now)
+    /// <param name="providerPaymentId">The gateway's identifier for the payment.</param>
+    /// <param name="now">When the gateway captured it: the time of the step in the attempt's history.</param>
+    /// <param name="takenAt">
+    /// When the customer's money was taken, if that was earlier than <paramref name="now"/>. A bank transfer was paid when its money
+    /// reached the bank, which the gateway learns afterwards, and an order is judged on that time, not on when the gateway noticed.
+    /// Null for a payment taken at the moment it was captured, which is every payment but a bank transfer.
+    /// </param>
+    public void Capture(string providerPaymentId, DateTimeOffset now, DateTimeOffset? takenAt = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(providerPaymentId);
+        if (takenAt > now)
+        {
+            throw new ArgumentOutOfRangeException(nameof(takenAt), "Money cannot have been taken after the gateway captured it.");
+        }
+
         MoveTo(PaymentAttemptStatus.Captured, "CAPTURED", now);
         ProviderPaymentId = providerPaymentId;
-        CapturedAt = now;
+        CapturedAt = takenAt ?? now;
     }
 
     /// <summary>The captured payment is now on the order and in the ledger.</summary>

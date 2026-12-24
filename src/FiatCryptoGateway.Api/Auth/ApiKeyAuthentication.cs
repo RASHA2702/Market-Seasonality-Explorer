@@ -47,14 +47,14 @@ public sealed class ApiKeyClient
     /// <summary>
     /// This merchant's own fee terms (merchants only). What is left out stays the gateway's rule (<c>Gateway:Pricing</c>). They are
     /// commercial settings the gateway's operator agrees with the merchant; the merchant can read them (<c>GET /v1/pricing</c>) but
-    /// not change them. M6 moves them into the product.
+    /// not change them.
     /// </summary>
     public MerchantFeeSettings? Fees { get; set; }
 
     /// <summary>
     /// This merchant's own payout schedule (merchants only). What is left out stays the gateway's schedule
     /// (<c>Gateway:Settlement:Schedule</c>). Like the fee terms it is a commercial setting the gateway's operator agrees with the
-    /// merchant: the merchant can read it (<c>GET /v1/settlement/schedule</c>) but not change it. M6 moves it into the product.
+    /// merchant: the merchant can read it (<c>GET /v1/settlement/schedule</c>) but not change it.
     /// </summary>
     public SettlementScheduleSettings? SettlementSchedule { get; set; }
 }
@@ -76,7 +76,13 @@ public sealed class MerchantFeeSettings
 
 public static class ApiPolicies
 {
+    /// <summary>A merchant's API key.</summary>
     public const string Merchant = nameof(ApiClientRole.Merchant);
+
+    /// <summary>A person who signed in for a merchant (<see cref="MerchantAccessService"/>).</summary>
+    public const string MerchantSession = nameof(MerchantSession);
+
+    /// <summary>A reviewer who signed in.</summary>
     public const string Reviewer = nameof(ApiClientRole.Reviewer);
 }
 
@@ -223,24 +229,26 @@ public sealed class ApiKeyOptionsValidator(IOptions<ReviewerAccessOptions> revie
 }
 
 /// <summary>
-/// Authenticates a merchant's <c>Authorization: Bearer &lt;key&gt;</c> by comparing the key's SHA-256 with configured
-/// hashes in constant time. Each key maps to one client ID; every resource is scoped to that client.
+/// Authenticates a merchant's <c>Authorization: Bearer &lt;key&gt;</c>: the key's SHA-256 is compared with the hashes in the settings in
+/// constant time, then looked up among the keys the gateway made for its own merchants. Each key maps to one client ID; every
+/// resource is scoped to that client.
 /// </summary>
 public sealed class ApiKeyAuthenticationHandler(
     IOptionsMonitor<AuthenticationSchemeOptions> options,
     ILoggerFactory logger,
     UrlEncoder encoder,
-    IOptions<ApiKeyOptions> keys)
+    IOptions<ApiKeyOptions> keys,
+    MerchantKeySignIn merchantKeys)
     : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
 {
     public const string SchemeName = "ApiKey";
     public const string ClientIdClaim = "client_id";
 
-    protected override Task<AuthenticateResult> HandleAuthenticateAsync()
+    protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
     {
         if (GatewayAuthentication.BearerToken(Request) is not { } key)
         {
-            return Task.FromResult(AuthenticateResult.NoResult());
+            return AuthenticateResult.NoResult();
         }
 
         var presented = SHA256.HashData(Encoding.UTF8.GetBytes(key));
@@ -248,34 +256,41 @@ public sealed class ApiKeyAuthenticationHandler(
         {
             if (CryptographicOperations.FixedTimeEquals(presented, Convert.FromHexString(client.KeySha256)))
             {
-                var identity = new ClaimsIdentity([new Claim(ClientIdClaim, client.ClientId), new Claim(ClaimTypes.Role, client.Role)], SchemeName);
-                return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName)));
+                return SignedIn(client.ClientId, client.Role);
             }
         }
 
-        return Task.FromResult(AuthenticateResult.Fail("Invalid API key."));
+        // Whatever the merchant's status: a suspended one can still read, refund and answer disputes.
+        return await merchantKeys.FindMerchantAsync(key, Context.RequestAborted) is { } clientId
+            ? SignedIn(clientId, ApiPolicies.Merchant)
+            : AuthenticateResult.Fail("Invalid API key.");
+    }
+
+    private static AuthenticateResult SignedIn(string clientId, string role)
+    {
+        var identity = new ClaimsIdentity([new Claim(ClientIdClaim, clientId), new Claim(ClaimTypes.Role, role)], SchemeName);
+        return AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName));
     }
 }
 
 public static class ApiKeyAuthenticationExtensions
 {
-    /// <summary>Merchants authenticate with API keys; reviewers with the session they open by signing in.</summary>
+    /// <summary>Merchants' systems authenticate with API keys; people, reviewers and merchants alike, with the session they open by signing in.</summary>
     public static IServiceCollection AddGatewayAuthentication(this IServiceCollection services, IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         services.AddOptions<ApiKeyOptions>().Bind(configuration.GetSection(ApiKeyOptions.SectionName)).ValidateOnStart();
         services.AddSingleton<IValidateOptions<ApiKeyOptions>, ApiKeyOptionsValidator>();
-        services.AddSingleton<IMerchantTerms, ConfiguredMerchantTerms>();
+        services.AddSingleton<IConfiguredMerchants, ConfiguredMerchants>();
         services.AddAuthentication(GatewayAuthentication.Scheme)
             .AddPolicyScheme(GatewayAuthentication.Scheme, displayName: null, options =>
-                options.ForwardDefaultSelector = context =>
-                    ReviewerAccessService.IsSessionToken(GatewayAuthentication.BearerToken(context.Request))
-                        ? ReviewerSessionAuthenticationHandler.SchemeName
-                        : ApiKeyAuthenticationHandler.SchemeName)
+                options.ForwardDefaultSelector = context => GatewayAuthentication.SchemeFor(context.Request))
             .AddScheme<AuthenticationSchemeOptions, ApiKeyAuthenticationHandler>(ApiKeyAuthenticationHandler.SchemeName, configureOptions: null)
-            .AddScheme<AuthenticationSchemeOptions, ReviewerSessionAuthenticationHandler>(ReviewerSessionAuthenticationHandler.SchemeName, configureOptions: null);
+            .AddScheme<AuthenticationSchemeOptions, ReviewerSessionAuthenticationHandler>(ReviewerSessionAuthenticationHandler.SchemeName, configureOptions: null)
+            .AddScheme<AuthenticationSchemeOptions, MerchantSessionAuthenticationHandler>(MerchantSessionAuthenticationHandler.SchemeName, configureOptions: null);
         services.AddAuthorizationBuilder()
             .AddPolicy(ApiPolicies.Merchant, policy => policy.RequireRole(ApiPolicies.Merchant))
+            .AddPolicy(ApiPolicies.MerchantSession, policy => policy.RequireRole(ApiPolicies.MerchantSession))
             .AddPolicy(ApiPolicies.Reviewer, policy => policy.RequireRole(ApiPolicies.Reviewer));
         return services;
     }

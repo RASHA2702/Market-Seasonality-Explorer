@@ -1,6 +1,7 @@
 using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Application.Settlement;
 using FiatCryptoGateway.Domain.Settlement;
+using FiatCryptoGateway.Sandbox;
 using Microsoft.Extensions.Options;
 
 namespace FiatCryptoGateway.Tests;
@@ -14,22 +15,24 @@ public sealed class SettlementSchedulesTests
     private const string Own = "client-own";
     private const string Plain = "client-plain";
 
+    private static readonly CancellationToken None = CancellationToken.None;
+
     [Fact]
-    public void WithNothingSet_EveryMerchantIsPaidAtOnce()
+    public async Task WithNothingSet_EveryMerchantIsPaidAtOnce()
     {
         var schedules = Schedules(new SettlementOptions());
 
         Assert.Equal(SettlementSchedule.Standard, schedules.Default);
-        Assert.Equal(SettlementSchedule.Standard, schedules.For(Plain));
-        Assert.Equal(SettlementSchedule.Standard, schedules.For("a-merchant-nobody-has-heard-of"));
+        Assert.Equal(SettlementSchedule.Standard, await schedules.ForAsync(Plain, None));
+        Assert.Equal(SettlementSchedule.Standard, await schedules.ForAsync("a-merchant-nobody-has-heard-of", None));
     }
 
     [Fact]
-    public void TheGatewaysDefault_AppliesToAMerchantWithNoScheduleOfItsOwn()
+    public async Task TheGatewaysDefault_AppliesToAMerchantWithNoScheduleOfItsOwn()
     {
         var schedules = Schedules(Options("Daily", "12:30", 1));
 
-        Assert.Equal(new SettlementSchedule(SettlementMode.Daily, new TimeOnly(12, 30), 1), schedules.For(Plain));
+        Assert.Equal(new SettlementSchedule(SettlementMode.Daily, new TimeOnly(12, 30), 1), await schedules.ForAsync(Plain, None));
     }
 
     [Fact]
@@ -41,35 +44,35 @@ public sealed class SettlementSchedulesTests
     }
 
     [Fact]
-    public void AMerchantsOwnParts_ReplaceOnlyThemselves_AndAnotherMerchantStaysOnTheDefault()
+    public async Task AMerchantsOwnParts_ReplaceOnlyThemselves_AndAnotherMerchantStaysOnTheDefault()
     {
         var own = new Dictionary<string, MerchantScheduleTerms> { [Own] = new(DelayDays: 4) };
         var schedules = Schedules(Options("Daily", "12:30", 1), own);
 
-        Assert.Equal(new SettlementSchedule(SettlementMode.Daily, new TimeOnly(12, 30), 4), schedules.For(Own));
-        Assert.Equal(new SettlementSchedule(SettlementMode.Daily, new TimeOnly(12, 30), 1), schedules.For(Plain));
+        Assert.Equal(new SettlementSchedule(SettlementMode.Daily, new TimeOnly(12, 30), 4), await schedules.ForAsync(Own, None));
+        Assert.Equal(new SettlementSchedule(SettlementMode.Daily, new TimeOnly(12, 30), 1), await schedules.ForAsync(Plain, None));
     }
 
     [Fact]
-    public void AMerchantCanBePaidAtOnce_WhileTheGatewayPaysDaily_AndTheOtherWayRound()
+    public async Task AMerchantCanBePaidAtOnce_WhileTheGatewayPaysDaily_AndTheOtherWayRound()
     {
         var own = new Dictionary<string, MerchantScheduleTerms> { [Own] = new(Mode: SettlementMode.Immediate) };
 
-        Assert.Equal(SettlementMode.Immediate, Schedules(Options("Daily", "12:30", 1), own).For(Own).Mode);
-        Assert.Equal(SettlementMode.Daily, Schedules(Options("Daily", "12:30", 1), own).For(Plain).Mode);
+        Assert.Equal(SettlementMode.Immediate, (await Schedules(Options("Daily", "12:30", 1), own).ForAsync(Own, None)).Mode);
+        Assert.Equal(SettlementMode.Daily, (await Schedules(Options("Daily", "12:30", 1), own).ForAsync(Plain, None)).Mode);
 
         var dailyOwn = new Dictionary<string, MerchantScheduleTerms> { [Own] = new(Mode: SettlementMode.Daily) };
-        Assert.Equal(new SettlementSchedule(SettlementMode.Daily, TimeOnly.MinValue, 0), Schedules(new SettlementOptions(), dailyOwn).For(Own));
-        Assert.Equal(SettlementMode.Immediate, Schedules(new SettlementOptions(), dailyOwn).For(Plain).Mode);
+        Assert.Equal(new SettlementSchedule(SettlementMode.Daily, TimeOnly.MinValue, 0), await Schedules(new SettlementOptions(), dailyOwn).ForAsync(Own, None));
+        Assert.Equal(SettlementMode.Immediate, (await Schedules(new SettlementOptions(), dailyOwn).ForAsync(Plain, None)).Mode);
     }
 
     [Fact]
-    public void ABlankMerchant_IsRefused()
+    public async Task ABlankMerchant_IsRefused()
     {
         var schedules = Schedules(new SettlementOptions());
 
-        Assert.Throws<ArgumentException>(() => schedules.For(" "));
-        Assert.Throws<ArgumentNullException>(() => schedules.For(null!));
+        await Assert.ThrowsAsync<ArgumentException>(() => schedules.ForAsync(" ", None));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => schedules.ForAsync(null!, None));
     }
 
     [Fact]
@@ -138,11 +141,9 @@ public sealed class SettlementSchedulesTests
     };
 
     private static SettlementSchedules Schedules(SettlementOptions options, IReadOnlyDictionary<string, MerchantScheduleTerms>? own = null) =>
-        new(Microsoft.Extensions.Options.Options.Create(options), new FakeTerms(own ?? new Dictionary<string, MerchantScheduleTerms>()));
-
-    private sealed class FakeTerms(IReadOnlyDictionary<string, MerchantScheduleTerms> schedules) : IMerchantTerms
-    {
-        public MerchantTerms Find(string clientId) =>
-            schedules.TryGetValue(clientId, out var schedule) ? new MerchantTerms(Domain.Pricing.MerchantFeeTerms.None, schedule) : MerchantTerms.Standard;
-    }
+        new(
+            Microsoft.Extensions.Options.Options.Create(options),
+            new MerchantDirectory(
+                new ScheduleTerms((own ?? new Dictionary<string, MerchantScheduleTerms>()).ToDictionary(entry => entry.Key, entry => entry.Value)),
+                new InMemoryMerchantStore()));
 }

@@ -56,10 +56,24 @@ done
 mkdir -p "$dir"
 find "$dir" -maxdepth 1 -name 'gateway-*.partial' -type f -delete   # left by an interrupted run
 
-# Rows are only ever added to these tables, so a complete dump holds at least as many as there were when it started
-# and at most as many as when it finished.
-tables=(ledger.journal_entry ledger.journal_line gateway.order_event gateway.review_action
-        gateway.settlement_wallet_action ops.reviewer_access_event ops.reconciliation_run ops.schema_migration)
+# Rows are only ever added to some tables, so a complete dump holds at least as many of those as there were when it started
+# and at most as many as when it finished. The database says which tables they are, so that a new one is never left out: every
+# table that refuses to have a row deleted, and the list of migrations.
+only_added_to() {
+  psql -qXAt -d "$1" -c "
+    SELECT format('%I.%I', space.nspname, kept.relname)
+      FROM pg_trigger AS rule
+      JOIN pg_class AS kept ON kept.oid = rule.tgrelid
+      JOIN pg_namespace AS space ON space.oid = kept.relnamespace
+     WHERE rule.tgfoid = 'ops.reject_history_change()'::regprocedure
+       AND (rule.tgtype::integer & 8) = 8 -- it runs when a row is deleted
+     UNION SELECT 'ops.schema_migration'
+     ORDER BY 1"
+}
+only_added="$(only_added_to "$PGDATABASE")"
+mapfile -t tables <<< "$only_added"
+[[ " ${tables[*]} " == *" ledger.journal_entry "* && " ${tables[*]} " == *" ledger.journal_line "* ]] ||
+  fail "the database does not protect its ledger from deletions; the tables it protects: ${tables[*]}"
 count_rows() {
   local query="" table
   for table in "${tables[@]}"; do query+="${query:+ UNION ALL }SELECT (SELECT count(*) FROM ${table})"; done
@@ -83,6 +97,9 @@ for i in "${!tables[@]}"; do
   (( got[i] >= was[i] && got[i] <= then[i] )) ||
     fail "the restored copy has ${got[i]} rows in ${tables[i]}; the database had ${was[i]} to ${then[i]}"
 done
+[[ "$(only_added_to "$check_db")" == "$only_added" ]] ||
+  fail "the restored copy does not protect the same tables from deletions as the database"
+log "compared the ${#tables[@]} tables that rows are only added to"
 schema="$(psql -qXAt -d "$check_db" -c 'SELECT max(version) FROM ops.schema_migration')"
 
 age "${recipients[@]}" --output "$scratch/$name" "$scratch/backup.dump"

@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Application.OnRamp;
 using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Domain;
@@ -48,12 +49,12 @@ public sealed record PaymentAttemptView(
 
 /// <summary>
 /// What one background sweep did: attempts ended for running out of time, approved payments captured, captured payments
-/// recorded on their orders, approvals given up after they could not be captured for too long, and items that failed
-/// and will be retried.
+/// recorded on their orders, approvals given up after they could not be captured for too long, items that failed
+/// and will be retried, and the steps taken on the bank's credits (one kept, decided, applied to its payment or sent back).
 /// </summary>
-public sealed record SweepResult(int Expired, int Captured, int Recorded, int Lapsed, int Failed)
+public sealed record SweepResult(int Expired, int Captured, int Recorded, int Lapsed, int Failed, int Credits = 0)
 {
-    public int Total => Expired + Captured + Recorded + Lapsed + Failed;
+    public int Total => Expired + Captured + Recorded + Lapsed + Failed + Credits;
 }
 
 /// <summary>
@@ -68,10 +69,12 @@ public sealed record SweepResult(int Expired, int Captured, int Recorded, int La
 /// </remarks>
 public sealed partial class PaymentProcessor(
     IPaymentAttemptStore attempts,
+    IBankCreditStore credits,
     IOrderStore orders,
     OnRampService onRamp,
     PaymentRailSet rails,
     PaymentRiskEvaluator risk,
+    MerchantDirectory merchants,
     IOrderLocks locks,
     IOptions<ProcessorOptions> options,
     TimeProvider time,
@@ -108,6 +111,9 @@ public sealed partial class PaymentProcessor(
                 throw new GatewayRuleException("ORDER_NOT_PAYABLE", "This order can no longer be paid.");
             }
 
+            // A merchant stopped since it made the order takes no new payment. One the customer had already started goes on.
+            await merchants.RequireActiveAsync(order.ClientId, cancellationToken);
+
             var existing = await attempts.ListForOrderAsync(orderId, cancellationToken);
             if (existing.Any(other => other.WasCaptured))
             {
@@ -120,12 +126,23 @@ public sealed partial class PaymentProcessor(
                 throw new GatewayRuleException("PAYMENT_IN_PROGRESS", "A payment for this order is being completed. Please wait a moment.");
             }
 
+            // Money was matched to a bank transfer and is being applied to it: it is never replaced, so no other attempt can start.
+            foreach (var transfer in existing.Where(other => other.IsPending && other.Method == PaymentMethod.BankTransfer))
+            {
+                if (await credits.FindMatchedForAttemptAsync(transfer.AttemptId, cancellationToken) is not null)
+                {
+                    throw new GatewayRuleException("PAYMENT_IN_PROGRESS", "A payment for this order is being completed. Please wait a moment.");
+                }
+            }
+
             if (existing.Count >= options.Value.MaxAttemptsPerOrder)
             {
                 throw new GatewayRuleException("TOO_MANY_ATTEMPTS", "There have been too many payment attempts for this order. Please start again from the merchant.");
             }
 
-            var window = TimeSpan.FromMinutes(options.Value.AttemptWindowMinutes);
+            // A bank transfer is sent from the customer's own bank, which takes longer than typing a card, so it has its own window.
+            var window = TimeSpan.FromMinutes(
+                input.Method == PaymentMethod.BankTransfer ? options.Value.TransferWindowMinutes : options.Value.AttemptWindowMinutes);
             var untilDeadline = order.PaymentDeadline - now;
 
             // The risk rules judge the payment before the network is asked, so a refusal always means nothing was charged.
@@ -181,7 +198,8 @@ public sealed partial class PaymentProcessor(
             attempt = found is not null && found.OrderId == orderId
                 ? found
                 : throw new ResourceNotFoundException("ATTEMPT_NOT_FOUND", "That payment attempt does not exist.");
-            if (attempt.Status != PaymentAttemptStatus.AwaitingAuthentication)
+            // A bank transfer is paid by the money arriving, which the sweep reads; the customer answers nothing, so this only reports it.
+            if (attempt.Status != PaymentAttemptStatus.AwaitingAuthentication || attempt.Method == PaymentMethod.BankTransfer)
             {
                 return PaymentAttemptView.From(attempt);
             }
@@ -226,9 +244,9 @@ public sealed partial class PaymentProcessor(
     }
 
     /// <summary>
-    /// Finishes what a crash or an outage left half done: ends attempts that ran out of time, captures payments the
-    /// network approved, and records captured payments on their orders. Every step is safe to repeat, and one failing
-    /// item never stops the others.
+    /// Finishes what a crash or an outage left half done: reads the money the bank reports and applies it to the bank transfers
+    /// it pays, ends attempts that ran out of time, captures payments the network approved, and records captured payments on
+    /// their orders. Every step is safe to repeat, and one failing item never stops the others.
     /// </summary>
     public async Task<SweepResult> SweepAsync(CancellationToken cancellationToken)
     {
@@ -252,6 +270,11 @@ public sealed partial class PaymentProcessor(
             }
         }
 
+        // The bank's money is read before any attempt is ended for running out of time, so the time the bank says a credit arrived
+        // decides whether it was in time, and a credit that was is not lost to an attempt that was ended a moment before it was seen.
+        var credited = await SweepCreditsAsync(batch, cancellationToken);
+        failed += credited.Failed;
+
         foreach (var due in await attempts.ListPendingExpiredAsync(now, batch, cancellationToken))
         {
             Tally(await SweepOneAsync(due, ExpireAsync, cancellationToken), ref expired);
@@ -268,7 +291,7 @@ public sealed partial class PaymentProcessor(
             Tally(await SweepOneAsync(unrecorded, RecordCapturedAsync, cancellationToken), ref recorded);
         }
 
-        return new SweepResult(expired, captured, recorded, lapsed, failed);
+        return new SweepResult(expired, captured, recorded, lapsed, failed, credited.Steps);
     }
 
     private enum Swept
@@ -330,7 +353,7 @@ public sealed partial class PaymentProcessor(
     private async Task CaptureAsync(PaymentAttempt attempt, IPaymentRail rail, CancellationToken cancellationToken)
     {
         var capturedAt = await rail.CaptureAsync(attempt.RailReference!, attempt.Amount, cancellationToken);
-        attempt.Capture(PaymentIdentifiers.Payment(attempt.AttemptId), capturedAt);
+        attempt.Capture(PaymentIdentifiers.Payment(attempt.AttemptId), capturedAt, await TakenAtAsync(attempt, capturedAt, cancellationToken));
         await attempts.SaveAsync(attempt, cancellationToken);
     }
 
@@ -452,6 +475,12 @@ public sealed partial class PaymentProcessor(
                 return Swept.Skipped;
             }
 
+            // Money was matched to this bank transfer: it is applied to it, and the payment is not left to time out.
+            if (current.Method == PaymentMethod.BankTransfer && await credits.FindMatchedForAttemptAsync(current.AttemptId, cancellationToken) is not null)
+            {
+                return Swept.Skipped;
+            }
+
             current.Expire(DeclineCodes.TimedOut, now);
             await attempts.SaveAsync(current, cancellationToken);
             return Swept.Done;
@@ -476,11 +505,16 @@ public sealed partial class PaymentProcessor(
             attempt = current;
             var now = time.GetUtcNow();
             var lapse = TimeSpan.FromHours(options.Value.AuthorizationLapseHours);
+
+            // A bank transfer is never given up this way: its money has already arrived and is matched to it, so capturing it is
+            // retried (and flagged by the stuck-payment alert) until it is applied, however long that takes.
             try
             {
                 await CaptureAsync(attempt, rails.Require(attempt.Method), cancellationToken);
             }
-            catch (Exception exception) when (exception is not OperationCanceledException && now - attempt.UpdatedAt >= lapse)
+            catch (Exception exception) when (exception is not OperationCanceledException
+                && now - attempt.UpdatedAt >= lapse
+                && attempt.Method != PaymentMethod.BankTransfer)
             {
                 // Retried for the whole lapse period without success: stop, and leave it for a person to check against
                 // the network's own report. The copy in memory may be ahead of what is stored, so reload it first.

@@ -1,4 +1,4 @@
-using FiatCryptoGateway.Application.Reviewers;
+using FiatCryptoGateway.Application.Access;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -48,7 +48,7 @@ public sealed class StartupSettingsTests
 
     [Theory]
     [InlineData("Gateway:Compliance:Countries", "IND")]
-    [InlineData("Gateway:Webhooks:LeaseSeconds", "100")] // shorter than a batch of timeouts
+    [InlineData("Gateway:Webhooks:LeaseSeconds", "39")] // a notification that times out leaves too little to record it
     [InlineData("Gateway:Reconciliation:TimeZone", "Mars/Olympus_Mons")]
     [InlineData("Gateway:Reconciliation:RunAfterHour", "25")]
     [InlineData("Gateway:Settlement:CoolingOffHours", "-1")]
@@ -57,6 +57,8 @@ public sealed class StartupSettingsTests
     [InlineData("Gateway:ApiKeys:Clients:0:CheckoutReturnUrl", "http://merchant.example/return")]
     [InlineData("Gateway:Review:Reviewers:0:TotpSecret", "ABCDEFGH")]                          // far shorter than 160 bits
     [InlineData("Gateway:Review:SessionIdleMinutes", "0")]
+    [InlineData("Gateway:MerchantSignIn:SessionIdleMinutes", "0")]
+    [InlineData("Gateway:MerchantSignIn:InvitationDays", "31")]
     [InlineData("Gateway:Alerts:To", "ops@example.com")]                                         // no sender or mail server
     [InlineData("Gateway:Alerts:CheckIntervalMinutes", "0")]
     [InlineData("Gateway:Proxy:TrustedNetworks", "0.0.0.0/0")]                                  // trusting everyone lets anyone spoof
@@ -65,6 +67,7 @@ public sealed class StartupSettingsTests
     [InlineData("Gateway:Settlement:Networks", "polygon,mars")]
     [InlineData("Gateway:Fiat:Provider", "7")]                                                   // a number that is no provider
     [InlineData("Gateway:Processor:AttemptWindowMinutes", "0")]
+    [InlineData("Gateway:Processor:TransferWindowMinutes", "0")]
     [InlineData("Gateway:Processor:AuthenticationTries", "11")]
     [InlineData("Gateway:Processor:MaxAttemptsPerOrder", "0")]
     [InlineData("Gateway:Processor:StuckAfterSeconds", "1")]
@@ -268,6 +271,17 @@ public sealed class StartupSettingsTests
         Validate(
             ("Gateway:ApiKeys:Clients:0:WebhookUrl", "http://localhost:9000/hooks"),
             ("Gateway:ApiKeys:Clients:0:WebhookSecret", WebhookSecret));
+    }
+
+    [Fact]
+    public void MerchantsOwnLocalUrls_AreOnlyForAGatewayOnOnesOwnMachine()
+    {
+        Validate(("Gateway:MerchantSettings:AllowLocalUrls", "true"));
+
+        var exception = Assert.Throws<OptionsValidationException>(() => Validate(
+            ("Gateway:MerchantSettings:AllowLocalUrls", "true"), ("Gateway:Checkout:BaseUrl", "https://pay.example.com")));
+
+        Assert.Contains("Gateway:MerchantSettings:AllowLocalUrls is only for a gateway on your own machine", exception.Message, StringComparison.Ordinal);
     }
 
     [Fact]

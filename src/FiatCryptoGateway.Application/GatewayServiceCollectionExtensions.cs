@@ -43,10 +43,32 @@ public static class GatewayServiceCollectionExtensions
         // the whole microsecond, as the database keeps it; a test may register its own clock first.
         services.TryAddSingleton<TimeProvider>(new MicrosecondTimeProvider(TimeProvider.System));
 
-        // Each merchant's own terms. Everyone is on the standard rules unless the host registers something that knows better
-        // (the API reads them from each merchant's client settings).
-        services.TryAddSingleton<Merchants.IMerchantTerms, Merchants.StandardMerchantTerms>();
+        services.AddSingleton<IValidateOptions<Secrets.SecretsOptions>, Secrets.SecretsOptionsValidator>();
+        services.AddOptions<Secrets.SecretsOptions>().Bind(configuration.GetSection(Secrets.SecretsOptions.SectionName)).ValidateOnStart();
+        services.AddSingleton<Secrets.SecretProtector>();
+        services.AddSingleton<Secrets.ISecretStore>(provider => provider.GetRequiredService<Merchants.IMerchantStore>());
+        services.AddSingleton<Secrets.SecretRenewal>();
+
+        // Who the merchants are. Any ID is a merchant on the standard rules unless the host registers something that knows better
+        // (the API reads them from its settings).
+        services.TryAddSingleton<Merchants.IConfiguredMerchants, Merchants.AnyMerchant>();
+        services.AddSingleton<Merchants.MerchantDirectory>();
+        services.AddSingleton<Ports.IMerchantWebhookTargets, Merchants.MerchantWebhookTargets>();
+        services.AddSingleton<Merchants.MerchantRegistry>();
+        services.AddSingleton<Merchants.MerchantKeySignIn>();
         services.AddSingleton<Merchants.MerchantAccountService>();
+        services.AddSingleton<Merchants.MerchantPaymentService>();
+        services.AddSingleton<IValidateOptions<Merchants.MerchantAccessOptions>, Merchants.MerchantAccessOptionsValidator>();
+        services.AddOptions<Merchants.MerchantAccessOptions>()
+            .Bind(configuration.GetSection(Merchants.MerchantAccessOptions.SectionName))
+            .ValidateOnStart();
+        services.AddSingleton<Merchants.MerchantAccessService>();
+        services.AddSingleton<IValidateOptions<Merchants.MerchantSettingsOptions>, Merchants.MerchantSettingsOptionsValidator>();
+        services.AddOptions<Merchants.MerchantSettingsOptions>()
+            .Bind(configuration.GetSection(Merchants.MerchantSettingsOptions.SectionName))
+            .ValidateOnStart();
+        services.AddSingleton<Merchants.MerchantOwnSettings>();
+        services.AddSingleton<Merchants.BusinessVerification>();
         services.AddSingleton<Ports.ICustomerVolumeSource>(provider => provider.GetRequiredService<Ports.IOrderStore>());
         services.AddSingleton<ComplianceScreeningService>();
         services.AddSingleton(provider => new OnRampProviders(
@@ -76,6 +98,7 @@ public static class GatewayServiceCollectionExtensions
             .ValidateOnStart();
         services.AddSingleton<Payouts.PayoutDestinationService>();
         services.AddSingleton<Alerts.IAlertCheck, Payouts.PayoutDestinationAlertChecks>();
+        services.AddSingleton<Alerts.IAlertCheck, Merchants.BusinessCheckAlertChecks>();
 
         // The gateway's own payment processor. Which provider the order flow uses is chosen by Gateway:Fiat:Provider;
         // rails register with the sandbox providers, and the guard below refuses to start if any is not a sandbox rail.
@@ -104,6 +127,9 @@ public static class GatewayServiceCollectionExtensions
         services.AddSingleton<Payments.MerchantRefundService>();
         services.AddSingleton<Payments.CardDisputeService>();
         services.AddSingleton<Alerts.IAlertCheck, Payments.CardPaymentAlertChecks>();
+        services.AddSingleton<Alerts.IAlertCheck, Payments.BankTransferAlertChecks>();
+        services.AddSingleton<Alerts.IAlertCheck, Merchants.MerchantDebtAlertChecks>();
+        services.AddSingleton<Alerts.IAlertCheck, OnRamp.OrderPayoutAlertChecks>();
         services.AddSingleton<IValidateOptions<Reconciliation.ReconciliationOptions>, Reconciliation.ReconciliationOptionsValidator>();
         services.AddOptions<Reconciliation.ReconciliationOptions>()
             .Bind(configuration.GetSection(Reconciliation.ReconciliationOptions.SectionName))

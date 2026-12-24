@@ -21,10 +21,11 @@ public static class PricingEndpoints
     }
 
     /// <summary>The merchant's own terms laid over the gateway's rules, which is what its next quote will use.</summary>
-    private static PricingResponse GetPricing(ClaimsPrincipal user, IOptions<PricingOptions> pricing, IMerchantTerms terms, AssetCatalog catalog)
+    private static async Task<PricingResponse> GetPricing(
+        ClaimsPrincipal user, IOptions<PricingOptions> pricing, MerchantDirectory merchants, AssetCatalog catalog, CancellationToken cancellationToken)
     {
         var clientId = user.GetClientId();
-        var fees = terms.Find(clientId).Fees;
+        var fees = (await merchants.TermsAsync(clientId, cancellationToken)).Fees;
         return PricingResponse.From(fees.ApplyTo(pricing.Value.ToPolicy(catalog), clientId), fees.IsCustom);
     }
 }

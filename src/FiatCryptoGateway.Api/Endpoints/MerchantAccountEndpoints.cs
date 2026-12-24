@@ -19,17 +19,32 @@ public static class MerchantAccountEndpoints
         api.MapGet("/balance", GetBalance);
         api.MapGet("/statement", GetStatement);
         api.MapGet("/settlement/schedule", GetSettlementSchedule);
+
+        // The compliance officer's view across merchants. Reviewers only look: they cannot record a repayment or write a debt off yet.
+        var review = app.MapGroup("/v1/review/merchants").RequireAuthorization(ApiPolicies.Reviewer).AddEndpointFilter<GatewayErrorFilter>();
+        review.MapGet("/owing", ListOwingForReview);
         return app;
     }
 
-    /// <summary>The schedule the merchant is paid on: its own terms laid over the gateway's, which is what its next payment will use.</summary>
-    private static SettlementScheduleResponse GetSettlementSchedule(ClaimsPrincipal user, SettlementSchedules schedules, IMerchantTerms terms)
+    /// <summary>The merchants that owe the gateway money, the one that has owed longest first.</summary>
+    private static async Task<IEnumerable<OwingMerchantResponse>> ListOwingForReview(
+        MerchantAccountService accounts, MerchantDirectory merchants, CancellationToken cancellationToken)
     {
-        var clientId = user.GetClientId();
-        return SettlementScheduleResponse.From(schedules.For(clientId), terms.Find(clientId).Schedule.IsCustom);
+        var owing = await accounts.ListOwingAsync(nothingWaitingOnly: false, cancellationToken);
+        var names = await merchants.NamesAsync(owing.Select(view => view.ClientId), cancellationToken);
+        return owing.Select(view => OwingMerchantResponse.From(view, names[view.ClientId]));
     }
 
-    private static async Task<MerchantBalanceResponse> GetBalance(ClaimsPrincipal user, MerchantAccountService accounts, CancellationToken cancellationToken) =>
+    /// <summary>The schedule the merchant is paid on: its own terms laid over the gateway's, which is what its next payment will use.</summary>
+    private static async Task<SettlementScheduleResponse> GetSettlementSchedule(
+        ClaimsPrincipal user, SettlementSchedules schedules, MerchantDirectory merchants, CancellationToken cancellationToken)
+    {
+        var clientId = user.GetClientId();
+        var terms = await merchants.TermsAsync(clientId, cancellationToken);
+        return SettlementScheduleResponse.From(await schedules.ForAsync(clientId, cancellationToken), terms.Schedule.IsCustom);
+    }
+
+    internal static async Task<MerchantBalanceResponse> GetBalance(ClaimsPrincipal user, MerchantAccountService accounts, CancellationToken cancellationToken) =>
         MerchantBalanceResponse.From(await accounts.GetBalanceAsync(user.GetClientId(), cancellationToken));
 
     /// <summary>
@@ -37,7 +52,7 @@ public static class MerchantAccountEndpoints
     /// daily report): the last 30 days unless asked. <paramref name="limit"/> movements (100 unless asked, 1 to 500) after the
     /// first <paramref name="skip"/>.
     /// </summary>
-    private static async Task<StatementResponse> GetStatement(
+    internal static async Task<StatementResponse> GetStatement(
         string? from,
         string? to,
         int? skip,

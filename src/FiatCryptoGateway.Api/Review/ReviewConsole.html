@@ -6,31 +6,7 @@
 <meta name="robots" content="noindex, nofollow">
 <title>Compliance console</title>
 <style nonce="__NONCE__">
-:root { color-scheme: light dark; --bg: #f3f4f6; --card: #ffffff; --text: #15171c; --muted: #5a6170; --line: #dfe2e8; --accent: #1d4ed8; --on-accent: #ffffff; --ok: #0f7a45; --warn: #8a4b00; --danger: #b42318; --chip: #eef1f6; }
-@media (prefers-color-scheme: dark) { :root { --bg: #0e1014; --card: #171a20; --text: #eef0f4; --muted: #a3a9b5; --line: #2b303a; --accent: #6d94ff; --on-accent: #0a0c10; --ok: #45c98b; --warn: #f2b25c; --danger: #ff8a80; --chip: #222733; } }
-* { box-sizing: border-box; }
-[hidden] { display: none !important; } /* a class's display must never reveal a hidden element */
-body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif; }
-.bar { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; padding: 12px 20px; background: var(--card); border-bottom: 1px solid var(--line); }
-.brand { font-weight: 700; }
-.tag { margin-left: 8px; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); font-size: 12px; font-weight: 600; }
-.session { display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 13px; }
-main { max-width: 1080px; margin: 0 auto; padding: 20px 16px 48px; }
-.card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 20px; margin-bottom: 16px; }
-.narrow { max-width: 440px; margin: 48px auto; }
-h1 { margin: 0 0 8px; font-size: 22px; }
-h2 { margin: 0 0 4px; font-size: 18px; }
-h3 { margin: 16px 0 6px; font-size: 14px; }
-.lead { margin: 0 0 14px; color: var(--muted); }
-label { display: block; font-weight: 600; margin: 10px 0 4px; }
-input, textarea { width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--text); font: inherit; }
-textarea { resize: vertical; }
-button { padding: 9px 14px; border: 0; border-radius: 10px; background: var(--accent); color: var(--on-accent); font: inherit; font-weight: 600; cursor: pointer; }
-button.secondary { background: transparent; color: var(--text); border: 1px solid var(--line); }
-button.danger { background: var(--danger); color: #ffffff; }
-button:disabled { opacity: 0.6; cursor: progress; }
-:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-.error { color: var(--danger); margin: 8px 0 0; }
+/* __COMMON_STYLE__ */
 .summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 8px; }
 .tile { display: block; padding: 14px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; color: var(--text); text-decoration: none; }
 .tile .count { display: block; font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -39,42 +15,24 @@ button:disabled { opacity: 0.6; cursor: progress; }
 .tile.attention { border-color: var(--warn); }
 .tile .count.good { color: var(--ok); }
 .tile .count.bad { color: var(--danger); }
-.updated { margin: 0 0 14px; color: var(--muted); font-size: 13px; }
-.item { border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-top: 10px; }
 .item.overdue { border-color: var(--danger); }
-.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .amount { font-size: 17px; font-weight: 700; }
-.muted { color: var(--muted); }
-.badge { white-space: nowrap; padding: 2px 8px; border-radius: 999px; background: var(--chip); font-size: 12px; font-weight: 600; }
-.badge.warn { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); }
-.badge.ok { background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); }
-dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 10px 0; font-size: 14px; }
-dt { color: var(--muted); }
-dd { margin: 0; overflow-wrap: anywhere; }
-code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
 .chip { padding: 2px 8px; border-radius: 6px; background: var(--chip); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
 .decisions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .decision-form { margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--line); }
 .decision-form .row { margin-top: 10px; }
-details { margin-top: 8px; }
-summary { cursor: pointer; color: var(--accent); font-weight: 600; }
-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: break-word; }
-th { color: var(--muted); font-weight: 600; }
-.empty { color: var(--muted); margin: 8px 0 0; }
 .inline-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin: 0 0 8px; }
 .inline-form label { margin: 0; }
 .inline-form input { width: auto; }
-.table-scroll { overflow-x: auto; }
-.who { font-weight: 600; color: var(--text); }
 ul.plain { list-style: none; margin: 8px 0 0; padding: 0; }
 ul.plain li { padding: 6px 0; border-bottom: 1px solid var(--line); }
 ul.plain li:last-child { border-bottom: 0; }
-.notice { margin: 0 0 14px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--muted); font-size: 14px; }
-.notice.warn { border-color: var(--warn); color: var(--text); }
-.notice.warn strong { color: var(--warn); }
 .answer { margin: 8px 0 0; padding: 10px 12px; border-radius: 10px; background: var(--chip); white-space: pre-wrap; overflow-wrap: anywhere; }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0 16px; }
+.account-title { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 24px 0 0; font-size: 16px; }
+.account-title button { margin-left: auto; font-size: 13px; }
+td button { padding: 4px 10px; font-size: 13px; }
 </style>
 </head>
 <body data-time-zone="__TIME_ZONE__" data-sandbox="__SANDBOX__">
@@ -89,6 +47,7 @@ ul.plain li:last-child { border-bottom: 0; }
 <main>
   <section class="card narrow" id="sign-in">
     <h1>Sign in</h1>
+    <p class="notice" id="sign-in-said" role="status" hidden></p>
     <p class="lead">Use your reviewer username and password, and the 6-digit code your authenticator app shows now. Reloading the page, signing out or 30 minutes without activity ends the session.</p>
     <form id="sign-in-form">
       <label for="username">Username</label>
@@ -97,7 +56,7 @@ ul.plain li:last-child { border-bottom: 0; }
       <input id="password" name="password" type="password" autocomplete="current-password" maxlength="128" required>
       <label for="code">Code from your authenticator app</label>
       <input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" maxlength="7" required>
-      <p class="error" id="sign-in-error" role="alert" hidden></p>
+      <p class="error" role="alert" hidden></p>
       <p><button type="submit">Sign in</button></p>
     </form>
   </section>
@@ -112,9 +71,13 @@ ul.plain li:last-child { border-bottom: 0; }
       <a class="tile" href="#frozen"><span class="count" id="count-frozen">0</span><span class="label">Frozen payments</span><span class="hint"></span></a>
       <a class="tile" href="#disputes"><span class="count" id="count-disputes">0</span><span class="label">Card disputes going</span><span class="hint" id="hint-disputes"></span></a>
       <a class="tile" href="#refunds"><span class="count" id="count-refunds">0</span><span class="label">Refunds not confirmed</span><span class="hint" id="hint-refunds"></span></a>
+      <a class="tile" href="#bank-credits"><span class="count" id="count-bank-credits">0</span><span class="label">Bank money waiting</span><span class="hint" id="hint-bank-credits"></span></a>
+      <a class="tile" href="#owing"><span class="count" id="count-owing">0</span><span class="label">Merchants that owe</span><span class="hint" id="hint-owing"></span></a>
       <a class="tile" href="#reconciliation"><span class="count" id="count-differences">0</span><span class="label">Reconciliation differences</span><span class="hint"></span></a>
       <a class="tile" href="#failed"><span class="count" id="count-failed">0</span><span class="label">Failed notifications</span><span class="hint"></span></a>
+      <a class="tile" href="#merchants"><span class="count" id="count-merchants">0</span><span class="label">Merchants</span><span class="hint" id="hint-merchants"></span></a>
       <div class="tile"><span class="count" id="ledger-state">–</span><span class="label">Ledger</span><span class="hint"></span></div>
+      <div class="tile"><span class="count" id="merchants-books-state">–</span><span class="label">Merchants’ books</span><span class="hint" id="hint-merchants-books"></span></div>
       <a class="tile" href="#system"><span class="count" id="count-open">0</span><span class="label">Open problems</span><span class="hint" id="hint-open"></span></a>
       <a class="tile" href="#system"><span class="count" id="backup-state">–</span><span class="label">Last backup</span><span class="hint" id="hint-backup"></span></a>
     </nav>
@@ -123,7 +86,7 @@ ul.plain li:last-child { border-bottom: 0; }
 
     <section class="card" id="held">
       <h2>Held payments</h2>
-      <p class="lead">Paid (by card or UPI, or in crypto), and waiting for your decision, longest first. Approving lets the payment settle to the merchant. Rejecting holds the money until you record the report you filed. A card or UPI payment held only by the risk rules (reasons starting RISK_) can instead be refunded to the customer at once.</p>
+      <p class="lead">Paid in rupees (by card, UPI, netbanking or bank transfer) or in crypto, and waiting for your decision, longest first. Approving lets the payment settle to the merchant. Rejecting holds the money until you record the report you filed. A payment in rupees held only by the risk rules (reasons starting RISK_) can instead be refunded to the customer at once.</p>
       <div id="held-list"></div>
     </section>
 
@@ -147,7 +110,7 @@ ul.plain li:last-child { border-bottom: 0; }
 
     <section class="card" id="frozen">
       <h2>Frozen payments</h2>
-      <p class="lead">Money from rejected payments (card, UPI or crypto), frozen and reported. Release it for refund only when that is allowed.</p>
+      <p class="lead">Money from rejected payments, in rupees or in crypto, frozen and reported. Release it for refund only when that is allowed.</p>
       <div id="frozen-list"></div>
     </section>
 
@@ -163,14 +126,31 @@ ul.plain li:last-child { border-bottom: 0; }
     </section>
 
     <section class="card" id="refunds">
-      <h2>Refunds waiting for the card network</h2>
-      <p class="lead">Refunds merchants asked for that the card network has not yet confirmed, longest first. The gateway sends them again by itself, so nothing here needs a decision<span id="refund-mark-note"></span>.</p>
+      <h2>Refunds waiting for the payment network</h2>
+      <p class="lead">Refunds merchants asked for that the payment network has not yet confirmed, longest first. The gateway sends them again by itself, so nothing here needs a decision<span id="refund-mark-note"></span>.</p>
       <div id="refund-list"></div>
+    </section>
+
+    <section class="card" id="bank-credits">
+      <h2>Bank transfers waiting</h2>
+      <p class="lead">Money that arrived by bank transfer and is not finished with: still to be matched, paying an order that is not yet completed, or waiting to go back to its sender. The gateway handles all of it by itself, so nothing here needs a decision. The money that arrived first comes first, and money that has waited long enough to be reported is marked.</p>
+      <div id="bank-credit-list"></div>
+      <details>
+        <summary id="bank-returned-summary">Recently sent back</summary>
+        <p class="lead">The latest money the gateway sent back to its sender, the last first.</p>
+        <div id="bank-returned-list"></div>
+      </details>
+    </section>
+
+    <section class="card" id="owing">
+      <h2>Merchants that owe the gateway</h2>
+      <p class="lead">Merchants that owe the gateway money: a refund it paid after the merchant was paid, or a card dispute the network took back. What a merchant owes is taken out of its next settlement, so a merchant with a payment waiting needs nothing from you. One with nothing waiting has nothing to take it from, and is marked once it has owed <span id="owing-mark-note"></span>; the alert email says so too. The merchant that has owed longest comes first. You cannot record a repayment or write a debt off yet, so a debt stays until a settlement takes it.</p>
+      <div id="owing-list"></div>
     </section>
 
     <section class="card" id="reconciliation">
       <h2>Reconciliation</h2>
-      <p class="lead">Differences between providers' daily reports and the books, from the latest run of each day. "Not in our books" usually means a customer paid but the order did not move.</p>
+      <p class="lead">Differences between providers' daily reports and the books, from the latest run of each day (the bank’s statement is checked against the record of each bank transfer instead). "Not in our books" usually means a customer paid but the order did not move.</p>
       <form class="inline-form" id="reconcile-form">
         <label for="reconcile-day">Reconcile a finished day</label>
         <input id="reconcile-day" type="date" required>
@@ -184,6 +164,31 @@ ul.plain li:last-child { border-bottom: 0; }
       <h2>Failed notifications</h2>
       <p class="lead">Merchant notifications the gateway gave up on in the last 7 days. Sending again tries once more now; it may arrive after newer notifications, so merchants should go by its sequence number.</p>
       <div id="failed-list"></div>
+    </section>
+
+    <section class="card" id="merchants">
+      <h2>Merchants</h2>
+      <p class="lead">Everyone with an account here. To take on a merchant, open its account and make it a link to set up its sign-in with. It then sends its business to be checked: you decide where the answer is not clear, and activate the merchant when it may take payments. The newest account comes first; merchants kept in the gateway’s settings come last, and are changed there.</p>
+      <div id="merchant-list"></div>
+      <p class="error" id="merchant-error" role="alert" hidden></p>
+      <div id="merchant-link" aria-live="polite"></div>
+      <div id="merchant-account"></div>
+      <details id="open-account">
+        <summary>Open an account</summary>
+        <form id="open-form">
+          <label for="open-id">Merchant ID</label>
+          <input id="open-id" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" minlength="3" maxlength="64" pattern="[a-z][a-z0-9\-]*[a-z0-9]" required aria-describedby="open-id-help">
+          <p class="help" id="open-id-help">3 to 64 lowercase letters, digits and hyphens, starting with a letter. The merchant signs in with it, and it can never be changed.</p>
+          <label for="open-name">Name</label>
+          <input id="open-name" type="text" autocomplete="off" maxlength="100" required aria-describedby="open-name-help">
+          <p class="help" id="open-name-help">Customers see it on the payment page.</p>
+          <div id="open-terms"></div>
+          <label for="open-reason">Reason, kept with the account</label>
+          <textarea id="open-reason" rows="3" maxlength="2000" required></textarea>
+          <p class="error" role="alert" hidden></p>
+          <p><button type="submit">Open the account</button></p>
+        </form>
+      </details>
     </section>
 
     <section class="card" id="system">
@@ -201,119 +206,59 @@ ul.plain li:last-child { border-bottom: 0; }
   </div>
 </main>
 <script nonce="__NONCE__">
+/* __COMMON_SCRIPT__ */
 (() => {
   'use strict';
-  const zone = document.body.dataset.timeZone || 'UTC';
-  const byId = (id) => document.getElementById(id);
-  let token = null; // the session token: in this page's memory only, never stored or put in an address
-  let idleLimitMs = 30 * 60 * 1000;
-  let lastActivity = Date.now();
+  const { byId, h, when, money, pairs, table, standing, priceWords, payoutWords, showOnce, request, Session, show, onSubmit } = Page;
+  const session = new Session('/v1/review/sign-out', signedOut);
+  const api = (path, method, body) => session.api(path, method, body);
 
   if (document.body.dataset.sandbox === 'true') { byId('mode-tag').hidden = false; }
 
-  // Builds elements. Text always goes in as text, never as HTML.
-  function h(tag, attributes, ...children) {
-    const node = document.createElement(tag);
-    for (const [name, value] of Object.entries(attributes || {})) {
-      if (value === null || value === undefined || value === false) { continue; }
-      if (name === 'class') { node.className = value; }
-      else if (name === 'text') { node.textContent = value; }
-      else if (name.startsWith('on')) { node.addEventListener(name.slice(2), value); }
-      else { node.setAttribute(name, value === true ? '' : String(value)); }
-    }
-    for (const child of children.flat(Infinity)) {
-      if (child === null || child === undefined || child === false) { continue; }
-      node.append(child instanceof Node ? child : document.createTextNode(String(child)));
-    }
-    return node;
-  }
-
-  const dateTime = (() => {
-    const options = { dateStyle: 'medium', timeStyle: 'short' };
-    try { return new Intl.DateTimeFormat('en-IN', { ...options, timeZone: zone }); }
-    catch { return new Intl.DateTimeFormat('en-IN', { ...options, timeZone: 'UTC' }); }
-  })();
-  const when = (iso) => (iso ? dateTime.format(new Date(iso)) : '–');
-  // Amounts as an Indian reader writes them (₹4,50,000.00); assets without an ISO currency code keep their code.
-  const money = (amount, currency) => {
-    if (amount === null || amount === undefined) { return '–'; }
-    try { return new Intl.NumberFormat('en-IN', { style: 'currency', currency, minimumFractionDigits: 2 }).format(Number(amount)); }
-    catch { return amount + ' ' + currency; }
-  };
   const moneyText = (text) => { const [amount, currency] = String(text).split(' '); return money(amount, currency); };
   const short = (id) => String(id).slice(0, 8).toUpperCase();
-  const pairs = (entries) => h('dl', null, entries.filter((entry) => entry && entry[1] !== null && entry[1] !== undefined && entry[1] !== '')
-    .map(([label, value]) => [h('dt', { text: label }), h('dd', null, value)]));
-
-  class ApiError extends Error {
-    constructor(status, code, message) { super(message); this.status = status; this.code = code; }
-  }
-
-  async function api(path, method = 'GET', body = undefined) {
-    const headers = { Authorization: 'Bearer ' + token, Accept: 'application/json' };
-    if (body !== undefined) { headers['Content-Type'] = 'application/json'; }
-    const response = await fetch(path, {
-      method, headers, body: body === undefined ? undefined : JSON.stringify(body),
-      cache: 'no-store', credentials: 'omit', redirect: 'error',
-    });
-    if (response.status === 401 || response.status === 403) {
-      throw new ApiError(response.status, 'SESSION_ENDED', 'Your session has ended. Sign in again.');
-    }
-    const text = await response.text();
-    const data = text ? JSON.parse(text) : null;
-    if (!response.ok) {
-      throw new ApiError(response.status, data?.error?.code ?? 'ERROR', data?.error?.message ?? 'The request failed (' + response.status + ').');
-    }
-    return data;
-  }
-
-  function show(target, error) {
-    if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
-      signOut(error.message);
-      return;
-    }
-    target.textContent = error.message || String(error);
-    target.hidden = false;
-  }
 
   function fill(listId, items, render, emptyText) {
     const list = byId(listId);
     list.replaceChildren(...(items.length ? items.map(render) : [h('p', { class: 'empty', text: emptyText })]));
   }
 
-  // A decision button that opens a small form asking for the reason, and the report reference when freezing.
-  function decision(label, path, { danger = false, reportReference = false } = {}) {
+  // An input with what it is for above it.
+  function field(label, input) {
+    input.id = 'field-' + Math.random().toString(36).slice(2);
+    return h('div', null, h('label', { for: input.id, text: label }), input);
+  }
+
+  // A decision button that opens a small form asking for the reason. `note` says what the decision does. `fields` makes what else it
+  // asks for, and reads it into the request. `done` gets the API's answer. A `quiet` button is not the main thing to do with the item.
+  function decision(label, path, { danger = false, quiet = false, note = null, fields = null, done = null } = {}) {
     return h('button', {
-      type: 'button', class: danger ? 'danger' : null, text: label,
+      type: 'button', class: quiet ? 'secondary' : danger ? 'danger' : null, text: label,
       onclick: (event) => {
         const item = event.currentTarget.closest('.item');
         item.querySelector('.decision-form')?.remove();
-        const reason = h('textarea', { rows: '3', maxlength: '2000', required: true, id: 'reason-' + Math.random().toString(36).slice(2) });
-        const reference = reportReference ? h('input', { type: 'text', maxlength: '200', required: true, id: 'reference-' + Math.random().toString(36).slice(2) }) : null;
-        const error = h('p', { class: 'error', role: 'alert', hidden: true });
-        const confirm = h('button', { type: 'submit', class: danger ? 'danger' : null, text: label });
+        const reason = h('textarea', { rows: '3', maxlength: '2000', required: true });
+        const more = fields?.();
         const form = h('form', { class: 'decision-form' },
-          h('label', { for: reason.id, text: 'Reason, kept with your decision' }), reason,
-          reference ? [h('label', { for: reference.id, text: 'Reference of the report you filed' }), reference] : null,
-          error,
-          h('div', { class: 'row' }, confirm, h('button', { type: 'button', class: 'secondary', text: 'Cancel', onclick: () => form.remove() })));
-        form.addEventListener('submit', async (submitEvent) => {
-          submitEvent.preventDefault();
-          confirm.disabled = true;
-          try {
-            const body = { reason: reason.value.trim() };
-            if (reference) { body.reportReference = reference.value.trim(); }
-            await api(path, 'POST', body);
-            await refresh();
-          } catch (failure) {
-            show(error, failure);
-            confirm.disabled = false;
-          }
+          note ? h('p', { class: 'help', text: note }) : null, more?.nodes, field('Reason, kept with your decision', reason),
+          h('p', { class: 'error', role: 'alert', hidden: true }),
+          h('div', { class: 'row' },
+            h('button', { type: 'submit', class: danger ? 'danger' : null, text: label }),
+            h('button', { type: 'button', class: 'secondary', text: 'Cancel', onclick: () => form.remove() })));
+        onSubmit(form, async () => {
+          const answer = await api(path, 'POST', { ...more?.read(), reason: reason.value.trim() });
+          done?.(answer);
+          await refresh();
         });
         item.append(form);
-        reason.focus();
+        form.querySelector('input, select, textarea').focus();
       },
     });
+  }
+
+  function reportReference() {
+    const reference = h('input', { type: 'text', maxlength: '200', required: true });
+    return { nodes: field('Reference of the report you filed', reference), read: () => ({ reportReference: reference.value.trim() }) };
   }
 
   // The full record of an order or of a payment in crypto, loaded when opened.
@@ -365,13 +310,7 @@ ul.plain li:last-child { border-bottom: 0; }
     ];
   }
 
-  function table(headings, rows) {
-    return h('div', { class: 'table-scroll' }, h('table', null,
-      h('thead', null, h('tr', null, headings.map((heading) => h('th', { text: heading })))),
-      h('tbody', null, rows.map((row) => h('tr', null, row.map((cell) => h('td', null, cell)))))));
-  }
-
-  // A held or frozen payment is an order (paid by card or UPI) or a payment in crypto. They are listed together, longest-waiting
+  // A held or frozen payment is an order (paid in rupees) or a payment in crypto. They are listed together, longest-waiting
   // first, and each knows where its record and its decisions live.
   const fromOrder = (item) => ({
     ...item, kind: 'order', id: item.orderId, base: '/v1/review/orders/' + item.orderId,
@@ -384,7 +323,7 @@ ul.plain li:last-child { border-bottom: 0; }
   });
   const longestFirst = (items) => items.sort((a, b) => new Date(a.heldSince) - new Date(b.heldSince));
 
-  // A card or UPI payment held by the risk rules alone (every reason RISK_) can also be refunded at once, without a report.
+  // A payment in rupees held by the risk rules alone (every reason RISK_) can also be refunded at once, without a report.
   const heldForRiskAlone = (item) => item.kind === 'order' && item.reasons.length > 0 && item.reasons.every((reason) => reason.startsWith('RISK_'));
 
   function renderHeld(orders, cryptoPayments) {
@@ -411,7 +350,7 @@ ul.plain li:last-child { border-bottom: 0; }
         ? [decision('Approve', item.base + '/approve'),
            decision('Reject', item.base + '/reject', { danger: true }),
            heldForRiskAlone(item) ? decision('Refund the customer', item.base + '/refund', { danger: true }) : null]
-        : [decision('Freeze and report', item.base + '/freeze', { danger: true, reportReference: true })])),
+        : [decision('Freeze and report', item.base + '/freeze', { danger: true, fields: reportReference })])),
       'Nothing is waiting for a decision.');
   }
 
@@ -617,7 +556,7 @@ ul.plain li:last-child { border-bottom: 0; }
       : h('p', { class: 'empty', text: 'No disputes have ended yet.' }));
   }
 
-  // Refunds merchants asked for that the card network has not confirmed. The gateway sends them again by itself.
+  // Refunds merchants asked for that the payment network has not confirmed. The gateway sends them again by itself.
   const waited = (minutes) => (minutes < 2 ? 'Under 2 minutes' : minutes < 120 ? minutes + ' minutes' : Math.floor(minutes / 60) + ' hours');
 
   // A refund is marked when it has waited the minutes the alert settings give, or more.
@@ -632,7 +571,69 @@ ul.plain li:last-child { border-bottom: 0; }
         whoseDispute(refund), money(refund.amount, refund.currency), when(refund.requestedAt),
         h('span', { class: 'badge' + (isSlow(refund) ? ' warn' : ''), text: waited(refund.waitingMinutes) }),
         h('code', { text: short(refund.orderId) }), h('code', { text: short(refund.refundId) })]))
-      : h('p', { class: 'empty', text: 'No refunds are waiting for the card network.' }));
+      : h('p', { class: 'empty', text: 'No refunds are waiting for the payment network.' }));
+  }
+
+  // Money that arrived by bank transfer and is not finished with. The gateway handles it by itself, so reviewers only watch.
+  const bankStatuses = { Received: 'Not yet matched', Matched: 'Paying an order', ToReturn: 'To be sent back', Returned: 'Sent back' };
+  const returnReasons = {
+    UNKNOWN_REFERENCE: 'Sent to an account that is not one of ours', WRONG_AMOUNT: 'Not the amount asked for',
+    LATE_OR_CLOSED: 'Arrived after the time to pay', ALREADY_PAID: 'The order was already paid', ORDER_CLOSED: 'The order had closed',
+  };
+  const whoseMoney = (credit) => (credit.merchant ? whoseDispute(credit) : 'None: the account is not one of ours');
+
+  // The server says which money has waited long enough for the alert to report it.
+  function renderBankCredits(waiting, returned) {
+    const late = waiting.filter((credit) => credit.overdue).length;
+    setTile('count-bank-credits', 'hint-bank-credits', String(waiting.length), '', late ? late + ' waiting too long' : '', late > 0);
+    fill('bank-credit-list', waiting, (credit) => h('article', { class: 'item' + (credit.overdue ? ' overdue' : '') },
+      h('div', { class: 'row' },
+        h('span', { class: 'amount', text: money(credit.amount, credit.currency) }),
+        h('span', { class: 'badge', text: bankStatuses[credit.status] ?? credit.status }),
+        h('span', { class: 'badge' + (credit.overdue ? ' warn' : ''), text: waited(credit.waitingMinutes) }),
+        credit.returnReason ? h('span', { class: 'muted', text: returnReasons[credit.returnReason] ?? credit.returnReason }) : null),
+      pairs([
+        ['Merchant', whoseMoney(credit)],
+        ['Order', credit.orderId ? h('code', { text: credit.orderId }) : null],
+        ['Arrived', when(credit.receivedAt) + ' by ' + credit.network.toUpperCase()],
+        ['From', credit.senderLabel],
+        ['Sent to account', h('code', { text: credit.accountNumber })],
+        ['Bank reference', h('code', { text: credit.bankReference })],
+      ])),
+      'No bank transfer money is waiting.');
+
+    byId('bank-returned-summary').textContent = returned.length ? 'Recently sent back (' + returned.length + ')' : 'Recently sent back';
+    byId('bank-returned-list').replaceChildren(returned.length
+      ? table(['Merchant', 'Amount', 'Why', 'Arrived', 'Sent back', 'Bank reference', 'Return reference'], returned.map((credit) => [
+        whoseMoney(credit), money(credit.amount, credit.currency), returnReasons[credit.returnReason] ?? credit.returnReason,
+        when(credit.receivedAt), when(credit.returnedAt), h('code', { text: credit.bankReference }), h('code', { text: credit.returnReference })]))
+      : h('p', { class: 'empty', text: 'No money has been sent back.' }));
+  }
+
+  // Merchants that owe the gateway, the one that has owed longest first, as the server gave them. One with nothing waiting to take the
+  // debt from is marked once it has owed the days the alert settings give, or more: the same merchants the alert email reports.
+  function renderOwing(merchants, alerts, checkedAt) {
+    const markDays = alerts.merchantOwesAfterDays;
+    byId('owing-mark-note').textContent = markDays + (markDays === 1 ? ' day' : ' days') + ' or more';
+    const now = new Date(checkedAt);
+    const owedFor = (merchant) => now - new Date(merchant.owingSince);
+    const overdue = (merchant) => merchant.nothingWaiting && owedFor(merchant) >= markDays * 86400000;
+    const days = (merchant) => Math.floor(owedFor(merchant) / 86400000);
+    const tooLong = merchants.filter(overdue).length;
+    setTile('count-owing', 'hint-owing', String(merchants.length), '', tooLong ? tooLong + ' owed too long' : '', tooLong > 0);
+    fill('owing-list', merchants, (merchant) => h('article', { class: 'item' + (overdue(merchant) ? ' overdue' : '') },
+      h('div', { class: 'row' },
+        h('strong', { text: merchant.merchant === merchant.clientId ? merchant.clientId : merchant.merchant + ' (' + merchant.clientId + ')' }),
+        merchant.debts.map((debt) => h('span', { class: 'amount', text: money(debt.owes.amount, debt.owes.asset) })),
+        merchant.nothingWaiting
+          ? h('span', { class: 'badge' + (overdue(merchant) ? ' warn' : ''), text: 'Nothing waiting to take it from' })
+          : h('span', { class: 'badge ok', text: 'A payment is waiting' })),
+      pairs([
+        ['Owed for', days(merchant) < 1 ? 'Under a day' : days(merchant) + (days(merchant) === 1 ? ' day' : ' days')],
+        ['Owed since', merchant.debts.map((debt) => h('div', { text: money(debt.owes.amount, debt.owes.asset) + ', since ' + when(debt.since) }))],
+        ['Next payment falls due', merchant.nextSettlementAt ? when(merchant.nextSettlementAt) : 'None is waiting'],
+      ])),
+      'No merchant owes the gateway anything.');
   }
 
   const aboutNames = { payment_order: 'Order', crypto_payment: 'Payment', settlement_wallet: 'Wallet', payout_destination: 'Payout account' };
@@ -650,16 +651,19 @@ ul.plain li:last-child { border-bottom: 0; }
     }
     const withDifferences = [...latest.values()].filter((run) => !run.clean);
     byId('count-differences').textContent = withDifferences.reduce((total, run) => total + run.discrepancies.length, 0);
-    const lastClean = [...latest.values()].find((run) => run.clean);
+    // The newest day checked clean, which is not the run made last: an older day can be checked again after a newer one. Of two
+    // runs of one day it is the later, since runs arrive newest first and only the first of each day was kept.
+    const newestClean = [...latest.values()].filter((run) => run.clean)
+      .reduce((newest, run) => (newest === null || run.day > newest.day ? run : newest), null);
     fill('reconciliation-list', withDifferences, (run) => h('article', { class: 'item' },
       h('div', { class: 'row' }, h('strong', { text: run.day }), h('span', { class: 'muted', text: run.provider }),
         h('span', { class: 'badge warn', text: run.discrepancies.length + (run.discrepancies.length === 1 ? ' difference' : ' differences') })),
-      h('p', { class: 'muted', text: run.matched + ' of ' + run.reportLines + ' reported movements matched; ' + run.ledgerEntries + ' in the books that day. Checked ' + when(run.ranAt) + '.' }),
-      table(['Difference', 'Kind', 'Provider reference', 'Order or payment', 'Report', 'Books'], run.discrepancies.map((d) => [
+      h('p', { class: 'muted', text: run.matched + ' of ' + run.reportLines + ' reported movements matched; ' + run.ledgerEntries + ' recorded by us that day. Checked ' + when(run.ranAt) + '.' }),
+      table(['Difference', 'Kind', 'Provider reference', 'Order or payment', 'Report', 'Our records'], run.discrepancies.map((d) => [
         differenceNames[d.type] ?? d.type, d.kind, h('code', { text: d.reference }), d.orderId ? h('code', { text: short(d.orderId) }) : '',
         d.reportAmount ? money(d.reportAmount, d.reportAsset) : '–', d.ledgerAmount ? money(d.ledgerAmount, d.ledgerAsset) : '–',
       ]))),
-      lastClean ? 'No differences. The latest clean run checked ' + lastClean.day + ' (' + lastClean.provider + ').' : 'No reconciliation runs yet.');
+      newestClean ? 'No differences. The newest day checked is ' + newestClean.day + ' (' + newestClean.provider + ').' : 'No reconciliation runs yet.');
   }
 
   function renderFailed(deliveries) {
@@ -681,10 +685,218 @@ ul.plain li:last-child { border-bottom: 0; }
       : h('p', { class: 'empty', text: 'No failed notifications in the last 7 days.' }));
   }
 
+  // Merchants: a list of everyone, and the account of the one being looked at.
+  let shownMerchant = null; // its ID
+  const merchantPath = (clientId) => '/v1/review/merchants/' + clientId;
+
+  function renderMerchants(merchants) {
+    const count = (status) => merchants.filter((merchant) => merchant.status === status).length;
+    const [waiting, suspended] = [count('Onboarding'), count('Suspended')];
+    const toDecide = merchants.filter((merchant) => merchant.business === 'UnderReview').length;
+    const ready = merchants.filter((merchant) => merchant.status === 'Onboarding' && merchant.business === 'Approved').length;
+    setTile('count-merchants', 'hint-merchants', String(merchants.length), '', [
+      toDecide ? toDecide + (toDecide === 1 ? ' business' : ' businesses') + ' to decide about' : null,
+      ready ? ready + ' ready to activate' : null, waiting > ready ? waiting - ready + ' not active yet' : null,
+      suspended ? suspended + ' suspended' : null,
+    ].filter(Boolean).join(', '), toDecide + ready > 0);
+    byId('merchant-list').replaceChildren(merchants.length
+      ? table(['Name', 'Merchant ID', 'Status', 'Business', 'Opened', ''], merchants.map((merchant) => [
+        merchant.name, h('code', { text: merchant.clientId }), standing(merchant.status),
+        merchant.business ? businessStanding(merchant.business) : merchant.keptIn === 'Settings' ? '–' : 'Not sent yet',
+        merchant.keptIn === 'Settings' ? 'In the settings' : when(merchant.openedAt),
+        h('button', { type: 'button', class: 'secondary', text: 'Show', 'aria-label': 'Show ' + merchant.name, onclick: () => showMerchant(merchant.clientId) })]))
+      : h('p', { class: 'empty', text: 'There are no merchants yet.' }));
+  }
+
+  async function showMerchant(clientId) {
+    byId('merchant-error').hidden = true;
+    shownMerchant = clientId;
+    try {
+      renderAccount(await api(merchantPath(clientId)));
+      byId('merchant-account').scrollIntoView({ block: 'nearest' });
+    } catch (failure) { show(byId('merchant-error'), failure); }
+  }
+
+  // The business a merchant sent last: where it stands, and what the verification company found.
+  const businessStandings = {
+    UnderReview: ['Waiting for a decision', 'wait'], Approved: ['Verified', 'ok'], Rejected: ['Rejected', 'warn'], Revoked: ['Approval taken back', 'warn'],
+  };
+  const businessStanding = (status) => {
+    const [words, tone] = businessStandings[status] ?? [status, ''];
+    return h('span', { class: 'badge ' + tone, text: words });
+  };
+  const findingNames = {
+    OwnerInPublicOffice: 'an owner holds a public office', AddressNotConfirmed: 'its address could not be confirmed',
+    OnSanctionsList: 'it is on a sanctions list, or an owner is',
+  };
+
+  function businessItem(merchant, base) {
+    const business = merchant.business;
+    if (!business) { return h('p', { class: 'empty', text: 'It has not sent its business yet. It does that on its own page, once its sign-in is set up.' }); }
+    const waits = business.status === 'UnderReview';
+    const verified = business.status === 'Approved';
+    const canBeTakenBack = merchant.status !== 'Active' && merchant.tier === 'Standard';
+    return h('article', { class: 'item' },
+      h('div', { class: 'row' }, h('strong', { text: business.registeredName }), businessStanding(business.status),
+        h('span', { class: 'badge' + (business.nameMatch === 'Matched' ? '' : ' warn'), text: 'Name: ' + business.nameMatch.toLowerCase() })),
+      pairs([
+        ['Registration number', h('code', { text: business.registrationNumber })],
+        ['Found', business.findings.length ? business.findings.map((finding) => findingNames[finding] ?? finding).join('; ') : 'nothing'],
+        ['Checked by', business.provider + ' (' + business.reference + ')'],
+        ['Sent', when(business.sentAt)],
+        waits ? null : [businessStandings[business.status]?.[0] ?? business.status, when(business.since)],
+      ]),
+      waits && !business.canBeApproved ? h('p', { class: 'help', text: 'A business that is on a sanctions list, or whose owner is, cannot be approved.' }) : null,
+      verified && !canBeTakenBack ? h('p', { class: 'help', text: 'To take the approval back, suspend the merchant and put it on the standard limits first.' }) : null,
+      h('div', { class: 'decisions' },
+        waits && business.canBeApproved ? decision('Approve', base + '/business/' + business.checkId + '/approve', { note: 'Its business is verified then. Letting it take payments is a decision of its own.' }) : null,
+        waits ? decision('Reject', base + '/business/' + business.checkId + '/reject', {
+          danger: true, note: 'The merchant is told that its business was not accepted, and not why. It can send another.' }) : null,
+        verified && canBeTakenBack ? decision('Take the approval back', base + '/business/' + business.checkId + '/revoke', {
+          quiet: true, danger: true, note: 'The merchant is told that its business is not accepted, and not why. It can send another.' }) : null));
+  }
+
+  // The account of the merchant being looked at: an answer about another one came too late.
+  function renderAccount(merchant) {
+    if (merchant?.clientId !== shownMerchant) { return; }
+    const base = merchantPath(merchant.clientId);
+    const kept = merchant.keptIn === 'Gateway';
+    const verified = merchant.business?.status === 'Approved';
+    const by = (actor) => (actor === merchant.clientId ? 'the merchant' : actor);
+    const whose = (terms) => (terms.customTerms ? ' (its own terms)' : ' (the gateway’s rules)');
+    const link = merchant.invitation;
+    const linkWorks = Boolean(link) && new Date(link.expiresAt) > new Date();
+    const inUse = merchant.keys.filter((key) => !key.revokedAt);
+    const revoked = merchant.keys.filter((key) => key.revokedAt).reverse();
+    const ending = (key) => h('code', { text: '…' + key.endsWith });
+    byId('merchant-account').replaceChildren(...[
+      h('h3', { class: 'account-title' }, merchant.name, standing(merchant.status), h('button', {
+        type: 'button', class: 'secondary', text: 'Close', onclick: () => { shownMerchant = null; byId('merchant-account').replaceChildren(); },
+      })),
+      h('article', { class: 'item' },
+        pairs([
+          ['Merchant ID', h('code', { text: merchant.clientId })],
+          ['Opened', kept ? when(merchant.openedAt) : 'In the gateway’s settings'],
+          ['Limits', limitNames[merchant.tier] ?? merchant.tier],
+          ['Fee', priceWords(merchant.pricing) + whose(merchant.pricing)],
+          ['It is paid', payoutWords(merchant.settlementSchedule) + whose(merchant.settlementSchedule)],
+          kept ? ['Signs in', merchant.signInSetAt ? 'Since ' + when(merchant.signInSetAt) : 'Not set up yet'] : null,
+          link ? ['Link to set it up', (linkWorks ? 'Works until ' : 'Stopped working on ') + when(link.expiresAt) + ', made by ' + link.createdBy] : null,
+          ['Notifications go to', merchant.webhook ? h('code', { text: merchant.webhook.site }) : 'Nowhere yet'],
+          ['Customers return to', merchant.returnUrl ? h('code', { text: merchant.returnUrl }) : 'Nowhere yet'],
+        ]),
+        kept && !verified ? h('p', { class: 'help', text: 'Until its business is verified, it cannot be activated, resumed or put on the higher limits.' }) : null,
+        kept ? h('div', { class: 'decisions' },
+          merchant.status === 'Onboarding' && verified ? decision('Activate', base + '/activate', { note: 'It can take payments from then on.' }) : null,
+          merchant.status === 'Active' ? decision('Suspend', base + '/suspend', {
+            danger: true, note: 'It takes no new payments until you resume it. Payments it has taken go on as usual, and it can still refund them.' }) : null,
+          merchant.status === 'Suspended' && verified ? decision('Resume', base + '/resume', { note: 'It can take payments again.' }) : null,
+          decision(merchant.signInSetAt ? 'Make a link for a new sign-in' : 'Make a sign-in link', base + '/invitation', {
+            quiet: true, done: showLink, note: 'Any earlier link stops working.' + (merchant.signInSetAt ? ' The sign-in it has works until the new link is used.' : '') }),
+          merchant.signInSetAt ? decision('Remove the sign-in', base + '/sign-in/remove', {
+            quiet: true, danger: true, note: 'It cannot sign in until you make it a new link, and a link not used yet stops working too. Its API keys go on working.' }) : null,
+          linkWorks && !merchant.signInSetAt ? decision('Cancel the link', base + '/sign-in/remove', { quiet: true, danger: true, note: 'Nobody can use it any more.' }) : null,
+          decision('Change the name', base + '/name', {
+            quiet: true, fields: () => nameField(merchant), note: merchant.business ? 'Its business is not checked again under the new name.' : null }),
+          verified || merchant.tier !== 'Standard' ? decision('Change the limits', base + '/tier', { quiet: true, fields: () => limitsField(merchant) }) : null,
+          decision('Change the terms', base + '/terms', { quiet: true, fields: () => termsFields(merchant), note: 'New fees count for payments quoted from then on, and a new schedule for payments bought from then on.' }),
+          merchant.webhook ? decision('Stop its notifications', base + '/webhook/remove', { quiet: true, danger: true, note: 'Its server is told nothing until it sets an address again.' }) : null,
+          merchant.returnUrl ? decision('Remove the return address', base + '/return-url/remove', { quiet: true, danger: true, note: 'The payment page then shows its customers no way back.' }) : null) : null),
+      ...(kept ? [
+        h('h3', { text: 'Business' }),
+        businessItem(merchant, base),
+        h('h3', { text: 'API keys' }),
+        ...(inUse.length ? inUse.map((key) => h('article', { class: 'item' },
+          h('div', { class: 'row' }, h('strong', { text: key.label ?? 'Key' }), ending(key)),
+          h('p', { class: 'help', text: 'Made ' + when(key.createdAt) + ' by ' + by(key.createdBy) + '. ' + (key.lastUsedAt ? 'Last used ' + when(key.lastUsedAt) + '.' : 'Not used yet.') }),
+          h('div', { class: 'decisions' }, decision('Revoke', base + '/keys/' + key.keyId + '/revoke', {
+            quiet: true, danger: true, note: 'Whatever uses this key stops working at once, and the key cannot be brought back. Only the merchant can make a new one.' }))))
+          : [h('p', { class: 'empty', text: 'None in use. Only the merchant can make one.' })]),
+        revoked.length ? h('details', null, h('summary', { text: 'Revoked keys (' + revoked.length + ')' }),
+          table(['Key', 'Made', 'Last used', 'Revoked', 'By'], revoked.map((key) => [
+            [key.label ? key.label + ' ' : '', ending(key)], when(key.createdAt), when(key.lastUsedAt), when(key.revokedAt), by(key.revokedBy)]))) : null,
+        h('details', null, h('summary', { text: 'History (' + merchant.history.length + ')' }),
+          table(['#', 'What', 'By', 'Reason', 'Details', 'At'], merchant.history.map((action) => [
+            action.sequence, merchantActionNames[action.action] ?? action.action, by(action.actor), action.reason ?? '', action.detail ?? '', when(action.occurredAt)]))),
+      ] : []),
+    ].filter(Boolean));
+  }
+
+  const limitNames = { Standard: 'Standard', Verified: 'Higher' };
+
+  const merchantActionNames = {
+    Opened: 'Account opened', Activated: 'Activated', Suspended: 'Suspended', Resumed: 'Resumed', Renamed: 'Name changed', TierChanged: 'Limits changed',
+    TermsChanged: 'Terms changed', KeyCreated: 'API key made', KeyRevoked: 'API key revoked', Invited: 'Sign-in link made', SignInSet: 'Sign-in set up',
+    SignInRemoved: 'Sign-in removed', WebhookSet: 'Notification address set', WebhookSecretReplaced: 'Notification secret replaced',
+    WebhookRemoved: 'Notifications stopped', ReturnUrlSet: 'Return address set', ReturnUrlRemoved: 'Return address removed',
+    BusinessSent: 'Business sent', BusinessNotFound: 'Business not found', BusinessApproved: 'Business approved',
+    BusinessRejected: 'Business rejected', BusinessApprovalRevoked: 'Business approval taken back',
+  };
+
+  const showLink = ({ link, merchant }) => showOnce(byId('merchant-link'), 'The sign-in link for ' + merchant.name, link,
+    'Send it to the merchant alone: whoever uses it first can act for the merchant. It works once, until ' + when(merchant.invitation.expiresAt)
+      + ', and is not shown again. If it is lost, make another.', 'I have passed it on');
+
+  function nameField(merchant) {
+    const name = h('input', { type: 'text', autocomplete: 'off', maxlength: '100', required: true, value: merchant.name });
+    return { nodes: field('Name that customers see', name), read: () => ({ name: name.value.trim() }) };
+  }
+
+  const choice = (options, chosen) => h('select', null, options.map(([value, text]) => h('option', { value, text, selected: value === chosen })));
+
+  function limitsField(merchant) {
+    const tier = choice(Object.entries(limitNames), merchant.tier);
+    return { nodes: field('Limits', tier), read: () => ({ tier: tier.value }) };
+  }
+
+  // A merchant's own fee and payout schedule. What is left empty follows the gateway's rules.
+  function termsFields({ ownFees = {}, ownSchedule = {} } = {}) {
+    const number = (value, max, step) => h('input', { type: 'number', min: '0', max, step, value });
+    const percent = number(ownFees.serviceFeeBasisPoints == null ? null : ownFees.serviceFeeBasisPoints / 100, '99.99', '0.01');
+    const fixedFee = number(ownFees.fixedFee, '10000', '0.01');
+    const minimumFee = number(ownFees.minimumFee, '10000', '0.01');
+    const mode = choice([['', 'The gateway’s rule'], ['Immediate', 'As soon as a payment is ready'], ['Daily', 'Once a day']], ownSchedule.mode ?? '');
+    const cutOffUtc = h('input', { type: 'time', value: ownSchedule.cutOffUtc });
+    const delayDays = number(ownSchedule.delayDays, '30', '1');
+    const given = (input) => (input.value === '' ? null : input.value);
+    return {
+      nodes: [
+        h('p', { class: 'help', text: 'The merchant’s own terms. What you leave empty follows the gateway’s rules.' }),
+        h('div', { class: 'fields' },
+          field('Fee, % of a payment', percent), field('Fixed fee, ₹', fixedFee), field('Smallest fee, ₹', minimumFee),
+          field('When it is paid', mode), field('Daily cut-off, UTC', cutOffUtc), field('Days after the cut-off', delayDays)),
+      ],
+      read: () => ({
+        fees: { serviceFeeBasisPoints: percent.value === '' ? null : Math.round(percent.value * 100), fixedFee: given(fixedFee), minimumFee: given(minimumFee) },
+        schedule: { mode: given(mode), cutOffUtc: given(cutOffUtc), delayDays: given(delayDays) },
+      }),
+    };
+  }
+
+  const openTerms = termsFields();
+  byId('open-terms').append(...openTerms.nodes);
+  onSubmit(byId('open-form'), async () => {
+    const opened = await api('/v1/review/merchants', 'POST', {
+      clientId: byId('open-id').value.trim(), name: byId('open-name').value.trim(), ...openTerms.read(), reason: byId('open-reason').value.trim(),
+    });
+    byId('open-form').reset();
+    byId('open-account').open = false;
+    shownMerchant = opened.clientId;
+    await refresh();
+    byId('merchant-account').scrollIntoView({ block: 'nearest' });
+  });
+
   function renderLedger(balances) {
     const state = byId('ledger-state');
     state.textContent = balances.balancedPerAsset ? 'Balanced' : 'Out of balance';
     state.className = 'count ' + (balances.balancedPerAsset ? 'good' : 'bad');
+    // Every line on a merchant's account must belong to a merchant's payment, or what the merchants are owed and owe does not add up
+    // to the ledger's own totals.
+    const books = byId('merchants-books-state');
+    books.textContent = balances.merchantsAddUp ? 'Add up' : 'Do not add up';
+    books.className = 'count ' + (balances.merchantsAddUp ? 'good' : 'bad');
+    const unattributed = balances.unattributedEntries.length;
+    byId('hint-merchants-books').textContent = unattributed ? unattributed + (unattributed === 1 ? ' entry belongs' : ' entries belong') + ' to no merchant' : '';
   }
 
   // Ages are measured against the server's clock, so a browser with the wrong time still reads right.
@@ -764,7 +976,8 @@ ul.plain li:last-child { border-bottom: 0; }
   }
 
   async function refresh() {
-    const [held, frozen, cryptoHeld, cryptoFrozen, wallets, destinations, payouts, runs, failed, ledger, system, disputes, endedDisputes, pendingRefunds] = await Promise.all([
+    const [held, frozen, cryptoHeld, cryptoFrozen, wallets, destinations, payouts, runs, failed, ledger, system, disputes, endedDisputes, pendingRefunds, owing,
+      bankCredits, returnedCredits, merchants, account] = await Promise.all([
       api('/v1/review/queue'), api('/v1/review/frozen'),
       api('/v1/review/crypto-payments/queue'), api('/v1/review/crypto-payments/frozen'),
       api('/v1/review/settlement-wallets'),
@@ -772,6 +985,9 @@ ul.plain li:last-child { border-bottom: 0; }
       api('/v1/review/reconciliation/runs?limit=60'), api('/v1/review/webhooks/failed?days=7'), api('/v1/review/ledger/balances'),
       api('/v1/review/system'),
       api('/v1/review/disputes'), api('/v1/review/disputes/ended'), api('/v1/review/refunds/pending'),
+      api('/v1/review/merchants/owing'),
+      api('/v1/review/bank-credits'), api('/v1/review/bank-credits/returned'),
+      api('/v1/review/merchants'), shownMerchant ? api(merchantPath(shownMerchant)) : null,
     ]);
     renderHeld(held, cryptoHeld);
     renderFrozen(frozen, cryptoFrozen);
@@ -784,6 +1000,10 @@ ul.plain li:last-child { border-bottom: 0; }
     renderSystem(system);
     renderDisputes(disputes, endedDisputes, system.alerts);
     renderPendingRefunds(pendingRefunds, system.alerts);
+    renderOwing(owing, system.alerts, system.checkedAt);
+    renderBankCredits(bankCredits, returnedCredits);
+    renderMerchants(merchants);
+    renderAccount(account);
     byId('console-error').hidden = true;
     byId('updated').textContent = 'Updated ' + when(new Date().toISOString()) + '.';
     for (const tile of document.querySelectorAll('.tile')) {
@@ -795,23 +1015,19 @@ ul.plain li:last-child { border-bottom: 0; }
     }
   }
 
-  function signOut(message) {
-    if (token) {
-      // Ends the session on the server too; the page forgets it either way.
-      fetch('/v1/review/sign-out', {
-        method: 'POST', headers: { Authorization: 'Bearer ' + token }, cache: 'no-store', credentials: 'omit', redirect: 'error', keepalive: true,
-      }).catch(() => {});
-    }
-    token = null;
+  // Forgets everything the session showed.
+  function signedOut(message) {
     byId('who').textContent = '';
     byId('sign-in-notice').hidden = true;
-    for (const id of ['held-list', 'wallet-list', 'destination-list', 'payout-list', 'frozen-list', 'dispute-list', 'ended-dispute-list', 'refund-list', 'reconciliation-list', 'failed-list', 'open-list', 'backup-summary', 'backup-list', 'alert-summary', 'email-list']) { byId(id).replaceChildren(); }
+    for (const id of ['held-list', 'wallet-list', 'destination-list', 'payout-list', 'frozen-list', 'dispute-list', 'ended-dispute-list', 'refund-list', 'bank-credit-list', 'bank-returned-list', 'owing-list', 'reconciliation-list', 'failed-list', 'open-list', 'backup-summary', 'backup-list', 'alert-summary', 'email-list', 'merchant-list', 'merchant-link', 'merchant-account']) { byId(id).replaceChildren(); }
+    shownMerchant = null;
+    byId('merchant-error').hidden = true;
+    byId('open-form').reset();
     byId('console').hidden = true;
     byId('session').hidden = true;
     byId('sign-in').hidden = false;
-    const error = byId('sign-in-error');
-    error.textContent = message || '';
-    error.hidden = !message;
+    byId('sign-in-said').textContent = message || '';
+    byId('sign-in-said').hidden = !message;
     byId('username').focus();
   }
 
@@ -831,46 +1047,28 @@ ul.plain li:last-child { border-bottom: 0; }
     notice.hidden = false;
   }
 
-  byId('sign-in-form').addEventListener('submit', async (event) => {
-    event.preventDefault();
+  // Refreshes, and says at the top what went wrong if something did.
+  async function tryToRefresh() {
+    try { await refresh(); } catch (failure) { show(byId('console-error'), failure); }
+  }
+
+  onSubmit(byId('sign-in-form'), async () => {
     const body = { username: byId('username').value.trim(), password: byId('password').value, code: byId('code').value.trim() };
     byId('password').value = '';
     byId('code').value = '';
-    const button = event.currentTarget.querySelector('button');
-    button.disabled = true;
-    try {
-      const response = await fetch('/v1/review/sign-in', {
-        method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body),
-        cache: 'no-store', credentials: 'omit', redirect: 'error',
-      });
-      const signIn = await response.json().catch(() => null);
-      if (!response.ok) {
-        throw new ApiError(response.status, signIn?.error?.code ?? 'ERROR', signIn?.error?.message ?? 'Sign-in failed (' + response.status + ').');
-      }
-      token = signIn.token;
-      idleLimitMs = signIn.idleMinutes * 60 * 1000;
-      byId('who').textContent = signIn.reviewer.displayName;
-      showSignInNotice(signIn);
-      lastActivity = Date.now();
-      byId('sign-in').hidden = true;
-      byId('sign-in-error').hidden = true;
-      byId('console').hidden = false;
-      byId('session').hidden = false;
-      try { await refresh(); } catch (failure) { show(byId('console-error'), failure); }
-    } catch (failure) {
-      token = null;
-      const error = byId('sign-in-error');
-      error.textContent = failure instanceof ApiError ? failure.message : 'Sign-in failed. Try again.';
-      error.hidden = false;
-    } finally {
-      button.disabled = false;
-    }
+    byId('sign-in-said').hidden = true;
+    const signIn = await request('/v1/review/sign-in', 'POST', body);
+    session.begin(signIn);
+    byId('who').textContent = signIn.reviewer.displayName;
+    showSignInNotice(signIn);
+    byId('sign-in').hidden = true;
+    byId('console').hidden = false;
+    byId('session').hidden = false;
+    await tryToRefresh();
   });
 
-  byId('refresh').addEventListener('click', async () => {
-    try { await refresh(); } catch (failure) { show(byId('console-error'), failure); }
-  });
-  byId('sign-out').addEventListener('click', () => signOut('Signed out.'));
+  byId('refresh').addEventListener('click', tryToRefresh);
+  byId('sign-out').addEventListener('click', () => session.end('Signed out.'));
 
   byId('reconcile-form').addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -881,13 +1079,6 @@ ul.plain li:last-child { border-bottom: 0; }
       await refresh();
     } catch (failure) { show(error, failure); }
   });
-
-  for (const name of ['click', 'keydown', 'pointermove', 'scroll']) {
-    document.addEventListener(name, () => { lastActivity = Date.now(); }, { passive: true });
-  }
-  setInterval(() => {
-    if (token && Date.now() - lastActivity > idleLimitMs) { signOut('Signed out after ' + idleLimitMs / 60000 + ' minutes without activity.'); }
-  }, 30000);
 })();
 </script>
 </body>

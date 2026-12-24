@@ -351,7 +351,7 @@ public static class GatewayEndpoints
         return (await outbox.ListForAggregateAsync(orderId, cancellationToken)).Select(WebhookDeliveryResponse.From);
     }
 
-    private static async Task<IEnumerable<SettlementWalletResponse>> ListSettlementWallets(
+    internal static async Task<IEnumerable<SettlementWalletResponse>> ListSettlementWallets(
         ClaimsPrincipal user,
         SettlementService settlement,
         TimeProvider time,
@@ -362,7 +362,7 @@ public static class GatewayEndpoints
     }
 
     /// <summary>Registers a wallet: 201 when new, 200 when the same wallet was already registered and is in use or waiting.</summary>
-    private static async Task<IResult> RegisterSettlementWallet(
+    internal static async Task<IResult> RegisterSettlementWallet(
         RegisterWalletRequest? request,
         ClaimsPrincipal user,
         SettlementService settlement,
@@ -374,7 +374,7 @@ public static class GatewayEndpoints
         return created ? Results.Json(response, statusCode: StatusCodes.Status201Created) : Results.Ok(response);
     }
 
-    private static async Task<SettlementWalletResponse> DisableSettlementWallet(
+    internal static async Task<SettlementWalletResponse> DisableSettlementWallet(
         Guid walletId,
         ClaimsPrincipal user,
         SettlementService settlement,
@@ -468,7 +468,10 @@ public static class GatewayEndpoints
 internal sealed class GatewayErrorFilter : IEndpointFilter
 {
     /// <summary>Refusals that mean "try again later", not "this request is wrong".</summary>
-    private static readonly HashSet<string> TemporaryCodes = new(StringComparer.Ordinal) { "PAYOUT_VERIFICATION_UNAVAILABLE", "PAYOUT_NETWORK_UNAVAILABLE" };
+    private static readonly HashSet<string> TemporaryCodes = new(StringComparer.Ordinal)
+    {
+        "PAYOUT_VERIFICATION_UNAVAILABLE", "PAYOUT_NETWORK_UNAVAILABLE", "BUSINESS_CHECK_UNAVAILABLE",
+    };
 
     public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {

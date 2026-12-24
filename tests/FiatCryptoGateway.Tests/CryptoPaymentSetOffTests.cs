@@ -37,6 +37,31 @@ public sealed class CryptoPaymentSetOffTests
     }
 
     [Fact]
+    public void ASetOffThatTakesPartOfASettlement_MovesThePaymentsTimeOfChange_ButNotItsStatus()
+    {
+        var payment = CryptoFixtures.ScheduledToSettle();
+        var decidedAt = Later.AddMinutes(10); // the payment was last changed when its day was fixed, at three minutes in
+
+        payment.RecordSetOff(SettlementSetOff.Calculate(Inr(2_500m), CryptoFixtures.Terms(payment).Amount, payment.Quote.MarketRate, decidedAt), decidedAt);
+
+        Assert.Equal((CryptoPaymentStatus.ReadyToSettle, decidedAt), (payment.Status, payment.UpdatedAt));
+    }
+
+    [Fact]
+    public void ASetOffThatTookPartOfTheSettlement_CannotBeDecidedAgain()
+    {
+        var payment = CryptoFixtures.ScheduledToSettle();
+        var settlement = CryptoFixtures.Terms(payment).Amount;
+        var first = SettlementSetOff.Calculate(Inr(2_500m), settlement, payment.Quote.MarketRate, Later);
+        payment.RecordSetOff(first, Later);
+
+        var second = SettlementSetOff.Calculate(Inr(5_000m), settlement, payment.Quote.MarketRate, Later);
+
+        Assert.Equal("SET_OFF_ALREADY_RECORDED", Refused(() => payment.RecordSetOff(second, Later)));
+        Assert.Same(first, payment.SetOff);
+    }
+
+    [Fact]
     public void APaymentWithAllOfItTaken_IsCompleteWithNothingToSend()
     {
         var payment = CryptoFixtures.ScheduledToSettle();
@@ -111,6 +136,8 @@ public sealed class CryptoPaymentSetOffTests
         Assert.Equal("SET_OFF_MISMATCH", Refused(() => payment.RecordSetOff(new SettlementSetOff(Inr(100m), Usdc(0m), Rate, Later), Later)));
         Assert.Equal("SET_OFF_MISMATCH", Refused(() => payment.RecordSetOff(new SettlementSetOff(Inr(0m), Usdc(1.18m), Rate, Later), Later)));
         Assert.Equal("SET_OFF_MISMATCH", Refused(() => payment.RecordSetOff(new SettlementSetOff(Inr(-100m), Usdc(-1.18m), Rate, Later), Later)));
+        Assert.Equal("SET_OFF_MISMATCH", Refused(() => payment.RecordSetOff(new SettlementSetOff(Inr(-100m), Usdc(0m), Rate, Later), Later))); // a debt repaid below nothing
+        Assert.Equal("SET_OFF_MISMATCH", Refused(() => payment.RecordSetOff(new SettlementSetOff(Inr(0m), Usdc(-1.18m), Rate, Later), Later))); // crypto taken below nothing
         Assert.Equal("SET_OFF_MISMATCH", Refused(() => payment.RecordSetOff(new SettlementSetOff(Inr(100m), Usdc(1.2m), 0.012m, Later), Later)));
 
         Assert.Null(payment.SetOff);

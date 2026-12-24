@@ -156,6 +156,30 @@ public static class MerchantBooks
     public static decimal Owed(IEnumerable<JournalEntry> entries, AssetId asset) =>
         Balance(Movements(entries)).OwedToGateway.Where(money => money.Asset.Id == asset).Sum(money => money.Amount);
 
+    /// <summary>
+    /// When the debt the merchant has now, in <paramref name="asset"/>, began: the time of the movement that took what it owes above
+    /// nothing, when it has owed something ever since. Repaying part of it, or owing more on top, does not begin a new debt; owing
+    /// nothing again does. Null when the merchant owes nothing in that asset. The movements are taken in the order given, which for
+    /// a merchant's entries is the order they were posted.
+    /// </summary>
+    public static DateTimeOffset? OwedSince(IEnumerable<MerchantMovement> movements, AssetId asset)
+    {
+        ArgumentNullException.ThrowIfNull(movements);
+        var owed = 0m;
+        DateTimeOffset? since = null;
+        foreach (var movement in movements.Where(movement => movement.Account == AccountCodes.ReceivableFromMerchants && movement.Amount.Asset.Id == asset))
+        {
+            var before = owed;
+            owed += movement.Side == EntrySide.Debit ? movement.Amount.Amount : -movement.Amount.Amount;
+            if (before <= 0m && owed > 0m)
+            {
+                since = movement.At; // from nothing (or less) to owing: a debt begins here; any earlier one was repaid in full
+            }
+        }
+
+        return owed > 0m ? since : null;
+    }
+
     /// <summary>The balances counting only the movements before <paramref name="before"/>.</summary>
     public static MerchantBalance BalanceBefore(IEnumerable<MerchantMovement> movements, DateTimeOffset before)
     {

@@ -31,6 +31,18 @@ public sealed record TestCard(string Number, string Brand, CardScenario Scenario
 
 public sealed record TestUpiAddress(string Address, string Meaning);
 
+/// <summary>What a sandbox test bank does when the customer approves a payment there.</summary>
+public enum BankScenario
+{
+    Approves,
+    InsufficientFunds,
+    NeverAnswers,
+    Offline,
+}
+
+/// <summary>A published test bank for netbanking, and what it does. None is a real bank, and none asks for a login.</summary>
+public sealed record TestBank(string Code, string Name, BankScenario Scenario, string Meaning);
+
 /// <summary>
 /// The only instruments the sandbox accepts. They are the published test numbers payment providers use, so none is a
 /// real card; any other number, even one that passes the card checksum, is refused before it is stored or sent.
@@ -70,10 +82,25 @@ public static class SandboxTestInstruments
         new("unavailable@sandbox", "The UPI network is unavailable"),
     ];
 
+    /// <summary>The banks the sandbox offers for netbanking. They are named so that none can be taken for a real bank.</summary>
+    public static IReadOnlyList<TestBank> Banks { get; } =
+    [
+        new("sandbox-bank", "Sandbox Bank", BankScenario.Approves, "You approve the payment at the bank, and it is paid"),
+        new("sandbox-bank-low", "Sandbox Bank (low balance)", BankScenario.InsufficientFunds, "You approve the payment, and the bank declines: insufficient funds"),
+        new("sandbox-bank-silent", "Sandbox Bank (no answer)", BankScenario.NeverAnswers, "The bank never answers, and the payment times out"),
+        new("sandbox-bank-offline", "Sandbox Bank (offline)", BankScenario.Offline, "The bank's site is offline"),
+    ];
+
     public static bool TryGetCard(string digits, out TestCard card)
     {
         card = Cards.FirstOrDefault(candidate => string.Equals(candidate.Number, digits, StringComparison.Ordinal))!;
         return card is not null;
+    }
+
+    public static bool TryGetBank(string code, out TestBank bank)
+    {
+        bank = Banks.FirstOrDefault(candidate => string.Equals(candidate.Code, code, StringComparison.Ordinal))!;
+        return bank is not null;
     }
 }
 
@@ -351,6 +378,17 @@ internal sealed class SandboxMoneyMoved
         }
     }
 
+    /// <summary>Each refund it gave, for the network's statement.</summary>
+    public IReadOnlyList<(string Key, DateTimeOffset At, Money Amount)> Refunds()
+    {
+        lock (_gate)
+        {
+            return _captured is { } captured
+                ? [.. _refunds.Select(refund => (refund.Key, refund.Value.At, new Money(refund.Value.Amount, captured.Amount.Asset)))]
+                : [];
+        }
+    }
+
     public CardDisputeNotice Dispute(string railReference, Money? amount, CardDisputeReason reason, DateTimeOffset now)
     {
         lock (_gate)
@@ -470,6 +508,9 @@ public sealed class InMemoryPaymentAttemptStore : IPaymentAttemptStore
     public Task<PaymentAttempt?> FindCapturedForOrderAsync(Guid orderId, CancellationToken cancellationToken) =>
         Task.FromResult(Read(() => _attempts.Values.FirstOrDefault(attempt => attempt.OrderId == orderId && attempt.WasCaptured)?.Copy()));
 
+    public Task<PaymentAttempt?> FindBankTransferByAccountAsync(string accountNumber, CancellationToken cancellationToken) =>
+        Task.FromResult(Read(() => _attempts.Values.FirstOrDefault(attempt => IsTransferTo(attempt, accountNumber))?.Copy()));
+
     public Task<IReadOnlyList<PaymentAttempt>> ListCapturedByRailReferenceAsync(PaymentMethod method, string railReference, CancellationToken cancellationToken) =>
         Task.FromResult(List(
             attempt => attempt.Method == method && attempt.WasCaptured && string.Equals(attempt.RailReference, railReference, StringComparison.Ordinal),
@@ -527,19 +568,26 @@ public sealed class InMemoryPaymentAttemptStore : IPaymentAttemptStore
             attempt => attempt.CapturedAt ?? attempt.CreatedAt,
             int.MaxValue));
 
-    /// <summary>What PostgreSQL's unique constraints do: a payment or refund identifier belongs to one attempt only.</summary>
+    /// <summary>
+    /// What PostgreSQL's unique constraints do: a payment or refund identifier belongs to one attempt only, and so does the account
+    /// made for a bank transfer.
+    /// </summary>
     private void RefuseReusedIdentifiers(PaymentAttempt attempt)
     {
         foreach (var other in _attempts.Values)
         {
             if (other.AttemptId != attempt.AttemptId
                 && ((attempt.ProviderPaymentId is not null && other.ProviderPaymentId == attempt.ProviderPaymentId)
-                    || (attempt.RefundId is not null && other.RefundId == attempt.RefundId)))
+                    || (attempt.RefundId is not null && other.RefundId == attempt.RefundId)
+                    || (attempt.RailReference is not null && IsTransferTo(attempt, attempt.RailReference) && IsTransferTo(other, attempt.RailReference))))
             {
-                throw new InvalidOperationException("An attempt, payment or refund identifier was already used by another payment attempt.");
+                throw new InvalidOperationException("An attempt, payment, refund or bank account identifier was already used by another payment attempt.");
             }
         }
     }
+
+    private static bool IsTransferTo(PaymentAttempt attempt, string accountNumber) =>
+        attempt.Method == PaymentMethod.BankTransfer && string.Equals(attempt.RailReference, accountNumber, StringComparison.Ordinal);
 
     private T Read<T>(Func<T> read)
     {

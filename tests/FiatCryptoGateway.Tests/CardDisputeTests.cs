@@ -51,12 +51,13 @@ public sealed class CardDisputeTests
     public void OnlyACardPaymentTheProcessorTookAndKept_IsDisputedHere()
     {
         var upi = Captured(PaymentMethod.Upi);
+        var netbanking = Captured(PaymentMethod.Netbanking);
         var authorized = Started();
         authorized.Authorize(Reference, Fixtures.Start.AddSeconds(1));
         var givenBack = Captured();
         givenBack.Refund(PaymentIdentifiers.Refund(givenBack.AttemptId), Fixtures.Start.AddMinutes(5));
 
-        foreach (var payment in new[] { upi, authorized, givenBack, Started() })
+        foreach (var payment in new[] { upi, netbanking, authorized, givenBack, Started() })
         {
             Assert.Equal("DISPUTE_NOT_SUPPORTED", Refused(() => CardDisputeRules.EnsureDisputable(payment, OrderStatus.Completed, Notice(1m))));
         }
@@ -205,9 +206,12 @@ public sealed class CardDisputeTests
             Guid.NewGuid(),
             "client-a",
             new Money(10_000m, Fixtures.Inr),
-            method == PaymentMethod.Card
-                ? new PaymentInstrument(PaymentMethod.Card, "Visa ····1111", "Visa", "1111", "IN")
-                : new PaymentInstrument(PaymentMethod.Upi, "success@sandbox"),
+            method switch
+            {
+                PaymentMethod.Card => new PaymentInstrument(PaymentMethod.Card, "Visa ····1111", "Visa", "1111", "IN"),
+                PaymentMethod.Netbanking => new PaymentInstrument(PaymentMethod.Netbanking, "Sandbox Bank"),
+                _ => new PaymentInstrument(PaymentMethod.Upi, "success@sandbox"),
+            },
             Fixtures.Start,
             TimeSpan.FromMinutes(10));
 

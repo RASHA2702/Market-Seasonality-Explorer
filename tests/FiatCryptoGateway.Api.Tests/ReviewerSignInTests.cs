@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using FiatCryptoGateway.Api.Contracts;
+using FiatCryptoGateway.Application.Access;
 using FiatCryptoGateway.Application.Reviewers;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;

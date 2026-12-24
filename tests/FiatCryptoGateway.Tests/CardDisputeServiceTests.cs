@@ -124,12 +124,14 @@ public sealed class CardDisputeServiceTests : IDisposable
     public async Task OnlyACardPayment_OfACompletedOrder_IsDisputedInTheSandbox_AndARefusalLeavesTheNetworkAsItWas()
     {
         var upi = await _h.CompletedOrderAsync(method: PaymentMethod.Upi);
+        var netbanking = await _h.CompletedOrderAsync(method: PaymentMethod.Netbanking);
         var unpaid = await _h.CreateOrderAsync();
         var onItsWay = await _h.CreateOrderAsync();
         await _h.StartCardAsync(onItsWay, "4111 1111 1111 1111"); // paid; the crypto is sent but not yet confirmed
 
         // Each refusal gives the reason that applies (not, say, that the card network has forgotten a UPI payment).
         Assert.Equal("DISPUTE_NOT_SUPPORTED", await RefusedForAsync(() => Dispute(upi), "Only a card payment"));
+        Assert.Equal("DISPUTE_NOT_SUPPORTED", await RefusedForAsync(() => Dispute(netbanking), "Only a card payment"));
         Assert.Equal("DISPUTE_NOT_SUPPORTED", await RefusedForAsync(() => Dispute(unpaid), "Only a card payment"));
         Assert.Equal(
             "DISPUTE_NOT_SUPPORTED",
@@ -140,6 +142,7 @@ public sealed class CardDisputeServiceTests : IDisposable
         await _h.OnRamp.RecordConfirmationsAsync(Client, onItsWay.OrderId, sent.Transfer!.TransactionHash, 100, None);
         Assert.Equal(6_000m, (await Dispute(onItsWay, amount: 6_000m)).Amount.Amount);
         Assert.Empty(await _h.DisputeStore.ListForOrderAsync(upi.OrderId, None));
+        Assert.Empty(await _h.DisputeStore.ListForOrderAsync(netbanking.OrderId, None));
     }
 
     [Fact]

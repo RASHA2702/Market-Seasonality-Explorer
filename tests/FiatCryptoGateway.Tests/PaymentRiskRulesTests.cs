@@ -1,6 +1,7 @@
 using System.Globalization;
 using FiatCryptoGateway.Application.Payments;
 using FiatCryptoGateway.Domain.Assets;
+using FiatCryptoGateway.Domain.Merchants;
 using FiatCryptoGateway.Domain.Payments;
 
 namespace FiatCryptoGateway.Tests;
@@ -8,7 +9,7 @@ namespace FiatCryptoGateway.Tests;
 /// <summary>The rules that judge a payment before the network is asked, and the settings they come from.</summary>
 public sealed class PaymentRiskRulesTests
 {
-    private static readonly RiskPolicy Policy = new RiskOptions { VerifiedMerchants = "kyb-ok" }.ToPolicy();
+    private static readonly RiskPolicy Policy = new RiskOptions().ToPolicy();
 
     [Fact]
     public void AnOrdinaryPayment_IsAllowed()
@@ -27,11 +28,11 @@ public sealed class PaymentRiskRulesTests
     [Fact]
     public void AVerifiedMerchant_HasHigherCaps_ThanAnyoneElse()
     {
-        Assert.False(Judge(100_000m, client: "kyb-ok").Declined);
-        Assert.Equal(DeclineCodes.AmountAboveLimit, Judge(100_000.01m, client: "kyb-ok").DeclineCode);
-        Assert.Equal(DeclineCodes.AmountAboveLimit, Judge(100_000m, client: "acme").DeclineCode); // the same payment from anyone else
-        Assert.False(Judge(25_000m, client: "kyb-ok", volume: 975_000m).Declined);                  // a verified merchant's day is ten times longer
-        Assert.Equal(DeclineCodes.MerchantDailyLimit, Judge(25_000m, client: "kyb-ok", volume: 975_000.01m).DeclineCode);
+        Assert.False(Judge(100_000m, tier: MerchantTier.Verified).Declined);
+        Assert.Equal(DeclineCodes.AmountAboveLimit, Judge(100_000.01m, tier: MerchantTier.Verified).DeclineCode);
+        Assert.Equal(DeclineCodes.AmountAboveLimit, Judge(100_000m, tier: MerchantTier.Standard).DeclineCode); // the same payment for anyone else
+        Assert.False(Judge(25_000m, tier: MerchantTier.Verified, volume: 975_000m).Declined);                  // a verified merchant's day is ten times longer
+        Assert.Equal(DeclineCodes.MerchantDailyLimit, Judge(25_000m, tier: MerchantTier.Verified, volume: 975_000.01m).DeclineCode);
     }
 
     [Fact]
@@ -57,7 +58,7 @@ public sealed class PaymentRiskRulesTests
         Assert.Equal(DeclineCodes.CurrencyNotAccepted, Judge(100m, currency: "USD").DeclineCode);
 
         var both = new RiskOptions { AllowedCurrencies = "INR, USD" }.ToPolicy();
-        var facts = new RiskFacts("acme", new Money(100m, Fixtures.Usd), PaymentMethod.Upi, null, 0, 0, 0m);
+        var facts = new RiskFacts(MerchantTier.Standard, new Money(100m, Fixtures.Usd), PaymentMethod.Upi, null, 0, 0, 0m);
         Assert.False(PaymentRiskRules.Evaluate(both, facts).Declined);
     }
 
@@ -96,16 +97,16 @@ public sealed class PaymentRiskRulesTests
     }
 
     [Theory]
-    [InlineData("acme", 19_999.99, 0, new string[0])]
-    [InlineData("acme", 20_000, 0, new[] { RiskHoldReasons.LargePayment })]                 // from the hold amount exactly
-    [InlineData("kyb-ok", 74_999.99, 0, new string[0])]                                    // a verified merchant's is higher
-    [InlineData("kyb-ok", 75_000, 0, new[] { RiskHoldReasons.LargePayment })]
-    [InlineData("acme", 10_000, 1, new string[0])]
-    [InlineData("acme", 10_000, 2, new[] { RiskHoldReasons.AfterDeclines })]               // from two declines exactly
-    [InlineData("acme", 25_000, 4, new[] { RiskHoldReasons.LargePayment, RiskHoldReasons.AfterDeclines })]
-    public void APaymentTaken_IsHeldWhenLarge_OrAfterDeclines(string client, double amount, int declines, string[] reasons)
+    [InlineData(MerchantTier.Standard, 19_999.99, 0, new string[0])]
+    [InlineData(MerchantTier.Standard, 20_000, 0, new[] { RiskHoldReasons.LargePayment })]                 // from the hold amount exactly
+    [InlineData(MerchantTier.Verified, 74_999.99, 0, new string[0])]                                    // a verified merchant's is higher
+    [InlineData(MerchantTier.Verified, 75_000, 0, new[] { RiskHoldReasons.LargePayment })]
+    [InlineData(MerchantTier.Standard, 10_000, 1, new string[0])]
+    [InlineData(MerchantTier.Standard, 10_000, 2, new[] { RiskHoldReasons.AfterDeclines })]               // from two declines exactly
+    [InlineData(MerchantTier.Standard, 25_000, 4, new[] { RiskHoldReasons.LargePayment, RiskHoldReasons.AfterDeclines })]
+    public void APaymentTaken_IsHeldWhenLarge_OrAfterDeclines(MerchantTier tier, double amount, int declines, string[] reasons)
     {
-        var held = PaymentRiskRules.HoldReasons(Policy, new TakenPaymentFacts(client, new Money((decimal)amount, Fixtures.Inr), declines));
+        var held = PaymentRiskRules.HoldReasons(Policy, new TakenPaymentFacts(tier, new Money((decimal)amount, Fixtures.Inr), declines));
 
         Assert.Equal(reasons, held);
         Assert.All(held, reason => Assert.True(RiskHoldReasons.IsRiskReason(reason)));
@@ -130,20 +131,20 @@ public sealed class PaymentRiskRulesTests
         Assert.Equal((25_000m, 100_000m, 100_000m, 1_000_000m), (policy.MaxPayment, policy.VerifiedMaxPayment, policy.MerchantDailyLimit, policy.VerifiedMerchantDailyLimit));
         Assert.Equal((5, TimeSpan.FromHours(1), 60, TimeSpan.FromMinutes(10)), (policy.MaxTriesPerInstrument, policy.InstrumentWindow, policy.MaxTriesPerMerchant, policy.MerchantWindow));
         Assert.Equal((20_000m, 75_000m, 2), (policy.HoldFrom, policy.VerifiedHoldFrom, policy.HoldAfterDeclines));
-        Assert.Empty(policy.VerifiedMerchants);
-        Assert.False(policy.IsVerified("acme"));
+        Assert.Equal(MerchantTier.Standard, new RiskOptions().TierOf("acme"));
         Assert.True(new RiskOptionsValidator().Validate(null, new RiskOptions()).Succeeded);
     }
 
     [Fact]
     public void TheListsInTheSettings_AreReadWithSpacesAndGaps()
     {
-        var policy = new RiskOptions { AllowedCurrencies = " INR ,USD,, ", VerifiedMerchants = "acme , globex,," }.ToPolicy();
+        var options = new RiskOptions { AllowedCurrencies = " INR ,USD,, ", VerifiedMerchants = "acme , globex,," };
 
-        Assert.Equal(["INR", "USD"], policy.AllowedCurrencies.Order());
-        Assert.Equal(["acme", "globex"], policy.VerifiedMerchants.Order());
-        Assert.True(policy.IsVerified("globex"));
-        Assert.False(policy.IsVerified("Globex")); // merchant IDs are matched exactly
+        Assert.Equal(["INR", "USD"], options.ToPolicy().AllowedCurrencies.Order());
+        Assert.Equal((MerchantTier.Verified, MerchantTier.Verified), (options.TierOf("acme"), options.TierOf("globex")));
+        Assert.Equal(MerchantTier.Standard, options.TierOf("Globex")); // merchant IDs are matched exactly
+        Assert.Equal(MerchantTier.Standard, options.TierOf("glob"));
+        Assert.Equal(MerchantTier.Standard, options.TierOf(string.Empty));
     }
 
     [Theory]
@@ -229,7 +230,7 @@ public sealed class PaymentRiskRulesTests
 
     private static RiskDecision Judge(
         decimal amount,
-        string client = "acme",
+        MerchantTier tier = MerchantTier.Standard,
         int instrumentTries = 0,
         int merchantTries = 0,
         decimal volume = 0m,
@@ -239,7 +240,7 @@ public sealed class PaymentRiskRulesTests
         RiskPolicy? policy = null) =>
         PaymentRiskRules.Evaluate(
             policy ?? Policy,
-            new RiskFacts(client, new Money(amount, Fixtures.Catalog.Get(AssetId.Fiat(currency))), method, country, instrumentTries, merchantTries, volume));
+            new RiskFacts(tier, new Money(amount, Fixtures.Catalog.Get(AssetId.Fiat(currency))), method, country, instrumentTries, merchantTries, volume));
 
     private static RiskOptions With(string setting, string value)
     {

@@ -2,6 +2,7 @@ using FiatCryptoGateway.Application.Reconciliation;
 using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Domain.Compliance;
 using FiatCryptoGateway.Domain.Ledger;
+using FiatCryptoGateway.Domain.Merchants;
 using FiatCryptoGateway.Domain.Orders;
 using FiatCryptoGateway.Domain.Payouts;
 using FiatCryptoGateway.Domain.Pricing;
@@ -227,12 +228,17 @@ public interface IOutbox
     Task<IReadOnlyList<OutboxMessageStatus>> ListForAggregateAsync(Guid aggregateId, CancellationToken cancellationToken);
 }
 
-public sealed record MerchantWebhookTarget(Uri Url, string Secret);
+/// <param name="Url">Where the merchant's notifications go.</param>
+/// <param name="Secret">What they are signed with.</param>
+/// <param name="OnTheInternetOnly">Whether to call the address only when it is on the public internet, because the merchant chose it.</param>
+public sealed record MerchantWebhookTarget(Uri Url, string Secret, bool OnTheInternetOnly = false);
 
 /// <summary>Where each merchant receives notifications, and the secret their signatures use.</summary>
 public interface IMerchantWebhookTargets
 {
-    MerchantWebhookTarget? Find(string clientId);
+    /// <summary>Null for a merchant with no webhook, or one the gateway does not know.</summary>
+    /// <exception cref="Secrets.SecretUnreadableException">The merchant has a webhook, and its secret cannot be read.</exception>
+    Task<MerchantWebhookTarget?> FindAsync(string clientId, CancellationToken cancellationToken);
 }
 
 public sealed record WebhookDeliveryResult(bool Succeeded, string? Error)
@@ -244,7 +250,12 @@ public sealed record WebhookDeliveryResult(bool Succeeded, string? Error)
 
 public interface IWebhookSender
 {
-    Task<WebhookDeliveryResult> SendAsync(Uri url, Guid eventId, string body, string signature, CancellationToken cancellationToken);
+    /// <summary>
+    /// Posts one notification. With <paramref name="onTheInternetOnly"/> it is sent only when <paramref name="url"/> leads to an address
+    /// on the public internet at that moment.
+    /// </summary>
+    Task<WebhookDeliveryResult> SendAsync(
+        Uri url, bool onTheInternetOnly, Guid eventId, string body, string signature, CancellationToken cancellationToken);
 }
 
 /// <summary>Append-only journal. There is deliberately no update or delete.</summary>
@@ -355,6 +366,21 @@ public interface IBeneficiaryDirectory
     Task<BeneficiaryCheck?> CheckAsync(BeneficiaryDetails details, string expectedName, CancellationToken cancellationToken);
 }
 
+/// <summary>
+/// The verification company that looks at merchants' businesses. It holds the papers and what it knows about the owners; the gateway keeps
+/// its reference, a masked form of the number and what it found.
+/// </summary>
+public interface IBusinessVerifier
+{
+    /// <summary>
+    /// Says what is known about the business with this number. Null when there is no such business, or it has closed.
+    /// <paramref name="merchantName"/> is the name the merchant is known by, for the company's own comparison. Throws when the company
+    /// cannot be reached or does not answer in time; not an <see cref="OperationCanceledException"/>, which means that the request itself
+    /// was given up (an HTTP client reports its own timeout as one).
+    /// </summary>
+    Task<BusinessReport?> CheckAsync(BusinessNumber number, string merchantName, CancellationToken cancellationToken);
+}
+
 /// <summary>Merchants' payout destinations. Each merchant's destinations are loaded and saved as one unit.</summary>
 public interface IPayoutDestinationStore
 {
@@ -398,6 +424,16 @@ public interface ISettlementReportSource
     /// in UTC. A real adapter asks the provider for that day; the window is given for sources that filter records themselves.
     /// </summary>
     Task<SettlementReport> GetReportAsync(DateOnly day, DateTimeOffset windowStart, DateTimeOffset windowEnd, CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// A report checked against the gateway's own records of what the provider did rather than against the books: the bank's
+/// statement, whose references the books do not carry for the money that paid a payment.
+/// </summary>
+public interface ISettlementRecordsSource : ISettlementReportSource
+{
+    /// <summary>What the gateway recorded of the provider's movements within [<paramref name="windowStart"/>, <paramref name="windowEnd"/>).</summary>
+    Task<IReadOnlyList<SettlementLine>> GetRecordsAsync(DateTimeOffset windowStart, DateTimeOffset windowEnd, CancellationToken cancellationToken);
 }
 
 /// <summary>Reconciliation runs. Runs are evidence of what was checked and found, so they are never changed.</summary>

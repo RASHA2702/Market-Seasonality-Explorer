@@ -1,3 +1,4 @@
+using FiatCryptoGateway.Application;
 using FiatCryptoGateway.Application.Payments;
 using FiatCryptoGateway.Application.Webhooks;
 using FiatCryptoGateway.Domain.Assets;
@@ -64,6 +65,23 @@ public sealed class InMemoryMerchantRefundStore(InMemoryLedgerStore ledger, InMe
 
     public Task<IReadOnlyList<MerchantRefund>> ListForOrderAsync(Guid orderId, CancellationToken cancellationToken) =>
         Task.FromResult(List(refund => refund.OrderId == orderId, int.MaxValue));
+
+    public Task<IReadOnlyList<MerchantRefund>> ListForMerchantAsync(string clientId, ListPosition? after, int limit, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            return Task.FromResult<IReadOnlyList<MerchantRefund>>(
+            [
+                .. _refunds.Values
+                    .Where(refund => string.Equals(refund.ClientId, clientId, StringComparison.Ordinal))
+                    .Where(refund => after is null || after.IsFollowedBy(refund.CreatedAt, refund.RefundId))
+                    .OrderByDescending(refund => refund.CreatedAt)
+                    .ThenByDescending(refund => refund.RefundId)
+                    .Take(limit)
+                    .Select(refund => refund.Copy()),
+            ]);
+        }
+    }
 
     public Task<IReadOnlyList<MerchantRefund>> ListPendingAsync(int limit, CancellationToken cancellationToken) =>
         Task.FromResult(List(refund => refund.Status == MerchantRefundStatus.Pending, limit));

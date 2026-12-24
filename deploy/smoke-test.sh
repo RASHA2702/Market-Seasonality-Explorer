@@ -69,9 +69,11 @@ for path in /review /v1/review/queue /v1/review/sign-in; do
   [[ "$status" == 404 ]] || { "${compose[@]}" up -d --wait proxy >/dev/null 2>&1; failed "$path answered $status from outside GATEWAY_REVIEW_FROM"; }
 done
 status=$(https --output /dev/null --write-out '%{http_code}' "$base/health")
+merchant=$(https --output /dev/null --write-out '%{http_code}' "$base/merchant")
 "${compose[@]}" up -d --wait proxy >/dev/null 2>&1
 [[ "$status" == 200 ]] || failed "the API was unreachable while the review paths were closed"
-passed "review paths answer only from GATEWAY_REVIEW_FROM"
+[[ "$merchant" == 200 ]] || failed "the merchants' page answered $merchant from outside GATEWAY_REVIEW_FROM"
+passed "review paths answer only from GATEWAY_REVIEW_FROM, and the merchants' page from anywhere"
 
 # A customer's payment link is their only credential, so the proxy's access log must not keep it. Both kinds of page
 # (cards and UPI, crypto) are asked for with made-up links, which the API answers with "not found"; the log must show a
