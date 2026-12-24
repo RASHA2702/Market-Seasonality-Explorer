@@ -1,6 +1,7 @@
 # Security review (milestone M7)
 
-A review of the code and its setup on 2026-12-20, at commit `2b5b7d5`. It is an engineer's review of the code, not a
+A review of the code and its setup on 2026-12-20, at commit `2b5b7d5`, checked again on 2026-12-24 at commit `332d735`
+after merchant accounts, merchant sign-in and business checks (M6) were added. It is an engineer's review of the code, not a
 penetration test or a certified audit; a partner or regulator will ask for those separately (see the end).
 
 ## The short answer
@@ -18,6 +19,7 @@ not look at the database, no metrics, and card fields on the gateway's own pages
 | Real money | The API refuses to start outside the sandbox (`SECURITY.md`). There are no live provider settings. |
 | Merchant API keys | Stored only as SHA-256 hashes and compared in constant time. A key cannot be given the reviewer role. |
 | Reviewers | Each has an account with a password and an authenticator code. Sign-in is rate limited per client address, and every sign-in, failure, pause and sign-out is logged. The console and review API answer only from private networks by default (`GATEWAY_REVIEW_FROM`). |
+| Merchant accounts | Merchants now sign in at `/merchant` with their own password. Sign-in is rate limited per client address, and only a few password checks run at once, so a flood of sign-ins cannot crowd out payments. A merchant the gateway keeps takes no payments until a reviewer has checked its business. |
 | Checkout links | Signed tokens. A request with a wrong token reveals nothing. Each order allows a fixed number of payment attempts. |
 | Card testing | Risk rules limit tries per card or UPI address and per merchant within a window, and hold large payments. |
 | Webhooks in | The sandbox provider's events are signature-checked. |
@@ -34,7 +36,7 @@ not look at the database, no metrics, and card fields on the gateway's own pages
 | # | Gap | Why it matters | What to do | Who |
 |---|---|---|---|---|
 | S1 | **Card fields on the gateway's own pages** (backlog A2). | Taking card numbers on our own page puts the whole gateway in PCI DSS scope. | Use a certified provider's hosted fields or the licensed partner's checkout. Already a launch blocker. | Engineering, with the partner |
-| S2 | **No rate limit on the public checkout pages or per merchant API key.** Only reviewer sign-in is limited. | The per-order and per-instrument limits stop card testing, but nothing stops one address from flooding the status pages or one merchant key from flooding the API, which slows everyone. | Add ASP.NET Core rate limiting: per client address on `/checkout/*` and `/pay/*`, per API key on `/v1/*`, answering 429. | Engineering |
+| S2 | **No rate limit on the public checkout pages or per merchant API key.** Only reviewer and merchant sign-in are limited. | The per-order and per-instrument limits stop card testing, but nothing stops one address from flooding the status pages or one merchant key from flooding the API, which slows everyone. | Add ASP.NET Core rate limiting: per client address on `/checkout/*` and `/pay/*`, per API key on `/v1/*`, answering 429. | Engineering |
 | S3 | **The health check does not look at the database.** `/health` says Healthy while PostgreSQL is down. | A load balancer or uptime monitor would keep sending traffic to an API that cannot save anything. | Add a database check, and split `/health/live` (the process runs) from `/health/ready` (it can serve). | Engineering |
 | S4 | **No metrics.** The gateway logs and emails alerts but publishes no counts or timings. | Nobody can see a slow day or a rising decline rate until something breaks. See [monitoring.md](monitoring.md). | Add OpenTelemetry metrics and traces. | Engineering |
 | S5 | **The repository is public.** | Anyone can read the code, the design and the compliance backlog. That is fine for a sample, but it is a decision about your IP, and your employment agreement (Coats, clause 1.7) needs written permission for outside business work. | Decide whether it stays public; get the employer's written permission before any business use. | You |

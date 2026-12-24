@@ -1,13 +1,14 @@
 # Load test (milestone M7)
 
-How many payments the gateway handles at once, how long each step takes, and where it slows down. Run on 2026-12-20
-against the sandbox, at commit `2b5b7d5`.
+How many payments the gateway handles at once, how long each step takes, and where it slows down. First run on
+2026-12-20 at commit `2b5b7d5`; run again on 2026-12-24 at commit `332d735`, after merchant accounts and business
+checks (M6) were added. The figures below are from the second run.
 
 ## The short answer
 
-On one small machine, with PostgreSQL, the gateway completed **45 whole payments a second** with 16 merchants paying at
-once, and none failed. That is about 160,000 payments an hour, far more than a first merchant needs. The slowest step is
-the customer's payment (median 260 ms, 99th percentile 386 ms at that load). Every other step stays under 70 ms at the
+On one small machine, with PostgreSQL, the gateway completed **56 whole payments a second** with 16 merchants paying at
+once, and none failed. That is about 200,000 payments an hour, far more than a first merchant needs. The slowest step is
+the customer's payment (median 205 ms, 99th percentile 302 ms at that load). Every other step stays under 55 ms at the
 99th percentile.
 
 These figures come from one shared machine and one shared test payment address, so they show the order of size and the
@@ -74,20 +75,22 @@ python3 deploy/loadtest/load_test.py --keys keys.txt --duration 40 --json result
 
 | Merchants at once | Seconds | Payments | Per second | Failed |
 |---|---|---|---|---|
-| 4 | 30 | 942 | 31 | 0 |
-| 16 | 40 | 1,815 | 45 | 0 |
+| 4 | 30 | 1,104 | 37 | 0 |
+| 16 | 40 | 2,260 | 56 | 0 |
 
 Time per step in milliseconds (median / 95th percentile / 99th percentile):
 
 | Step | 4 merchants | 16 merchants |
 |---|---|---|
-| Quote | 2.3 / 4.0 / 5.3 | 6.1 / 11.6 / 17.9 |
-| Create order | 14.3 / 20.4 / 23.9 | 38.8 / 53.7 / 67.0 |
-| Pay | 90.2 / 116.3 / 132.7 | 259.8 / 319.6 / 385.7 |
-| Confirm crypto | 12.1 / 17.3 / 19.7 | 32.6 / 46.9 / 52.4 |
-| Read order | 3.8 / 6.5 / 8.2 | 9.1 / 15.9 / 19.5 |
+| Quote | 2.0 / 3.4 / 4.6 | 4.8 / 9.1 / 12.1 |
+| Create order | 12.4 / 18.6 / 24.3 | 30.7 / 42.9 / 51.9 |
+| Pay | 76.8 / 105.6 / 128.9 | 205.4 / 257.8 / 302.3 |
+| Confirm crypto | 10.0 / 13.7 / 18.6 | 26.4 / 38.6 / 44.8 |
+| Read order | 3.2 / 5.3 / 7.8 | 8.0 / 13.5 / 16.2 |
 
-Four times the merchants gave about 1.4 times the payments, and every step got slower. With the API, the database and
+The first run, on 2026-12-20, gave 31 and 45 payments a second, with the pay step at 260 ms median for 16 merchants.
+
+Four times the merchants gave about 1.5 times the payments, and every step got slower. With the API, the database and
 the load test sharing 4 CPUs, the machine itself is the limit at 16 merchants.
 
 ### In memory (development only)

@@ -1,10 +1,10 @@
 # Launch readiness pack (milestone M7)
 
-What stands between this sandbox and a first real merchant, in the order it has to happen. Written 2026-12-20, at
-commit `2b5b7d5`. The detail is in three companion documents and the compliance backlog:
+What stands between this sandbox and a first real merchant, in the order it has to happen. Written 2026-12-20, brought up to
+date on 2026-12-24 at commit `332d735`. The detail is in three companion documents and the compliance backlog:
 
 - [security-review.md](security-review.md): what the code already protects, and eight gaps (S1 to S8).
-- [load-test.md](load-test.md): 45 whole payments a second on one small machine with PostgreSQL, none failed, and the
+- [load-test.md](load-test.md): 56 whole payments a second on one small machine with PostgreSQL, none failed, and the
   test to repeat on the launch hosting.
 - [monitoring.md](monitoring.md): what the gateway already alerts on, and what to add (M1 to M6).
 - [../compliance-backlog.md](../compliance-backlog.md): every licensing, policy, privacy, accounting and launch item
@@ -14,8 +14,10 @@ commit `2b5b7d5`. The detail is in three companion documents and the compliance 
 
 The sandbox takes card, UPI and stablecoin payments, runs risk rules, refunds and disputes, pays merchants in
 stablecoins or rupees, keeps balanced books, reconciles daily, alerts a person and runs in containers behind HTTPS. It
-is well tested (unit, API, PostgreSQL and database constraint tests in CI). Still to build in the sandbox: the rest of
-merchant balances (M4), netbanking and bank transfer (M5), and merchant sign-up and dashboard (M6).
+is well tested (unit, API, PostgreSQL and database constraint tests in CI). Netbanking and bank transfer (M5) are
+built, and most of merchant onboarding (M6): merchant accounts kept by the gateway, a merchant's own page with its
+payments, refunds and disputes, and business checks a reviewer decides before a merchant can take payments. Still to
+build in the sandbox: the rest of M6.
 
 None of that is the hard part. **A first real merchant waits on a licensed route for the money (A1), and nothing
 else can be finished until that is chosen**, because the partner decides how card data, payouts, KYC and much of the
@@ -38,7 +40,7 @@ compliance work are done.
 | A1 | A licensed payment aggregator as partner (the realistic route), rather than RBI authorisation of your own. | You; Lawyer |
 | A2, S1 | Card fields on the partner's hosted page or certified hosted fields, so the gateway never sees card numbers. | Engineering with the partner |
 | A8 | Rupee payouts through the same partner, with account-ownership checks. | You; Lawyer |
-| B1, B2 | Only if the crypto side stays at launch: FIU-IND registration as a virtual digital asset service provider and a named principal officer. A rupee-only first launch avoids this step. | You; Lawyer |
+| B1, B2 | Only if the crypto side stays at launch: FIU-IND registration as a virtual digital asset service provider and a named principal officer, and a lawyer's written view that the stablecoin flows have a legal route at all, above all any that cross borders. A rupee-only first launch avoids this step. | You; Lawyer |
 
 ### 3. Policies and people
 
@@ -47,7 +49,7 @@ compliance work are done.
 | C1, B3 | AML/KYC policy and the suspicious-transaction process. | You as compliance officer; Lawyer |
 | A5, A6 | A named grievance officer, and a written incident process. | You |
 | C2 to C4, C11 | Privacy notice, retention schedule and deletion process under the DPDP Act. | Lawyer; You |
-| A7, C10 | Merchant checks (KYB) and the final merchant limits. | You; Lawyer; Accountant |
+| A7, C10 | Merchant checks (KYB) and the final merchant limits. The checks themselves are built (M6); the policy for what a reviewer accepts and the final limits are not. | You; Lawyer; Accountant |
 | D1 to D8 | The accountant signs off the books, GST on fees, credit notes, records kept 8 years and a month-end report. | Accountant; Engineering (D6) |
 | E3, E4 | Two people on alerts, an out-of-hours owner, and who checks the console each morning. | You |
 

@@ -1,7 +1,7 @@
 # Monitoring plan (milestone M7)
 
 What the gateway already tells a person when something goes wrong, what it does not, and what to add before a first
-real merchant. Written 2026-12-20, at commit `2b5b7d5`.
+real merchant. Written 2026-12-20, at commit `2b5b7d5`; checked again on 2026-12-24.
 
 ## The short answer
 
@@ -20,7 +20,7 @@ texts carry short IDs and counts, never customer details.
 
 | What it watches | Raised when (setting, default) |
 |---|---|
-| Payments held for review, wallets and payout accounts waiting | Waiting `ReviewWarnAfterHours` (18 h), and again when the review limit passes |
+| Payments held for review, wallets, payout accounts and merchants' business checks waiting | Waiting `ReviewWarnAfterHours` (18 h), and again when the review limit passes |
 | Card or UPI payments approved but not captured, or captured but not recorded | Stuck `StuckPaymentAfterMinutes` (30 min) |
 | Card disputes | The merchant has `DisputeDeadlineWarnHours` (48 h) or less to answer, or a dispute stays open past its deadline |
 | Refunds not confirmed by the network | Pending `RefundPendingAfterMinutes` (60 min) |
