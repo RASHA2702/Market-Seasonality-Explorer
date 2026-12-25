@@ -1,8 +1,26 @@
 # The HTTPS front door for the gateway API (Caddy). Set it up with environment variables in .env; see the README,
 # "Run it in containers". Caddy gets and renews certificates by itself: a local one for localhost, or a public
 # one (Let's Encrypt) for a real domain whose DNS points here, with ports 80 and 443 open.
+
+# What no log line of the proxy may hold. A customer's payment link (/checkout/ for cards and UPI, /pay/ for crypto) is
+# their only credential, so it is not written down: the logs keep the path after it and the query, not the link itself.
+# What a merchant searches its payments for (?find=) can name a customer, so that is not written down either.
+(without_secrets) {
+	format filter {
+		wrap json
+		fields {
+			request>uri regexp ^(/(?:checkout|pay)/)[^/?]+|([?&](?i:find)=)[^&]+ $1$2[hidden]
+		}
+	}
+}
+
 {
 	admin off
+
+	# The proxy's own log. It names the request whenever the API could not answer one.
+	log {
+		import without_secrets
+	}
 }
 
 {$GATEWAY_DOMAIN:localhost} {
@@ -37,15 +55,9 @@
 		health_timeout 5s
 	}
 
-	# Access log on stdout. A customer's payment link (/checkout/ for cards and UPI, /pay/ for crypto) is their only
-	# credential, so it is not written down: the log keeps the path after it and the query, not the link itself.
+	# The access log, on stdout: one line for every request.
 	log {
 		output stdout
-		format filter {
-			wrap json
-			fields {
-				request>uri regexp ^/(checkout|pay)/[^/?]+ /$1/[link]
-			}
-		}
+		import without_secrets
 	}
 }

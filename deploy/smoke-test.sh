@@ -12,7 +12,8 @@ http_port="${GATEWAY_HTTP_PORT:-80}"
 base="https://${domain}:${https_port}"
 compose=(docker compose --profile gateway)
 work="$(mktemp -d)"
-trap 'rm -rf -- "${work:?}"' EXIT
+alone="" # a second proxy, while there is one
+trap 'rm -rf -- "${work:?}"; [[ -z "$alone" ]] || docker stop --time 1 "$alone" >/dev/null' EXIT
 
 failed() { echo "FAILED: $*" >&2; exit 1; }
 passed() { echo "ok: $*"; }
@@ -77,18 +78,42 @@ passed "review paths answer only from GATEWAY_REVIEW_FROM, and the merchants' pa
 
 # A customer's payment link is their only credential, so the proxy's access log must not keep it. Both kinds of page
 # (cards and UPI, crypto) are asked for with made-up links, which the API answers with "not found"; the log must show a
-# placeholder where the link was, and the path after it.
+# placeholder where the link was, and the path after it. The same goes for what a merchant searches its payments for.
 order_link="0123456789abcdef0123456789abcdef.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 crypto_link="fedcba9876543210fedcba9876543210.BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
 https --output /dev/null "$base/checkout/$order_link/status"
 https --output /dev/null "$base/pay/$crypto_link?problem=x"
+https --output /dev/null "$base/v1/account/payments?find=customer-0815&limit=7"
 sleep 1
 log="$("${compose[@]}" logs --no-color proxy 2>&1)"
-grep -q '/checkout/\[link\]/status' <<<"$log" || failed "the proxy's log does not show a checkout link as a placeholder"
-grep -q '/pay/\[link\]?problem=x' <<<"$log" || failed "the proxy's log does not show a payment link as a placeholder"
-if grep -qF -e "${order_link%%.*}" -e "${order_link#*.}" -e "${crypto_link%%.*}" -e "${crypto_link#*.}" <<<"$log"; then
-  failed "the proxy wrote a customer's payment link to its log"
+grep -q '/checkout/\[hidden\]/status' <<<"$log" || failed "the proxy's log does not show a checkout link as a placeholder"
+grep -q '/pay/\[hidden\]?problem=x' <<<"$log" || failed "the proxy's log does not show a payment link as a placeholder"
+grep -qE '/payments\?find=\[hidden\](&|\\u0026)limit=7' <<<"$log" || failed "the proxy's log does not show a merchant's search as a placeholder"
+if grep -qF -e "${order_link%%.*}" -e "${order_link#*.}" -e "${crypto_link%%.*}" -e "${crypto_link#*.}" -e customer-0815 <<<"$log"; then
+  failed "the proxy wrote a customer's payment link, or what a merchant searched for, to its log"
 fi
-passed "customers' payment links are not written to the proxy's log"
+passed "customers' payment links and merchants' searches are not written to the proxy's log"
+
+# When the API cannot be reached, the proxy also writes the request to its log of errors, which must not hold them either.
+# That is tried on a second proxy with nothing behind it, so that nobody is cut off from the running one.
+image="$(docker inspect --format '{{.Config.Image}}' "$("${compose[@]}" ps -q proxy)")"
+alone="$(docker run --detach --rm --network none --volume "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" "$image")"
+alone_asks() { docker exec "$alone" wget -q -T 5 -O /dev/null --no-check-certificate "https://localhost$1" >/dev/null 2>&1 || true; }
+for _ in $(seq 1 30); do
+  alone_asks "/checkout/$order_link/status"
+  docker logs "$alone" 2>&1 | grep -q 'http.log.error' && break
+  sleep 1
+done
+alone_asks "/v1/account/payments?find=customer-0815&limit=7"
+sleep 1
+errors="$(docker logs "$alone" 2>&1 | grep 'http.log.error' || true)"
+docker stop --time 1 "$alone" >/dev/null
+alone=""
+grep -q '/checkout/\[hidden\]/status' <<<"$errors" || failed "the proxy's log of errors does not show a checkout link as a placeholder"
+grep -q '/payments?find=\[hidden\]' <<<"$errors" || failed "the proxy's log of errors does not show a merchant's search as a placeholder"
+if grep -qF -e "${order_link%%.*}" -e "${order_link#*.}" -e customer-0815 <<<"$errors"; then
+  failed "the proxy wrote a customer's payment link, or what a merchant searched for, to its log of errors"
+fi
+passed "nor to its log of errors, when the API cannot be reached"
 
 echo "All container checks passed."
