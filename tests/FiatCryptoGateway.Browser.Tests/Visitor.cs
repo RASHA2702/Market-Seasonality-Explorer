@@ -51,17 +51,28 @@ internal partial class Visitor
     /// <summary>Waits until <paramref name="words"/> can be read there, among other things.</summary>
     public Task SaysAsync(string selector, string words) => Expect(At(selector)).ToContainTextAsync(words, new() { UseInnerText = true });
 
-    /// <summary>Waits until something that fits the pattern can be read there.</summary>
-    public Task SaysAsync(string selector, Regex words) => Expect(At(selector)).ToContainTextAsync(words, new() { UseInnerText = true });
+    /// <summary>Waits until something that fits the pattern can be read there. A space in the pattern is any gap on the page.</summary>
+    public Task SaysAsync(string selector, Regex words) =>
+        Expect(At(selector)).ToContainTextAsync(new Regex(words.ToString().Replace(" ", @"\s+", StringComparison.Ordinal)), new() { UseInnerText = true });
 
     public Task ShowsAsync(string selector) => Expect(At(selector)).ToBeVisibleAsync();
 
     public Task HidesAsync(string selector) => Expect(At(selector)).ToBeHiddenAsync();
 
+    /// <summary>Waits until this is what stands in a field.</summary>
+    public Task HoldsAsync(string field, string value) => Expect(At(field)).ToHaveValueAsync(value);
+
     public Task CountsAsync(string selector, int count) => Expect(At(selector)).ToHaveCountAsync(count);
 
     /// <summary>Gives the page the time to do what it should not do, before a test checks that it did not.</summary>
     public Task WaitAsync(int milliseconds = 250) => Page.WaitForTimeoutAsync(milliseconds);
+
+    /// <summary>Stops the browser's clock, so that nothing the page does by itself after a while happens before the test lets it.</summary>
+    public async Task StopClockAsync() =>
+        await Page.Clock.PauseAtAsync(DateTimeOffset.FromUnixTimeMilliseconds(await Page.EvaluateAsync<long>("() => Date.now()") + 1000).UtcDateTime);
+
+    /// <summary>What was copied last on the page.</summary>
+    public Task<string> CopiedAsync() => Page.EvaluateAsync<string>("() => navigator.clipboard.readText()");
 
     /// <summary>Waits until something is so that the page does not show.</summary>
     public async Task UntilAsync(Func<Task<bool>> isSo)
@@ -141,7 +152,7 @@ internal partial class Visitor
     }
 
     // What the gateway refuses, and what a test keeps from it, is an error for the browser. Whether the page copes with it is up to the tests.
-    [GeneratedRegex("the server responded with a status of 4(01|04|09|22|29)|net::ERR_FAILED")]
+    [GeneratedRegex("the server responded with a status of (4(01|04|09|22|29)|503)|net::ERR_FAILED")]
     private static partial Regex Refusal();
 
     [GeneratedRegex(@"\s+")]
@@ -152,23 +163,27 @@ internal partial class Visitor
 internal sealed class HeldAnswer(Visitor visitor)
 {
     private readonly TaskCompletionSource<JsonNode> _came = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private readonly TaskCompletionSource _letGo = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource<bool> _letGo = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>Waits until the gateway has answered, and returns what the page is yet to get.</summary>
     public Task<JsonNode> CameAsync() => _came.Task.WaitAsync(TimeSpan.FromMilliseconds(GatewayInChrome.PatienceMs));
 
     /// <summary>Lets the page have it, and gives it the time to do something with it.</summary>
-    public async Task LetGoAsync()
-    {
-        _letGo.TrySetResult();
-        await visitor.WaitAsync();
-    }
+    public Task LetGoAsync() => EndAsync(true);
+
+    /// <summary>The answer gets lost after all.</summary>
+    public Task LoseAsync() => EndAsync(false);
 
     internal async Task HoldAsync(IRoute route)
     {
         var response = await route.FetchAsync();
         _came.TrySetResult(JsonNode.Parse(await response.TextAsync())!);
-        await _letGo.Task;
-        await route.FulfillAsync(new() { Response = response });
+        await (await _letGo.Task ? route.FulfillAsync(new() { Response = response }) : route.AbortAsync());
+    }
+
+    private Task EndAsync(bool arrives)
+    {
+        _letGo.TrySetResult(arrives);
+        return visitor.WaitAsync();
     }
 }

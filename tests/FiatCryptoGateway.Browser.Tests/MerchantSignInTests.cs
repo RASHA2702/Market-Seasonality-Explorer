@@ -15,7 +15,7 @@ public sealed partial class MerchantSignInTests(GatewayInChrome chrome) : IClass
         {
             var link = it.Page.Url;
             await it.SaysAsync("#set-up", $"For {KeptMerchant.Name}. This link works once, until ");
-            await Expect(it.At("#set-up-id")).ToHaveValueAsync(merchant.Id);
+            await it.HoldsAsync("#set-up-id", merchant.Id);
             await it.ShowsAsync("#qr svg");
 
             await it.At("#new-password").FillAsync(KeptMerchantSignIns.Password);
@@ -29,8 +29,8 @@ public sealed partial class MerchantSignInTests(GatewayInChrome chrome) : IClass
             await it.At("#set-up-form button[type=submit]").ClickAsync();
             await it.SaysAsync("#set-up-form .error", "code");
             await Expect(it.At("#set-up-code")).ToBeFocusedAsync();
-            await Expect(it.At("#set-up-code")).ToHaveValueAsync("");
-            await Expect(it.At("#new-password")).ToHaveValueAsync(KeptMerchantSignIns.Password);
+            await it.HoldsAsync("#set-up-code", "");
+            await it.HoldsAsync("#new-password", KeptMerchantSignIns.Password);
 
             var key = await it.TextAsync("#authenticator-key");
             await it.SetUpAsync();
@@ -56,7 +56,7 @@ public sealed partial class MerchantSignInTests(GatewayInChrome chrome) : IClass
         await it.At("#sign-out").ClickAsync();
         await it.SignInAsync("a password that is not theirs");
         await it.ShowsAsync("#sign-in-form .error");
-        await Expect(it.At("#password")).ToHaveValueAsync("");
+        await it.HoldsAsync("#password", "");
         await it.SignInAsync();
         await it.ArrivedAsync("home");
         await it.SaysAsync("#sign-in-notice", Guessed());
@@ -103,7 +103,7 @@ public sealed partial class MerchantSignInTests(GatewayInChrome chrome) : IClass
         await it.SignInAsync();
         await it.ArrivedAsync("payment");
         await it.SaysAsync("#payment-view h1", "₹10,000.00");
-        await Expect(it.At("#refund-amount")).ToHaveValueAsync("");
+        await it.HoldsAsync("#refund-amount", "");
         await Expect(it.At("#refund-form button[type=submit]")).ToBeEnabledAsync();
     });
 

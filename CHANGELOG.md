@@ -3,9 +3,10 @@
 ## 2026-12-25 — M6, fifth part: a new merchant, from invitation to first payment
 
 - **The merchant's page is opened in a real browser on every push.** New tests start the gateway and Chrome, and use the page as a merchant
-  does. The first ones set up a sign-in with the link from staff, sign in and out, leave the page alone for 30 minutes, and check that
-  nothing of the merchant is left in it afterwards. They need Google Chrome, or `GATEWAY_TEST_BROWSER` with the path of another Chrome,
-  Chromium or Edge.
+  does: they set up a sign-in with the link from staff, find their way around, refund, answer disputes, add and stop wallets and accounts,
+  and read the statement. They also do what goes wrong: an answer that gets lost, one that comes too late, a session that ended, and a
+  page left alone for 30 minutes, after which nothing of the merchant may be left in it. They need Google Chrome, or
+  `GATEWAY_TEST_BROWSER` with the path of another Chrome, Chromium or Edge.
 
 ## 2026-12-25 — M6, fourth part: the merchant's dashboard
 

@@ -1,4 +1,6 @@
 using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json.Nodes;
 using FiatCryptoGateway.Api.Tests;
 using FiatCryptoGateway.Application.Access;
 using Microsoft.Playwright;
@@ -8,6 +10,9 @@ namespace FiatCryptoGateway.Browser.Tests;
 /// <summary>A merchant's page open in a browser, and the merchant whose page it is.</summary>
 internal sealed class MerchantVisit : Visitor, IDisposable
 {
+    /// <summary>What staff write down for what they decide.</summary>
+    public const string StaffsReason = "Seen on a list of ours.";
+
     private readonly GatewayInChrome _gateway;
     private readonly KeptMerchant _merchant;
     private string _authenticatorKey = "";
@@ -32,6 +37,9 @@ internal sealed class MerchantVisit : Visitor, IDisposable
 
     /// <summary>The end of the page's address, which says what is shown.</summary>
     public string Place => new Uri(Page.Url).Fragment;
+
+    /// <summary>The time the gateway goes by.</summary>
+    public DateTimeOffset Now => _gateway.Time.GetUtcNow();
 
     public void Dispose() => Merchant.Dispose();
 
@@ -99,6 +107,22 @@ internal sealed class MerchantVisit : Visitor, IDisposable
         await ArrivedAsync(name);
     }
 
+    /// <summary>Writes a refund of the payment that is shown, and presses the button, after which the page asks once more.</summary>
+    public async Task WriteRefundAsync(string amount, string reason = "A cup was missing.")
+    {
+        await At("#refund-amount").FillAsync(amount);
+        await At("#refund-reason").FillAsync(reason);
+        await At("#refund-form button[type=submit]").ClickAsync();
+    }
+
+    /// <summary>Says yes to what the page asks once more in this form.</summary>
+    public Task SureAsync(string form) => At($"{form} .actions .danger").ClickAsync();
+
+    /// <summary>Whether the browser would ask before it leaves the page, because something written there would be lost.</summary>
+    public Task<bool> WouldLoseSomethingAsync() => Page.EvaluateAsync<bool>("""
+        () => { const leaving = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(leaving); return leaving.defaultPrevented; }
+        """);
+
     /// <summary>Presses Refresh, and waits until the gateway has answered.</summary>
     public async Task RefreshAsync()
     {
@@ -106,11 +130,26 @@ internal sealed class MerchantVisit : Visitor, IDisposable
         await WaitAsync(100);
     }
 
+    /// <summary>What staff decide in the meantime, with a reason that the merchant is not told.</summary>
+    public async Task StaffAsync(string path)
+    {
+        using var reviewer = await _gateway.Host.SignInReviewerAsync();
+        using var response = await reviewer.PostAsJsonAsync(new Uri($"/v1/review/{path}", UriKind.Relative), new { reason = StaffsReason });
+        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+    }
+
     /// <summary>Time passes, for the gateway and in the browser.</summary>
     public async Task PassAsync(TimeSpan time)
     {
         _gateway.Time.Advance(time);
         await Page.Clock.FastForwardAsync((long)time.TotalMilliseconds);
+    }
+
+    /// <summary>What the gateway answers the person who is signed in, without the page having a part in it.</summary>
+    public async Task<JsonNode> AnswerAsync(string path)
+    {
+        using var client = KeptMerchantSignIns.Browser(_gateway.Host, _session);
+        return (await client.GetFromJsonAsync<JsonNode>(new Uri(SignedInMerchant.Account + path, UriKind.Relative)))!;
     }
 
     /// <summary>Whether the gateway still knows the session the page has, or had last.</summary>

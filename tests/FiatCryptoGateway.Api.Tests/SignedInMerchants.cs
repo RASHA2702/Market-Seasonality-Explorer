@@ -114,8 +114,8 @@ internal sealed record SignedInMerchant(WebApplicationFactory<Program> Host, Kep
         return (await response.Content.ReadFromJsonAsync<RefundResponse>())!;
     }
 
-    public Task<DisputeResponse> DisputedAsync(Guid orderId, decimal? amount = null) =>
-        ApiFlows.PostAsync<DisputeResponse>(Server, $"/v1/sandbox/orders/{orderId}/dispute", amount is { } part ? new { amount = part } : new { });
+    public Task<DisputeResponse> DisputedAsync(Guid orderId, decimal? amount = null, string? reason = null) =>
+        ApiFlows.PostAsync<DisputeResponse>(Server, $"/v1/sandbox/orders/{orderId}/dispute", new { amount, reason });
 
     public async Task<MerchantPaymentPageResponse> PaymentsAsync(string query = "") =>
         (await Person.GetFromJsonAsync<MerchantPaymentPageResponse>($"{Account}/payments{query}"))!;
