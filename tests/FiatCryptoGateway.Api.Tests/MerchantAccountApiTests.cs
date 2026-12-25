@@ -138,6 +138,46 @@ public sealed class MerchantAccountApiTests(GatewayApiFactory factory) : IClassF
     }
 
     [Fact]
+    public async Task ADisputeWonAfterItsAmountWasTakenOutOfAPayout_LeavesTheGatewayOwingTheMerchant_WhichGoesTowardsWhatItOwesNext()
+    {
+        using var host = Host();
+        using var merchant = Client(host, GatewayApiFactory.ClientAKey);
+        var disputed = await CardPaidOrderAsync(host, merchant);
+        using var opened = await DisputeAsync(merchant, disputed.OrderId, """{ "amount": "2500.00" }""");
+        var dispute = await ReadAsync(opened);
+        using (var answered = await AnswerAsync(merchant, dispute.DisputeId, """{ "text": "Delivered and signed for." }"""))
+        {
+            Assert.Equal(HttpStatusCode.OK, answered.StatusCode);
+        }
+
+        var next = await CardPaidOrderAsync(host, merchant);                                // its payout pays the 2,500 while the network still decides
+        var beforeTheRuling = (await merchant.GetFromJsonAsync<MerchantBalanceResponse>(BalanceUri))!;
+        using (var won = await DecideAsync(merchant, dispute.DisputeId, """{ "outcome": "Won" }"""))
+        {
+            Assert.Equal(HttpStatusCode.OK, won.StatusCode);
+        }
+
+        var afterTheRuling = (await merchant.GetFromJsonAsync<MerchantBalanceResponse>(BalanceUri))!;
+        var statement = await StatementAsync(merchant);
+        using var reviewer = await host.SignInReviewerAsync();
+        var owing = await reviewer.GetFromJsonAsync<OwingMerchantResponse[]>(new Uri("/v1/review/merchants/owing", UriKind.Relative));
+        var owedInTurn = new List<string>();
+        foreach (var amount in new[] { "1000.00", "2000.00" })
+        {
+            using var refund = await PostRefundAsync(merchant, next.OrderId, $$"""{ "amount": "{{amount}}", "currency": "INR", "reason": "Item returned." }""");
+            Assert.Equal(HttpStatusCode.Created, refund.StatusCode);
+            owedInTurn.Add(Assert.Single((await merchant.GetFromJsonAsync<MerchantBalanceResponse>(BalanceUri))!.OwedToGateway).Amount);
+        }
+
+        Assert.Equal("2500.00", next.SetOff!.OwedRepaid);
+        Assert.Empty(beforeTheRuling.OwedToGateway);
+        Assert.Equal([new AmountResponse("INR", "-2500.00")], afterTheRuling.OwedToGateway); // the gateway has it, and it is the merchant's
+        Assert.Equal(afterTheRuling.OwedToGateway, statement.Closing.OwedToGateway);
+        Assert.Empty(owing!);                                                                // staff see who owes the gateway, not whom it owes
+        Assert.Equal(["-1500.00", "500.00"], owedInTurn);
+    }
+
+    [Fact]
     public async Task WhatTheMerchantOwes_IsTakenOutOfItsNextPaymentInStablecoins_AndThePaymentAndTheStatementSaySo()
     {
         using var host = Host();

@@ -54,6 +54,21 @@ const Page = (() => {
   const payoutWords = ({ mode, cutOffUtc, delayDays }) => (mode === 'Immediate' ? 'for each payment as soon as it is ready'
     : 'every day at ' + cutOffUtc + ' UTC, for what was ready by then' + (delayDays === 0 ? '' : delayDays === 1 ? ', one day later' : ', ' + delayDays + ' days later'));
 
+  // Why a card payment is disputed, and how long there is to answer: the hours are below zero once the card network's deadline has passed
+  // and the gateway has not closed the dispute yet.
+  const disputeReasons = {
+    Fraud: 'The cardholder says they did not pay', NotReceived: 'The customer says it never came', NotAsDescribed: 'The customer says it was not as described',
+    Duplicate: 'The customer says they were charged twice', CreditNotProcessed: 'The customer says a refund never came', Other: 'Another reason',
+  };
+  function timeLeft(hours) {
+    if (hours < 0) { return 'Deadline passed'; }
+    if (hours < 1) { return 'Under an hour left'; }
+    const whole = Math.floor(hours);
+    if (whole < 48) { return whole + (whole === 1 ? ' hour left' : ' hours left'); }
+    const rest = whole % 24;
+    return Math.floor(whole / 24) + ' days' + (rest ? ' ' + rest + ' h' : '') + ' left';
+  }
+
   function copyButton(label, text) {
     const button = h('button', {
       type: 'button', class: 'secondary', text: label,
@@ -198,5 +213,7 @@ const Page = (() => {
     });
   }
 
-  return { byId, h, when, money, pairs, table, standing, priceWords, payoutWords, copyButton, showOnce, ApiError, request, Session, show, onSubmit };
+  return {
+    byId, h, when, money, pairs, table, standing, priceWords, payoutWords, disputeReasons, timeLeft, copyButton, showOnce, ApiError, request, Session, show, onSubmit,
+  };
 })();

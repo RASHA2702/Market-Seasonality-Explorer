@@ -28,7 +28,6 @@
 ul.plain { list-style: none; margin: 8px 0 0; padding: 0; }
 ul.plain li { padding: 6px 0; border-bottom: 1px solid var(--line); }
 ul.plain li:last-child { border-bottom: 0; }
-.answer { margin: 8px 0 0; padding: 10px 12px; border-radius: 10px; background: var(--chip); white-space: pre-wrap; overflow-wrap: anywhere; }
 .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0 16px; }
 .account-title { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 24px 0 0; font-size: 16px; }
 .account-title button { margin-left: auto; font-size: 13px; }
@@ -209,7 +208,7 @@ td button { padding: 4px 10px; font-size: 13px; }
 /* __COMMON_SCRIPT__ */
 (() => {
   'use strict';
-  const { byId, h, when, money, pairs, table, standing, priceWords, payoutWords, showOnce, request, Session, show, onSubmit } = Page;
+  const { byId, h, when, money, pairs, table, standing, priceWords, payoutWords, disputeReasons, timeLeft, showOnce, request, Session, show, onSubmit } = Page;
   const session = new Session('/v1/review/sign-out', signedOut);
   const api = (path, method, body) => session.api(path, method, body);
 
@@ -455,26 +454,12 @@ td button { padding: 4px 10px; font-size: 13px; }
   }
 
   // Card disputes. Reviewers only watch: the merchant answers or accepts, and the card network rules.
-  const disputeReasons = {
-    Fraud: 'The cardholder says they did not pay', NotReceived: 'The customer says it never came', NotAsDescribed: 'The customer says it was not as described',
-    Duplicate: 'The customer says they were charged twice', CreditNotProcessed: 'The customer says a refund never came', Other: 'Another reason',
-  };
   const disputeStatuses = { Open: 'Waiting for the merchant', UnderReview: 'With the card network', Won: 'Won', Lost: 'Lost' };
   const disputeCauses = {
     DISPUTE_OPENED: 'The card network opened it', EVIDENCE_SUBMITTED: 'The merchant answered', DISPUTE_ACCEPTED: 'The merchant accepted it',
     DEADLINE_PASSED: 'The merchant did not answer in time', NETWORK_RULED_FOR_MERCHANT: 'The network ruled for the merchant',
     NETWORK_RULED_AGAINST_MERCHANT: 'The network ruled against the merchant',
   };
-  // What the server counted: negative once the network's deadline has passed and the gateway has not yet closed the dispute.
-  function timeLeft(hours) {
-    if (hours < 0) { return 'Deadline passed'; }
-    if (hours < 1) { return 'Under an hour left'; }
-    const whole = Math.floor(hours);
-    if (whole < 48) { return whole + (whole === 1 ? ' hour left' : ' hours left'); }
-    const rest = whole % 24;
-    return Math.floor(whole / 24) + ' days' + (rest ? ' ' + rest + ' h' : '') + ' left';
-  }
-
   const whoseDispute = (item) => item.merchant + (item.merchantName === item.merchant ? '' : ' (' + item.merchantName + ')');
 
   // The merchant's own words go in as text, never as HTML.

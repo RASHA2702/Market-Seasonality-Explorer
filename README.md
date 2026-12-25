@@ -770,7 +770,8 @@ curl -s "http://127.0.0.1:5080/v1/statement?from=2026-12-01&to=2026-12-31" -H "A
   moment its crypto is bought, so this is only the seconds in between, or, for a merchant paid in rupees, the time until the bank
   confirms the payout. On a `Daily` schedule ([Payout schedule](#payout-schedule)) it lasts until the payment falls due.
 - `owedToGateway`: refunds the gateway paid customers after the merchant had been paid, and disputed payments the card network
-  took back, less what the merchant won back. A merchant that owes nothing sees an empty list.
+  took back, less what the merchant won back. A merchant that owes nothing sees an empty list. An amount below zero is what the
+  gateway owes the merchant instead (see [What a merchant owes the gateway](#what-a-merchant-owes-the-gateway)).
 - `nextSettlementAt`: when the merchant is next due to be paid, which is the earliest `settlementDueAt` among its card, UPI and
   stablecoin payments still waiting for their day; `null` when none waits. A time that has already passed means a payment is due
   and is being sent. It is read from the payments themselves, beside the ledger, so for a moment around a payout it can disagree
@@ -1032,6 +1033,10 @@ saves the decision on the order or the payment before it sends anything:
   gateway carries the rounding.
 - When nothing is owed the decision is saved all the same, as "nothing taken", so a send that is repeated after a failure sends
   the same amount and never asks the books again.
+
+**A dispute can be won after its amount was taken out of a settlement.** The gateway then has that much of the merchant's money:
+`owedToGateway` is below zero, and the merchant's page shows it as "We owe you". It goes towards what the merchant owes next, for a
+refund or a dispute. Known limit: until then the gateway keeps it, because nothing pays it out, and reviewers do not see it.
 
 The merchant sees it on the order or the payment, next to the settlement that was really sent:
 

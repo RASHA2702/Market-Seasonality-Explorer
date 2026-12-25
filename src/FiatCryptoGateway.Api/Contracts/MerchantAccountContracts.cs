@@ -18,7 +18,8 @@ public sealed record AmountResponse(string Asset, string Amount)
 
 /// <summary>
 /// What the gateway holds for the merchant, waiting to be sent to it, and what the merchant owes the gateway (refunds and
-/// disputes it has not paid back). Each is one amount for every asset that is not zero. <c>NextSettlementAt</c> is the earliest
+/// disputes it has not paid back). Each is one amount for every asset that is not zero; an amount owed that is below zero is what
+/// the gateway owes the merchant instead, see <see cref="MerchantBalance"/>. <c>NextSettlementAt</c> is the earliest
 /// time at which one of the merchant's payments falls due to be paid, among those still waiting for it, on the merchant's payout
 /// schedule (see <see cref="SettlementScheduleResponse"/>); null when none waits. A time that has already passed means a payment
 /// is due and is being sent.

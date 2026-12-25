@@ -7,6 +7,9 @@ using FiatCryptoGateway.Domain.Payouts;
 
 namespace FiatCryptoGateway.Sandbox;
 
+/// <summary>A published test bank account, the test UPI address that behaves in the same way, and what comes of adding either.</summary>
+public sealed record TestBeneficiary(string AccountNumber, string UpiAddress, string Meaning);
+
 /// <summary>
 /// The published test bank accounts and UPI addresses, like the published test cards. Each stands for one outcome of checking an
 /// account with the payout partner. Anything else, even a real account number, is refused before it goes anywhere.
@@ -58,6 +61,19 @@ public static class SandboxBeneficiaries
 
     /// <summary>An address in the merchant's own name whose first payout fails (the network times out) and whose retry goes through.</summary>
     public const string UpiPayoutFailsOnce = "flaky.payout@testbank";
+
+    public static IReadOnlyList<TestBeneficiary> All { get; } =
+    [
+        new(BankMatching, UpiMatching, "In your own name: used after the waiting time"),
+        new(BankMatchingOther, UpiMatchingOther, "Another one in your own name"),
+        new(BankSimilar, UpiSimilar, "In a longer name than yours: a reviewer decides"),
+        new(BankDifferent, UpiDifferent, "In the name of another business: a reviewer decides"),
+        new(BankBlocked, UpiBlocked, "Its holder is on a sanctions list: a reviewer can only refuse it"),
+        new(BankClosed, UpiClosed, "Closed, so it is refused"),
+        new(BankOutage, UpiOutage, "The payout partner does not answer"),
+        new(BankPayoutReturned, UpiPayoutReturned, "In your own name, but its bank sends every payout back"),
+        new(BankPayoutFailsOnce, UpiPayoutFailsOnce, "In your own name: the first payout fails and the second goes through"),
+    ];
 
     internal const string BlockedHolderName = "Sanctioned Test Holder";
     internal const string UnrelatedHolderName = "Unrelated Holder Traders";

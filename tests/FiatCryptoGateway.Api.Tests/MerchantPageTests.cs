@@ -2,19 +2,26 @@ using System.Net;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using FiatCryptoGateway.Api.Contracts;
+using FiatCryptoGateway.Api.Endpoints;
 using FiatCryptoGateway.Application.Access;
 using FiatCryptoGateway.Application.CryptoPayments;
 using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Application.OnRamp;
+using FiatCryptoGateway.Application.Payouts;
+using FiatCryptoGateway.Application.Settlement;
+using FiatCryptoGateway.Domain.Compliance;
 using FiatCryptoGateway.Domain.CryptoPayments;
+using FiatCryptoGateway.Domain.Ledger;
 using FiatCryptoGateway.Domain.Merchants;
 using FiatCryptoGateway.Domain.Orders;
 using FiatCryptoGateway.Domain.Payments;
 using FiatCryptoGateway.Domain.Payouts;
+using FiatCryptoGateway.Domain.Settlement;
 using FiatCryptoGateway.Sandbox;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace FiatCryptoGateway.Api.Tests;
 
@@ -71,7 +78,38 @@ public sealed partial class MerchantPageTests(GatewayApiFactory factory) : IClas
     }
 
     [Theory]
-    [InlineData("/merchant", "/v1/account", 21)]
+    [InlineData("/merchant")]
+    [InlineData("/review")]
+    public async Task TheColoursOfAPage_CanBeRead_InLightAndInDark(string path)
+    {
+        using var browser = factory.CreateClient();
+        var page = await browser.GetStringAsync(new Uri(path, UriKind.Relative));
+        var light = Colours(page, ":root { color-scheme: light dark; ");
+        var dark = Colours(page, "@media (prefers-color-scheme: dark) { :root { ");
+
+        Assert.Equal(light.Keys.Order(), dark.Keys.Order());
+        foreach (var (name, colours) in new[] { ("light", light), ("dark", dark) })
+        {
+            // The words of a badge stand on a little of their own colour, on a card or beside one.
+            var pairs = new List<(string Words, double[] Under)> { ("on-accent", colours["accent"]), ("on-accent", colours["danger"]), ("text", colours["chip"]) };
+            foreach (var under in new[] { colours["card"], colours["bg"] })
+            {
+                pairs.AddRange(new[] { "text", "muted", "accent" }.Select(words => (words, under)));
+                pairs.AddRange(new[] { "ok", "warn", "danger" }.Select(words => (words, Mixed(colours[words], under, 0.16))));
+            }
+
+            Assert.All(pairs, pair => Assert.True(
+                Contrast(colours[pair.Words], pair.Under) >= 4.5, // WCAG 2, level AA
+                $"{name}: {pair.Words} is hard to read ({Contrast(colours[pair.Words], pair.Under):0.00})."));
+        }
+
+        Assert.Contains("button.danger { background: var(--danger); color: var(--on-accent); }", page, StringComparison.Ordinal);
+        Assert.Contains(".badge.ok { background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); }", page, StringComparison.Ordinal);
+        Assert.DoesNotMatch(@"[^-]color: #", page); // a colour that is written out does not change in the dark
+    }
+
+    [Theory]
+    [InlineData("/merchant", "/v1/account", 34)]
     [InlineData("/review", "", 28)]
     public async Task APage_AsksOnlyForWhatTheApiHas(string path, string prefix, int atLeast)
     {
@@ -136,6 +174,10 @@ public sealed partial class MerchantPageTests(GatewayApiFactory factory) : IClas
         Assert.Equal(2, Regex.Count(page, $"type=\"url\" autocomplete=\"off\" maxlength=\"{MerchantUrls.MaxLength}\""));
         Assert.Matches($"id=\"find\" type=\"search\" [^>]*maxlength=\"{MerchantPaymentSearch.MaxLength}\"", page);
         Assert.Matches($"id=\"refund-reason\" type=\"text\" [^>]*maxlength=\"{MerchantRefund.MaxReasonLength}\"", page);
+        Assert.Matches($"<textarea id=\"dispute-answer\" [^>]*maxlength=\"{CardDispute.MaxEvidenceLength}\"", page);
+        Assert.Matches($"id=\"wallet-label\" type=\"text\" [^>]*maxlength=\"{MerchantSettlement.MaxLabelLength}\"", page);
+        Assert.All(["bank-label", "upi-label"], label => Assert.Matches($"id=\"{label}\" type=\"text\" [^>]*maxlength=\"{MerchantPayouts.MaxLabelLength}\"", page));
+        Assert.Contains($"const mostDisputes = {DisputeEndpoints.MaxLimit};", page, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -144,16 +186,60 @@ public sealed partial class MerchantPageTests(GatewayApiFactory factory) : IClas
         using var browser = factory.CreateClient();
         var page = await browser.GetStringAsync(new Uri("/merchant", UriKind.Relative));
 
-        var listed = JsonSerializer.Deserialize<TestBusiness[]>(WebUtility.HtmlDecode(TestBusinesses().Match(page).Groups["list"].Value), JsonSerializerOptions.Web);
+        var listed = Listed<TestBusiness>(page, "test-businesses");
 
-        Assert.Equal(SandboxBusinesses.All, listed!);
-        Assert.Equal(8, listed!.Length);
+        Assert.Equal(SandboxBusinesses.All, listed);
+        Assert.Equal(8, listed.Length);
         var form = page[page.IndexOf("<form class=\"setting\" id=\"business-form\">", StringComparison.Ordinal)..];
         var warning = form.IndexOf("Only the test businesses listed here can be checked. Never enter a real number.", StringComparison.Ordinal);
         Assert.InRange(warning, 0, form.IndexOf("id=\"business-number\"", StringComparison.Ordinal)); // before the field, so that it is read first
         Assert.Contains("byId('test-businesses').hidden = testBusinesses.length === 0;", page, StringComparison.Ordinal);
         Assert.Contains(
             "byId('test-business-list').replaceChildren(table(['Number', 'What happens'], testBusinesses.map(({ number, meaning }) => [h('code', { text: number }), meaning])));",
+            page,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task InTheSandbox_ThePageListsTheTestAccountsAndWallets_AndSaysNeverToEnterARealAccount()
+    {
+        using var browser = factory.CreateClient();
+        var page = await browser.GetStringAsync(new Uri("/merchant", UriKind.Relative));
+        var networks = factory.Services.GetRequiredService<IOptions<SettlementOptions>>().Value.NetworkList;
+
+        Assert.Equal(networks, Listed<string>(page, "networks"));
+        Assert.Equal(SandboxBeneficiaries.All, Listed<TestBeneficiary>(page, "test-accounts"));
+        Assert.Equal(SandboxWalletScreening.TestWallets, Listed<TestWallet>(page, "test-wallets"));
+        Assert.Contains($"The IFSC code of each bank account is <code>{SandboxBeneficiaries.TestIfsc}</code>.", page, StringComparison.Ordinal);
+
+        // The warning stands before the field, so that it is read first, and whatever is said of the sandbox shows in the sandbox only.
+        foreach (var (what, warning, field) in new[]
+        {
+            ("test-accounts", "Only the test accounts listed here can be added. Never enter a real one.", "bank-number"),
+            ("test-accounts", "Only the test accounts listed here can be added. Never enter a real one.", "upi-address"),
+            ("test-wallets", "Nothing is sent to a real wallet.", "wallet-address"),
+        })
+        {
+            var part = page[page.IndexOf($"id=\"{what}\" hidden>", StringComparison.Ordinal)..];
+            Assert.InRange(part.IndexOf(warning, StringComparison.Ordinal), 0, part.IndexOf($"id=\"{field}\"", StringComparison.Ordinal));
+        }
+
+        Assert.Contains("byId('test-accounts').hidden = testAccounts.length === 0;", page, StringComparison.Ordinal);
+        Assert.Contains("byId('test-wallets').hidden = testWallets.length === 0;", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ThePage_OffersOnlyTheNetworksAMerchantCanBePaidOn()
+    {
+        using var host = factory.WithWebHostBuilder(builder => builder.UseSetting("Gateway:Settlement:Networks", "polygon"));
+        using var browser = host.CreateClient();
+
+        var page = await browser.GetStringAsync(new Uri("/merchant", UriKind.Relative));
+
+        Assert.Equal(["polygon"], Listed<string>(page, "networks"));
+        Assert.Equal(["polygon"], Listed<TestWallet>(page, "test-wallets").Select(wallet => wallet.Network));
+        Assert.Contains(
+            "byId('wallet-network').replaceChildren(...networks.map((network) => h('option', { value: network, text: networkName(network) })));",
             page,
             StringComparison.Ordinal);
     }
@@ -203,6 +289,41 @@ public sealed partial class MerchantPageTests(GatewayApiFactory factory) : IClas
         Assert.Equal(Enum.GetNames<MerchantRefundStatus>().Order(), Named(page, "refundStandings").Order());
         Assert.Equal(Enum.GetNames<CardDisputeStatus>().Order(), Named(page, "disputeStandings").Order());
         Assert.Equal(Enum.GetNames<CardDisputeStatus>().Order(), Named(page, "disputed").Order());
+        Assert.Equal(Enum.GetNames<CardDisputeStatus>().Order(), Named(page, "disputeWords").Order());
+        Assert.Equal(Enum.GetNames<CardDisputeReason>().Order(), Named(page, "disputeReasons").Order());
+        Assert.Equal(
+            new[] { CardDisputeCauses.Accepted, CardDisputeCauses.DeadlinePassed, CardDisputeCauses.RuledAgainstMerchant }, // the three ways to lose one
+            Regex.Matches(Words(page, "lostWords"), "[A-Z_]{6,}(?=: )").Select(cause => cause.Value));
+        Assert.Equal(Enum.GetNames<MerchantMovementType>().Order(), Named(page, "movements").Order());
+    }
+
+    [Fact]
+    public async Task ThePage_HasWordsForWhereAWalletAndAnAccountStand()
+    {
+        using var browser = factory.CreateClient();
+        var page = await browser.GetStringAsync(new Uri("/merchant", UriKind.Relative));
+
+        var settlement = MerchantSettlement.Empty("merchant");
+        var ofWallets = StandingsOf(
+            (clean, at) => settlement.Register(Guid.NewGuid(), "ethereum", $"{Guid.NewGuid()}", null, new WalletScreeningResult(clean ? WalletRisk.Low : WalletRisk.High, "screener", null), "merchant", at, TimeSpan.FromDays(1), out _),
+            (wallet, at) => settlement.Reject(wallet.WalletId, "reviewer", KeptMerchants.Why, at),
+            (wallet, at) => settlement.Disable(wallet.WalletId, "merchant", null, at),
+            SettlementWalletView.Status);
+        var payouts = MerchantPayouts.Empty("merchant");
+        var ofAccounts = StandingsOf(
+            (clean, at) => payouts.Register(Guid.NewGuid(), new BeneficiaryCheck("partner", $"{Guid.NewGuid()}", PayoutDestinationKind.BankAccount, "Test Bank XXXX0001", clean ? "Acme" : "Someone Else", DestinationRisk.Low), "Acme", null, "merchant", at, TimeSpan.FromDays(1), out _),
+            (account, at) => payouts.Reject(account.DestinationId, "reviewer", KeptMerchants.Why, at),
+            (account, at) => payouts.Disable(account.DestinationId, "merchant", null, at),
+            PayoutDestinationView.Status);
+
+        Assert.Equal(Enum.GetValues<SettlementWalletStatus>(), settlement.Wallets.Select(wallet => wallet.Status).Distinct().Order()); // none was left out
+        Assert.Equal(Enum.GetValues<PayoutDestinationStatus>(), payouts.Destinations.Select(account => account.Status).Distinct().Order());
+        Assert.Equal(ofWallets, ofAccounts);                                                    // which is why the page has one list of words for both
+        Assert.Equal(ofWallets.Order(), Named(page, "placeStandings").Order());
+        Assert.Equal(["CoolingOff", "NotAccepted", "UnderReview"], Named(page, "placeWords").Order()); // the others say it all in the badge
+        Assert.Equal(Enum.GetNames<PayoutDestinationKind>().Order(), Named(page, "kinds").Order());
+        Assert.Contains("waiting ? placeWords[waiting.status](waiting) : ", page, StringComparison.Ordinal);
+        Assert.Contains("const inWaiting = ['UnderReview', 'CoolingOff'];", page, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -232,12 +353,15 @@ public sealed partial class MerchantPageTests(GatewayApiFactory factory) : IClas
         var account = AccountPart(page);
         var views = ViewName().Matches(Words(page, "views")).Select(view => view.Groups["name"].Value).ToList();
         var places = Regex.Match(page, @"const known = \[(?<list>[^\]]*)\]\.includes\(name\) \? name : 'home';").Groups["list"].Value.Split(", ").Select(name => name.Trim('\'')).Append("home").ToList();
-        var links = Regex.Matches(account, "href=\"#(?<name>[a-z]+)\"").Select(link => link.Groups["name"].Value).Distinct().ToList();
+        var links = Regex.Matches(account, "href=\"#(?<name>[a-z]+)\"").Concat(Regex.Matches(page, "'#(?<name>[a-z]+)/?'"))
+            .Select(link => link.Groups["name"].Value).Where(name => name != "ffffff").Distinct().ToList(); // that one is a colour
 
-        Assert.Equal(["home", "payment", "payments", "refunds", "settings"], views.Order());
+        Assert.Equal(["disputes", "home", "payment", "payments", "payouts", "refunds", "settings", "statement"], views.Order());
         Assert.All(views, view => Assert.Single(Regex.Matches(account, $"<div id=\"{view}-view\" hidden>\\s*(?:<p class=\"back\">.*</p>\\s*)?<h1 tabindex=\"-1\">")));
         Assert.Equal(views.Except(["payment"]).Order(), places.Order()); // one payment has an address of its own: #payments/…
         Assert.All(links, link => Assert.Contains(link, places));
+        Assert.All(Regex.Matches(page, "tab: '(?<name>[a-z]+)'"), tab => Assert.Contains(tab.Groups["name"].Value, places));
+        Assert.Equal(["disputes", "home", "payments", "payouts", "settings", "statement"], links.Except(["refunds"]).Order());
         Assert.Contains("name === 'payments' && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)", page, StringComparison.Ordinal);
         Assert.DoesNotContain("location.hash = ", page, StringComparison.Ordinal);          // what somebody searches for cannot get into the address
     }
@@ -261,6 +385,97 @@ public sealed partial class MerchantPageTests(GatewayApiFactory factory) : IClas
     }
 
     [Fact]
+    public async Task AnAnswerToADispute_IsAskedForOnceMore_AndIsNotLostOnTheWay()
+    {
+        using var browser = factory.CreateClient();
+        var page = await browser.GetStringAsync(new Uri("/merchant", UriKind.Relative));
+
+        Assert.Equal(["Text"], typeof(AnswerDisputeRequest).GetProperties().Select(property => property.Name));
+        Assert.Contains("await api('/disputes/' + disputeId + '/evidence', 'POST', { text });", page, StringComparison.Ordinal);
+        Assert.Contains("if (!await sure(byId('dispute-form'), 'Send this answer to the card network? You can answer only once, ", page, StringComparison.Ordinal);
+        Assert.Contains("careful('Accept the dispute',", page, StringComparison.Ordinal);
+
+        // What is written is kept while the person looks something up elsewhere on the page, until it is sent, and closing the page asks first.
+        Assert.Contains("own.drafts[own.payment.dispute.disputeId] = byId('dispute-answer').value;", page, StringComparison.Ordinal);
+        Assert.Contains("byId('dispute-answer').value = own.drafts[disputeId] ?? '';", page, StringComparison.Ordinal);
+        Assert.Matches(@"await api\('/disputes/' \+ disputeId \+ '/evidence', 'POST', \{ text \}\);\s*delete drafts\[disputeId\];", page);
+        Assert.Contains(
+            "if (document.querySelector('.once') || Object.values(own.drafts).some((text) => text.trim())) { event.preventDefault(); }",
+            Function(page, "window.addEventListener('beforeunload', (event) => {"),
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task WhereTheMerchantIsPaid_IsSentInTheFieldsTheApiTakes_AndIsStoppedOnlyAfterAWarning()
+    {
+        using var browser = factory.CreateClient();
+        var page = await browser.GetStringAsync(new Uri("/merchant", UriKind.Relative));
+
+        Assert.Equal(["Network", "Address", "Label"], typeof(RegisterWalletRequest).GetProperties().Select(property => property.Name));
+        Assert.Contains("    network: byId('wallet-network').value, address: typed('wallet-address'), label: typed('wallet-label'),", page, StringComparison.Ordinal);
+        Assert.Equal(["Kind", "AccountNumber", "Ifsc", "UpiAddress", "Label"], typeof(RegisterPayoutDestinationRequest).GetProperties().Select(property => property.Name));
+        Assert.Contains("    kind: 'BankAccount', accountNumber: typed('bank-number'), ifsc: typed('bank-ifsc'), label: typed('bank-label'),", page, StringComparison.Ordinal);
+        Assert.Contains("    kind: 'UpiAddress', upiAddress: typed('upi-address'), label: typed('upi-label'),", page, StringComparison.Ordinal);
+        Assert.Equal(2, Regex.Count(page, "=> \\(status === 'NotAccepted' \\? null : careful\\('Stop using it', inWaiting\\.includes\\(status\\) \\? neverUsed"));
+
+        // The gateway refuses these to a suspended merchant, so the page does not offer them.
+        Assert.All(["wallets", "accounts"], places => Assert.Contains($"byId('{places}-add').hidden = account.status === 'Suspended';", page, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task WhatTheGatewayOwesTheMerchant_IsNeverShownAsADebtOfTheMerchant()
+    {
+        using var browser = factory.CreateClient();
+        var page = await browser.GetStringAsync(new Uri("/merchant", UriKind.Relative));
+
+        // The API says both in one list, and what the gateway owes is below zero in it.
+        Assert.Contains("const owed = (amounts) => amounts.filter(({ amount }) => Number(amount) > 0);", page, StringComparison.Ordinal);
+        Assert.Contains(
+            "const owedBack = (amounts) => amounts.filter(({ amount }) => Number(amount) < 0).map(({ asset, amount }) => ({ asset, amount: amount.slice(1) }));",
+            page,
+            StringComparison.Ordinal);
+        Assert.Contains("figure('You owe us', owed(owedToGateway), ", page, StringComparison.Ordinal);
+        Assert.Contains("back.length ? figure('We owe you', back, ", page, StringComparison.Ordinal);
+        Assert.Contains("balance('You owe us', ({ owedToGateway }) => owed(owedToGateway)),", page, StringComparison.Ordinal);
+        Assert.Contains("...(back(opening).length || back(closing).length ? [balance('We owe you', back)] : []),", page, StringComparison.Ordinal);
+        Assert.Equal(2, Regex.Count(page, @"byId\('(home|payouts)-money'\)\.replaceChildren\(moneyFigures\(balance\)\);"));
+    }
+
+    [Fact]
+    public async Task AListAskedForInAnotherWay_StaysAsItWas_WhenThatFails()
+    {
+        using var browser = factory.CreateClient();
+        var page = await browser.GetStringAsync(new Uri("/merchant", UriKind.Relative));
+
+        // "Show more" asks in the same way as the list that is shown. It would mix two lists if a refused way of asking were kept.
+        Assert.Matches(
+            @"const before = mine\[what\];\s*mine\[what\] = value;\s*try \{ await refresh\(\); \} catch \(failure\) \{\s*mine\[what\] = before;\s*throw failure;",
+            Function(page, "async function askFor(what, value) {"));
+        Assert.Contains("onSubmit(byId('find-form'), () => askFor('finding', byId('find').value.trim()));", page, StringComparison.Ordinal);
+        Assert.Contains("try { await askFor('finding', ''); } catch (failure) { show(byId('account-error'), failure); }", page, StringComparison.Ordinal);
+        Assert.Contains("await askFor('period', 'from=' + from + '&to=' + to + '&');", page, StringComparison.Ordinal);
+        Assert.Equal(1, Regex.Count(page, @"\bown\.finding = "));              // once, when the list is started again
+        Assert.Equal(1, Regex.Count(page, @"\bown\.period = "));
+    }
+
+    [Fact]
+    public async Task Home_SaysWhatIsMissing_BeforeTheMerchantCanTakePayments()
+    {
+        using var browser = factory.CreateClient();
+        var page = await browser.GetStringAsync(new Uri("/merchant", UriKind.Relative));
+        var toDo = Function(page, "function renderToDo({ status, business }, keys, places) {");
+
+        // It names what the gateway asks for: a verified business, somewhere to be paid that is in use by now, a key that works and staff's word.
+        Assert.Contains("active || business?.status === 'Verified' ? 'Done' : business?.status === 'UnderReview' ? 'Waiting' : 'ToDo',", toDo, StringComparison.Ordinal);
+        Assert.Contains("places.some((place) => place.status === 'Active') ? 'Done' : waiting ? 'Waiting' : 'ToDo',", toDo, StringComparison.Ordinal);
+        Assert.Contains("keys.some((key) => !key.revokedAt) ? 'Done' : 'ToDo', ", toDo, StringComparison.Ordinal);
+        Assert.Contains("active ? 'Done' : 'Waiting', ", toDo, StringComparison.Ordinal);
+        Assert.Contains("byId('to-do').hidden = status === 'Suspended' || toDo.every(([, , how]) => how === 'Done');", toDo, StringComparison.Ordinal);
+        Assert.Equal(["Done", "ToDo", "Waiting"], Named(page, "toDoStandings").Order());
+        Assert.Contains("renderToDo(account, keys, [...wallets, ...accounts]);", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task WhenASessionEnds_ThePageForgetsEverythingItShowed()
     {
         using var browser = factory.CreateClient();
@@ -273,12 +488,17 @@ public sealed partial class MerchantPageTests(GatewayApiFactory factory) : IClas
         var empty = EmptyElement().Matches(account).Select(element => element.Groups["id"].Value).ToHashSet(StringComparer.Ordinal);
         var filled = Filled().Matches(page).Select(element => element.Groups["id"].Value)
             .Concat(InParts().Matches(page).SelectMany(list => new[] { "list", "none", "error" }.Select(part => $"{list.Groups["name"].Value}-{part}")))
+            .Concat(Places().Matches(page).SelectMany(list => new[] { "now", "old-title", "old-list" }.Select(part => $"{list.Groups["name"].Value}-{part}")))
             .Where(ids.Contains).Distinct().ToList();
-        Assert.True(filled.Count >= 29, $"The test found only {string.Join(", ", filled)}.");
+        Assert.True(filled.Count >= 58, $"The test found only {filled.Count}: {string.Join(", ", filled)}.");
         Assert.All(filled, id => Assert.Contains(id, empty));
 
-        var blanks = page.IndexOf("const blanks = [...byId('account').querySelectorAll(':empty:not(input)')].map((element) => [element, element.hidden]);", StringComparison.Ordinal);
-        Assert.InRange(page.IndexOf("byId('test-business-list').replaceChildren(", StringComparison.Ordinal), 0, blanks); // the same for everyone, so it stays
+        // What is the same for every merchant is filled in before that, so it stays, and nothing else is.
+        const string taken = "const blanks = [...byId('account').querySelectorAll(':empty:not(input)')].map((element) => [element, element.hidden]);";
+        var before = page[page.IndexOf("const session = new Session(", StringComparison.Ordinal)..page.IndexOf(taken, StringComparison.Ordinal)];
+        Assert.Equal(
+            ["test-account-list", "test-business-list", "test-wallet-list", "wallet-network"],
+            Filled().Matches(before).Select(element => element.Groups["id"].Value).Order());
         Assert.Matches(@"for \(const \[element, hidden\] of blanks\) \{\s*element\.replaceChildren\(\);\s*element\.hidden = hidden;\s*\}", ending);
         Assert.Contains("own = nothing();", ending, StringComparison.Ordinal);
         Assert.Contains("leaveQuestion();", ending, StringComparison.Ordinal);
@@ -306,6 +526,28 @@ public sealed partial class MerchantPageTests(GatewayApiFactory factory) : IClas
     private static string AccountPart(string page) =>
         page[page.IndexOf("<div id=\"account\" hidden>", StringComparison.Ordinal)..page.IndexOf("</main>", StringComparison.Ordinal)];
 
+    /// <summary>The colours that a page names, such as --ok: #0b6a3b, from <paramref name="start"/> to the next bracket.</summary>
+    private static Dictionary<string, double[]> Colours(string page, string start)
+    {
+        var from = page[(page.IndexOf(start, StringComparison.Ordinal) + start.Length)..];
+        return NamedColour().Matches(from[..from.IndexOf('}', StringComparison.Ordinal)]).ToDictionary(
+            colour => colour.Groups["name"].Value,
+            colour => Convert.FromHexString(colour.Groups["value"].Value).Select(part => part / 255d).ToArray(),
+            StringComparer.Ordinal);
+    }
+
+    private static double[] Mixed(double[] colour, double[] under, double share) => [.. colour.Zip(under, (top, below) => (top * share) + (below * (1 - share)))];
+
+    /// <summary>How well two colours stand out from each other, as WCAG 2 works it out: from 1 (not at all) to 21.</summary>
+    private static double Contrast(double[] one, double[] other)
+    {
+        var (first, second) = (Light(one), Light(other));
+        return (Math.Max(first, second) + 0.05) / (Math.Min(first, second) + 0.05);
+
+        static double Light(double[] colour) =>
+            colour.Select(part => part <= 0.03928 ? part / 12.92 : Math.Pow((part + 0.055) / 1.055, 2.4)).Zip([0.2126, 0.7152, 0.0722], (part, weight) => part * weight).Sum();
+    }
+
     /// <summary>A function of the page's script, from its first line to the bracket that closes it.</summary>
     private static string Function(string page, string firstLine)
     {
@@ -321,6 +563,30 @@ public sealed partial class MerchantPageTests(GatewayApiFactory factory) : IClas
     }
 
     private static IEnumerable<string> Named(string page, string list) => ListedName().Matches(Words(page, list)).Select(name => name.Groups["name"].Value);
+
+    /// <summary>
+    /// How the gateway tells a merchant where a wallet, or an account, of its stands: once for each standing, by taking some through everything
+    /// that can happen to one. A new one is used after a day.
+    /// </summary>
+    private static List<string> StandingsOf<T>(Func<bool, DateTimeOffset, T> add, Action<T, DateTimeOffset> reject, Action<T, DateTimeOffset> stop, Func<T, DateTimeOffset, string> standing)
+    {
+        var start = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
+        var first = add(true, start);
+        var second = add(true, start.AddDays(2));                   // takes the place of the first a day later
+        var refused = add(false, start.AddDays(4));
+        reject(refused, start.AddDays(5));
+        stop(second, start.AddDays(5));
+        var unclear = add(false, start.AddDays(6));
+        return
+        [
+            standing(first, start), standing(first, start.AddDays(1)), standing(first, start.AddDays(3)),
+            standing(refused, start.AddDays(5)), standing(second, start.AddDays(5)), standing(unclear, start.AddDays(6)),
+        ];
+    }
+
+    /// <summary>A list that the page is given with its body: data-<paramref name="name"/>="[ … ]".</summary>
+    private static T[] Listed<T>(string page, string name) =>
+        JsonSerializer.Deserialize<T[]>(WebUtility.HtmlDecode(Regex.Match(page, $" data-{name}=\"(?<list>[^\"]*)\"").Groups["list"].Value), JsonSerializerOptions.Web)!;
 
     // How the pages ask: api('/keys/' + key.keyId + '/revoke', 'POST'), request('/v1/account/sign-in', 'POST', body), once('…', body), new Session('…').
     [GeneratedRegex(@"(?<![\w.])(?<how>api|request|once|new Session)\((?<address>'[^']*'(?: \+ (?:'[^']*'|[\w.]+(?:\([^()]*\))?))*)(?:, '(?<method>[A-Z]+)')?")]
@@ -341,9 +607,6 @@ public sealed partial class MerchantPageTests(GatewayApiFactory factory) : IClas
     [GeneratedRegex(@"\{[^}]*\}")]
     private static partial Regex RouteParameter();
 
-    [GeneratedRegex("data-test-businesses=\"(?<list>[^\"]*)\"")]
-    private static partial Regex TestBusinesses();
-
     // Verified: ['Verified', 'ok'], or: Verified: ({ since }) => …, or: Verified: 'It is verified.'
     [GeneratedRegex(@"(?<=[{,\n]\s*)(?<name>[A-Z][A-Za-z]+): [\[('t]")]
     private static partial Regex ListedName();
@@ -351,6 +614,10 @@ public sealed partial class MerchantPageTests(GatewayApiFactory factory) : IClas
     // home: { title: 'Home', load: …
     [GeneratedRegex(@"\n    (?<name>[a-z]+): \{ title: ")]
     private static partial Regex ViewName();
+
+    // --ok: #0b6a3b;
+    [GeneratedRegex("--(?<name>[a-z-]+): #(?<value>[0-9a-f]{6});")]
+    private static partial Regex NamedColour();
 
     // <div id="key-list"></div>, which the script fills
     [GeneratedRegex("<(?<tag>[a-z0-9]+)(?: [^>]*)? id=\"(?<id>[^\"]+)\"[^>]*></\\k<tag>>")]
@@ -363,4 +630,8 @@ public sealed partial class MerchantPageTests(GatewayApiFactory factory) : IClas
     // inParts('payments', { … }: a list that comes in parts, with its error and what it says when there is nothing in it
     [GeneratedRegex(@"inParts\('(?<name>[a-z]+)', \{")]
     private static partial Regex InParts();
+
+    // renderPlaces('wallets', …: the wallets or the accounts, those in use and below them the others
+    [GeneratedRegex(@"renderPlaces\('(?<name>[a-z]+)', ")]
+    private static partial Regex Places();
 }

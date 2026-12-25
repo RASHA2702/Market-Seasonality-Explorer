@@ -67,7 +67,9 @@ public sealed record MerchantMovement(
 
 /// <summary>
 /// What the gateway is holding for a merchant and what the merchant owes it, each as one amount for every asset that is not zero,
-/// ordered by asset. A negative amount is possible only if the books are wrong, and is shown rather than hidden.
+/// ordered by asset. What it owes is below zero when it won a dispute after the amount had been taken out of a settlement: the
+/// gateway then has that much of the merchant's money, which goes towards what the merchant owes next. What is held can be below
+/// zero only if the books are wrong, and is shown rather than hidden.
 /// </summary>
 public sealed record MerchantBalance(IReadOnlyList<Money> WaitingToSettle, IReadOnlyList<Money> OwedToGateway);
 

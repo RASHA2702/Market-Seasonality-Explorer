@@ -13,7 +13,8 @@ main { max-width: 760px; }
 .qr { width: 216px; max-width: 100%; margin: 12px auto; }
 .qr svg { display: block; width: 100%; height: auto; border-radius: 10px; }
 .key { overflow-wrap: anywhere; }
-.item .row { justify-content: space-between; }
+.card > p:last-child { margin-bottom: 0; }
+.item .row { justify-content: space-between; margin-bottom: 4px; }
 .item dl { margin-top: 0; }
 .lead code { white-space: nowrap; }
 .item .confirm { flex-basis: 100%; }
@@ -22,7 +23,7 @@ main { max-width: 760px; }
 .setting button { margin-top: 10px; }
 input[readonly] { background: var(--chip); }
 a { color: var(--accent); }
-h1:focus { outline: none; } /* where a view starts to be read, not something to press */
+h1:focus, div:focus { outline: none; } /* where a view or a list starts to be read, not something to press */
 .whose { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; margin: 0 0 6px; }
 .views { display: flex; flex-wrap: wrap; gap: 0 22px; margin-bottom: 16px; border-bottom: 1px solid var(--line); }
 .views a { padding: 8px 0; margin-bottom: -1px; border-bottom: 3px solid transparent; color: var(--muted); font-weight: 600; text-decoration: none; }
@@ -33,6 +34,11 @@ h1:focus { outline: none; } /* where a view starts to be read, not something to 
 .figures strong, .figures .help { display: block; }
 .figures strong { font-size: 20px; overflow-wrap: anywhere; }
 .search { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+.dates { display: grid; grid-template-columns: repeat(auto-fit, minmax(136px, 1fr)); gap: 8px; align-items: end; }
+.dates button { justify-self: start; }
+.item code, .tried code { overflow-wrap: anywhere; }
+.tried li { padding: 8px 0; font-size: 14px; }
+.tried code { display: block; user-select: all; } /* one click takes the whole number or address */
 .rows { list-style: none; margin: 10px 0 0; padding: 0; }
 .rows > li { border-top: 1px solid var(--line); }
 .rows a, .rows .line { display: flex; justify-content: space-between; gap: 6px 16px; padding: 11px 0; }
@@ -41,18 +47,19 @@ h1:focus { outline: none; } /* where a view starts to be read, not something to 
 .rows strong, .rows .help { display: block; }
 .rows .left { min-width: 0; overflow-wrap: anywhere; }
 .rows .right { flex: none; max-width: 55%; text-align: right; }
+.rows .badge { display: inline-block; white-space: normal; border-radius: 12px; }
 .more { margin-top: 12px; }
 .steps { margin: 10px 0 0; padding-left: 20px; }
 .steps li { margin-bottom: 8px; }
 .steps .help { display: block; }
 @media (max-width: 480px) {
-  .views { justify-content: space-between; gap: 0 8px; font-size: 14px; }
+  .views { justify-content: space-between; gap: 0 6px; font-size: 13px; }
   #account dl { grid-template-columns: 1fr; gap: 0; }
   #account dt { margin-top: 8px; }
 }
 </style>
 </head>
-<body data-time-zone="__TIME_ZONE__" data-sandbox="__SANDBOX__" data-test-businesses="__TEST_BUSINESSES__">
+<body data-time-zone="__TIME_ZONE__" data-sandbox="__SANDBOX__" data-networks="__NETWORKS__" data-test-businesses="__TEST_BUSINESSES__" data-test-accounts="__TEST_ACCOUNTS__" data-test-wallets="__TEST_WALLETS__">
 <header class="bar">
   <div class="brand">Merchant account<span class="tag" id="mode-tag" hidden>Sandbox</span></div>
   <div class="session" id="session" hidden>
@@ -133,6 +140,8 @@ h1:focus { outline: none; } /* where a view starts to be read, not something to 
     <nav class="views" id="views" aria-label="Your account">
       <a href="#home">Home</a>
       <a href="#payments">Payments</a>
+      <a href="#disputes">Disputes</a>
+      <a href="#payouts">Payouts</a>
       <a href="#settings">Settings</a>
     </nav>
     <p class="notice" id="sign-in-notice" role="status" hidden></p>
@@ -143,9 +152,15 @@ h1:focus { outline: none; } /* where a view starts to be read, not something to 
     <div id="shown">
     <div id="home-view" hidden>
       <h1 tabindex="-1">Home</h1>
+      <p class="notice warn" id="home-disputes" hidden></p>
+      <section class="card" id="to-do" aria-labelledby="to-do-title" hidden>
+        <h2 id="to-do-title">Before you can take payments</h2>
+        <ul class="rows" id="to-do-list"></ul>
+      </section>
       <section class="card" aria-labelledby="money-title">
         <h2 id="money-title">Your money</h2>
         <div id="home-money"></div>
+        <p><a href="#statement">Your statement</a></p>
       </section>
       <section class="card" aria-labelledby="latest-title">
         <h2 id="latest-title">Latest payments</h2>
@@ -179,16 +194,25 @@ h1:focus { outline: none; } /* where a view starts to be read, not something to 
     </div>
 
     <div id="payment-view" hidden>
-      <p class="back"><a href="#payments">← Payments</a></p>
+      <p class="back"><a id="payment-back"></a></p>
       <h1 tabindex="-1"><span id="payment-amount"></span><span id="payment-status"></span></h1>
       <p class="lead" id="payment-means"></p>
+      <section class="card" id="payment-disputes" aria-labelledby="payment-disputes-title" hidden>
+        <h2 id="payment-disputes-title">Dispute</h2>
+        <div id="dispute-now"></div>
+        <p class="notice" id="dispute-said" role="status" hidden></p>
+        <form class="setting" id="dispute-form">
+          <label for="dispute-answer">Your answer to the card network</label>
+          <textarea id="dispute-answer" rows="7" maxlength="__MAX_EVIDENCE__" required aria-describedby="dispute-answer-help"></textarea>
+          <p class="help" id="dispute-answer-help">Say in your own words why the payment was right: what was ordered, for example, and when and how it was delivered. Plain text, and never a card number. You can answer only once. What you write is lost if you are signed out before you send it.</p>
+          <p class="error" role="alert" hidden></p>
+          <button type="submit">Send this answer</button>
+        </form>
+        <div class="actions" id="dispute-accept"></div>
+      </section>
       <section class="card" aria-labelledby="facts-title">
         <h2 id="facts-title">Details</h2>
         <div id="payment-facts"></div>
-      </section>
-      <section class="card" id="payment-disputes" aria-labelledby="payment-disputes-title" hidden>
-        <h2 id="payment-disputes-title">Dispute</h2>
-        <ul class="rows" id="payment-dispute-list"></ul>
       </section>
       <section class="card" id="refunds-of-payment" aria-labelledby="refunds-title" hidden>
         <h2 id="refunds-title">Refunds</h2>
@@ -220,6 +244,127 @@ h1:focus { outline: none; } /* where a view starts to be read, not something to 
         <p class="empty" id="refunds-none" hidden></p>
         <p class="error" id="refunds-error" role="alert" hidden></p>
         <button type="button" class="secondary more" id="refunds-more" hidden>Show more</button>
+      </section>
+    </div>
+
+    <div id="disputes-view" hidden>
+      <h1 tabindex="-1">Disputes</h1>
+      <section class="card" aria-label="Your disputes">
+        <p class="lead">Your customer’s bank can ask for a card payment back. The card network then takes the money, and you owe it to us unless you win. To answer a dispute, open it.</p>
+        <ul class="rows" id="disputes-list"></ul>
+        <p class="empty" id="disputes-none" hidden>You have no disputes.</p>
+        <p class="help" id="disputes-cut"></p>
+      </section>
+    </div>
+
+    <div id="payouts-view" hidden>
+      <h1 tabindex="-1">Payouts</h1>
+      <section class="card" aria-labelledby="payouts-title">
+        <h2 id="payouts-title">Your money</h2>
+        <p class="lead" id="payouts-when"></p>
+        <div id="payouts-money"></div>
+        <p><a href="#statement">Your statement</a></p>
+      </section>
+
+      <section class="card" aria-labelledby="wallets-title">
+        <h2 id="wallets-title">Your wallets</h2>
+        <p class="lead">Where you are paid in crypto, with one wallet in use on each network. A new one waits before it is used, so that you can notice and stop one that you did not add.</p>
+        <div id="wallets-now" tabindex="-1"></div>
+        <details id="wallets-old" hidden>
+          <summary id="wallets-old-title"></summary>
+          <div id="wallets-old-list"></div>
+        </details>
+        <details id="wallets-add">
+          <summary>Add a wallet</summary>
+          <div class="test" id="test-wallets" hidden>
+            <p class="notice warn"><strong>This is a sandbox.</strong> Nothing is sent to a real wallet. Add one of these, or make one up.</p>
+            <ul class="rows tried" id="test-wallet-list"></ul>
+          </div>
+          <form class="setting" id="wallet-form">
+            <label for="wallet-network">Network</label>
+            <select id="wallet-network" required></select>
+            <label for="wallet-address">Address</label>
+            <input id="wallet-address" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="128" required aria-describedby="wallet-address-help">
+            <p class="help" id="wallet-address-help">Compare it with your wallet before you go on. What is sent to a wrong address cannot be brought back.</p>
+            <label for="wallet-label">A name for it (optional)</label>
+            <input id="wallet-label" type="text" autocomplete="off" maxlength="__MAX_WALLET_LABEL__" placeholder="Company wallet">
+            <p class="error" role="alert" hidden></p>
+            <button type="submit">Add this wallet</button>
+          </form>
+        </details>
+      </section>
+
+      <section class="card" aria-labelledby="accounts-title">
+        <h2 id="accounts-title">Your bank account and UPI address</h2>
+        <p class="lead">Where you are paid in rupees when a customer pays in crypto, with one of each in use. Our staff look at one that is not in the name of your business. A new one waits before it is used, like a wallet.</p>
+        <div id="accounts-now" tabindex="-1"></div>
+        <details id="accounts-old" hidden>
+          <summary id="accounts-old-title"></summary>
+          <div id="accounts-old-list"></div>
+        </details>
+        <div id="accounts-add">
+          <div class="test setting" id="test-accounts" hidden>
+            <p class="notice warn"><strong>This is a sandbox.</strong> Only the test accounts listed here can be added. Never enter a real one.</p>
+            <details>
+              <summary>Test accounts</summary>
+              <p class="help">The IFSC code of each bank account is <code>__TEST_IFSC__</code>.</p>
+              <ul class="rows tried" id="test-account-list"></ul>
+            </details>
+          </div>
+          <details>
+            <summary>Add a bank account</summary>
+            <form class="setting" id="bank-form">
+              <label for="bank-number">Account number</label>
+              <input id="bank-number" type="text" inputmode="numeric" autocomplete="off" maxlength="40" required aria-describedby="bank-number-help">
+              <p class="help" id="bank-number-help">We keep only its last 4 digits. The partner that sends your payouts has the whole number.</p>
+              <label for="bank-ifsc">IFSC code</label>
+              <input id="bank-ifsc" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="20" required>
+              <label for="bank-label">A name for it (optional)</label>
+              <input id="bank-label" type="text" autocomplete="off" maxlength="__MAX_ACCOUNT_LABEL__" placeholder="Current account">
+              <p class="error" role="alert" hidden></p>
+              <button type="submit">Add this bank account</button>
+            </form>
+          </details>
+          <details>
+            <summary>Add a UPI address</summary>
+            <form class="setting" id="upi-form">
+              <label for="upi-address">UPI address</label>
+              <input id="upi-address" type="text" inputmode="email" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="300" required placeholder="name@bank">
+              <label for="upi-label">A name for it (optional)</label>
+              <input id="upi-label" type="text" autocomplete="off" maxlength="__MAX_ACCOUNT_LABEL__" placeholder="Small payouts">
+              <p class="error" role="alert" hidden></p>
+              <button type="submit">Add this UPI address</button>
+            </form>
+          </details>
+        </div>
+      </section>
+    </div>
+
+    <div id="statement-view" hidden>
+      <p class="back"><a href="#payouts">← Payouts</a></p>
+      <h1 tabindex="-1">Statement</h1>
+      <section class="card" aria-label="The days it covers">
+        <form id="statement-form">
+          <div class="dates">
+            <div><label for="statement-from">From</label><input id="statement-from" type="date" required></div>
+            <div><label for="statement-to">To</label><input id="statement-to" type="date" required></div>
+            <button type="submit">Show</button>
+          </div>
+          <p class="error" role="alert" hidden></p>
+        </form>
+        <div class="setting" id="statement-balances"></div>
+      </section>
+      <section class="card" id="statement-added" aria-labelledby="statement-added-title">
+        <h2 id="statement-added-title">Added up</h2>
+        <div id="statement-totals"></div>
+      </section>
+      <section class="card" aria-labelledby="movements-title">
+        <h2 id="movements-title">What moved</h2>
+        <p class="lead">Oldest first. Your share of a payment is what is left after our fee, its GST and the network fee.</p>
+        <ul class="rows" id="statement-list"></ul>
+        <p class="empty" id="statement-none" hidden></p>
+        <p class="error" id="statement-error" role="alert" hidden></p>
+        <button type="button" class="secondary more" id="statement-more" hidden>Show more</button>
       </section>
     </div>
 
@@ -300,20 +445,28 @@ h1:focus { outline: none; } /* where a view starts to be read, not something to 
 /* __COMMON_SCRIPT__ */
 (() => {
   'use strict';
-  const { byId, h, when, money, pairs, table, standing, priceWords, payoutWords, copyButton, showOnce, request, Session, show, onSubmit } = Page;
+  const { byId, h, when, money, pairs, table, standing, priceWords, payoutWords, disputeReasons, timeLeft, copyButton, showOnce, request, Session, show, onSubmit } = Page;
   const session = new Session('/v1/account/sign-out', signedOut, '/v1/account');
   const api = (path, method, body, more) => session.api('/v1/account' + path, method, body, more);
   let invited = null; // what the link holds and the key that came with it, until the sign-in is set
 
+  // What is the same for every merchant: the networks it can be paid on and, in the sandbox, what can be tried.
+  const networkName = (network) => network[0].toUpperCase() + network.slice(1);
+  const [networks, testBusinesses, testAccounts, testWallets] = ['networks', 'testBusinesses', 'testAccounts', 'testWallets'].map((list) => JSON.parse(document.body.dataset[list]));
   if (document.body.dataset.sandbox === 'true') { byId('mode-tag').hidden = false; }
-  const testBusinesses = JSON.parse(document.body.dataset.testBusinesses);
   byId('test-businesses').hidden = testBusinesses.length === 0;
   byId('test-business-list').replaceChildren(table(['Number', 'What happens'], testBusinesses.map(({ number, meaning }) => [h('code', { text: number }), meaning])));
+  const tried = (what, ...codes) => h('li', null, what, codes.map((code) => h('code', { text: code })));
+  byId('test-accounts').hidden = testAccounts.length === 0;
+  byId('test-account-list').replaceChildren(...testAccounts.map(({ accountNumber, upiAddress, meaning }) => tried(meaning, accountNumber, upiAddress)));
+  byId('test-wallets').hidden = testWallets.length === 0;
+  byId('test-wallet-list').replaceChildren(...testWallets.map(({ network, address, meaning }) => tried(networkName(network) + ': ' + meaning[0].toLowerCase() + meaning.slice(1), address)));
+  byId('wallet-network').replaceChildren(...networks.map((network) => h('option', { value: network, text: networkName(network) })));
 
   // Whatever the page shows of a merchant goes into elements that are empty in the page as it is sent, so that all of it can be taken out
   // again. What the script remembers of a merchant is all in `own`, for the same reason.
   const blanks = [...byId('account').querySelectorAll(':empty:not(input)')].map((element) => [element, element.hidden]);
-  const nothing = () => ({ place: null, left: null, lists: {}, finding: '', payment: null, unclear: new Map() });
+  const nothing = () => ({ place: null, left: null, lists: {}, finding: '', period: '', payment: null, drafts: {}, unclear: new Map() });
   let own = nothing();
 
   function view(id) {
@@ -437,11 +590,17 @@ h1:focus { outline: none; } /* where a view starts to be read, not something to 
   // ---- Moving around. The end of the address says what is shown, so that Back and Forward work and a reload comes back to it. What somebody
   // looks for never goes in it: a customer's ID can be personal, and a browser keeps addresses.
   const title = document.title;
+  const newestDisputes = () => api('/disputes?limit=' + mostDisputes);
+  const wallets = () => api('/settlement/wallets');
+  const accounts = () => api('/payout-destinations');
   const views = {
-    home: { title: 'Home', load: () => Promise.all([api('/balance'), api('/payments?limit=5')]), render: renderHome },
+    home: { title: 'Home', load: () => Promise.all([api('/balance'), api('/payments?limit=5'), newestDisputes(), api('/keys'), wallets(), accounts()]), render: renderHome },
     payments: { title: 'Payments', load: () => payments.load(), render: renderPayments, enter: startPayments },
     payment: { title: 'Payment', tab: 'payments', load: (id) => api('/payments/' + id), render: renderPayment, enter: startPayment },
     refunds: { title: 'Refunds', tab: 'payments', load: () => refunds.load(), render: (page) => refunds.render(page), enter: () => refunds.start() },
+    disputes: { title: 'Disputes', load: newestDisputes, render: renderDisputes },
+    payouts: { title: 'Payouts', load: () => Promise.all([api('/balance'), wallets(), accounts()]), render: renderPayouts, enter: startPayouts },
+    statement: { title: 'Statement', tab: 'payouts', load: () => statement.load(), render: renderStatement, enter: startStatement },
     settings: { title: 'Settings', load: () => api('/keys'), render: renderSettings },
   };
   let asked = 0; // counts what was asked for, so that an answer that comes after a later question is not shown
@@ -451,7 +610,7 @@ h1:focus { outline: none; } /* where a view starts to be read, not something to 
   function place() {
     const [name, id] = location.hash.slice(1).split('/');
     if (name === 'payments' && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) { return { name: 'payment', id, hash: location.hash }; }
-    const known = ['payments', 'refunds', 'settings'].includes(name) ? name : 'home';
+    const known = ['payments', 'refunds', 'disputes', 'payouts', 'statement', 'settings'].includes(name) ? name : 'home';
     return { name: known, hash: '#' + known };
   }
 
@@ -569,7 +728,7 @@ h1:focus { outline: none; } /* where a view starts to be read, not something to 
     const notices = {
       Onboarding: 'You can set everything up now. You can take payments once ' + (business?.status === 'Verified' ? '' : 'your business is verified and ')
         + 'our staff have activated your account.',
-      Suspended: 'You cannot take new payments, make API keys or set new addresses. Payments you have taken go on as usual, and you can still refund them. Ask our staff if you do not know why.',
+      Suspended: 'You cannot take new payments, make API keys, or add a wallet, an account or an address. Payments you have taken go on as usual, and you can still refund them and answer disputes. Ask our staff if you do not know why.',
     };
     byId('account-name').textContent = name;
     byId('account-status').replaceChildren(badge);
@@ -582,7 +741,7 @@ h1:focus { outline: none; } /* where a view starts to be read, not something to 
   const coin = (asset) => asset.split('@')[0];
   const assetName = (asset) => {
     const network = asset.split('@')[1];
-    return network ? coin(asset) + ' on ' + network[0].toUpperCase() + network.slice(1) : asset;
+    return network ? coin(asset) + ' on ' + networkName(network) : asset;
   };
   const sum = ({ asset, amount }) => (asset.includes('@') ? amount + ' ' + assetName(asset) : money(amount, asset));
   const charge = (asset, amount) => (asset.includes('@') ? amount + ' ' + coin(asset) : money(amount, asset)); // nothing is sent, so the network does not matter
@@ -612,8 +771,31 @@ h1:focus { outline: none; } /* where a view starts to be read, not something to 
     }
   }
 
-  // A list that comes in parts. `ask` gets the part after the last one shown, `row` shows one of them.
-  function inParts(name, { ask, items, idOf, row, none }) {
+  // Does what a form asks for, and answers whether the person is still there. If they have gone elsewhere, what went wrong is said at the
+  // top, because they do not see the form.
+  async function here(what, action) {
+    const at = own.place;
+    try { await action(); } catch (failure) {
+      if (own.place === at) { throw failure; }
+      failure.message = what + ': ' + failure.message;
+      show(byId('account-error'), failure);
+    }
+    return own.place === at;
+  }
+
+  // Asks for a list in another way, for example for other days. If that fails, the list stays as it is, and so does how it was asked for.
+  async function askFor(what, value) {
+    const mine = own;
+    const before = mine[what];
+    mine[what] = value;
+    try { await refresh(); } catch (failure) {
+      mine[what] = before;
+      throw failure;
+    }
+  }
+
+  // A list that comes in parts. `after` says how to ask for what follows the last one of those shown, `row` shows one of them.
+  function inParts(name, { ask, items, after, row, none }) {
     const part = 25;
     const list = byId(name + '-list');
     const more = byId(name + '-more');
@@ -624,7 +806,7 @@ h1:focus { outline: none; } /* where a view starts to be read, not something to 
       const added = items(page);
       list.append(...added.map((item) => h('li', null, row(item))));
       shown.count += added.length;
-      shown.last = added.length ? idOf(added.at(-1)) : shown.last;
+      shown.last = added.at(-1) ?? shown.last;
       more.hidden = !page.hasMore;
       error.hidden = true;
       byId(name + '-none').textContent = none();
@@ -634,7 +816,8 @@ h1:focus { outline: none; } /* where a view starts to be read, not something to 
       const turn = asked;
       more.disabled = true;
       try {
-        const page = await ask('limit=' + part + '&before=' + own.lists[name].last);
+        const { last, count } = own.lists[name];
+        const page = await ask('limit=' + part + '&' + after(last, count));
         if (turn === asked) { add(page); }
       } catch (failure) { show(error, failure); } finally { more.disabled = false; }
     });
@@ -645,16 +828,51 @@ h1:focus { outline: none; } /* where a view starts to be read, not something to 
     };
   }
 
-  // ---- Home.
-  function renderHome([balance, { payments: latest }]) {
+  // ---- What we hold for the merchant and what it owes us. What it owes is below zero once it has won a dispute after the amount had been
+  // taken out of a payout: then we owe it that much.
+  const owed = (amounts) => amounts.filter(({ amount }) => Number(amount) > 0);
+  const owedBack = (amounts) => amounts.filter(({ amount }) => Number(amount) < 0).map(({ asset, amount }) => ({ asset, amount: amount.slice(1) }));
+
+  function moneyFigures({ waitingToSettle: waiting, owedToGateway, nextSettlementAt: next, asOf }) {
     const figure = (label, amounts, about) => h('div', null, h('span', { class: 'muted', text: label }),
-      amounts.length ? amounts.map((amount) => h('strong', { text: sum(amount) })) : h('strong', { text: 'Nothing' }), about ? h('span', { class: 'help', text: about }) : null);
-    const { waitingToSettle: waiting, owedToGateway: owed, nextSettlementAt: next, asOf } = balance;
-    byId('home-money').replaceChildren(h('div', { class: 'figures' },
-      figure('Waiting to be paid out to you', waiting, !waiting.length ? '' : next && new Date(next) > new Date(asOf) ? 'The next payout is due on ' + when(next) + '.' : 'It is being sent.'),
-      figure('You owe us', owed, owed.length ? 'For refunds and disputed payments. We take it out of your next payouts.' : '')));
+      amounts.length ? amounts.map((amount) => h('strong', { text: sum(amount) })) : h('strong', { text: 'Nothing' }), about && amounts.length ? h('span', { class: 'help', text: about }) : null);
+    const back = owedBack(owedToGateway);
+    return h('div', { class: 'figures' },
+      figure('Waiting to be paid out to you', waiting, next && new Date(next) > new Date(asOf) ? 'The next payout is due on ' + when(next) + '.' : 'It is being sent.'),
+      figure('You owe us', owed(owedToGateway), 'For refunds and disputed payments. We take it out of your next payouts.'),
+      back.length ? figure('We owe you', back, 'You won a dispute after we had taken its amount out of a payout. It goes towards what you owe us next.') : null);
+  }
+
+  // ---- Home.
+  function renderHome([balance, { payments: latest }, disputes, keys, wallets, accounts], account) {
+    const [first, ...others] = toAnswer(disputes);
+    byId('home-disputes').hidden = !first;
+    byId('home-disputes').replaceChildren(...(first ? [
+      h('strong', { text: others.length ? others.length + 1 + ' disputes wait for your answer.' : 'A dispute waits for your answer.' }),
+      (others.length ? ' Answer the first by ' : ' Answer by ') + when(first.respondBy) + ', or you lose the money. ',
+      h('a', { href: others.length ? '#disputes' : '#payments/' + first.orderId, text: others.length ? 'See them' : 'Open it' })] : []));
+    renderToDo(account, keys, [...wallets, ...accounts]);
+    byId('home-money').replaceChildren(moneyFigures(balance));
     byId('home-payments').replaceChildren(...latest.map((payment) => h('li', null, paymentRow(payment))));
     byId('home-no-payments').hidden = latest.length > 0;
+  }
+
+  // What is missing before the merchant's server can create a payment. A suspended merchant cannot do anything about it.
+  const toDoStandings = { Done: ['Done', 'ok'], Waiting: ['Waiting', 'wait'], ToDo: ['To do', 'warn'] };
+
+  function renderToDo({ status, business }, keys, places) {
+    const active = status === 'Active';
+    const waiting = places.find((place) => place.status === 'CoolingOff') ?? places.find((place) => place.status === 'UnderReview');
+    const toDo = [
+      ['Have your business verified', '#settings', active || business?.status === 'Verified' ? 'Done' : business?.status === 'UnderReview' ? 'Waiting' : 'ToDo',
+        business?.status === 'UnderReview' ? 'Our staff are looking at it.' : 'Send its registration number.'],
+      ['Say where you are paid', '#payouts', places.some((place) => place.status === 'Active') ? 'Done' : waiting ? 'Waiting' : 'ToDo',
+        waiting ? placeWords[waiting.status](waiting) : 'Add a wallet, a bank account or a UPI address.'],
+      ['Make an API key for your server', '#settings', keys.some((key) => !key.revokedAt) ? 'Done' : 'ToDo', 'Your server creates the payments with it.'],
+      ['Our staff activate your account', null, active ? 'Done' : 'Waiting', 'They can once your business is verified.'],
+    ];
+    byId('to-do').hidden = status === 'Suspended' || toDo.every(([, , how]) => how === 'Done');
+    byId('to-do-list').replaceChildren(...toDo.map(([what, address, how, about]) => h('li', null, line(what, [how === 'Done' ? '' : about], '', badge(toDoStandings, how), address))));
   }
 
   // ---- Payments. What the badge says of one, and what that means for the merchant. On hold never says why, as everywhere.
@@ -679,7 +897,7 @@ h1:focus { outline: none; } /* where a view starts to be read, not something to 
     Refunded: ['Sent back', '', 'The money went back to your customer, so you are not paid for this payment.'],
     Failed: ['Failed', 'warn', 'This payment could not be completed. Ask our staff about it.'],
   };
-  const disputeStandings = { Open: ['Waiting for your answer', 'warn'], UnderReview: ['With the card network', 'wait'], Won: ['Won', 'ok'], Lost: ['Lost', ''] };
+  const disputeStandings = { Open: ['Needs your answer', 'warn'], UnderReview: ['With the card network', 'wait'], Won: ['Won', 'ok'], Lost: ['Lost', ''] };
   const disputed = { Open: 'Answer the dispute', UnderReview: 'Disputed', Won: 'Dispute won', Lost: 'Dispute lost' }; // of a payment, in a list
   const refundStandings = { Pending: ['On its way', 'wait'], Succeeded: ['Refunded', 'ok'] };
   const badge = (standings, status) => h('span', { class: 'badge ' + (standings[status]?.[1] ?? ''), text: standings[status]?.[0] ?? status });
@@ -697,7 +915,7 @@ h1:focus { outline: none; } /* where a view starts to be read, not something to 
   const payments = inParts('payments', {
     ask: (part) => api('/payments?find=' + encodeURIComponent(own.finding) + '&' + part),
     items: (page) => page.payments,
-    idOf: (payment) => payment.paymentId,
+    after: (last) => 'before=' + last.paymentId,
     row: paymentRow,
     none: () => (own.finding ? 'No payment found. Only a whole ID is found, exactly as it is written.' : 'You have no payments yet.'),
   });
@@ -714,14 +932,10 @@ h1:focus { outline: none; } /* where a view starts to be read, not something to 
     byId('found-what').textContent = 'Showing only the payments of customer “' + own.finding + '”, or the payment with that ID.';
   }
 
-  onSubmit(byId('find-form'), async () => {
-    own.finding = byId('find').value.trim();
-    payments.start();
-    await refresh();
-  });
+  onSubmit(byId('find-form'), () => askFor('finding', byId('find').value.trim()));
   byId('find-all').addEventListener('click', async () => {
-    startPayments();
-    await tryToRefresh();
+    byId('find-form').reset();
+    try { await askFor('finding', ''); } catch (failure) { show(byId('account-error'), failure); }
   });
 
   const refundRow = ({ orderId, amount, currency, reason, status, createdAt, refundedAt }, address) => line(
@@ -730,7 +944,7 @@ h1:focus { outline: none; } /* where a view starts to be read, not something to 
   const refunds = inParts('refunds', {
     ask: (part) => api('/refunds?' + part),
     items: (page) => page.refunds,
-    idOf: (refund) => refund.refundId,
+    after: (last) => 'before=' + last.refundId,
     row: (refund) => refundRow(refund, true),
     none: () => 'You have refunded nothing yet.',
   });
@@ -754,17 +968,22 @@ h1:focus { outline: none; } /* where a view starts to be read, not something to 
   };
 
   function startPayment() {
+    const from = own.left?.name ?? 'payments';
+    byId('payment-back').textContent = '← ' + views[from].title;
+    byId('payment-back').href = '#' + from;
     own.payment = null;
-    byId('refund-form').reset();
-    byId('refund-form').querySelector('.error').hidden = true;
-    byId('refund-said').hidden = true;
+    for (const about of ['refund', 'dispute']) {
+      byId(about + '-form').reset();
+      byId(about + '-form').querySelector('.error').hidden = true;
+      byId(about + '-said').hidden = true;
+    }
   }
 
   function renderPayment({ order, quote, cryptoPayment, paidWith, refunds: made, disputes, refundable }) {
     const payment = order ?? cryptoPayment;
     const { status, setOff } = payment;
     const price = order ? { asset: order.sourceCurrency, amount: order.sourceAmount } : { asset: cryptoPayment.priceCurrency, amount: cryptoPayment.priceAmount };
-    own.payment = { id: order?.orderId ?? cryptoPayment.paymentId, customerId: payment.customerId, currency: price.asset, refunds: made };
+    own.payment = { id: order?.orderId ?? cryptoPayment.paymentId, customerId: payment.customerId, currency: price.asset, refunds: made, dispute: disputes[0] };
     byId('payment-amount').textContent = sum(price);
     byId('payment-status').replaceChildren(badge(paymentStandings, status));
     byId('payment-means').textContent = setOff && Number(setOff.amountSent) === 0 ? setOffWhole : paymentStandings[status]?.[2] ?? '';
@@ -776,9 +995,7 @@ h1:focus { outline: none; } /* where a view starts to be read, not something to 
       status.startsWith('Awaiting') && payment.checkoutUrl ? copyButton('Copy the link your customer pays on', payment.checkoutUrl) : null));
     byId('payment-steps').replaceChildren(...payment.events.map((event) => h('li', null, steps[event.to] ?? event.to,
       h('span', { class: 'help', text: [when(event.occurredAt) + '.', stepReasons[event.reason]].filter(Boolean).join(' ') }))));
-    byId('payment-disputes').hidden = !disputes.length;
-    byId('payment-dispute-list').replaceChildren(...disputes.map((dispute) => h('li', null, line(
-      money(dispute.amount, dispute.currency), ['Opened ' + when(dispute.openedAt)], '', badge(disputeStandings, dispute.status)))));
+    renderDispute(disputes[0]);
     renderRefunds(status, made, refundable);
   }
 
@@ -845,28 +1062,213 @@ h1:focus { outline: none; } /* where a view starts to be read, not something to 
 
   onSubmit(byId('refund-form'), async () => {
     const { id, customerId, currency, refunds: before } = own.payment;
-    const at = own.place;
     const amount = amountIn(byId('refund-amount'));
     const reason = byId('refund-reason').value.trim();
     const what = money(amount, currency);
     byId('refund-said').hidden = true;
     if (!await sure(byId('refund-form'), 'Refund ' + what + ' to customer ' + customerId + '? You cannot take it back. You will owe it to us, and we take it out of your next payouts.', 'Refund ' + what)) { return; }
     let refund;
-    try {
+    if (!await here('Your refund of ' + what + ' to customer ' + customerId, async () => {
       refund = await once('/payments/' + id + '/refunds', { amount, currency, reason });
-    } catch (failure) {
-      failure.message = 'Your refund of ' + what + ' to customer ' + customerId + ': ' + failure.message;
-      if (own.place === at) { throw failure; }
-      show(byId('account-error'), failure); // the person has gone elsewhere, so it is said at the top
-      return;
-    }
-    if (own.place !== at) { return; }
+    })) { return; }
     byId('refund-form').reset();
     const again = before.some((known) => known.refundId === refund.refundId);
     byId('refund-said').textContent = again ? 'This refund of ' + what + ' had been made already, so nothing more was sent. To refund the same again, send it once more.'
       : refund.status === 'Succeeded' ? what + ' was refunded to customer ' + customerId + '.' : what + ' is on its way back to customer ' + customerId + '.';
     byId('refund-said').hidden = false;
     await tryToRefresh();
+  });
+
+  // ---- Disputes. The card network took the money back when it opened one, so the merchant owes it unless it wins. A payment has one at most.
+  const mostDisputes = 200; // in one answer of the API
+  const toAnswer = (disputes) => disputes.filter(({ status }) => status === 'Open').sort((a, b) => new Date(a.respondBy) - new Date(b.respondBy));
+  const answerBy = ({ respondBy }) => when(respondBy) + ' (' + timeLeft((new Date(respondBy) - Date.now()) / 3600000) + ')';
+  const lostWords = {
+    DISPUTE_ACCEPTED: 'You accepted it on ', DEADLINE_PASSED: 'It was not answered in time, so it was lost on ',
+    NETWORK_RULED_AGAINST_MERCHANT: 'The card network decided against you on ',
+  };
+  const disputeWords = {
+    Open: () => 'The card network has taken this money back, so you owe it to us until the network decides. If you do not answer in time, you lose the dispute.',
+    UnderReview: ({ evidence }) => 'You answered on ' + when(evidence.submittedAt) + '. The card network decides now, and you do not need to do anything.',
+    Won: ({ decidedAt }) => 'The card network decided for you on ' + when(decidedAt) + '. You no longer owe us this money.',
+    Lost: ({ cause, updatedAt }) => (lostWords[cause] ?? 'It was lost on ') + when(updatedAt) + '. Your customer keeps the money, and we take it out of your payouts.',
+  };
+
+  function renderDispute(dispute) {
+    byId('payment-disputes').hidden = !dispute;
+    if (!dispute) { return; }
+    const { disputeId, status, evidence } = dispute;
+    const amount = money(dispute.amount, dispute.currency);
+    byId('dispute-now').replaceChildren(
+      h('div', { class: 'row' }, h('strong', { text: amount }), badge(disputeStandings, status)),
+      h('p', { text: disputeWords[status]?.(dispute) ?? '' }),
+      pairs([
+        ['Why', disputeReasons[dispute.reason] ?? dispute.reason],
+        ['Opened', when(dispute.openedAt)],
+        ['Answer by', status === 'Open' ? answerBy(dispute) : null],
+        ['The network’s case', h('code', { text: dispute.networkCaseId })],
+      ]),
+      ...(evidence ? [h('p', { class: 'help', text: 'Your answer' }), h('p', { class: 'answer', text: evidence.text })] : []));
+    byId('dispute-form').hidden = status !== 'Open';
+    byId('dispute-answer').value = own.drafts[disputeId] ?? '';
+    byId('dispute-accept').replaceChildren(...(status === 'Open' ? [careful('Accept the dispute',
+      'You then give up on answering it. Your customer keeps the money, and you owe us ' + amount + ' for good. You cannot take this back.', () => api('/disputes/' + disputeId + '/accept', 'POST'))] : []));
+  }
+
+  // What is written stays while the person looks something up elsewhere on the page.
+  byId('dispute-answer').addEventListener('input', () => { own.drafts[own.payment.dispute.disputeId] = byId('dispute-answer').value; });
+
+  onSubmit(byId('dispute-form'), async () => {
+    const { disputeId } = own.payment.dispute;
+    const { drafts } = own;
+    const text = byId('dispute-answer').value.trim();
+    byId('dispute-said').hidden = true;
+    if (!text) { throw new Error('Write your answer first.'); }
+    if (!await sure(byId('dispute-form'), 'Send this answer to the card network? You can answer only once, and you cannot change it afterwards.', 'Send it')) { return; }
+    const stayed = await here('Your answer to a dispute', async () => {
+      await api('/disputes/' + disputeId + '/evidence', 'POST', { text });
+      delete drafts[disputeId];
+    });
+    if (!stayed) { return; }
+    byId('dispute-said').textContent = 'Your answer was sent.';
+    byId('dispute-said').hidden = false;
+    await tryToRefresh();
+  });
+
+  function renderDisputes(disputes) {
+    const inOrder = [...toAnswer(disputes), ...disputes.filter(({ status }) => status !== 'Open')];
+    byId('disputes-list').replaceChildren(...inOrder.map((dispute) => h('li', null, line(
+      disputeReasons[dispute.reason] ?? dispute.reason,
+      [dispute.status === 'Open' ? 'Answer by ' + answerBy(dispute) : 'Opened ' + when(dispute.openedAt)],
+      money(dispute.amount, dispute.currency), badge(disputeStandings, dispute.status), '#payments/' + dispute.orderId))));
+    byId('disputes-none').hidden = disputes.length > 0;
+    byId('disputes-cut').textContent = disputes.length < mostDisputes ? '' : 'These are your newest ' + mostDisputes + ' disputes.';
+  }
+
+  // ---- Payouts. A wallet and an account go through the same standings.
+  const placeStandings = {
+    UnderReview: ['Our staff are looking at it', 'wait'], CoolingOff: ['Not used yet', 'wait'], Active: ['In use', 'ok'],
+    Replaced: ['Replaced', ''], NotAccepted: ['Not accepted', 'warn'], Disabled: ['Stopped', ''],
+  };
+  const placeWords = {
+    UnderReview: () => 'Our staff are looking at it. This page shows what they decide.',
+    CoolingOff: ({ usableFrom }) => 'It is used from ' + when(usableFrom) + '.',
+    NotAccepted: () => 'Our staff decided against it. Ask them if you do not know why.',
+  };
+  const kinds = { BankAccount: 'Bank account', UpiAddress: 'UPI address' };
+  const inWaiting = ['UnderReview', 'CoolingOff'];
+
+  // Shows the wallets or the accounts: what is in use, waits or was refused last, and what is not used any more below that. `kind` is what one of
+  // them takes the place of: there is one in use on each network, or of each kind of account.
+  function renderPlaces(name, places, { kind, title, where, stop, none }) {
+    const now = places.filter((place) => place.status === 'Active' || inWaiting.includes(place.status)
+      || (place.status === 'NotAccepted' && places.find((other) => kind(other) === kind(place)) === place));
+    const old = places.filter((place) => !now.includes(place));
+    const about = (place) => [place.label ? kind(place) + '.' : '', 'Added ' + when(place.registeredAt) + '.', placeWords[place.status]?.(place)].filter(Boolean).join(' ');
+    byId(name + '-now').replaceChildren(...(now.length ? now.map((place) => h('div', { class: 'item' },
+      h('div', { class: 'row' }, h('div', null, h('strong', { text: place.label ?? kind(place) }), ' ', badge(placeStandings, place.status)), stop(place)),
+      h('code', { text: where(place) }),
+      h('p', { class: 'help', text: about(place) }))) : [h('p', { class: 'empty', text: none })]));
+    byId(name + '-old').hidden = !old.length;
+    byId(name + '-old-title').textContent = title + ' (' + old.length + ')';
+    byId(name + '-old-list').replaceChildren(...old.map((place) => h('div', { class: 'item' },
+      h('strong', { text: place.label ?? kind(place) }), ' ', badge(placeStandings, place.status), h('div', null, h('code', { text: where(place) })), h('p', { class: 'help', text: about(place) }))));
+  }
+
+  const neverUsed = 'It is then never used. Nothing else changes.';
+  const stopWallet = ({ walletId, network, status }) => (status === 'NotAccepted' ? null : careful('Stop using it', inWaiting.includes(status) ? neverUsed
+    : 'New payments that you are paid for on ' + networkName(network) + ' are refused until another wallet of yours is in use there. What you were due before is still sent to this one.',
+  () => api('/settlement/wallets/' + walletId + '/disable', 'POST')));
+  const stopAccount = ({ destinationId, kind, status }) => (status === 'NotAccepted' ? null : careful('Stop using it', inWaiting.includes(status) ? neverUsed
+    : 'Nothing is paid into it from then on. A payout meant for it waits until our staff send it to another ' + (kind === 'UpiAddress' ? kinds[kind] : 'bank account') + ' of yours.',
+  () => api('/payout-destinations/' + destinationId + '/disable', 'POST')));
+
+  function renderPayouts([balance, wallets, accounts], account) {
+    byId('payouts-money').replaceChildren(moneyFigures(balance));
+    byId('payouts-when').textContent = 'You are paid ' + payoutWords(account.settlementSchedule) + '.';
+    renderPlaces('wallets', wallets, {
+      kind: ({ network }) => networkName(network), where: ({ address }) => address, stop: stopWallet, title: 'Wallets not used any more', none: 'You have no wallet yet.',
+    });
+    renderPlaces('accounts', accounts, {
+      kind: ({ kind }) => kinds[kind] ?? kind, where: ({ display }) => display, stop: stopAccount, title: 'Accounts not used any more', none: 'You have no bank account or UPI address yet.',
+    });
+    byId('wallets-add').hidden = account.status === 'Suspended';
+    byId('accounts-add').hidden = account.status === 'Suspended';
+  }
+
+  function startPayouts() {
+    for (const part of byId('payouts-view').querySelectorAll('details')) { part.open = false; }
+    for (const form of byId('payouts-view').querySelectorAll('form')) {
+      form.reset();
+      form.querySelector('.error').hidden = true;
+    }
+  }
+
+  // Adds a wallet or an account. It shows in the list then, so its form closes and the person goes on there.
+  async function added(form, list, what, add) {
+    if (!await here(what, add)) { return; }
+    form.reset();
+    form.closest('details').open = false;
+    await refresh();
+    byId(list).focus();
+  }
+
+  const typed = (field) => byId(field).value.trim() || null;
+  onSubmit(byId('wallet-form'), () => added(byId('wallet-form'), 'wallets-now', 'Your wallet', () => api('/settlement/wallets', 'POST', {
+    network: byId('wallet-network').value, address: typed('wallet-address'), label: typed('wallet-label'),
+  })));
+  onSubmit(byId('bank-form'), () => added(byId('bank-form'), 'accounts-now', 'Your bank account', () => api('/payout-destinations', 'POST', {
+    kind: 'BankAccount', accountNumber: typed('bank-number'), ifsc: typed('bank-ifsc'), label: typed('bank-label'),
+  })));
+  onSubmit(byId('upi-form'), () => added(byId('upi-form'), 'accounts-now', 'Your UPI address', () => api('/payout-destinations', 'POST', {
+    kind: 'UpiAddress', upiAddress: typed('upi-address'), label: typed('upi-label'),
+  })));
+
+  // ---- The statement: the merchant's own part of our books, for the days that were asked for.
+  const movements = {
+    SettlementDue: 'Your share of a payment', SettlementSent: 'Paid out to you', ServiceFee: 'Our fee', Gst: 'GST on our fee', NetworkFee: 'Network fee',
+    Refund: 'Refunded to your customer', Chargeback: 'Taken back in a dispute', ChargebackReversed: 'Given back, because you won the dispute',
+    SettlementSetOff: 'Kept back for what you owed', OwedRepaid: 'Paid off what you owed', Other: 'Something else',
+  };
+
+  const statement = inParts('statement', {
+    ask: (part) => api('/statement?' + own.period + part),
+    items: (page) => page.movements,
+    after: (last, count) => 'skip=' + count,
+    row: ({ type, asset, amount, at, orderId }) => line(movements[type] ?? type, [when(at)],
+      charge(asset, amount), null, '#payments/' + orderId, asset.includes('@') ? 'on ' + networkName(asset.split('@')[1]) : ''),
+    none: () => 'Nothing moved on these days.',
+  });
+
+  function startStatement() {
+    own.period = '';
+    byId('statement-form').reset();
+    byId('statement-form').querySelector('.error').hidden = true;
+    statement.start();
+  }
+
+  function renderStatement(page) {
+    const { from, to, opening, closing, totals } = page;
+    const amounts = (list) => (list.length ? list.map((amount) => h('div', { text: sum(amount) })) : 'Nothing');
+    const balance = (what, of) => [what, amounts(of(opening)), amounts(of(closing))];
+    const back = ({ owedToGateway }) => owedBack(owedToGateway);
+    statement.render(page);
+    byId('statement-from').value = from;
+    byId('statement-to').value = to;
+    byId('statement-balances').replaceChildren(table(['Balance', 'At the start', 'At the end'], [
+      balance('Waiting to be paid out to you', ({ waitingToSettle }) => waitingToSettle),
+      balance('You owe us', ({ owedToGateway }) => owed(owedToGateway)),
+      ...(back(opening).length || back(closing).length ? [balance('We owe you', back)] : []),
+    ]));
+    byId('statement-added').hidden = !totals.length;
+    byId('statement-totals').replaceChildren(table(['What', 'How many', 'Together'], totals.map(({ type, asset, amount, count }) => [movements[type] ?? type, count, sum({ asset, amount })])));
+  }
+
+  onSubmit(byId('statement-form'), async () => {
+    const from = byId('statement-from').value;
+    const to = byId('statement-to').value;
+    if (from > to) { throw new Error('The first day comes after the last one.'); }
+    await askFor('period', 'from=' + from + '&to=' + to + '&');
   });
 
   // ---- Settings.
@@ -993,7 +1395,10 @@ h1:focus { outline: none; } /* where a view starts to be read, not something to 
     start();
   });
   history.scrollRestoration = 'manual';
-  window.addEventListener('beforeunload', (event) => { if (document.querySelector('.once')) { event.preventDefault(); } });
+  // A secret that is shown once, or an answer that was not sent, would be lost.
+  window.addEventListener('beforeunload', (event) => {
+    if (document.querySelector('.once') || Object.values(own.drafts).some((text) => text.trim())) { event.preventDefault(); }
+  });
   start();
 })();
 </script>
