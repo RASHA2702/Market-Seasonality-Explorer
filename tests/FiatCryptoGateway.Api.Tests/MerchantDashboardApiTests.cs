@@ -116,10 +116,14 @@ public sealed class MerchantDashboardApiTests(GatewayOfMerchants gateway) : ICla
 
         var payment = shown.RootElement;
         Assert.Equal(
-            ["kind", "order", "cryptoPayment", "paidWith", "refunds", "disputes", "refundable"], payment.EnumerateObject().Select(property => property.Name));
+            ["kind", "order", "quote", "cryptoPayment", "paidWith", "refunds", "disputes", "refundable"],
+            payment.EnumerateObject().Select(property => property.Name));
         Assert.Equal("Order", payment.GetProperty("kind").GetString());
         AssertJson(await merchant.Server.GetStringAsync($"/v1/orders/{order.OrderId}"), payment.GetProperty("order"));
         AssertJson(await merchant.Server.GetStringAsync($"/v1/orders/{order.OrderId}/refunds"), payment.GetProperty("refunds"));
+        var quote = payment.GetProperty("quote").Deserialize<QuoteResponse>(JsonSerializerOptions.Web)!; // the merchant's price for it
+        Assert.Equal((order.QuoteId, "10000.00", "150.00", "27.00"), (quote.QuoteId, quote.SourceAmount, quote.ServiceFee, quote.Gst));
+        Assert.Equal((order.DestinationAsset, order.DestinationAmount), (quote.DestinationAsset, quote.DestinationAmount));
         AssertJson("null", payment.GetProperty("cryptoPayment"));
         AssertJson("[]", payment.GetProperty("disputes"));
         AssertJson("""{"method":"Card","label":"Visa ····1111"}""", payment.GetProperty("paidWith"));
@@ -150,7 +154,7 @@ public sealed class MerchantDashboardApiTests(GatewayOfMerchants gateway) : ICla
 
         AssertJson(await merchant.Server.GetStringAsync($"/v1/crypto-payments/{payment.PaymentId}"), shown.RootElement.GetProperty("cryptoPayment"));
         AssertJson(
-            """{"kind":"CryptoPayment","order":null,"paidWith":null,"refunds":[],"disputes":[],"refundable":null}""",
+            """{"kind":"CryptoPayment","order":null,"quote":null,"paidWith":null,"refunds":[],"disputes":[],"refundable":null}""",
             Without(shown.RootElement, "cryptoPayment"));
     }
 

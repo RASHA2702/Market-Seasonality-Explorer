@@ -22,6 +22,34 @@ main { max-width: 760px; }
 .setting button { margin-top: 10px; }
 input[readonly] { background: var(--chip); }
 a { color: var(--accent); }
+h1:focus { outline: none; } /* where a view starts to be read, not something to press */
+.whose { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; margin: 0 0 6px; }
+.views { display: flex; flex-wrap: wrap; gap: 0 22px; margin-bottom: 16px; border-bottom: 1px solid var(--line); }
+.views a { padding: 8px 0; margin-bottom: -1px; border-bottom: 3px solid transparent; color: var(--muted); font-weight: 600; text-decoration: none; }
+.views a:hover, .views a[aria-current] { color: var(--text); }
+.views a[aria-current] { border-color: var(--accent); }
+.back { margin: 0 0 8px; }
+.figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-top: 10px; }
+.figures strong, .figures .help { display: block; }
+.figures strong { font-size: 20px; overflow-wrap: anywhere; }
+.search { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+.rows { list-style: none; margin: 10px 0 0; padding: 0; }
+.rows > li { border-top: 1px solid var(--line); }
+.rows a, .rows .line { display: flex; justify-content: space-between; gap: 6px 16px; padding: 11px 0; }
+.rows a { color: inherit; text-decoration: none; }
+.rows a:hover strong { text-decoration: underline; }
+.rows strong, .rows .help { display: block; }
+.rows .left { min-width: 0; overflow-wrap: anywhere; }
+.rows .right { flex: none; max-width: 55%; text-align: right; }
+.more { margin-top: 12px; }
+.steps { margin: 10px 0 0; padding-left: 20px; }
+.steps li { margin-bottom: 8px; }
+.steps .help { display: block; }
+@media (max-width: 480px) {
+  .views { justify-content: space-between; gap: 0 8px; font-size: 14px; }
+  #account dl { grid-template-columns: 1fr; gap: 0; }
+  #account dt { margin-top: 8px; }
+}
 </style>
 </head>
 <body data-time-zone="__TIME_ZONE__" data-sandbox="__SANDBOX__" data-test-businesses="__TEST_BUSINESSES__">
@@ -101,11 +129,102 @@ a { color: var(--accent); }
   </section>
 
   <div id="account" hidden>
-    <h1><span id="account-name"></span><span id="account-status"></span></h1>
+    <p class="whose"><strong id="account-name"></strong><span id="account-status"></span></p>
+    <nav class="views" id="views" aria-label="Your account">
+      <a href="#home">Home</a>
+      <a href="#payments">Payments</a>
+      <a href="#settings">Settings</a>
+    </nav>
     <p class="notice" id="sign-in-notice" role="status" hidden></p>
     <p class="notice warn" id="status-notice" hidden></p>
     <p class="error" id="account-error" role="alert" hidden></p>
+    <p class="muted" id="loading" role="status" hidden>Loading…</p>
 
+    <div id="shown">
+    <div id="home-view" hidden>
+      <h1 tabindex="-1">Home</h1>
+      <section class="card" aria-labelledby="money-title">
+        <h2 id="money-title">Your money</h2>
+        <div id="home-money"></div>
+      </section>
+      <section class="card" aria-labelledby="latest-title">
+        <h2 id="latest-title">Latest payments</h2>
+        <ul class="rows" id="home-payments"></ul>
+        <p class="empty" id="home-no-payments" hidden>You have no payments yet.</p>
+        <p><a href="#payments">All payments</a></p>
+      </section>
+    </div>
+
+    <div id="payments-view" hidden>
+      <h1 tabindex="-1">Payments</h1>
+      <section class="card" aria-label="Your payments">
+        <form id="find-form" role="search">
+          <label for="find">Find a payment</label>
+          <div class="search">
+            <input id="find" type="search" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="__MAX_FIND__" placeholder="Payment ID or customer ID">
+            <button type="submit">Find</button>
+          </div>
+          <p class="error" role="alert" hidden></p>
+        </form>
+        <div class="row" id="found" hidden>
+          <p class="help" id="found-what" role="status"></p>
+          <button type="button" class="secondary" id="find-all">Show all</button>
+        </div>
+        <ul class="rows" id="payments-list"></ul>
+        <p class="empty" id="payments-none" hidden></p>
+        <p class="error" id="payments-error" role="alert" hidden></p>
+        <button type="button" class="secondary more" id="payments-more" hidden>Show more</button>
+      </section>
+      <p><a href="#refunds">All your refunds</a></p>
+    </div>
+
+    <div id="payment-view" hidden>
+      <p class="back"><a href="#payments">← Payments</a></p>
+      <h1 tabindex="-1"><span id="payment-amount"></span><span id="payment-status"></span></h1>
+      <p class="lead" id="payment-means"></p>
+      <section class="card" aria-labelledby="facts-title">
+        <h2 id="facts-title">Details</h2>
+        <div id="payment-facts"></div>
+      </section>
+      <section class="card" id="payment-disputes" aria-labelledby="payment-disputes-title" hidden>
+        <h2 id="payment-disputes-title">Dispute</h2>
+        <ul class="rows" id="payment-dispute-list"></ul>
+      </section>
+      <section class="card" id="refunds-of-payment" aria-labelledby="refunds-title" hidden>
+        <h2 id="refunds-title">Refunds</h2>
+        <ul class="rows" id="payment-refund-list"></ul>
+        <p class="notice" id="refund-said" role="status" hidden></p>
+        <p class="help" id="refund-room"></p>
+        <form class="setting" id="refund-form">
+          <label for="refund-amount">How much to refund, in <span id="refund-currency"></span></label>
+          <input id="refund-amount" type="text" inputmode="decimal" autocomplete="off" maxlength="20" required aria-describedby="refund-room">
+          <label for="refund-reason">Why?</label>
+          <input id="refund-reason" type="text" autocomplete="off" maxlength="__MAX_REFUND_REASON__" required aria-describedby="refund-reason-help">
+          <p class="help" id="refund-reason-help">Kept with the refund, for you and our staff. Never write a card number here.</p>
+          <p class="error" role="alert" hidden></p>
+          <button type="submit">Refund</button>
+        </form>
+      </section>
+      <section class="card" aria-labelledby="steps-title">
+        <h2 id="steps-title">What happened</h2>
+        <ol class="steps" id="payment-steps"></ol>
+      </section>
+    </div>
+
+    <div id="refunds-view" hidden>
+      <p class="back"><a href="#payments">← Payments</a></p>
+      <h1 tabindex="-1">Refunds</h1>
+      <section class="card" aria-label="Your refunds">
+        <p class="lead">What you have refunded, newest first. To refund a payment, open it.</p>
+        <ul class="rows" id="refunds-list"></ul>
+        <p class="empty" id="refunds-none" hidden></p>
+        <p class="error" id="refunds-error" role="alert" hidden></p>
+        <button type="button" class="secondary more" id="refunds-more" hidden>Show more</button>
+      </section>
+    </div>
+
+    <div id="settings-view" hidden>
+    <h1 tabindex="-1">Settings</h1>
     <section class="card" aria-labelledby="business-title">
       <h2 id="business-title">Your business</h2>
       <p class="lead">Your business has to be verified before you can take payments. A verification company looks up its registration number, and our staff decide where anything is unclear. We keep only the last 4 characters of the number.</p>
@@ -173,21 +292,29 @@ a { color: var(--accent); }
       <p class="lead">Our staff set these. Ask them too when you need a new password or a new phone for your codes.</p>
       <div id="details-now"></div>
     </section>
+    </div>
+    </div>
   </div>
 </main>
 <script nonce="__NONCE__">
 /* __COMMON_SCRIPT__ */
 (() => {
   'use strict';
-  const { byId, h, when, pairs, table, standing, priceWords, payoutWords, copyButton, showOnce, request, Session, show, onSubmit } = Page;
-  const session = new Session('/v1/account/sign-out', signedOut);
-  const api = (path, method, body) => session.api('/v1/account' + path, method, body);
+  const { byId, h, when, money, pairs, table, standing, priceWords, payoutWords, copyButton, showOnce, request, Session, show, onSubmit } = Page;
+  const session = new Session('/v1/account/sign-out', signedOut, '/v1/account');
+  const api = (path, method, body, more) => session.api('/v1/account' + path, method, body, more);
   let invited = null; // what the link holds and the key that came with it, until the sign-in is set
 
   if (document.body.dataset.sandbox === 'true') { byId('mode-tag').hidden = false; }
   const testBusinesses = JSON.parse(document.body.dataset.testBusinesses);
   byId('test-businesses').hidden = testBusinesses.length === 0;
   byId('test-business-list').replaceChildren(table(['Number', 'What happens'], testBusinesses.map(({ number, meaning }) => [h('code', { text: number }), meaning])));
+
+  // Whatever the page shows of a merchant goes into elements that are empty in the page as it is sent, so that all of it can be taken out
+  // again. What the script remembers of a merchant is all in `own`, for the same reason.
+  const blanks = [...byId('account').querySelectorAll(':empty:not(input)')].map((element) => [element, element.hidden]);
+  const nothing = () => ({ place: null, left: null, lists: {}, finding: '', payment: null, unclear: new Map() });
+  let own = nothing();
 
   function view(id) {
     for (const other of ['opening', 'link-problem', 'set-up', 'sign-in', 'account']) { byId(other).hidden = other !== id; }
@@ -197,8 +324,10 @@ a { color: var(--accent); }
 
   // The link staff made ends in #invitation=…, which a browser keeps to itself. It stays in the address until it is used, so that the
   // page can be reloaded.
+  const invitation = () => new URLSearchParams(location.hash.slice(1)).get('invitation');
+
   async function start() {
-    const token = new URLSearchParams(location.hash.slice(1)).get('invitation');
+    const token = invitation();
     if (!token) { askToSignIn(); return; }
     view('opening');
     try {
@@ -210,15 +339,15 @@ a { color: var(--accent); }
     }
   }
 
-  function showSetUp(token, invitation) {
-    const key = invitation.authenticatorKey;
+  function showSetUp(token, offered) {
+    const key = offered.authenticatorKey;
     invited = { token, key };
-    byId('set-up-name').textContent = invitation.name;
-    byId('set-up-until').textContent = when(invitation.expiresAt);
-    byId('set-up-replaces').hidden = !invitation.replacesSignIn;
-    byId('set-up-id').value = invitation.clientId;
-    byId('qr').replaceChildren(qrCode(invitation.authenticatorQrCode));
-    byId('authenticator-link').setAttribute('href', invitation.authenticatorLink);
+    byId('set-up-name').textContent = offered.name;
+    byId('set-up-until').textContent = when(offered.expiresAt);
+    byId('set-up-replaces').hidden = !offered.replacesSignIn;
+    byId('set-up-id').value = offered.clientId;
+    byId('qr').replaceChildren(qrCode(offered.authenticatorQrCode));
+    byId('authenticator-link').setAttribute('href', offered.authenticatorLink);
     byId('authenticator-key').textContent = key.match(/.{1,4}/g).join(' ');
     byId('copy-key').replaceChildren(copyButton('Copy the key', key));
     view('set-up');
@@ -243,7 +372,7 @@ a { color: var(--accent); }
     history.replaceState(null, '', location.pathname);
     byId('set-up-form').reset();
     byId('authenticator-link').removeAttribute('href');
-    for (const id of ['set-up-name', 'qr', 'authenticator-key', 'copy-key']) { byId(id).replaceChildren(); }
+    for (const id of ['set-up-name', 'set-up-until', 'qr', 'authenticator-key', 'copy-key']) { byId(id).replaceChildren(); }
   }
 
   onSubmit(byId('set-up-form'), async () => {
@@ -287,16 +416,86 @@ a { color: var(--accent); }
     byId('account-name').textContent = signIn.merchant.name;
     showSignInNotice(signIn);
     view('account');
+    await go();
+  }
+
+  // Forgets everything the session showed. The address stays, so that whoever signs in again is back where they were.
+  function signedOut(message) {
+    leaveQuestion();
+    own = nothing();
+    asked++;
+    for (const [element, hidden] of blanks) {
+      element.replaceChildren();
+      element.hidden = hidden;
+    }
+    for (const form of document.querySelectorAll('form')) { form.reset(); }
+    settle(null);
+    document.title = title;
+    askToSignIn(message);
+  }
+
+  // ---- Moving around. The end of the address says what is shown, so that Back and Forward work and a reload comes back to it. What somebody
+  // looks for never goes in it: a customer's ID can be personal, and a browser keeps addresses.
+  const title = document.title;
+  const views = {
+    home: { title: 'Home', load: () => Promise.all([api('/balance'), api('/payments?limit=5')]), render: renderHome },
+    payments: { title: 'Payments', load: () => payments.load(), render: renderPayments, enter: startPayments },
+    payment: { title: 'Payment', tab: 'payments', load: (id) => api('/payments/' + id), render: renderPayment, enter: startPayment },
+    refunds: { title: 'Refunds', tab: 'payments', load: () => refunds.load(), render: (page) => refunds.render(page), enter: () => refunds.start() },
+    settings: { title: 'Settings', load: () => api('/keys'), render: renderSettings },
+  };
+  let asked = 0; // counts what was asked for, so that an answer that comes after a later question is not shown
+  let slow = 0;  // the timer that says that it takes a while
+
+  // What the address asks for: #payments is all of them, #payments/… is one. Home is for anything else.
+  function place() {
+    const [name, id] = location.hash.slice(1).split('/');
+    if (name === 'payments' && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) { return { name: 'payment', id, hash: location.hash }; }
+    const known = ['payments', 'refunds', 'settings'].includes(name) ? name : 'home';
+    return { name: known, hash: '#' + known };
+  }
+
+  // Goes to what the address asks for. `again` starts a place over that is shown already.
+  async function go(again = false) {
+    const from = own.place;
+    const to = place();
+    own.place = to;
+    if (location.hash !== to.hash) { history.replaceState(null, '', to.hash); }
+    if (again || !from || from.name !== to.name || from.id !== to.id) {
+      // From one of a list back to that list: it is as it was left. Every other place starts at its top.
+      const back = !again && from?.id && own.left?.name === to.name ? own.left : null;
+      own.left = to.id && from && !from.id ? { name: from.name, scrolled: window.scrollY } : own.left;
+      leaveQuestion();
+      if (!back) { views[to.name].enter?.(); }
+      if (from && !byId('sign-in-notice').classList.contains('warn')) { byId('sign-in-notice').hidden = true; }
+      for (const link of byId('views').querySelectorAll('a')) {
+        if (link.hash === '#' + (views[to.name].tab ?? to.name)) { link.setAttribute('aria-current', 'page'); } else { link.removeAttribute('aria-current'); }
+      }
+      document.title = views[to.name].title + ' - ' + title;
+      byId('shown').inert = true;
+      clearTimeout(slow);
+      slow = setTimeout(() => { settle(null); byId('loading').hidden = false; }, 300);
+      try {
+        await refresh();
+        byId(to.name + '-view').querySelector('h1').focus({ preventScroll: true });
+        window.scrollTo(0, back ? back.scrolled : 0);
+      } catch (failure) {
+        if (own.place !== to) { return; }
+        settle(null);
+        show(byId('account-error'), failure);
+      }
+      return;
+    }
     await tryToRefresh();
   }
 
-  // Forgets everything the session showed.
-  function signedOut(message) {
-    for (const id of ['account-name', 'account-status', 'sign-in-notice', 'status-notice', 'business-now', 'new-key', 'key-list', 'revoked-list', 'new-secret', 'webhook-now', 'return-now', 'details-now']) {
-      byId(id).replaceChildren();
-    }
-    for (const id of ['business-form', 'key-form', 'webhook-form', 'return-form', 'sign-in-form']) { byId(id).reset(); }
-    askToSignIn(message);
+  // Shows one view, or none, and nothing of the others.
+  function settle(name) {
+    clearTimeout(slow);
+    byId('loading').hidden = true;
+    byId('account-error').hidden = true;
+    byId('shown').inert = false;
+    for (const other of Object.keys(views)) { byId(other + '-view').hidden = other !== name; }
   }
 
   // Says when the merchant last signed in and what failed since, so that it notices someone else trying.
@@ -315,22 +514,40 @@ a { color: var(--accent); }
     notice.hidden = false;
   }
 
+  // Asks again for what is shown, and for the merchant's own standing, and shows it.
   async function refresh() {
-    const [account, keys] = await Promise.all([api(''), api('/keys')]);
-    const suspended = account.status === 'Suspended';
+    const turn = ++asked;
+    const { name, id } = own.place;
+    const [account, data] = await Promise.all([api(''), views[name].load(id)]);
+    if (turn !== asked) { return; }
     renderStatus(account);
-    renderBusiness(account.business);
-    renderKeys(keys, suspended);
-    renderWebhook(account.webhook, suspended);
-    renderReturn(account.returnUrl, suspended);
-    renderDetails(account);
-    byId('account-error').hidden = true;
+    views[name].render(data, account);
+    settle(name);
   }
 
   // Refreshes, and says at the top what went wrong if something did.
   async function tryToRefresh() {
     try { await refresh(); } catch (failure) { show(byId('account-error'), failure); }
   }
+
+  // Asks below a form, once more, before what it asks for is done, and answers whether to go on. Nobody changes the form meanwhile.
+  let leaveQuestion = () => {};
+  const sure = (form, warning, label) => new Promise((answer) => {
+    const fields = [...form.elements].filter((field) => !field.disabled);
+    const end = (yes) => {
+      leaveQuestion = () => {};
+      question.remove();
+      for (const field of fields) { field.disabled = false; }
+      answer(yes);
+    };
+    const yes = h('button', { type: 'button', class: 'danger', text: label, onclick: () => end(true) });
+    const question = h('div', { class: 'item', role: 'group', 'aria-label': 'Are you sure?' }, h('p', { class: 'question', text: warning }),
+      h('div', { class: 'actions' }, yes, h('button', { type: 'button', class: 'secondary', text: 'Cancel', onclick: () => end(false) })));
+    for (const field of fields) { field.disabled = true; }
+    leaveQuestion = () => end(false);
+    form.append(question);
+    yes.focus();
+  });
 
   // A button for what cannot be taken back: it says what will happen and asks once more.
   function careful(label, warning, action) {
@@ -358,6 +575,308 @@ a { color: var(--accent); }
     byId('account-status').replaceChildren(badge);
     byId('status-notice').replaceChildren(h('strong', { text: badge.textContent + '. ' }), notices[status] ?? '');
     byId('status-notice').hidden = !notices[status];
+  }
+
+  // ---- Amounts, and what must not happen twice.
+  // An asset is INR, or a coin and the network it is on.
+  const coin = (asset) => asset.split('@')[0];
+  const assetName = (asset) => {
+    const network = asset.split('@')[1];
+    return network ? coin(asset) + ' on ' + network[0].toUpperCase() + network.slice(1) : asset;
+  };
+  const sum = ({ asset, amount }) => (asset.includes('@') ? amount + ' ' + assetName(asset) : money(amount, asset));
+  const charge = (asset, amount) => (asset.includes('@') ? amount + ' ' + coin(asset) : money(amount, asset)); // nothing is sent, so the network does not matter
+
+  // What somebody typed as an amount: 2500, 2,500.50 or ₹2,500.
+  function amountIn(field) {
+    const typed = field.value.replace(/[₹,\s]/g, '');
+    if (!/^\d+(\.\d{1,2})?$/.test(typed) || Number(typed) === 0) { throw new Error('Write the amount as a number, such as 2500 or 2500.50.'); }
+    return Number(typed);
+  }
+
+  // Sends what must happen once however often it is sent. The gateway knows it again by its key, so the key is kept until there is a clear
+  // answer: the same request, sent again after none came, is not done twice.
+  async function once(path, body) {
+    const { unclear } = own;
+    const what = path + ' ' + JSON.stringify(body);
+    const key = unclear.get(what) ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
+    unclear.set(what, key);
+    try {
+      const answer = await api(path, 'POST', body, { 'Idempotency-Key': key });
+      unclear.delete(what);
+      return answer;
+    } catch (failure) {
+      if (failure.status >= 400 && failure.status < 500 && failure.status !== 409) { unclear.delete(what); }
+      else { failure.message = 'No clear answer came, so it may or may not have been done. Send it again as it is: it is not done twice.'; }
+      throw failure;
+    }
+  }
+
+  // A list that comes in parts. `ask` gets the part after the last one shown, `row` shows one of them.
+  function inParts(name, { ask, items, idOf, row, none }) {
+    const part = 25;
+    const list = byId(name + '-list');
+    const more = byId(name + '-more');
+    const error = byId(name + '-error');
+    const start = () => { own.lists[name] = { count: 0, last: null }; };
+    const add = (page) => {
+      const shown = own.lists[name];
+      const added = items(page);
+      list.append(...added.map((item) => h('li', null, row(item))));
+      shown.count += added.length;
+      shown.last = added.length ? idOf(added.at(-1)) : shown.last;
+      more.hidden = !page.hasMore;
+      error.hidden = true;
+      byId(name + '-none').textContent = none();
+      byId(name + '-none').hidden = shown.count > 0;
+    };
+    more.addEventListener('click', async () => {
+      const turn = asked;
+      more.disabled = true;
+      try {
+        const page = await ask('limit=' + part + '&before=' + own.lists[name].last);
+        if (turn === asked) { add(page); }
+      } catch (failure) { show(error, failure); } finally { more.disabled = false; }
+    });
+    return {
+      start,
+      load: () => ask('limit=' + Math.min(100, Math.max(part, own.lists[name].count))), // as many as are shown, up to what one answer holds
+      render: (page) => { start(); list.replaceChildren(); add(page); },
+    };
+  }
+
+  // ---- Home.
+  function renderHome([balance, { payments: latest }]) {
+    const figure = (label, amounts, about) => h('div', null, h('span', { class: 'muted', text: label }),
+      amounts.length ? amounts.map((amount) => h('strong', { text: sum(amount) })) : h('strong', { text: 'Nothing' }), about ? h('span', { class: 'help', text: about }) : null);
+    const { waitingToSettle: waiting, owedToGateway: owed, nextSettlementAt: next, asOf } = balance;
+    byId('home-money').replaceChildren(h('div', { class: 'figures' },
+      figure('Waiting to be paid out to you', waiting, !waiting.length ? '' : next && new Date(next) > new Date(asOf) ? 'The next payout is due on ' + when(next) + '.' : 'It is being sent.'),
+      figure('You owe us', owed, owed.length ? 'For refunds and disputed payments. We take it out of your next payouts.' : '')));
+    byId('home-payments').replaceChildren(...latest.map((payment) => h('li', null, paymentRow(payment))));
+    byId('home-no-payments').hidden = latest.length > 0;
+  }
+
+  // ---- Payments. What the badge says of one, and what that means for the merchant. On hold never says why, as everywhere.
+  const notYet = 'Wait until it is accepted before you hand anything over.';
+  const paymentStandings = {
+    AwaitingFiatPayment: ['Not paid yet', '', 'Your customer has not paid yet.'],
+    AwaitingDeposit: ['Not paid yet', '', 'Your customer has not paid yet.'],
+    Confirming: ['Arriving', 'wait', 'Your customer’s transfer has been seen, and the network is confirming it. ' + notYet],
+    FiatReceived: ['Received', 'wait', 'Your customer’s money is here, and the payment is being processed. ' + notYet],
+    Received: ['Received', 'wait', 'Your customer’s money is here, and the payment is being processed. ' + notYet],
+    OnHold: ['On hold', 'wait', 'You do not need to do anything. It goes on, or the money goes back to your customer. ' + notYet],
+    ReadyToSettle: ['Accepted', 'ok', 'You will be paid for this payment.'],
+    CryptoPurchased: ['Accepted', 'ok', 'You will be paid for this payment.'],
+    Sold: ['Accepted', 'ok', 'You will be paid for this payment.'],
+    CryptoSent: ['Being paid out', 'ok', 'Your money is on its way to you.'],
+    SettlementSent: ['Being paid out', 'ok', 'Your money is on its way to you.'],
+    PayoutInitiated: ['Being paid out', 'ok', 'Your money is on its way to you.'],
+    PayoutFailed: ['Payout failed', 'warn', 'The payment is accepted, but the payout to your account did not go through. We still owe you the money.'],
+    Completed: ['Paid out', 'ok', 'You have been paid for this payment.'],
+    Expired: ['Not paid in time', '', 'Your customer did not pay in time.'],
+    RefundPending: ['Going back', 'wait', 'The money is going back to your customer, so you are not paid for this payment.'],
+    Refunded: ['Sent back', '', 'The money went back to your customer, so you are not paid for this payment.'],
+    Failed: ['Failed', 'warn', 'This payment could not be completed. Ask our staff about it.'],
+  };
+  const disputeStandings = { Open: ['Waiting for your answer', 'warn'], UnderReview: ['With the card network', 'wait'], Won: ['Won', 'ok'], Lost: ['Lost', ''] };
+  const disputed = { Open: 'Answer the dispute', UnderReview: 'Disputed', Won: 'Dispute won', Lost: 'Dispute lost' }; // of a payment, in a list
+  const refundStandings = { Pending: ['On its way', 'wait'], Succeeded: ['Refunded', 'ok'] };
+  const badge = (standings, status) => h('span', { class: 'badge ' + (standings[status]?.[1] ?? ''), text: standings[status]?.[0] ?? status });
+
+  // One line of a list: what it is about on the left, how much and where it stands on the right.
+  const line = (left, about, right, standing, address, ...more) => h(address ? 'a' : 'div', { class: 'line', href: address },
+    h('span', { class: 'left' }, h('strong', { text: left }), about.map((text) => (text ? h('span', { class: 'help', text }) : null))),
+    h('span', { class: 'right' }, right ? h('strong', { text: right }) : null, standing, more.map((text) => (text ? h('span', { class: 'help', text }) : null))));
+
+  const paymentRow = ({ paymentId, kind, status, createdAt, customerId, price, customerPays, refunded, dispute }) => line(
+    customerId, [when(createdAt), kind === 'CryptoPayment' ? 'In ' + assetName(customerPays.asset) : ''],
+    sum(price), badge(paymentStandings, status), '#payments/' + paymentId,
+    refunded ? sum(refunded) + ' refunded' : '', disputed[dispute] ?? dispute);
+
+  const payments = inParts('payments', {
+    ask: (part) => api('/payments?find=' + encodeURIComponent(own.finding) + '&' + part),
+    items: (page) => page.payments,
+    idOf: (payment) => payment.paymentId,
+    row: paymentRow,
+    none: () => (own.finding ? 'No payment found. Only a whole ID is found, exactly as it is written.' : 'You have no payments yet.'),
+  });
+
+  function startPayments() {
+    own.finding = '';
+    byId('find-form').reset();
+    payments.start();
+  }
+
+  function renderPayments(page) {
+    payments.render(page);
+    byId('found').hidden = !own.finding;
+    byId('found-what').textContent = 'Showing only the payments of customer “' + own.finding + '”, or the payment with that ID.';
+  }
+
+  onSubmit(byId('find-form'), async () => {
+    own.finding = byId('find').value.trim();
+    payments.start();
+    await refresh();
+  });
+  byId('find-all').addEventListener('click', async () => {
+    startPayments();
+    await tryToRefresh();
+  });
+
+  const refundRow = ({ orderId, amount, currency, reason, status, createdAt, refundedAt }, address) => line(
+    money(amount, currency), [reason, when(refundedAt ?? createdAt)], '', badge(refundStandings, status), address ? '#payments/' + orderId : null);
+
+  const refunds = inParts('refunds', {
+    ask: (part) => api('/refunds?' + part),
+    items: (page) => page.refunds,
+    idOf: (refund) => refund.refundId,
+    row: (refund) => refundRow(refund, true),
+    none: () => 'You have refunded nothing yet.',
+  });
+
+  // ---- One payment.
+  const methods = { Card: 'Card', Upi: 'UPI', Netbanking: 'Netbanking', BankTransfer: 'Bank transfer' };
+  const steps = {
+    AwaitingFiatPayment: 'Created', AwaitingDeposit: 'Created', Confirming: 'Your customer’s transfer was seen', FiatReceived: 'Your customer paid',
+    Received: 'Your customer paid', OnHold: 'Put on hold', ReadyToSettle: 'Accepted', CryptoPurchased: 'Your crypto was bought', Sold: 'Sold for rupees',
+    CryptoSent: 'Sent to your wallet', SettlementSent: 'Sent to your wallet', PayoutInitiated: 'Sent to your account', PayoutFailed: 'The payout did not go through',
+    Completed: 'Paid out', Expired: 'The time to pay ran out', RefundPending: 'The money started going back to your customer',
+    Refunded: 'The money was back with your customer', Failed: 'Failed',
+  };
+  const tooLate = 'It came after the time to pay had run out.';
+  const wrongAmount = 'It was not the right amount.';
+  const setOffWhole = 'All of it paid what you owed us, so nothing was sent.';
+  const stepReasons = {
+    PAYMENT_AFTER_DEADLINE: tooLate, DEPOSIT_AFTER_DEADLINE: tooLate, PAYMENT_AMOUNT_MISMATCH: wrongAmount, DEPOSIT_AMOUNT_MISMATCH: wrongAmount,
+    SETTLED_BY_SET_OFF: setOffWhole, PAYOUT_DESTINATION_REJECTED: 'The bank sent it back.', PAYOUT_LIMIT_EXCEEDED: 'It was over a limit of the payout network.',
+    PAYOUT_NETWORK_UNAVAILABLE: 'The payout network did not answer. It is sent again by itself.', PAYOUT_FAILED: 'It is sent again by itself.',
+  };
+
+  function startPayment() {
+    own.payment = null;
+    byId('refund-form').reset();
+    byId('refund-form').querySelector('.error').hidden = true;
+    byId('refund-said').hidden = true;
+  }
+
+  function renderPayment({ order, quote, cryptoPayment, paidWith, refunds: made, disputes, refundable }) {
+    const payment = order ?? cryptoPayment;
+    const { status, setOff } = payment;
+    const price = order ? { asset: order.sourceCurrency, amount: order.sourceAmount } : { asset: cryptoPayment.priceCurrency, amount: cryptoPayment.priceAmount };
+    own.payment = { id: order?.orderId ?? cryptoPayment.paymentId, customerId: payment.customerId, currency: price.asset, refunds: made };
+    byId('payment-amount').textContent = sum(price);
+    byId('payment-status').replaceChildren(badge(paymentStandings, status));
+    byId('payment-means').textContent = setOff && Number(setOff.amountSent) === 0 ? setOffWhole : paymentStandings[status]?.[2] ?? '';
+    byId('payment-facts').replaceChildren(pairs([
+      ['Customer', payment.customerId],
+      ...(order ? orderFacts(order, quote, paidWith) : cryptoFacts(cryptoPayment)),
+      ['Payment ID', h('code', { text: own.payment.id })],
+    ]), h('div', { class: 'actions' }, copyButton('Copy the payment ID', own.payment.id),
+      status.startsWith('Awaiting') && payment.checkoutUrl ? copyButton('Copy the link your customer pays on', payment.checkoutUrl) : null));
+    byId('payment-steps').replaceChildren(...payment.events.map((event) => h('li', null, steps[event.to] ?? event.to,
+      h('span', { class: 'help', text: [when(event.occurredAt) + '.', stepReasons[event.reason]].filter(Boolean).join(' ') }))));
+    byId('payment-disputes').hidden = !disputes.length;
+    byId('payment-dispute-list').replaceChildren(...disputes.map((dispute) => h('li', null, line(
+      money(dispute.amount, dispute.currency), ['Opened ' + when(dispute.openedAt)], '', badge(disputeStandings, dispute.status)))));
+    renderRefunds(status, made, refundable);
+  }
+
+  // What the merchant pays and gets. Nothing is charged for a payment that did not come, or that goes back.
+  const counts = (status) => !['Expired', 'RefundPending', 'Refunded', 'Failed'].includes(status);
+  const fees = (asset, { serviceFee, gst }) => charge(asset, serviceFee) + ' and ' + charge(asset, gst) + ' GST';
+  const setOffFacts = (asset, setOff) => (setOff ? [
+    ['Taken out of it for what you owed', sum({ asset, amount: setOff.taken }) + ', which paid ' + money(setOff.owedRepaid, setOff.owedCurrency)],
+    ['Sent to you', sum({ asset, amount: setOff.amountSent })]] : []);
+  const code = (text) => (text ? h('code', { text }) : null);
+
+  function orderFacts(order, quote, paidWith) {
+    const { status, sourceCurrency, destinationAsset, destinationAmount } = order;
+    const method = paidWith && (methods[paidWith.method] ?? paidWith.method);
+    return [
+      ['Paid with', paidWith ? [...new Set([method, paidWith.label])].join(', ') : null],
+      ...(counts(status) ? [
+        ['Our fee', fees(sourceCurrency, quote)],
+        ['Network fee', charge(destinationAsset, quote.networkFee)],
+        ['You get', sum({ asset: destinationAsset, amount: destinationAmount })],
+        ...setOffFacts(destinationAsset, order.setOff),
+        ['Your wallet', code(order.destinationAddress)],
+        ['Due to be paid out', status === 'CryptoPurchased' && order.settlementDueAt ? when(order.settlementDueAt) : null],
+        ['Transaction', code(order.transactionHash)]] : []),
+      ['Your customer can pay until', status === 'AwaitingFiatPayment' ? when(order.paymentDeadline) : null],
+    ];
+  }
+
+  function cryptoFacts(payment) {
+    const { status, payAsset, terms, deposit, settlement, payout, refund } = payment;
+    const asset = terms.settlementAsset;
+    return [
+      ['Your customer pays', sum({ asset: payAsset, amount: payment.payAmount })],
+      ...(counts(status) ? [
+        ['Our fee', fees(asset, terms)],
+        ['Exchange margin', terms.spread ? charge(asset, terms.spread) : null],
+        ['Network fee', terms.networkFee ? charge(asset, terms.networkFee) : null],
+        ['Payout charge', terms.payoutFee ? charge(asset, terms.payoutFee) + ', over ' + terms.payoutNetwork : null],
+        ['You get', sum({ asset, amount: terms.settlementAmount })],
+        ...setOffFacts(asset, payment.setOff),
+        ['Your wallet', code(settlement?.destinationAddress)],
+        ['Due to be paid out', status === 'ReadyToSettle' && payment.settlementDueAt ? when(payment.settlementDueAt) : null],
+        ['Transaction', code(settlement?.transactionHash)],
+        ['Paid into', payout?.destination],
+        ['Payout reference', code(payout?.reference)]] : []),
+      ['Your customer’s transaction', code(deposit?.transactionHash)],
+      ['Sent back to your customer', refund ? sum({ asset: payAsset, amount: refund.amount }) : null],
+      ['Your customer can pay until', status === 'AwaitingDeposit' ? when(payment.payBy) : null],
+    ];
+  }
+
+  // A payment that was never paid, or that goes back by itself, has nothing to refund.
+  function renderRefunds(status, made, refundable) {
+    const refusal = refundable ? refundable.refusal?.message : 'A payment made in crypto cannot be refunded here yet.';
+    byId('refunds-of-payment').hidden = refundable ? status.startsWith('Awaiting') || !counts(status) : status !== 'Completed';
+    byId('payment-refund-list').replaceChildren(...made.map((refund) => h('li', null, refundRow(refund, false))));
+    byId('refund-form').hidden = Boolean(refusal);
+    byId('refund-currency').textContent = own.payment.currency;
+    const { left, most, until } = refundable ?? {};
+    byId('refund-room').textContent = refusal ?? (left.amount === most.amount
+      ? 'You can refund up to ' + sum(left) + ' of this payment until ' + when(until) + '.'
+      : 'Of this payment ' + sum(left) + ' is left to refund, until ' + when(until) + '. You can refund up to ' + sum(most) + ' of it now, because of what you owe us already.');
+  }
+
+  onSubmit(byId('refund-form'), async () => {
+    const { id, customerId, currency, refunds: before } = own.payment;
+    const at = own.place;
+    const amount = amountIn(byId('refund-amount'));
+    const reason = byId('refund-reason').value.trim();
+    const what = money(amount, currency);
+    byId('refund-said').hidden = true;
+    if (!await sure(byId('refund-form'), 'Refund ' + what + ' to customer ' + customerId + '? You cannot take it back. You will owe it to us, and we take it out of your next payouts.', 'Refund ' + what)) { return; }
+    let refund;
+    try {
+      refund = await once('/payments/' + id + '/refunds', { amount, currency, reason });
+    } catch (failure) {
+      failure.message = 'Your refund of ' + what + ' to customer ' + customerId + ': ' + failure.message;
+      if (own.place === at) { throw failure; }
+      show(byId('account-error'), failure); // the person has gone elsewhere, so it is said at the top
+      return;
+    }
+    if (own.place !== at) { return; }
+    byId('refund-form').reset();
+    const again = before.some((known) => known.refundId === refund.refundId);
+    byId('refund-said').textContent = again ? 'This refund of ' + what + ' had been made already, so nothing more was sent. To refund the same again, send it once more.'
+      : refund.status === 'Succeeded' ? what + ' was refunded to customer ' + customerId + '.' : what + ' is on its way back to customer ' + customerId + '.';
+    byId('refund-said').hidden = false;
+    await tryToRefresh();
+  });
+
+  // ---- Settings.
+  function renderSettings(keys, account) {
+    const suspended = account.status === 'Suspended';
+    renderBusiness(account.business);
+    renderKeys(keys, suspended);
+    renderWebhook(account.webhook, suspended);
+    renderReturn(account.returnUrl, suspended);
+    renderDetails(account);
   }
 
   // The business that was sent last. Another can be sent once this one is decided against, and never while it is verified.
@@ -459,11 +978,21 @@ a { color: var(--accent); }
   }
 
   byId('refresh').addEventListener('click', tryToRefresh);
-  byId('sign-out').addEventListener('click', () => session.end('Signed out.'));
+  byId('sign-out').addEventListener('click', () => {
+    history.replaceState(null, '', location.pathname);
+    session.end('Signed out.');
+  });
   byId('try-again').addEventListener('click', start);
   byId('sign-in-instead').addEventListener('click', () => { forgetLink(); askToSignIn(); });
-  // A link opened in the page that is open already changes only the end of its address.
-  window.addEventListener('hashchange', () => { session.end(); start(); });
+  // A link to where the person is already changes nothing in the address. They want it from the start.
+  byId('views').addEventListener('click', (event) => { if (event.target.closest('a')?.hash === location.hash) { go(true); } });
+  // Every step on the page changes the end of its address, and so does a link from staff that is opened in the page that is open already.
+  window.addEventListener('hashchange', () => {
+    if (session.isOpen && !invitation()) { go(); return; }
+    session.end();
+    start();
+  });
+  history.scrollRestoration = 'manual';
   window.addEventListener('beforeunload', (event) => { if (document.querySelector('.once')) { event.preventDefault(); } });
   start();
 })();

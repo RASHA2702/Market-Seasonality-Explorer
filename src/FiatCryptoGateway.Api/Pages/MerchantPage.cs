@@ -5,6 +5,7 @@ using FiatCryptoGateway.Application.Configuration;
 using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Application.Reconciliation;
 using FiatCryptoGateway.Domain.Merchants;
+using FiatCryptoGateway.Domain.Payments;
 using FiatCryptoGateway.Sandbox;
 using Microsoft.Extensions.Options;
 
@@ -43,7 +44,9 @@ public static class MerchantPage
             ("__MAX_PASSWORD__", Number(PasswordHashing.MaximumPasswordLength)),
             ("__MAX_KEYS__", Number(Merchant.MaxActiveKeys)),
             ("__MAX_LABEL__", Number(Merchant.MaxLabelLength)),
-            ("__MAX_URL__", Number(MerchantUrls.MaxLength)));
+            ("__MAX_URL__", Number(MerchantUrls.MaxLength)),
+            ("__MAX_FIND__", Number(MerchantPaymentSearch.MaxLength)),
+            ("__MAX_REFUND_REASON__", Number(MerchantRefund.MaxReasonLength)));
     }
 
     private static string Number(int value) => value.ToString(CultureInfo.InvariantCulture);

@@ -3,8 +3,13 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using FiatCryptoGateway.Api.Contracts;
 using FiatCryptoGateway.Application.Access;
+using FiatCryptoGateway.Application.CryptoPayments;
 using FiatCryptoGateway.Application.Merchants;
+using FiatCryptoGateway.Application.OnRamp;
+using FiatCryptoGateway.Domain.CryptoPayments;
 using FiatCryptoGateway.Domain.Merchants;
+using FiatCryptoGateway.Domain.Orders;
+using FiatCryptoGateway.Domain.Payments;
 using FiatCryptoGateway.Domain.Payouts;
 using FiatCryptoGateway.Sandbox;
 using Microsoft.AspNetCore.Hosting;
@@ -66,7 +71,7 @@ public sealed partial class MerchantPageTests(GatewayApiFactory factory) : IClas
     }
 
     [Theory]
-    [InlineData("/merchant", "/v1/account", 14)]
+    [InlineData("/merchant", "/v1/account", 21)]
     [InlineData("/review", "", 28)]
     public async Task APage_AsksOnlyForWhatTheApiHas(string path, string prefix, int atLeast)
     {
@@ -79,12 +84,13 @@ public sealed partial class MerchantPageTests(GatewayApiFactory factory) : IClas
         var calls = Call().Matches(page)
             .Select(call =>
             {
-                var address = call.Groups["start"].Value + (call.Groups["end"].Success ? "{}" + call.Groups["end"].Value : string.Empty);
-                var whole = (call.Groups["how"].Value == "api" ? prefix : string.Empty) + address.Split('?')[0];
-                var method = call.Groups["how"].Value.EndsWith("Session", StringComparison.Ordinal) ? "POST" : call.Groups["method"].Success ? call.Groups["method"].Value : "GET";
-                return $"{method} {whole}";
+                var how = call.Groups["how"].Value;
+                var address = string.Concat(AddressPart().Matches(call.Groups["address"].Value).Select(part => part.Groups["text"].Success ? part.Groups["text"].Value : "{}"));
+                var method = how is "once" or "new Session" ? "POST" : call.Groups["method"].Success ? call.Groups["method"].Value : "GET";
+                return $"{method} {(how is "api" or "once" ? prefix : string.Empty)}{address.Split('?')[0]}";
             })
             .Concat(Decision().Matches(page).Select(decision => $"POST {decision.Groups["start"].Value}{{}}{decision.Groups["end"].Value}"))
+            .Concat(StayPath().Matches(page).Select(session => $"GET {session.Groups["path"].Value}"))
             .ToList();
 
         Assert.True(calls.Count >= atLeast, $"The test found only {calls.Count} calls in {path}: {string.Join(", ", calls)}");
@@ -128,6 +134,8 @@ public sealed partial class MerchantPageTests(GatewayApiFactory factory) : IClas
         Assert.Contains($"You can have {Merchant.MaxActiveKeys} in use at once", page, StringComparison.Ordinal);
         Assert.Contains($"id=\"key-label\" type=\"text\" autocomplete=\"off\" maxlength=\"{Merchant.MaxLabelLength}\"", page, StringComparison.Ordinal);
         Assert.Equal(2, Regex.Count(page, $"type=\"url\" autocomplete=\"off\" maxlength=\"{MerchantUrls.MaxLength}\""));
+        Assert.Matches($"id=\"find\" type=\"search\" [^>]*maxlength=\"{MerchantPaymentSearch.MaxLength}\"", page);
+        Assert.Matches($"id=\"refund-reason\" type=\"text\" [^>]*maxlength=\"{MerchantRefund.MaxReasonLength}\"", page);
     }
 
     [Fact]
@@ -159,12 +167,7 @@ public sealed partial class MerchantPageTests(GatewayApiFactory factory) : IClas
             .Select(status => BusinessCheckView.Status(new BusinessCheck(Guid.NewGuid(), status, "XXXX0001", "company", "chk_1", "Acme", NameMatch.Matched, [], default, default)))
             .Distinct();
 
-        foreach (var list in new[] { "const businessStandings = {", "const businessWords = {" })
-        {
-            var words = page[page.IndexOf(list, StringComparison.Ordinal)..];
-            words = words[..words.IndexOf("};", StringComparison.Ordinal)];
-            Assert.Equal(standings.Order(), ListedName().Matches(words).Select(name => name.Groups["name"].Value).Order());
-        }
+        Assert.All(["businessStandings", "businessWords"], list => Assert.Equal(standings.Order(), Named(page, list).Order()));
 
         Assert.Contains("byId('business-form').hidden = business?.status === 'UnderReview' || business?.status === 'Verified';", page, StringComparison.Ordinal);
     }
@@ -188,19 +191,100 @@ public sealed partial class MerchantPageTests(GatewayApiFactory factory) : IClas
     }
 
     [Fact]
+    public async Task ThePage_HasWordsForEverythingAMerchantCanSeeOfAPayment()
+    {
+        using var browser = factory.CreateClient();
+        var page = await browser.GetStringAsync(new Uri("/merchant", UriKind.Relative));
+        var statuses = Enum.GetValues<OrderStatus>().Select(MerchantView.Status).Concat(Enum.GetValues<CryptoPaymentStatus>().Select(CryptoPaymentMerchantView.Status)).Distinct().Order().ToList();
+
+        Assert.Equal(statuses, Named(page, "paymentStandings").Order());
+        Assert.Equal(statuses, Named(page, "steps").Order());
+        Assert.Equal(Enum.GetNames<PaymentMethod>().Order(), Named(page, "methods").Order());
+        Assert.Equal(Enum.GetNames<MerchantRefundStatus>().Order(), Named(page, "refundStandings").Order());
+        Assert.Equal(Enum.GetNames<CardDisputeStatus>().Order(), Named(page, "disputeStandings").Order());
+        Assert.Equal(Enum.GetNames<CardDisputeStatus>().Order(), Named(page, "disputed").Order());
+    }
+
+    [Fact]
+    public async Task OnHold_IsShownWithoutAnyReason()
+    {
+        using var browser = factory.CreateClient();
+        var page = await browser.GetStringAsync(new Uri("/merchant", UriKind.Relative));
+
+        Assert.Contains("OnHold: ['On hold', 'wait', 'You do not need to do anything. It goes on, or the money goes back to your customer. ' + notYet],", page, StringComparison.Ordinal);
+        Assert.DoesNotMatch("(?i)sanction|compliance|suspicio|launder|risk", page[page.IndexOf("<div id=\"account\"", StringComparison.Ordinal)..]);
+        var reasons = Words(page, "stepReasons");
+        Assert.Equal(
+            new[]
+            {
+                "PAYMENT_AFTER_DEADLINE", "DEPOSIT_AFTER_DEADLINE", "PAYMENT_AMOUNT_MISMATCH", "DEPOSIT_AMOUNT_MISMATCH", "SETTLED_BY_SET_OFF",
+                PayoutFailureReasons.DestinationRejected, PayoutFailureReasons.LimitExceeded, PayoutFailureReasons.NetworkUnavailable, PayoutFailureReasons.Failed,
+            },
+            Regex.Matches(reasons, "[A-Z_]{6,}(?=: )").Select(reason => reason.Value));     // any other is left out rather than shown as a code
+        Assert.Contains("stepReasons[event.reason]].filter(Boolean)", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task EveryPlaceThePageLeadsTo_IsThere()
+    {
+        using var browser = factory.CreateClient();
+        var page = await browser.GetStringAsync(new Uri("/merchant", UriKind.Relative));
+        var account = AccountPart(page);
+        var views = ViewName().Matches(Words(page, "views")).Select(view => view.Groups["name"].Value).ToList();
+        var places = Regex.Match(page, @"const known = \[(?<list>[^\]]*)\]\.includes\(name\) \? name : 'home';").Groups["list"].Value.Split(", ").Select(name => name.Trim('\'')).Append("home").ToList();
+        var links = Regex.Matches(account, "href=\"#(?<name>[a-z]+)\"").Select(link => link.Groups["name"].Value).Distinct().ToList();
+
+        Assert.Equal(["home", "payment", "payments", "refunds", "settings"], views.Order());
+        Assert.All(views, view => Assert.Single(Regex.Matches(account, $"<div id=\"{view}-view\" hidden>\\s*(?:<p class=\"back\">.*</p>\\s*)?<h1 tabindex=\"-1\">")));
+        Assert.Equal(views.Except(["payment"]).Order(), places.Order()); // one payment has an address of its own: #payments/…
+        Assert.All(links, link => Assert.Contains(link, places));
+        Assert.Contains("name === 'payments' && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("location.hash = ", page, StringComparison.Ordinal);          // what somebody searches for cannot get into the address
+    }
+
+    [Fact]
+    public async Task ARefund_IsSentUnderAKeyThatIsKeptUntilTheAnswerIsClear()
+    {
+        using var browser = factory.CreateClient();
+        var page = await browser.GetStringAsync(new Uri("/merchant", UriKind.Relative));
+        var once = Function(page, "async function once(path, body) {");
+
+        // The gateway refuses a field it does not know: the names have to be the ones it takes.
+        Assert.Equal(["Amount", "Currency", "Reason"], typeof(CreateRefundRequest).GetProperties().Select(property => property.Name));
+        Assert.Contains("refund = await once('/payments/' + id + '/refunds', { amount, currency, reason });", page, StringComparison.Ordinal);
+        Assert.Contains("const key = unclear.get(what) ??", once, StringComparison.Ordinal);
+        Assert.Contains("crypto.getRandomValues(new Uint8Array(16))", once, StringComparison.Ordinal);
+        Assert.Contains("await api(path, 'POST', body, { 'Idempotency-Key': key });", once, StringComparison.Ordinal);
+        Assert.Contains("if (failure.status >= 400 && failure.status < 500 && failure.status !== 409) { unclear.delete(what); }", once, StringComparison.Ordinal);
+        Assert.Equal(1, Regex.Count(page, "Idempotency-Key"));
+        Assert.Contains("if (!await sure(byId('refund-form'), ", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task WhenASessionEnds_ThePageForgetsEverythingItShowed()
     {
         using var browser = factory.CreateClient();
         var page = await browser.GetStringAsync(new Uri("/merchant", UriKind.Relative));
-        var account = page[page.IndexOf("<div id=\"account\" hidden>", StringComparison.Ordinal)..page.IndexOf("</main>", StringComparison.Ordinal)];
-        var ending = page[page.IndexOf("function signedOut(message) {", StringComparison.Ordinal)..];
-        ending = ending[..ending.IndexOf("\n  }", StringComparison.Ordinal)];
+        var account = AccountPart(page);
+        var ending = Function(page, "function signedOut(message) {");
 
-        var filled = EmptyElement().Matches(account).Select(element => element.Groups["id"].Value).Except(["test-business-list"]).ToList(); // that one is the same for everyone
-        var forms = Form().Matches(account).Select(form => form.Groups["id"].Value).ToList();
+        // What the page forgets is every element that is empty in the page as it is sent. So whatever the script fills has to be one.
+        var ids = Regex.Matches(account, " id=\"(?<id>[^\"]+)\"").Select(element => element.Groups["id"].Value).ToHashSet(StringComparer.Ordinal);
+        var empty = EmptyElement().Matches(account).Select(element => element.Groups["id"].Value).ToHashSet(StringComparer.Ordinal);
+        var filled = Filled().Matches(page).Select(element => element.Groups["id"].Value)
+            .Concat(InParts().Matches(page).SelectMany(list => new[] { "list", "none", "error" }.Select(part => $"{list.Groups["name"].Value}-{part}")))
+            .Where(ids.Contains).Distinct().ToList();
+        Assert.True(filled.Count >= 29, $"The test found only {string.Join(", ", filled)}.");
+        Assert.All(filled, id => Assert.Contains(id, empty));
 
-        Assert.True(filled.Count >= 10 && forms.Count == 4, $"The test found {string.Join(", ", filled.Concat(forms))}.");
-        Assert.All(filled.Concat(forms), id => Assert.Contains($"'{id}'", ending, StringComparison.Ordinal));
+        var blanks = page.IndexOf("const blanks = [...byId('account').querySelectorAll(':empty:not(input)')].map((element) => [element, element.hidden]);", StringComparison.Ordinal);
+        Assert.InRange(page.IndexOf("byId('test-business-list').replaceChildren(", StringComparison.Ordinal), 0, blanks); // the same for everyone, so it stays
+        Assert.Matches(@"for \(const \[element, hidden\] of blanks\) \{\s*element\.replaceChildren\(\);\s*element\.hidden = hidden;\s*\}", ending);
+        Assert.Contains("own = nothing();", ending, StringComparison.Ordinal);
+        Assert.Contains("leaveQuestion();", ending, StringComparison.Ordinal);
+        Assert.Contains("for (const form of document.querySelectorAll('form')) { form.reset(); }", ending, StringComparison.Ordinal);
+        Assert.DoesNotMatch("<(input|textarea|select)\\b", Regex.Replace(account, "<form\\b.*?</form>", string.Empty, RegexOptions.Singleline)); // each field is in a form
+        Assert.Contains("<div id=\"account\" hidden>", page, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -218,9 +302,37 @@ public sealed partial class MerchantPageTests(GatewayApiFactory factory) : IClas
         Assert.Contains("history.replaceState(null, '', location.pathname);", forgetting[..forgetting.IndexOf("\n  }", StringComparison.Ordinal)], StringComparison.Ordinal);
     }
 
-    // How the pages ask: api('/keys/' + key.keyId + '/revoke', 'POST'), request('/v1/account/sign-in', 'POST', body), new Session('…').
-    [GeneratedRegex(@"(?<![\w.])(?<how>api|request|new Session)\('(?<start>[^']*)'(?: \+ [\w.]+ \+ '(?<end>[^']*)')?(?:, '(?<method>[A-Z]+)')?")]
+    /// <summary>The part of the page that a signed-in merchant sees.</summary>
+    private static string AccountPart(string page) =>
+        page[page.IndexOf("<div id=\"account\" hidden>", StringComparison.Ordinal)..page.IndexOf("</main>", StringComparison.Ordinal)];
+
+    /// <summary>A function of the page's script, from its first line to the bracket that closes it.</summary>
+    private static string Function(string page, string firstLine)
+    {
+        var from = page[page.IndexOf(firstLine, StringComparison.Ordinal)..];
+        return from[..from.IndexOf("\n  }", StringComparison.Ordinal)];
+    }
+
+    /// <summary>What a list of words in the page's script holds: const <paramref name="list"/> = { … }.</summary>
+    private static string Words(string page, string list)
+    {
+        var words = page[page.IndexOf($"const {list} = {{", StringComparison.Ordinal)..];
+        return words[..words.IndexOf("};", StringComparison.Ordinal)];
+    }
+
+    private static IEnumerable<string> Named(string page, string list) => ListedName().Matches(Words(page, list)).Select(name => name.Groups["name"].Value);
+
+    // How the pages ask: api('/keys/' + key.keyId + '/revoke', 'POST'), request('/v1/account/sign-in', 'POST', body), once('…', body), new Session('…').
+    [GeneratedRegex(@"(?<![\w.])(?<how>api|request|once|new Session)\((?<address>'[^']*'(?: \+ (?:'[^']*'|[\w.]+(?:\([^()]*\))?))*)(?:, '(?<method>[A-Z]+)')?")]
     private static partial Regex Call();
+
+    // One part of an address: '/keys/', or what stands between two of them.
+    [GeneratedRegex(@"'(?<text>[^']*)'|[\w.]+(?:\([^()]*\))?")]
+    private static partial Regex AddressPart();
+
+    // new Session('/v1/account/sign-out', signedOut, '/v1/account'): what the page asks for only to keep the session
+    [GeneratedRegex(@"new Session\('[^']*', \w+, '(?<path>[^']*)'\)")]
+    private static partial Regex StayPath();
 
     // decision('Reject', '/v1/review/settlement-wallets/' + wallet.walletId + '/reject')
     [GeneratedRegex(@"\bdecision\('[^']*', '(?<start>[^']*)' \+ [\w.]+ \+ '(?<end>[^']*)'")]
@@ -232,14 +344,23 @@ public sealed partial class MerchantPageTests(GatewayApiFactory factory) : IClas
     [GeneratedRegex("data-test-businesses=\"(?<list>[^\"]*)\"")]
     private static partial Regex TestBusinesses();
 
-    // Verified: ['Verified', 'ok'], or: Verified: ({ since }) => …
-    [GeneratedRegex(@"(?<=[{,\n]\s*)(?<name>[A-Z][A-Za-z]+): [\[(]")]
+    // Verified: ['Verified', 'ok'], or: Verified: ({ since }) => …, or: Verified: 'It is verified.'
+    [GeneratedRegex(@"(?<=[{,\n]\s*)(?<name>[A-Z][A-Za-z]+): [\[('t]")]
     private static partial Regex ListedName();
 
+    // home: { title: 'Home', load: …
+    [GeneratedRegex(@"\n    (?<name>[a-z]+): \{ title: ")]
+    private static partial Regex ViewName();
+
     // <div id="key-list"></div>, which the script fills
-    [GeneratedRegex("<(?<tag>div|span)(?: [^>]*)? id=\"(?<id>[^\"]+)\"[^>]*></\\k<tag>>")]
+    [GeneratedRegex("<(?<tag>[a-z0-9]+)(?: [^>]*)? id=\"(?<id>[^\"]+)\"[^>]*></\\k<tag>>")]
     private static partial Regex EmptyElement();
 
-    [GeneratedRegex("<form [^>]*id=\"(?<id>[^\"]+)\"")]
-    private static partial Regex Form();
+    // byId('key-list').replaceChildren(…, show(byId('account-error'), …, and what shows a secret once
+    [GeneratedRegex(@"\b(?:showOnce|show)\(\s*byId\('(?<id>[^']+)'\)|byId\('(?<id>[^']+)'\)\.(?:replaceChildren|append|textContent)\b")]
+    private static partial Regex Filled();
+
+    // inParts('payments', { … }: a list that comes in parts, with its error and what it says when there is nothing in it
+    [GeneratedRegex(@"inParts\('(?<name>[a-z]+)', \{")]
+    private static partial Regex InParts();
 }

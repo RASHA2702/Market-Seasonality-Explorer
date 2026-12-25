@@ -83,9 +83,9 @@ const Page = (() => {
     constructor() { super('Your session has ended. Sign in again.'); }
   }
 
-  // Asks the API and returns what it answers.
-  async function request(path, method = 'GET', body = undefined, token = null) {
-    const headers = { Accept: 'application/json' };
+  // Asks the API and returns what it answers. `more` holds any other headers to send.
+  async function request(path, method = 'GET', body = undefined, token = null, more = {}) {
+    const headers = { Accept: 'application/json', ...more };
     if (token) { headers.Authorization = 'Bearer ' + token; }
     if (body !== undefined) { headers['Content-Type'] = 'application/json'; }
     let response;
@@ -111,31 +111,39 @@ const Page = (() => {
   }
 
   // A session with the API. Its token is in this page's memory only: never stored, and never put in an address. `ended` clears the page
-  // of what the session showed; it gets what to tell the person, however the session came to its end.
+  // of what the session showed; it gets what to tell the person, however the session came to its end. The gateway ends a session that has
+  // asked for nothing for too long. Somebody who writes for that long is not away, so the page then asks for `stayPath`, if it has one.
   class Session {
     #token = null;
     #idleLimitMs = 0;
     #lastActivity = 0;
+    #lastAsked = 0;
     #signOutPath;
     #ended;
 
-    constructor(signOutPath, ended) {
+    constructor(signOutPath, ended, stayPath = null) {
       this.#signOutPath = signOutPath;
       this.#ended = ended;
       for (const name of ['click', 'keydown', 'pointermove', 'scroll']) {
         document.addEventListener(name, () => { this.#lastActivity = Date.now(); }, { passive: true });
       }
       setInterval(() => {
-        if (this.#token && Date.now() - this.#lastActivity > this.#idleLimitMs) {
+        const now = Date.now();
+        if (!this.#token) { return; }
+        if (now - this.#lastActivity > this.#idleLimitMs) {
           this.end('Signed out after ' + this.#idleLimitMs / 60000 + ' minutes without activity.');
+        } else if (stayPath && this.#lastActivity > this.#lastAsked && now - this.#lastAsked > this.#idleLimitMs / 2) {
+          this.api(stayPath).catch(() => {});
         }
       }, 30000);
     }
 
+    get isOpen() { return this.#token !== null; }
+
     begin(signIn) {
       this.#token = signIn.token;
       this.#idleLimitMs = signIn.idleMinutes * 60 * 1000;
-      this.#lastActivity = Date.now();
+      this.#lastActivity = this.#lastAsked = Date.now();
     }
 
     end(message) {
@@ -150,11 +158,15 @@ const Page = (() => {
     }
 
     // Asks the API in this session. An answer that comes after the session ended is not for whoever has the page now, and is dropped.
-    async api(path, method = 'GET', body = undefined) {
+    async api(path, method = 'GET', body = undefined, more = {}) {
       const token = this.#token;
+      const asked = Date.now();
       try {
-        const data = await request(path, method, body, token);
-        if (token === this.#token) { return data; }
+        const data = await request(path, method, body, token, more);
+        if (token === this.#token) {
+          this.#lastAsked = asked;
+          return data;
+        }
       } catch (error) {
         if (token === this.#token) {
           if (error.status !== 401 && error.status !== 403) { throw error; }

@@ -82,11 +82,13 @@ public sealed record RefundableResponse(AmountResponse? Left, AmountResponse? Mo
 
 /// <summary>
 /// One payment of a merchant in full. <c>Order</c> or <c>CryptoPayment</c>, whichever <c>Kind</c> says, is what the merchant's own server
-/// reads of it. The rest belongs to an order: a payment in crypto has no refunds by its merchant, no disputes, and nothing to refund.
+/// reads of it. The rest belongs to an order: its <c>Quote</c> is the price it was made at, which a payment in crypto holds itself, and a
+/// payment in crypto has no refunds by its merchant, no disputes, and nothing to refund.
 /// </summary>
 public sealed record MerchantPaymentResponse(
     string Kind,
     OrderResponse? Order,
+    QuoteResponse? Quote,
     CryptoPaymentResponse? CryptoPayment,
     PaidWithResponse? PaidWith,
     IReadOnlyList<RefundResponse> Refunds,
@@ -98,6 +100,7 @@ public sealed record MerchantPaymentResponse(
         MerchantOrderDetail order => new MerchantPaymentResponse(
             nameof(MerchantPaymentKind.Order),
             OrderResponse.From(order.Order, links),
+            QuoteResponse.From(order.Order.Quote),
             CryptoPayment: null,
             order.PaidWith is { } paid ? new PaidWithResponse(paid.Method.ToString(), paid.Label) : null,
             [.. order.Refunds.Select(RefundResponse.From)],
@@ -106,6 +109,7 @@ public sealed record MerchantPaymentResponse(
         MerchantCryptoPaymentDetail crypto => new MerchantPaymentResponse(
             nameof(MerchantPaymentKind.CryptoPayment),
             Order: null,
+            Quote: null,
             CryptoPaymentResponse.From(crypto.Payment, links),
             PaidWith: null,
             Refunds: [],
