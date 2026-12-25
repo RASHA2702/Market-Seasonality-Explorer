@@ -10,7 +10,8 @@
   decide again.
 - **Nobody is told "not sent" when nobody can know.** When the network does not answer, the reviewer's message, the urgent alerts and the
   console now say that it has not confirmed a payout. A merchant who is paid by hand at that point could be paid twice.
-- **The log names the reviewer and the decision** when the network did not answer. Before, that left no trace.
+- **The log names the reviewer and the decision** when the network did not answer, or the reviewer closed the page before it did.
+  Before, that left no trace.
 - **For a real adapter:** `docs/partner-integration.md` says what the payout network's answer has to contain, and what to ask a partner about
   repeated requests.
 - **Known limits:** if the merchant withdraws the account right after the network took such a payout, the gateway finds it only when a

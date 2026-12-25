@@ -237,13 +237,26 @@ public sealed class RupeePayoutLostAnswerTests
             "Try again shortly: a payout it took is found, not sent twice.",
             refusal.Message);
         Assert.Equal((taken ? 2 : 1, 1, 0), (world.Network.PayoutCount, payment.PayoutAttempts, payment.ReviewActions.Count));
-        var line = Assert.Single(log.Lines);
-        Assert.StartsWith(
-            $"Warning: Reviewer officer decided RedirectPayout on crypto payment {payment.PaymentId}, but the payout network did not confirm payout attempt 2 " +
-            $"to destination {second.DestinationId}. Nothing was recorded; the network may still have taken it. System.TimeoutException",
-            line,
-            StringComparison.Ordinal);
-        Assert.DoesNotContain("Asha", line, StringComparison.Ordinal);                 // what a person writes can name a customer
+        AssertTheLogNamesTheRedirect(log, payment, second, "System.TimeoutException");
+    }
+
+    [Fact]
+    public async Task AReviewerWhoLeavesBeforeTheAnswer_IsInTheLogToo_ForThePayoutCanBeOnItsWay()
+    {
+        var log = new LogSink();
+        await using var world = new RupeeWorld(configure: services =>
+            services.AddSingleton<ILogger<CryptoPaymentReviewService>>(new CapturingLogger<CryptoPaymentReviewService>(log)));
+        await world.UseBankAccountAsync(SandboxBeneficiaries.BankPayoutReturned);
+        var payment = await SentBackAsync(world);
+        var second = await world.UseBankAccountAsync(SandboxBeneficiaries.BankMatchingOther);
+        using var officer = new CancellationTokenSource();
+        (world.NetworkSwitch.LoseAnswers, world.NetworkSwitch.Failure) = (true, Failures.GivenUpBy(officer));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => Reviews(world).RedirectPayoutAsync(payment.PaymentId, "officer", "Asha Rao rang from the new account.", officer.Token));
+
+        Assert.Equal((2, 1, 0), (world.Network.PayoutCount, payment.PayoutAttempts, payment.ReviewActions.Count));
+        AssertTheLogNamesTheRedirect(log, payment, second, "System.OperationCanceledException");
     }
 
     [Fact]
@@ -275,6 +288,18 @@ public sealed class RupeePayoutLostAnswerTests
         [.. world.NetworkSwitch.Requests.GroupBy(request => request.Attempt).Select(attempt => attempt.First().DestinationLabel)];
 
     private static IEnumerable<string> OnRecord(CryptoPaymentOrder payment) => payment.Payouts.Select(payout => payout.DestinationLabel);
+
+    /// <summary>The log's one line says who decided what, for which account, and why there is no answer.</summary>
+    private static void AssertTheLogNamesTheRedirect(LogSink log, CryptoPaymentOrder payment, PayoutDestination account, string error)
+    {
+        var line = Assert.Single(log.Lines);
+        Assert.StartsWith(
+            $"Warning: Reviewer officer decided RedirectPayout on crypto payment {payment.PaymentId}, but the payout network did not confirm payout attempt 2 " +
+            $"to destination {account.DestinationId}. Nothing was recorded; the network may still have taken it. {error}",
+            line,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain("Asha", line, StringComparison.Ordinal);                 // what a person writes can name a customer
+    }
 
     /// <summary>A payment whose first payout, to the account in use, was sent back by the bank: it waits for a person.</summary>
     private static async Task<CryptoPaymentOrder> SentBackAsync(RupeeWorld world)

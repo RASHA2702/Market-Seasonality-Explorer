@@ -1089,7 +1089,8 @@ any payment in crypto, so it survives a restart and works with several API insta
   network may have taken the payout all the same, so nobody is told that nothing was sent; the next send finds it. If that payout
   goes to another account than the reviewer now decided on, it is recorded for its own account and followed, and the decision is
   refused and not recorded, because it was not carried out (`PAYOUT_ALREADY_SENT`). Should the bank send that payout back, the
-  reviewer can decide again. Who made a decision that got no answer is only in the log.
+  reviewer can decide again. Who made a decision that got no answer is only in the log, also when the reviewer closed the page
+  before the answer came.
 - *In the database:* the two decisions are review actions like the others. Where a payment is paid out may now change, by a
   redirect or by a payout found on its way to another account, but only from a sold payment or a failed payout, and only to an
   approved destination of the same merchant and of the same kind; the rest of the quote and the sale stay fixed.

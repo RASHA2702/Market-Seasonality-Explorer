@@ -171,9 +171,9 @@ public sealed partial class CryptoPaymentReviewService(
     /// <summary>
     /// Under the payment's lock: checks the decision is allowed, sends the payout, and only once the network has taken it records the
     /// decision and the payout in one save. When the network does not answer, nothing is recorded and the person is told to try again:
-    /// it may have taken the payout all the same, and the next send finds it. Until then only the log says who decided what. When it
-    /// turns out to have taken one for another account, that payout is recorded, and the decision is refused, because it was not
-    /// carried out.
+    /// it may have taken the payout all the same, and the next send finds it. Until then only the log says who decided what, also when
+    /// the person left before the answer. When the network turns out to have taken a payout for another account, that payout is
+    /// recorded, and the decision is refused, because it was not carried out.
     /// </summary>
     [SuppressMessage(
         "Design",
@@ -194,9 +194,14 @@ public sealed partial class CryptoPaymentReviewService(
             {
                 sent = await service.SendPayoutForReviewerAsync(payment, destinationId, cancellationToken);
             }
-            catch (Exception exception) when (!exception.IsCancellationBy(cancellationToken) && exception is not GatewayRuleException)
+            catch (Exception exception) when (exception is not GatewayRuleException)
             {
                 LogPayoutNotConfirmed(logger, exception, reviewer, kind, paymentId, payment.PayoutAttempts + 1, destinationId);
+                if (exception.IsCancellationBy(cancellationToken))
+                {
+                    throw;                                                              // the person has left, and nobody reads an answer
+                }
+
                 throw new GatewayRuleException(
                     "PAYOUT_NETWORK_UNAVAILABLE",
                     "The payout network did not confirm the payout, and nothing was recorded. The network may still have taken it. " +
