@@ -83,7 +83,10 @@ internal sealed record SignedInMerchant(WebApplicationFactory<Program> Host, Kep
     /// A payment of 10,000 rupees the customer made in crypto, and the merchant's share of it on its way: to its wallet, or with
     /// <paramref name="settleIn"/> "INR" to its bank account or UPI address.
     /// </summary>
-    public async Task<CryptoPaymentResponse> PaidInCryptoAsync(string? settleIn = null)
+    public async Task<CryptoPaymentResponse> PaidInCryptoAsync(string? settleIn = null) => await DepositAsync(await AskedInCryptoAsync(settleIn));
+
+    /// <summary>The same payment before the customer has sent anything.</summary>
+    public async Task<CryptoPaymentResponse> AskedInCryptoAsync(string? settleIn = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/v1/crypto-payments", UriKind.Relative))
         {
@@ -92,9 +95,12 @@ internal sealed record SignedInMerchant(WebApplicationFactory<Program> Host, Kep
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         using var response = await Server.SendAsync(request);
         Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
-        var payment = (await response.Content.ReadFromJsonAsync<CryptoPaymentResponse>())!;
-        return await ApiFlows.PostAsync<CryptoPaymentResponse>(Server, $"/v1/sandbox/crypto-payments/{payment.PaymentId}/deposit", new { });
+        return (await response.Content.ReadFromJsonAsync<CryptoPaymentResponse>())!;
     }
+
+    /// <summary>The customer sends the crypto.</summary>
+    public Task<CryptoPaymentResponse> DepositAsync(CryptoPaymentResponse payment) =>
+        ApiFlows.PostAsync<CryptoPaymentResponse>(Server, $"/v1/sandbox/crypto-payments/{payment.PaymentId}/deposit", new { });
 
     public async Task<RefundResponse> RefundAsync(Guid orderId, decimal amount)
     {

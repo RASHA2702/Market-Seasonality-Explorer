@@ -130,6 +130,31 @@ public sealed class MerchantDashboardActionTests(GatewayOfMerchants gateway) : I
         Assert.Contains(closed, (await merchant.Server.GetFromJsonAsync<PayoutDestinationResponse[]>("/v1/payout-destinations"))!);
     }
 
+    /// <summary>The page tells the merchant both before it withdraws one (see <see cref="MerchantPageTests"/>).</summary>
+    [Fact]
+    public async Task APaymentBegunBefore_IsStillSentToAWithdrawnWallet_ButNeverPaidIntoAWithdrawnAccount()
+    {
+        using var merchant = await gateway.MerchantAsync();
+        var wallet = Assert.Single((await merchant.Person.GetFromJsonAsync<SettlementWalletResponse[]>($"{Account}/settlement/wallets"))!);
+        var (_, account) = await merchant.PostAsync<PayoutDestinationResponse>(
+            "/payout-destinations", new { kind = "UpiAddress", upiAddress = SandboxBeneficiaries.UpiMatching });
+        var order = await merchant.OrderAsync();
+        var forTheWallet = await merchant.AskedInCryptoAsync();
+        var forTheAccount = await merchant.AskedInCryptoAsync(settleIn: "INR");
+
+        await merchant.PostAsync<SettlementWalletResponse>($"/settlement/wallets/{wallet.WalletId}/disable", new { });
+        await merchant.PostAsync<PayoutDestinationResponse>($"/payout-destinations/{account.DestinationId}/disable", new { });
+        await merchant.PayAsync(order);
+        var paid = await ApiFlows.PostAsync<OrderResponse>(merchant.Server, $"/v1/sandbox/orders/{order.OrderId}/confirm", new { });
+        var sent = await merchant.DepositAsync(forTheWallet);
+        var waiting = await merchant.DepositAsync(forTheAccount);
+
+        Assert.Equal(("Completed", wallet.Address), (paid.Status, paid.DestinationAddress));
+        Assert.Equal(wallet.Address, sent.Settlement!.DestinationAddress);
+        Assert.Equal(("Sold", account.DestinationId), (waiting.Status, waiting.PayoutDestinationId)); // the merchant's rupees are there, and wait for staff
+        Assert.Null(waiting.Payout);
+    }
+
     [Fact]
     public async Task ASuspendedMerchant_LooksAfterItsCustomers_AndCannotChangeWhereItIsPaid_ExceptToStopIt()
     {

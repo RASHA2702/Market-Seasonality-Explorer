@@ -724,10 +724,10 @@ list of refunds and nothing else.
 web proxy's logs held customers' payment links: the access log in the answer after each payment, the log of errors whenever the API could not
 be reached. Neither holds one now, nor what a merchant searched for; logs written before should be deleted.
 **Known limits:** the gateway does not keep whether a person on the page or the merchant's server made a refund, answered a dispute or
-changed a wallet. A payment made before a wallet or an account is withdrawn is still paid out to it. A payment in crypto cannot be refunded.
-The balance and the statement read the merchant's whole history each time. The list of disputes ends at the newest 200. An answer to a dispute
-that was not sent is lost at sign-out. How the page behaves in a browser was checked with scripts run by hand; CI checks what the page and the
-API send, not a browser.
+changed a wallet. A payment begun before a wallet is withdrawn is still paid out to it; one meant for a withdrawn bank account or UPI address
+waits for staff instead. A payment in crypto cannot be refunded. The balance and the statement read the merchant's whole history each time.
+The list of disputes ends at the newest 200. An answer to a dispute that was not sent is lost at sign-out. How the page behaves in a browser
+was checked with scripts run by hand; CI checks what the page and the API send, not a browser.
 
 **For the lawyer** (A7, and question 18 on the verification company): what checks the RBI's rules for payment aggregators and its
 KYC rules ask for on a merchant (which documents, which owners and signatories, whether the address must be visited, lighter checks

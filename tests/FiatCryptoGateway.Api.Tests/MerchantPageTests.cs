@@ -594,7 +594,12 @@ public sealed partial class MerchantPageTests(GatewayApiFactory factory) : IClas
         Assert.Contains("    kind: 'UpiAddress', upiAddress: typed('upi-address'), label: typed('upi-label'),", page, StringComparison.Ordinal);
         Assert.Equal(2, Regex.Count(page, "=> \\(status === 'NotAccepted' \\? null : careful\\('Stop using it', inWaiting\\.includes\\(status\\) \\? neverUsed"));
 
-        Assert.Contains("What you were due before is still sent to this one.", page, StringComparison.Ordinal);
+        // What becomes of a payment begun before is not the same for the two. MerchantDashboardActionTests holds the gateway to both.
+        InOrder(
+            page,
+            "const stopWallet = ", "What you were due before is still sent to this one.",
+            "const stopAccount = ", "'Nothing is paid into it from then on. A payout meant for it waits until our staff send it to another '",
+            "function renderPayouts(");
 
         // What is in use, waits, or was refused last stands above; a stopped one does not. A form is empty again once what it asked for is done.
         Assert.Matches(@"place\.status === 'Active' \|\| inWaiting\.includes\(place\.status\)\s*\|\| \(place\.status === 'NotAccepted' && ", page);

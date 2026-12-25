@@ -46,7 +46,7 @@ provider setting that looks live (a non-test environment or URL, or a live-looki
 | Containers and HTTPS | The API as a small container image (no shell, non-root, read-only), started with PostgreSQL behind an HTTPS proxy (Caddy) by one command. Caddy gets and renews certificates by itself: a local one for this machine, a public one for a real domain. The reviewer console and review API answer only from private networks (configurable), and per-client sign-in limits use the address the proxy saw, which clients cannot fake. Checked end to end in CI. |
 | Database backups | Every night (and at start), the database is dumped, restored into a scratch database and checked (the ledger balances, nothing is missing), then encrypted to a key you keep off the server. Old local copies are pruned; new ones can be copied off-site. A restore command recovers any backup into a new database, never over the live one. CI backs up, restores and compares on every push. |
 | Email alerts | Every 5 minutes the gateway checks for held payments, new wallets, payout accounts and merchants' businesses waiting long for review (and for a held payment again when its 24-hour limit passes), payments stuck between the payment network and their order, payouts of rupees that wait for a person, cannot be sent or never confirm, bank transfer money not finished with in time, reconciliation differences, notifications given up on, and failed or missing backups. Someone is emailed when something new appears, reminded while problems stay open, and told once when all is clear. Emails carry no customer details and link to the console. |
-| Tests and CI | 3,804 .NET tests (233 of them against a real PostgreSQL in Docker), 569 database constraint tests, a check of the whole container stack through the HTTPS proxy, and a secret scan, run on every push. |
+| Tests and CI | 3,805 .NET tests (233 of them against a real PostgreSQL in Docker), 569 database constraint tests, a check of the whole container stack through the HTTPS proxy, and a secret scan, run on every push. |
 
 What it does **not** do yet, and what is needed to get there, is in
 [docs/decisions.md](docs/decisions.md).
@@ -476,7 +476,8 @@ Known limits:
 
 - Whoever is at a signed-in page can refund, change where the merchant is paid and make a key without entering a new code.
 - The gateway does not keep whether a person on the page or the merchant's server made a refund, answered a dispute or changed a wallet.
-- **A payment made before a wallet or an account is withdrawn is still paid out to it.** The page says so where one is withdrawn.
+- **A payment begun before a wallet is withdrawn is still paid out to it.** A bank account or UPI address that is withdrawn is never paid into
+  again: a payout meant for it waits until staff send it to another of the merchant's accounts. The page says so where one is withdrawn.
 - When a merchant wins a dispute after its amount was taken out of a payout, that amount counts against what the merchant owes next. It is not
   paid out by itself.
 - A payment in crypto cannot be refunded. The list of disputes ends at the newest 200.
