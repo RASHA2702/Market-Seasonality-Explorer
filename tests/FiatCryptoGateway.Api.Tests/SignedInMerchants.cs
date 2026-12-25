@@ -79,6 +79,23 @@ internal sealed record SignedInMerchant(WebApplicationFactory<Program> Host, Kep
         return completed;
     }
 
+    /// <summary>
+    /// A payment of 10,000 rupees the customer made in crypto, and the merchant's share of it on its way: to its wallet, or with
+    /// <paramref name="settleIn"/> "INR" to its bank account or UPI address.
+    /// </summary>
+    public async Task<CryptoPaymentResponse> PaidInCryptoAsync(string? settleIn = null)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/v1/crypto-payments", UriKind.Relative))
+        {
+            Content = JsonContent.Create(new { priceCurrency = "INR", priceAmount = 10_000m, payAsset = "USDC@ethereum", customerId = "cust_verified", settleIn }),
+        };
+        request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+        using var response = await Server.SendAsync(request);
+        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+        var payment = (await response.Content.ReadFromJsonAsync<CryptoPaymentResponse>())!;
+        return await ApiFlows.PostAsync<CryptoPaymentResponse>(Server, $"/v1/sandbox/crypto-payments/{payment.PaymentId}/deposit", new { });
+    }
+
     public async Task<RefundResponse> RefundAsync(Guid orderId, decimal amount)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri($"/v1/orders/{orderId}/refunds", UriKind.Relative))

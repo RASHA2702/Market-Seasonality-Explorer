@@ -3,7 +3,9 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using FiatCryptoGateway.Api.Contracts;
+using FiatCryptoGateway.Application.CryptoPayments;
 using FiatCryptoGateway.Sandbox;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace FiatCryptoGateway.Api.Tests;
 
@@ -44,6 +46,37 @@ public sealed class MerchantDashboardApiTests(GatewayOfMerchants gateway) : ICla
 
         var part = (await merchant.Person.GetFromJsonAsync<StatementResponse>($"{Account}/statement?skip=1&limit=2"))!;
         Assert.Equal((2, true), (part.Movements.Count, part.HasMore));
+    }
+
+    /// <summary>
+    /// What the page says above the statement's totals: the merchant's share of a payment is what is left after our charges, and a wallet
+    /// gets that share less the network fee. A bank account gets all of it, because what the payout costs was taken out before.
+    /// </summary>
+    [Fact]
+    public async Task TheMerchantsShareOfAPayment_ReachesABankAccountWhole_AndAWalletLessTheNetworkFee()
+    {
+        using var merchant = await gateway.MerchantAsync();
+        await ApiFlows.PostAsync<PayoutDestinationResponse>(
+            merchant.Server,
+            "/v1/payout-destinations",
+            new { kind = "BankAccount", accountNumber = SandboxBeneficiaries.BankMatching, ifsc = SandboxBeneficiaries.TestIfsc });
+        var byCard = await merchant.PaidOrderAsync();
+        var toItsWallet = await merchant.PaidInCryptoAsync();
+        var toItsBank = await merchant.PaidInCryptoAsync(settleIn: "INR");
+        gateway.Time.Advance(TimeSpan.FromMinutes(1));                                                               // the bank takes a moment
+        await gateway.Host.Services.GetRequiredService<CryptoPaymentService>().ProcessPendingAsync(CancellationToken.None);
+
+        var statement = (await merchant.Person.GetFromJsonAsync<StatementResponse>($"{Account}/statement"))!;
+
+        Assert.Equal(("115.331843", "115.331843", "1.500000", "113.831843"), InTheStatement(byCard.OrderId, byCard.DestinationAmount));
+        Assert.Equal(("115.911400", "115.911400", "1.500000", "114.411400"), InTheStatement(toItsWallet.PaymentId, toItsWallet.Settlement!.Amount));
+        Assert.Equal(("9768.00", "9768.00", "5.00", "9768.00"), InTheStatement(toItsBank.PaymentId, toItsBank.Payout!.Amount));
+
+        (string Share, string PaidOut, string NetworkFee, string Arrived) InTheStatement(Guid payment, string arrived)
+        {
+            var rows = statement.Movements.Where(movement => movement.OrderId == payment).ToDictionary(movement => movement.Type, movement => movement.Amount);
+            return (rows["SettlementDue"], rows["SettlementSent"], rows["NetworkFee"], arrived);
+        }
     }
 
     [Fact]

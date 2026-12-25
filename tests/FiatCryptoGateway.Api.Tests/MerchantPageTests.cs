@@ -648,6 +648,11 @@ public sealed partial class MerchantPageTests(GatewayApiFactory factory) : IClas
         InOrder(
             Function(page, "function renderStatement(page) {"),
             "const balance = (what, of) => [what, amounts(of(opening)), amounts(of(closing))];", "table(['Balance', 'At the start', 'At the end'], [");
+        InOrder( // the words of its rows are explained before the first of them; MerchantDashboardApiTests has the figures that go with it
+            page,
+            "<h2 id=\"statement-added-title\">Added up</h2>",
+            "Your share of a payment is what is left after our charges. If you are paid in crypto, the network fee comes out of that share on its way to you, so your wallet gets that much less.",
+            "<div id=\"statement-totals\"></div>");
     }
 
     [Fact]
