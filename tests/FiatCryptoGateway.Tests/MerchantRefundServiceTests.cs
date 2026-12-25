@@ -104,6 +104,25 @@ public sealed class MerchantRefundServiceTests : IDisposable
         Assert.Empty(await _h.RefundStore.ListForOrderAsync(order.OrderId, None));
     }
 
+    /// <summary>
+    /// The gateway sends a payment back whole only when its order never completes, so the two do not meet. Should they ever disagree, the
+    /// money must still not leave twice.
+    /// </summary>
+    [Fact]
+    public async Task APaymentTheGatewayHasSentBackItself_IsNotRefundedAgain_WhateverItsOrderSays()
+    {
+        var order = await _h.CompletedOrderAsync();
+        var taken = (await _h.Attempts.FindCapturedForOrderAsync(order.OrderId, None))!;
+        taken.Refund("sbx_rfd_whole", _h.Time.GetUtcNow());
+        await _h.Attempts.SaveAsync(taken, None);
+
+        var answer = await Allowance(order);
+
+        Assert.Equal((null, "REFUND_NOT_SUPPORTED"), (answer.Allowance, answer.Refusal!.Code));
+        Assert.Equal("REFUND_NOT_SUPPORTED", await RefusedAsync(() => Refund(order, 1m)));
+        Assert.Equal(0, _h.CardRail.RefundCalls);
+    }
+
     [Fact]
     public async Task APaymentThePartnerTook_IsNotRefundedThroughTheProcessor()
     {

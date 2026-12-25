@@ -70,9 +70,9 @@ internal sealed record SignedInMerchant(WebApplicationFactory<Program> Host, Kep
     }
 
     /// <summary>An order paid by card, whose crypto has reached the merchant.</summary>
-    public async Task<OrderResponse> PaidOrderAsync()
+    public async Task<OrderResponse> PaidOrderAsync(string amount = "10000.00")
     {
-        var order = await OrderAsync();
+        var order = await OrderAsync(amount);
         await PayAsync(order);
         var completed = await ApiFlows.PostAsync<OrderResponse>(Server, $"/v1/sandbox/orders/{order.OrderId}/confirm", new { });
         Assert.Equal("Completed", completed.Status);

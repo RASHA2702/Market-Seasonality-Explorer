@@ -145,6 +145,25 @@ public sealed class MerchantDashboardApiTests(GatewayOfMerchants gateway) : ICla
     }
 
     [Fact]
+    public async Task WhatCanGoBackNow_IsLessThanWhatIsLeft_WhenTheMerchantOwesMuchAlready()
+    {
+        using var merchant = await gateway.MerchantAsync();
+        var orders = new List<OrderResponse>();
+        for (var count = 0; count < 3; count++)
+        {
+            orders.Add(await merchant.PaidOrderAsync("19000.00"));
+        }
+
+        await merchant.RefundAsync(orders[0].OrderId, 19_000m);
+        await merchant.RefundAsync(orders[1].OrderId, 19_000m);
+        using var shown = JsonDocument.Parse(await merchant.Person.GetStringAsync($"{Account}/payments/{orders[2].OrderId}"));
+
+        var refundable = shown.RootElement.GetProperty("refundable");
+        AssertJson("""{"asset":"INR","amount":"19000.00"}""", refundable.GetProperty("left"));
+        AssertJson("""{"asset":"INR","amount":"12000.00"}""", refundable.GetProperty("most")); // what is free of the 50,000 it may owe
+    }
+
+    [Fact]
     public async Task OnePaymentInCrypto_IsWhatItsServerReads_AndNothingOfItCanBeRefundedHere()
     {
         using var merchant = await gateway.MerchantAsync();

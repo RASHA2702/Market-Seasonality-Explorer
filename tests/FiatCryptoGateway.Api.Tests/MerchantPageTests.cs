@@ -4,9 +4,11 @@ using System.Text.RegularExpressions;
 using FiatCryptoGateway.Api.Contracts;
 using FiatCryptoGateway.Api.Endpoints;
 using FiatCryptoGateway.Application.Access;
+using FiatCryptoGateway.Application.Configuration;
 using FiatCryptoGateway.Application.CryptoPayments;
 using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Application.OnRamp;
+using FiatCryptoGateway.Application.Payments;
 using FiatCryptoGateway.Application.Payouts;
 using FiatCryptoGateway.Application.Settlement;
 using FiatCryptoGateway.Domain.Compliance;
@@ -75,6 +77,60 @@ public sealed partial class MerchantPageTests(GatewayApiFactory factory) : IClas
         Assert.Equal(2, Regex.Count(page, "credentials: 'omit'"));
         Assert.Equal(2, Regex.Count(page, "redirect: 'error'"));
         Assert.Equal(2, Regex.Count(page, "cache: 'no-store'"));
+    }
+
+    // What follows is run by a browser, which these tests are not. They see that each rule is in the page that is sent, and where in it.
+    [Theory]
+    [InlineData("/merchant")]
+    [InlineData("/review")]
+    public async Task ASession_EndsWhenNobodyIsThere_AndNothingIsShownAfterItsEnd(string path)
+    {
+        using var browser = factory.CreateClient();
+        var page = await browser.GetStringAsync(new Uri(path, UriKind.Relative));
+        var session = Function(page, "class Session {");
+
+        // It ends by itself. For somebody who writes for long the page asks for something in time, so that the gateway does not end it either.
+        InOrder(
+            session,
+            "if (now - this.#lastActivity > this.#idleLimitMs) {",
+            "this.end('Signed out after ",
+            "} else if (stayPath && this.#lastActivity > this.#lastAsked && now - this.#lastAsked > this.#idleLimitMs / 2) {",
+            "this.api(stayPath)");
+        InOrder(session, "begin(signIn) {", "this.#idleLimitMs = signIn.idleMinutes * 60 * 1000;", "this.#lastActivity = this.#lastAsked = Date.now();");
+
+        // The gateway is told, and the page forgets the token whether or not that arrives.
+        InOrder(session, "end(message) {", "if (this.#token) {", "fetch(this.#signOutPath, {", "this.#token = null;", "this.#ended(message);");
+
+        // An answer that comes after the end is dropped, and one that refuses the session is its end.
+        InOrder(
+            session,
+            "const token = this.#token;",
+            "const data = await request(path, method, body, token, more);",
+            "if (token === this.#token) {",
+            "this.#lastAsked = asked;",
+            "return data;",
+            "} catch (error) {",
+            "if (token === this.#token) {",
+            "if (error.status !== 401 && error.status !== 403) { throw error; }",
+            "this.end('Your session has ended. Sign in again.');",
+            "throw new SessionOver();");
+        InOrder(Function(page, "function show(target, error) {"), "if (error instanceof SessionOver) { return; }", "target.textContent = ");
+    }
+
+    [Theory]
+    [InlineData("/merchant")]
+    [InlineData("/review")]
+    public async Task AForm_IsSentOnceAtATime_AndAnAnswerThatCannotBeRead_IsAnError(string path)
+    {
+        using var browser = factory.CreateClient();
+        var page = await browser.GetStringAsync(new Uri(path, UriKind.Relative));
+
+        InOrder(
+            Function(page, "function onSubmit(form, action) {"),
+            "button.disabled = true;", "try { await action(); }", "catch (failure) { show(error, failure); }", "finally { button.disabled = false; }");
+        InOrder(
+            Function(page, "async function request("),
+            "try { data = text ? JSON.parse(text) : null; }", "if (response.ok) { throw new ApiError(response.status, 'NOT_READABLE', ", "if (!response.ok) {");
     }
 
     [Theory]
@@ -228,6 +284,22 @@ public sealed partial class MerchantPageTests(GatewayApiFactory factory) : IClas
         Assert.Contains("byId('test-wallets').hidden = testWallets.length === 0;", page, StringComparison.Ordinal);
     }
 
+    /// <summary>The gateway does not start outside a sandbox today. On the day it can, nobody may be told to type a test number.</summary>
+    [Fact]
+    public async Task OutsideASandbox_ThePageListsNothingToTestWith()
+    {
+        using var host = factory.WithWebHostBuilder(_ => { });
+        using var browser = host.CreateClient();
+        host.Services.GetRequiredService<IOptions<GatewaySafetyOptions>>().Value.Mode = GatewayMode.Production;
+
+        var page = await browser.GetStringAsync(new Uri("/merchant", UriKind.Relative));
+
+        Assert.Contains("data-sandbox=\"false\"", page, StringComparison.Ordinal);
+        Assert.Empty(Listed<TestBusiness>(page, "test-businesses"));
+        Assert.Empty(Listed<TestBeneficiary>(page, "test-accounts"));
+        Assert.Empty(Listed<TestWallet>(page, "test-wallets"));
+    }
+
     [Fact]
     public async Task ThePage_OffersOnlyTheNetworksAMerchantCanBePaidOn()
     {
@@ -295,6 +367,31 @@ public sealed partial class MerchantPageTests(GatewayApiFactory factory) : IClas
             new[] { CardDisputeCauses.Accepted, CardDisputeCauses.DeadlinePassed, CardDisputeCauses.RuledAgainstMerchant }, // the three ways to lose one
             Regex.Matches(Words(page, "lostWords"), "[A-Z_]{6,}(?=: )").Select(cause => cause.Value));
         Assert.Equal(Enum.GetNames<MerchantMovementType>().Order(), Named(page, "movements").Order());
+    }
+
+    [Fact]
+    public async Task WhatThePageSays_NeverReadsTheSameForThingsThatDiffer()
+    {
+        using var browser = factory.CreateClient();
+        var page = await browser.GetStringAsync(new Uri("/merchant", UriKind.Relative));
+
+        Assert.All(["movements", "placeStandings", "lostWords", "disputeStandings", "disputed", "refundStandings", "methods", "kinds"], list =>
+        {
+            var said = Regex.Matches(Words(page, list), @"\w+: \[?'(?<words>[^']+)'").Select(one => one.Groups["words"].Value).ToList();
+            Assert.True(said.Count > 1, list);
+            Assert.Distinct(said);
+        });
+        Assert.Contains("Won: ['Won', 'ok'], Lost: ['Lost', '']", Words(page, "disputeStandings"), StringComparison.Ordinal);
+        Assert.Contains("SettlementSent: 'Paid out to you'", Words(page, "movements"), StringComparison.Ordinal);
+        Assert.Equal(["Active"], SaidOf("placeStandings", "'[^']*', 'ok'"));
+
+        // While a payment can still go back to the customer, the merchant is told to wait. Only one that is through is said to be paid out.
+        Assert.Contains("const notYet = 'Wait until it is accepted before you hand anything over.';", page, StringComparison.Ordinal);
+        Assert.Equal(["Confirming", "FiatReceived", "OnHold", "Received"], SaidOf("paymentStandings", @"[^\]]* \+ notYet\]"));
+        Assert.Equal(["Completed"], SaidOf("paymentStandings", "'Paid out', 'ok', "));
+        Assert.Equal(["PayoutFailed"], SaidOf("paymentStandings", "'Payout failed', 'warn', "));
+
+        IEnumerable<string> SaidOf(string list, string how) => Regex.Matches(Words(page, list), @"(?<name>\w+): \[" + how).Select(one => one.Groups["name"].Value).Order();
     }
 
     [Fact]
@@ -367,6 +464,55 @@ public sealed partial class MerchantPageTests(GatewayApiFactory factory) : IClas
     }
 
     [Fact]
+    public async Task APayment_SaysWhatItCostsAndWhatWasKeptBack_AndNothingOfThatWhereNothingIsPaid()
+    {
+        using var browser = factory.CreateClient();
+        var page = await browser.GetStringAsync(new Uri("/merchant", UriKind.Relative));
+
+        Assert.Contains("const counts = (status) => !['Expired', 'RefundPending', 'Refunded', 'Failed'].includes(status);", page, StringComparison.Ordinal);
+        Assert.Contains("const fees = (asset, { serviceFee, gst }) => charge(asset, serviceFee) + ' and ' + charge(asset, gst) + ' GST';", page, StringComparison.Ordinal);
+        InOrder(
+            page,
+            "const setOffFacts = (asset, setOff) => (setOff ? [",
+            "['Taken out of it for what you owed', sum({ asset, amount: setOff.taken }) + ', which paid ' + money(setOff.owedRepaid, setOff.owedCurrency)],",
+            "['Sent to you', sum({ asset, amount: setOff.amountSent })]] : []);");
+        InOrder(
+            Function(page, "function orderFacts(order, quote, paidWith) {"),
+            "...(counts(status) ? [", "['Our fee', fees(sourceCurrency, quote)],", "['You get', sum({ asset: destinationAsset, amount: destinationAmount })],", "...setOffFacts(destinationAsset, order.setOff),", "] : []),");
+        InOrder(
+            Function(page, "function cryptoFacts(payment) {"),
+            "...(counts(status) ? [", "['Our fee', fees(asset, terms)],", "['You get', sum({ asset, amount: terms.settlementAmount })],", "...setOffFacts(asset, payment.setOff),", "] : []),");
+
+        // The customer's link is of use only until they have paid, and an ID that is looked for may hold any character.
+        Assert.Contains("status.startsWith('Awaiting') && payment.checkoutUrl ? copyButton('Copy the link your customer pays on', payment.checkoutUrl) : null", page, StringComparison.Ordinal);
+        Assert.Contains("ask: (part) => api('/payments?find=' + encodeURIComponent(own.finding) + '&' + part),", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ARefund_IsOfferedAsFarAsTheGatewayAllows_AndSaysWhatItMeansForTheMerchant()
+    {
+        using var browser = factory.CreateClient();
+        var page = await browser.GetStringAsync(new Uri("/merchant", UriKind.Relative));
+
+        InOrder(
+            Function(page, "function renderRefunds(status, made, refundable) {"),
+            "const refusal = refundable ? refundable.refusal?.message : 'A payment made in crypto cannot be refunded here yet.';",
+            "byId('refund-form').hidden = Boolean(refusal);",
+            "byId('refund-room').textContent = refusal ?? (left.amount === most.amount",
+            "'You can refund up to ' + sum(left) + ' of this payment until ' + when(until) + '.'",
+            "'Of this payment ' + sum(left) + ' is left to refund, until ' + when(until) + '. You can refund up to ' + sum(most) + ' of it now, because of what you owe us already.'");
+        Assert.Contains(
+            "if (!/^\\d+(\\.\\d{1,2})?$/.test(typed) || Number(typed) === 0) { throw new Error('Write the amount as a number, such as 2500 or 2500.50.'); }",
+            Function(page, "function amountIn(field) {"),
+            StringComparison.Ordinal);
+        Assert.Contains("'? You cannot take it back. You will owe it to us, and we take it out of your next payouts.', 'Refund ' + what)) { return; }", page, StringComparison.Ordinal);
+
+        // The same refund again is not a second one, and one that is on its way is not said to be there.
+        Assert.Contains("const again = before.some((known) => known.refundId === refund.refundId);", page, StringComparison.Ordinal);
+        Assert.Contains(": refund.status === 'Succeeded' ? what + ' was refunded to customer ' + customerId + '.' : what + ' is on its way back to customer ' + customerId + '.';", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ARefund_IsSentUnderAKeyThatIsKeptUntilTheAnswerIsClear()
     {
         using var browser = factory.CreateClient();
@@ -379,7 +525,14 @@ public sealed partial class MerchantPageTests(GatewayApiFactory factory) : IClas
         Assert.Contains("const key = unclear.get(what) ??", once, StringComparison.Ordinal);
         Assert.Contains("crypto.getRandomValues(new Uint8Array(16))", once, StringComparison.Ordinal);
         Assert.Contains("await api(path, 'POST', body, { 'Idempotency-Key': key });", once, StringComparison.Ordinal);
-        Assert.Contains("if (failure.status >= 400 && failure.status < 500 && failure.status !== 409) { unclear.delete(what); }", once, StringComparison.Ordinal);
+        InOrder(
+            once,
+            "unclear.set(what, key);",
+            "unclear.delete(what);",                                            // done, so the same refund can be made again
+            "return answer;",
+            "if (failure.status >= 400 && failure.status < 500 && failure.status !== 409) { unclear.delete(what); }",
+            "else { failure.message = 'No clear answer came, so it may or may not have been done. Send it again as it is: it is not done twice.'; }",
+            "throw failure;");
         Assert.Equal(1, Regex.Count(page, "Idempotency-Key"));
         Assert.Contains("if (!await sure(byId('refund-form'), ", page, StringComparison.Ordinal);
     }
@@ -393,7 +546,13 @@ public sealed partial class MerchantPageTests(GatewayApiFactory factory) : IClas
         Assert.Equal(["Text"], typeof(AnswerDisputeRequest).GetProperties().Select(property => property.Name));
         Assert.Contains("await api('/disputes/' + disputeId + '/evidence', 'POST', { text });", page, StringComparison.Ordinal);
         Assert.Contains("if (!await sure(byId('dispute-form'), 'Send this answer to the card network? You can answer only once, ", page, StringComparison.Ordinal);
-        Assert.Contains("careful('Accept the dispute',", page, StringComparison.Ordinal);
+        Assert.Contains("if (!text) { throw new Error('Write your answer first.'); }", page, StringComparison.Ordinal);
+        Assert.Contains("byId('dispute-form').hidden = status !== 'Open';", page, StringComparison.Ordinal);
+        InOrder(
+            page,
+            "...(status === 'Open' ? [careful('Accept the dispute',",
+            "'You then give up on answering it. Your customer keeps the money, and you owe us ' + amount + ' for good. You cannot take this back.'",
+            "() => api('/disputes/' + disputeId + '/accept', 'POST'))] : [])");
 
         // What is written is kept while the person looks something up elsewhere on the page, until it is sent, and closing the page asks first.
         Assert.Contains("own.drafts[own.payment.dispute.disputeId] = byId('dispute-answer').value;", page, StringComparison.Ordinal);
@@ -403,6 +562,23 @@ public sealed partial class MerchantPageTests(GatewayApiFactory factory) : IClas
             "if (document.querySelector('.once') || Object.values(own.drafts).some((text) => text.trim())) { event.preventDefault(); }",
             Function(page, "window.addEventListener('beforeunload', (event) => {"),
             StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task DisputesThatWaitForAnAnswer_ComeFirst_TheNearestDeadlineBeforeTheRest()
+    {
+        using var browser = factory.CreateClient();
+        var page = await browser.GetStringAsync(new Uri("/merchant", UriKind.Relative));
+
+        Assert.Contains(
+            "const toAnswer = (disputes) => disputes.filter(({ status }) => status === 'Open').sort((a, b) => new Date(a.respondBy) - new Date(b.respondBy));",
+            page,
+            StringComparison.Ordinal);
+        Assert.Contains("const inOrder = [...toAnswer(disputes), ...disputes.filter(({ status }) => status !== 'Open')];", page, StringComparison.Ordinal);
+        Assert.Contains("disputes.length < mostDisputes ? '' : 'These are your newest ' + mostDisputes + ' disputes.'", page, StringComparison.Ordinal);
+        InOrder(
+            Function(page, "function renderHome("),
+            "const [first, ...others] = toAnswer(disputes);", "others.length + 1 + ' disputes wait for your answer.'", "when(first.respondBy) + ', or you lose the money. '");
     }
 
     [Fact]
@@ -417,6 +593,14 @@ public sealed partial class MerchantPageTests(GatewayApiFactory factory) : IClas
         Assert.Contains("    kind: 'BankAccount', accountNumber: typed('bank-number'), ifsc: typed('bank-ifsc'), label: typed('bank-label'),", page, StringComparison.Ordinal);
         Assert.Contains("    kind: 'UpiAddress', upiAddress: typed('upi-address'), label: typed('upi-label'),", page, StringComparison.Ordinal);
         Assert.Equal(2, Regex.Count(page, "=> \\(status === 'NotAccepted' \\? null : careful\\('Stop using it', inWaiting\\.includes\\(status\\) \\? neverUsed"));
+
+        Assert.Contains("What you were due before is still sent to this one.", page, StringComparison.Ordinal);
+
+        // What is in use, waits, or was refused last stands above; a stopped one does not. A form is empty again once what it asked for is done.
+        Assert.Matches(@"place\.status === 'Active' \|\| inWaiting\.includes\(place\.status\)\s*\|\| \(place\.status === 'NotAccepted' && ", page);
+        InOrder(
+            Function(page, "async function added(form, list, what, add) {"),
+            "if (!await here(what, add)) { return; }", "form.reset();", "form.closest('details').open = false;", "await refresh();");
 
         // The gateway refuses these to a suspended merchant, so the page does not offer them.
         Assert.All(["wallets", "accounts"], places => Assert.Contains($"byId('{places}-add').hidden = account.status === 'Suspended';", page, StringComparison.Ordinal));
@@ -442,6 +626,47 @@ public sealed partial class MerchantPageTests(GatewayApiFactory factory) : IClas
     }
 
     [Fact]
+    public async Task TheNextPayout_IsNamedOnlyWhileItIsStillToCome()
+    {
+        using var browser = factory.CreateClient();
+        var page = await browser.GetStringAsync(new Uri("/merchant", UriKind.Relative));
+
+        Assert.Contains(
+            "figure('Waiting to be paid out to you', waiting, next && new Date(next) > new Date(asOf) ? 'The next payout is due on ' + when(next) + '.' : 'It is being sent.'),",
+            page,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheStatement_IsForTheDaysThatWereAskedFor_FromTheFirstToTheLast()
+    {
+        using var browser = factory.CreateClient();
+        var page = await browser.GetStringAsync(new Uri("/merchant", UriKind.Relative));
+
+        Assert.Contains("ask: (part) => api('/statement?' + own.period + part),", page, StringComparison.Ordinal);
+        Assert.Contains("if (from > to) { throw new Error('The first day comes after the last one.'); }", page, StringComparison.Ordinal);
+        InOrder(
+            Function(page, "function renderStatement(page) {"),
+            "const balance = (what, of) => [what, amounts(of(opening)), amounts(of(closing))];", "table(['Balance', 'At the start', 'At the end'], [");
+    }
+
+    [Fact]
+    public async Task AListInParts_GoesOnAfterItsLastRow_AndIsAsLongAsBeforeWhenItIsRefreshed()
+    {
+        using var browser = factory.CreateClient();
+        var page = await browser.GetStringAsync(new Uri("/merchant", UriKind.Relative));
+        var inParts = Function(page, "function inParts(name, { ask, items, after, row, none }) {");
+
+        InOrder(inParts, "shown.count += added.length;", "shown.last = added.at(-1) ?? shown.last;", "more.hidden = !page.hasMore;");
+        Assert.Contains("await ask('limit=' + part + '&' + after(last, count));", inParts, StringComparison.Ordinal);
+        Assert.Equal(MerchantPaymentService.MaxLimit, MerchantRefundService.MaxLimit); // the statement gives more in one answer
+        Assert.Contains($"load: () => ask('limit=' + Math.min({MerchantPaymentService.MaxLimit}, Math.max(part, own.lists[name].count))),", inParts, StringComparison.Ordinal);
+        Assert.Contains("after: (last) => 'before=' + last.paymentId,", page, StringComparison.Ordinal);
+        Assert.Contains("after: (last) => 'before=' + last.refundId,", page, StringComparison.Ordinal);
+        Assert.Contains("after: (last, count) => 'skip=' + count,", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task AListAskedForInAnotherWay_StaysAsItWas_WhenThatFails()
     {
         using var browser = factory.CreateClient();
@@ -456,6 +681,51 @@ public sealed partial class MerchantPageTests(GatewayApiFactory factory) : IClas
         Assert.Contains("await askFor('period', 'from=' + from + '&to=' + to + '&');", page, StringComparison.Ordinal);
         Assert.Equal(1, Regex.Count(page, @"\bown\.finding = "));              // once, when the list is started again
         Assert.Equal(1, Regex.Count(page, @"\bown\.period = "));
+    }
+
+    [Fact]
+    public async Task MovingAround_ShowsOnlyWhatWasAskedForLast()
+    {
+        using var browser = factory.CreateClient();
+        var page = await browser.GetStringAsync(new Uri("/merchant", UriKind.Relative));
+
+        // The question before a refund is about the payment that is left, and nothing of the place before can be used until the next one is there.
+        InOrder(
+            Function(page, "async function go(again = false) {"),
+            "const back = !again && from?.id && own.left?.name === to.name ? own.left : null;",
+            "leaveQuestion();",
+            "if (!back) { views[to.name].enter?.(); }",
+            "byId('shown').inert = true;",
+            "await refresh();");
+
+        // An answer that comes after a later question is dropped: in a view, in a list that grows, and once the session is over.
+        InOrder(Function(page, "async function refresh() {"), "const turn = ++asked;", "await Promise.all(", "if (turn !== asked) { return; }", "renderStatus(account);", "views[name].render(data, account);");
+        InOrder(Function(page, "function inParts(name, { ask, items, after, row, none }) {"), "const turn = asked;", "const page = await ask(", "if (turn === asked) { add(page); }");
+        InOrder(Function(page, "function signedOut(message) {"), "own = nothing();", "asked++;");
+
+        // Whoever signs out leaves no payment in the address for the next person.
+        InOrder(page, "byId('sign-out').addEventListener('click', () => {", "history.replaceState(null, '', location.pathname);", "session.end('Signed out.');");
+    }
+
+    [Fact]
+    public async Task BeforeWhatCannotBeTakenBack_ThePageAsksOnceMore_AndOnlyAYesGoesOn()
+    {
+        using var browser = factory.CreateClient();
+        var page = await browser.GetStringAsync(new Uri("/merchant", UriKind.Relative));
+        var sure = Function(page, "const sure = (form, warning, label) => new Promise((answer) => {");
+
+        InOrder(
+            sure,
+            "text: label, onclick: () => end(true) });",
+            "text: 'Cancel', onclick: () => end(false) })",
+            "for (const field of fields) { field.disabled = true; }",           // what was asked about is what is sent
+            "leaveQuestion = () => end(false);");                               // to go elsewhere is a no
+        Assert.Equal(1, Regex.Count(sure, @"\bend\(true\)"));
+
+        // Whoever goes elsewhere while it is being done does not see the form any more, so what went wrong is said at the top.
+        InOrder(
+            Function(page, "async function here(what, action) {"),
+            "const at = own.place;", "if (own.place === at) { throw failure; }", "failure.message = what + ': ' + failure.message;", "show(byId('account-error'), failure);", "return own.place === at;");
     }
 
     [Fact]
@@ -546,6 +816,18 @@ public sealed partial class MerchantPageTests(GatewayApiFactory factory) : IClas
 
         static double Light(double[] colour) =>
             colour.Select(part => part <= 0.03928 ? part / 12.92 : Math.Pow((part + 0.055) / 1.055, 2.4)).Zip([0.2126, 0.7152, 0.0722], (part, weight) => part * weight).Sum();
+    }
+
+    /// <summary>Sees that each of <paramref name="parts"/> is in <paramref name="text"/>, after the one before it.</summary>
+    private static void InOrder(string text, params string[] parts)
+    {
+        var from = 0;
+        foreach (var part in parts)
+        {
+            var found = text.IndexOf(part, from, StringComparison.Ordinal);
+            Assert.True(found >= 0, $"This is not there, or not in its place: {part}");
+            from = found + part.Length;
+        }
     }
 
     /// <summary>A function of the page's script, from its first line to the bracket that closes it.</summary>

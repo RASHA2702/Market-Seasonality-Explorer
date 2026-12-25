@@ -98,9 +98,9 @@ public sealed class MerchantPaymentServiceTests : IDisposable
         for (var count = 0; count < 7; count++)
         {
             made.Add(count % 3 == 0 ? (await CryptoPaymentAsync()).PaymentId : (await _h.CreateOrderAsync()).OrderId);
-            if (count != 2 && count != 4)
+            if (count != 1 && count != 3)
             {
-                _h.Time.Advance(TimeSpan.FromMicroseconds(1));  // some are made at the same moment
+                _h.Time.Advance(TimeSpan.FromMicroseconds(1));  // some are made at the same moment, and the first page ends between two such
             }
         }
 
@@ -117,6 +117,13 @@ public sealed class MerchantPaymentServiceTests : IDisposable
         var shown = first.Payments.Concat(second.Payments).Concat(third.Payments).ToList();
         Assert.Equal(made.Order(), shown.Select(payment => payment.PaymentId).Order());
         Assert.Equal(shown.OrderByDescending(payment => payment.CreatedAt).ThenByDescending(payment => payment.PaymentId), shown);
+
+        // The list itself reads no further than it is asked to, however many payments there are.
+        Assert.Equal(2, (await _h.Services.GetRequiredService<IMerchantPaymentList>().ListAsync(Client, null, null, 2, None)).Count);
+
+        // The first and the last of the seven are payments in crypto. A page can start after one of those as well.
+        Assert.Equal(6, (await Payments.ListAsync(Client, null, made[^1], null, None)).Payments.Count);
+        Assert.Empty((await Payments.ListAsync(Client, null, made[0], null, None)).Payments);
     }
 
     [Theory]
@@ -296,6 +303,7 @@ public sealed class MerchantPaymentServiceTests : IDisposable
     [InlineData(PaymentMethod.Upi, "asha.verma@okbank", "a···@okbank")]
     [InlineData(PaymentMethod.Upi, "a@okbank", "a···@okbank")]           // as long as any other: its length says nothing
     [InlineData(PaymentMethod.Upi, "9876543210@upi", "9···@upi")]
+    [InlineData(PaymentMethod.Upi, "asha@verma@okbank", "a···@okbank")]  // only what follows the last @ is the bank
     [InlineData(PaymentMethod.Upi, "@okbank", "···")]
     [InlineData(PaymentMethod.Upi, "asha.verma", "···")]                 // not an address: nothing of it is shown
     [InlineData(PaymentMethod.Card, "Visa ····1111", "Visa ····1111")]

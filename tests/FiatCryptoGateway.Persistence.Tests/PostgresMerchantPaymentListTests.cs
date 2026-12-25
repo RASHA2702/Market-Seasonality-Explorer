@@ -103,6 +103,7 @@ public sealed class PostgresMerchantPaymentListTests(PostgresFixture fixture)
             {
                 Assert.InRange(page.Count, 1, size);
                 shown.AddRange(page);
+                Assert.InRange(shown.Count, 1, expected.Count); // or pages that start over would never end
             }
 
             Assert.Equal(expected, shown.Select(payment => payment.PaymentId));
@@ -196,6 +197,7 @@ public sealed class PostgresMerchantPaymentListTests(PostgresFixture fixture)
             {
                 Assert.InRange(page.Count, 1, size);
                 shown.AddRange(page);
+                Assert.InRange(shown.Count, 1, expected.Count);
             }
 
             Assert.Equal(expected.Select(refund => refund.RefundId), shown.Select(refund => refund.RefundId));

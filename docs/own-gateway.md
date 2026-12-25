@@ -647,6 +647,16 @@ Adding or changing a merchant means editing the settings and restarting the gate
     so that an active merchant always has a verified business.
 12. **The merchant is told the outcome, never the reason** (6c): not what was found, not why a reviewer decided so, not who did. What must
     be said to it, and what must not, is a question for the lawyer.
+13. **A signed-in person may do on the page what the merchant's server may do with a key** (6d): refund a payment, answer or accept a
+    dispute, add or withdraw a wallet or a payout account, under the same rules and limits. Taking payments stays with the server. The page
+    asks once more before anything that cannot be taken back. It asks for no new code, not even to change where money goes; a new wallet or
+    account waits out its 24 hours as before.
+14. **The page shows of a customer what the merchant's server knows already** (6d): the customer ID the merchant gave, the amounts and where
+    the payment stands. How the customer paid is shown without who they are (`Visa ····1111`, `a···@okbank`). A payment under review is
+    "On hold", never why.
+15. **What we owe a merchant is not paid out by itself** (6d). A merchant can win a dispute after its amount was taken out of a payout. The
+    amount then counts against what the merchant owes next, and its page says so. Whether and when it must be paid out is a question for the
+    lawyer and the accountant.
 
 **Slices.** 6a merchants kept by the gateway: the account with its history, API keys, terms and tier, one directory that answers for
 the merchants of the settings and of the storage alike, payments only for active merchants, and the reviewer's API (migration 034).
@@ -700,6 +710,25 @@ when two merchants send the same business. The merchant is not told of a decisio
 and not at once, which needs a state of its own ("being checked") and a way for the company to call back. Merchants that were active before
 stay active until they are suspended, and those in the settings are not checked.
 
+**Built (fourth part, 6d, 2026-12-25): the merchant's dashboard.** The page has five parts now. **Home** says what we hold for the merchant,
+what it owes us, when the next payout is due, which disputes wait for its answer, and, before the first payment, what is still missing.
+**Payments** lists orders and payments in crypto together, newest first, and finds one by its whole ID or by the customer's. One payment shows
+its steps, how the customer paid, the fees, what the merchant gets, its refunds and its dispute; there the merchant refunds it, up to the
+amount the page works out, and answers or accepts the dispute. **Disputes** has those that wait first, nearest deadline first. **Payouts** has
+the wallets and payout accounts, to add and to withdraw, and the statement of any days up to a year. **Settings** is what the page was before.
+The page reads and acts through `/v1/account/...` with the same services as the merchant's API key, so both follow the same rules. A suspended
+merchant still reads everything, refunds, answers disputes and withdraws a wallet, an account or a key. Migration 039 adds an index for the
+list of refunds and nothing else.
+**Two faults found on the way, both fixed.** A refund asked with an `Idempotency-Key` that had already been used for the same refund of
+*another* payment was answered with that other refund, and nothing was refunded: a key now stands for the address as well as the body. And the
+web proxy's logs held customers' payment links: the access log in the answer after each payment, the log of errors whenever the API could not
+be reached. Neither holds one now, nor what a merchant searched for; logs written before should be deleted.
+**Known limits:** the gateway does not keep whether a person on the page or the merchant's server made a refund, answered a dispute or
+changed a wallet. A payment made before a wallet or an account is withdrawn is still paid out to it. A payment in crypto cannot be refunded.
+The balance and the statement read the merchant's whole history each time. The list of disputes ends at the newest 200. An answer to a dispute
+that was not sent is lost at sign-out. How the page behaves in a browser was checked with scripts run by hand; CI checks what the page and the
+API send, not a browser.
+
 **For the lawyer** (A7, and question 18 on the verification company): what checks the RBI's rules for payment aggregators and its
 KYC rules ask for on a merchant (which documents, which owners and signatories, whether the address must be visited, lighter checks
 for small merchants, how often to repeat them); how long the records are kept and what the Digital Personal Data Protection Act
@@ -709,7 +738,9 @@ found by a web search and not checked by us. From 6b: what must be done, and who
 stolen; and how long the log of a merchant's sign-ins may be kept (it holds the merchant's ID and the times, no addresses). From 6c: whether
 a clean answer may verify a business without a person; what to do, and whom to tell, when a business or its owner is on a sanctions list,
 and what the merchant may then be told; what follows for a merchant's money when an approval is taken back; and when a business must be
-checked again (after some time, after a new name, after a change of owners).
+checked again (after some time, after a new name, after a change of owners). From 6d: whether and when a merchant must be paid what it won
+back in a dispute after we had taken it out of a payout; whether changing where money goes needs a new code or a second person; and whether
+the gateway must keep which person made a refund or answered a dispute.
 
 ### M8: customers pay in stablecoins (started 2026-12-01)
 

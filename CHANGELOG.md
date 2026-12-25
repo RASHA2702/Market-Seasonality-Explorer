@@ -1,5 +1,29 @@
 # Change log
 
+## 2026-12-25 — M6, fourth part: the merchant's dashboard
+
+- **A merchant sees its money on its own page.** Home says what the gateway holds for it, what it owes, when the next payout is due and which
+  disputes wait for an answer, and before the first payment what is still missing. Payments has orders and payments in crypto in one list,
+  newest first, and finds one by its ID or the customer's. The statement covers any days, up to a year at once.
+- **And it can act there.** It refunds a payment, all or part, up to an amount the page works out; answers or accepts a dispute before its
+  deadline; and adds or withdraws the wallets and accounts it is paid on. Whatever cannot be taken back is asked once more.
+- **The same rules as with an API key.** The page and the merchant's server go through the same code, so the same limits hold across both.
+  Only the server takes payments. A suspended merchant still refunds, answers disputes and reads everything.
+- **Fixed: a refund that was not made.** An `Idempotency-Key` stood for the body of a request only. A refund of one payment, sent with a key used
+  before for the same refund of another payment, was answered with that other refund, and nothing was refunded. A key now stands for the
+  address as well; using it for something else is refused (`IDEMPOTENCY_KEY_REUSED`). Keys used before the change still replay their answer.
+- **Fixed: customers' payment links in the proxy's logs.** The access log hid the link in the address of a request, but not in the answer that
+  sends the browser back to the page after each payment. And when the API could not be reached, the log of errors held the address in full.
+  Now no log holds a link, however it is written and wherever it stands, nor what a merchant searched for. **Logs written before keep what
+  they hold; delete them:** a link shows its order's amount and state, and lets whoever has it pay while the order is open.
+- **Fixed: two colours that were hard to read** on the merchants' page and the console: green badges in light colours, red buttons in dark ones.
+- **New in the API:** `/v1/account/balance`, `/statement`, `/payments`, `/payments/{id}`, `/payments/{id}/refunds`, `/refunds`, `/disputes`,
+  `/settlement/wallets` and `/payout-destinations`, for a signed-in merchant.
+- **Migration 039** adds an index for a merchant's list of refunds.
+- **Known limits:** the gateway does not keep whether a person or the merchant's server made a refund or changed a wallet; no new code is asked
+  for before money goes somewhere else; a payment made before a wallet is withdrawn is still paid out to it; what a merchant wins back in a
+  dispute after it was taken out of a payout counts against what it owes next and is not paid out by itself.
+
 ## 2026-12-23 — A payout is on record for the account it went to
 
 - **The record names the account that got the money.** The payout network could take a payout in rupees while its answer got lost. If the

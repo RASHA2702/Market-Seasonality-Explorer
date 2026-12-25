@@ -209,8 +209,11 @@ not the customer.
 
 ## Idempotency and webhooks
 
-- `POST /v1/orders` requires `Idempotency-Key`. The same key and body replays the first response
-  (`Idempotent-Replayed: true`); the same key with a different body returns `IDEMPOTENCY_KEY_REUSED`.
+- `POST /v1/orders`, `POST /v1/crypto-payments` and a merchant's refund require `Idempotency-Key`. The same key with the same request
+  replays the first response (`Idempotent-Replayed: true`); the same key with another request returns `IDEMPOTENCY_KEY_REUSED`.
+  A request is its method, its address and its body: a refund's payment stands only in the address, so with the body alone the
+  same amount for another payment would count as a repeat, and nothing would be refunded. A key kept before the address counted (its
+  hash is of the body alone) still replays its answer.
 - Webhook signatures: HMAC-SHA256 over `timestamp.body`, 5-minute tolerance, constant-time comparison,
   several signatures allowed during secret rotation. Each event ID is processed once; if processing
   fails, the claim is released so the provider's retry is not lost.
@@ -559,6 +562,26 @@ Merchants sign in at `GET /merchant` and `/v1/account/sign-in`. What makes a sig
   next request, because a session keeps a fingerprint of the password hash and the authenticator key it was opened with. A suspended
   merchant can sign in.
 
+## The merchant's dashboard
+
+Everything after sign-in on `GET /merchant` reads and acts through `/v1/account/...` (`MerchantDashboardEndpoints`).
+
+- **One set of rules.** The balance, the statement, refunds, disputes, wallets and payout accounts are served by the same handlers as the
+  merchant's API key uses, under a second address with another kind of credential. Neither can do or see what the other could not, and
+  the limits on refunds hold across both. Quotes, orders and payments in crypto are made with a key only.
+- **The list of payments** (`MerchantPaymentService`, `IMerchantPaymentList`) puts orders and payments in crypto together. A part starts after
+  the last row shown (its time, then its ID), so that nothing is shown twice or left out while new payments arrive. PostgreSQL takes at most
+  one page from each of the two tables by their merchant index and merges them; refunds and disputes are read for the rows shown only. The
+  search is for whole IDs only.
+- **What can still be refunded** (`MerchantRefundService.GetAllowanceAsync`) is worked out by the rules that judge a refund
+  (`MerchantRefundRules`), so the page never offers an amount that would be refused. The refund itself is judged again under the lock.
+- **On the page** the state of one signed-in merchant is in one object, which is replaced when the session ends, and whatever shows data is an
+  element that was empty when the page arrived, which is emptied again. An answer that comes after a newer question is thrown away.
+- **A refund that got no clear answer** keeps its `Idempotency-Key`, so that sending the same again cannot refund twice. The page says when a
+  refund it is told about had been made before.
+- **Where the page is** stands after the `#` of its address, so Back and Forward work without a reload, which would sign the merchant out.
+  What a merchant searches for never goes there, and the proxy hides it in its logs, because a customer's ID can be personal.
+
 ## Business checks
 
 `BusinessVerification` takes the number a merchant sends (`POST /v1/account/business`), asks the verification company (`IBusinessVerifier`)
@@ -716,8 +739,11 @@ The container setup (`Dockerfile`, `docker-compose.yml`, `deploy/`) puts the API
 ## Deliberately not built yet
 
 - Any real provider adapter, real KYC, real prices.
-- The merchant's balance, payments, refunds and disputes on its own page: the next step of milestone M6 in
-  [own-gateway.md](own-gateway.md).
+- Keeping who made a refund, answered a dispute or changed a wallet: a person on the merchant's page or its server. The merchant's account
+  keeps who made and revoked its keys and changed its webhook and return address; payments, disputes and wallets do not.
+- Paying a merchant what it won back in a dispute after the amount had been taken out of a payout. It counts against what it owes next.
+- Sending a payment made earlier somewhere else when its wallet is withdrawn.
+- A merchant refunding a payment made in crypto.
 - Checking a merchant's business again after some time, and a verification company that answers later instead of at once.
 - More than one sign-in for a merchant, with roles; recovery codes; a merchant changing its own password or authenticator without a
   link from staff.

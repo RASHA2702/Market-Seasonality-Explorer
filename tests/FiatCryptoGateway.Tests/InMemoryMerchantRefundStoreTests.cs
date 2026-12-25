@@ -7,7 +7,8 @@ namespace FiatCryptoGateway.Tests;
 
 /// <summary>
 /// The in-memory refund store keeps the promises the database keeps: a change saved from a stale copy is refused, an
-/// identifier is never used twice, a merchant owes only for its own refunds, and a day's report window has an open end.
+/// identifier is never used twice, a merchant owes only for its own refunds, a day's report window has an open end, and a list ends where it
+/// was asked to.
 /// </summary>
 public sealed class InMemoryMerchantRefundStoreTests
 {
@@ -80,6 +81,18 @@ public sealed class InMemoryMerchantRefundStoreTests
 
         Assert.Empty(await _store.ListRefundedBetweenAsync(Fixtures.Start, end, None));
         Assert.Equal([refund.RefundId], (await _store.ListRefundedBetweenAsync(end, end.AddDays(1), None)).Select(done => done.RefundId));
+    }
+
+    [Fact]
+    public async Task AMerchantsRefunds_AreListedNoFurtherThanAskedFor()
+    {
+        for (var count = 0; count < 3; count++)
+        {
+            await _store.AddAsync(NewRefund(), None);
+        }
+
+        Assert.Equal(2, (await _store.ListForMerchantAsync("client-a", null, 2, None)).Count);
+        Assert.Equal(3, (await _store.ListForMerchantAsync("client-a", null, 4, None)).Count);
     }
 
     private static MerchantRefund NewRefund(string clientId = "client-a", decimal amount = 1_000m)

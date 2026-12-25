@@ -84,6 +84,16 @@ public sealed class AssetAndMoneyTests
         Assert.Equal(down, Money.RoundDown(value, asset).ToFixedString());
     }
 
+    [Theory]
+    [InlineData("INR", "0.01")]
+    [InlineData("JPY", "1")]
+    [InlineData("KWD", "0.001")]
+    [InlineData("USDC@ethereum", "0.000001")]
+    public void TheSmallestAmount_IsOneOfTheAssetsSmallestUnits(string asset, string amount)
+    {
+        Assert.Equal(amount, Money.Smallest(Fixtures.Catalog.Get(AssetId.Parse(asset))).ToFixedString());
+    }
+
     [Fact]
     public void Money_InDifferentAssetsCannotBeCombined()
     {

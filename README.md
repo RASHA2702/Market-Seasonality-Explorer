@@ -34,7 +34,8 @@ provider setting that looks live (a non-test environment or URL, or a live-looki
 | Hosted checkout | Every order comes with a signed link to a mobile-first page the gateway hosts. The customer sees the merchant, the amount in rupees and the deadline, and pays by UPI, card, netbanking or bank transfer (to an account made for that payment). The details go to the gateway's own processor; the page handles the bank's check (a one-time password, approving a UPI request, or approving at the customer's own bank) and says in plain words why a payment did not go through, with the forms back to try again. Nothing typed is ever put back into a page or an address. Customers see only "waiting for payment", "payment received", "refund started", "refunded" or "expired": compliance holds look like any received payment. The page loads nothing from other sites and cannot be framed. |
 | Merchant accounts | The gateway keeps its own merchants. A reviewer opens an account with a reason; it takes no payments until its business is verified and a reviewer activates it, and can be suspended and resumed. Its name, its limits, its fees and its payout schedule are set by staff without a restart, and everything done to it is kept with who did it, when and why. A suspended merchant gets no new business, while its customers' payments already under way go on and it can still refund, answer disputes and read its books. API keys are the merchant's own: staff see the last four characters and can only revoke one. All of it is done on the reviewer console or through the API. The merchants written in the settings go on working as before. |
 | Business checks | Before it can take payments, a merchant sends the number its business is registered under, and a verification company (simulated) says what it knows about it. A business in the merchant's own name with nothing found is verified at once. Any other waits for a reviewer, who sees what was found and approves or rejects it with a reason; one on a sanctions list can never be approved. Only a merchant with a verified business can be activated, resumed or put on the higher limits, and the database holds to that too. The gateway keeps what the company found and its reference, never the whole number or any papers. In the sandbox only the eight published test businesses can be checked. |
-| Merchant's own page | A merchant signs in at `/merchant`, on a phone or a computer. Staff make it a link that works once, for 7 days; with it the merchant chooses a password and adds the account to an authenticator app. It then sends its business to be verified, makes and revokes its own API keys, says where its notifications go and gets the secret they are signed with, and sets the address its customers return to. An API key can do none of this, so a stolen key cannot make another key or send the notifications elsewhere. What the gateway must read back (the authenticator key, the webhook secret) is encrypted with a key kept only in the settings. The merchant's balance, payments and refunds are not on the page yet (M6, fourth part). |
+| Merchant's own page | A merchant signs in at `/merchant`, on a phone or a computer. Staff make it a link that works once, for 7 days; with it the merchant chooses a password and adds the account to an authenticator app. It then sends its business to be verified, makes and revokes its own API keys, says where its notifications go and gets the secret they are signed with, and sets the address its customers return to. An API key can do none of this, so a stolen key cannot make another key or send the notifications elsewhere. What the gateway must read back (the authenticator key, the webhook secret) is encrypted with a key kept only in the settings. |
+| Merchant's dashboard | On the same page a merchant sees what the gateway holds for it, what it owes and when the next payout is due; finds its payments by their ID or the customer's; opens one to see its steps, its fees and how the customer paid, and refunds it; answers or accepts a dispute before its deadline; reads its statement; and adds or withdraws the wallets and accounts it is paid on. It says what is still missing before the first payment. A person who signed in and the merchant's server with its key work by the same rules and limits; only the server takes payments. A payment being looked at is "On hold", never why. |
 | Settlement wallets | Each merchant registers one wallet per network to be paid into. Every new wallet is screened: a clean one can receive payments only after a 24-hour cooling-off period, so a merchant can disable a wallet it did not add; a risky one, or one whose screening could not finish, waits for a reviewer; a sanctioned one can never be approved. Merchants see only neutral statuses. |
 | Payout destinations | A merchant paid in rupees registers a bank account (account number and IFSC) or a UPI address. The payout partner confirms the account exists and says whose it is; the gateway keeps only the partner's reference and a masked form (`Test Bank XXXX0001`), never the account number. An account in the merchant's own name is usable after a 24-hour cooling-off period; any other name, or a risky holder, waits for a reviewer; a sanctioned holder can never be approved. One destination of each kind is in use at a time, and the merchant is told of every change by webhook. In the sandbox only the published test accounts are accepted (listed in [docs/own-gateway.md](docs/own-gateway.md)). Stored in PostgreSQL (migration 019) and registered through the merchant API (`/v1/payout-destinations`). A reviewer sees the ones waiting in the console, with the name the bank holds beside the merchant's own, and approves or rejects them; one left waiting too long raises an alert. |
 | Reconciliation | Every morning (India time), each provider's settlement report for the previous day (the one that collects rupees, and the custody partner for crypto in both directions) is compared with the books by the provider's own IDs. Movements missing on either side, different amounts and duplicates are recorded for a person to check; the books are never changed automatically. The day before is checked again, so a movement reported a day late clears. |
@@ -45,7 +46,7 @@ provider setting that looks live (a non-test environment or URL, or a live-looki
 | Containers and HTTPS | The API as a small container image (no shell, non-root, read-only), started with PostgreSQL behind an HTTPS proxy (Caddy) by one command. Caddy gets and renews certificates by itself: a local one for this machine, a public one for a real domain. The reviewer console and review API answer only from private networks (configurable), and per-client sign-in limits use the address the proxy saw, which clients cannot fake. Checked end to end in CI. |
 | Database backups | Every night (and at start), the database is dumped, restored into a scratch database and checked (the ledger balances, nothing is missing), then encrypted to a key you keep off the server. Old local copies are pruned; new ones can be copied off-site. A restore command recovers any backup into a new database, never over the live one. CI backs up, restores and compares on every push. |
 | Email alerts | Every 5 minutes the gateway checks for held payments, new wallets, payout accounts and merchants' businesses waiting long for review (and for a held payment again when its 24-hour limit passes), payments stuck between the payment network and their order, payouts of rupees that wait for a person, cannot be sent or never confirm, bank transfer money not finished with in time, reconciliation differences, notifications given up on, and failed or missing backups. Someone is emailed when something new appears, reminded while problems stay open, and told once when all is clear. Emails carry no customer details and link to the console. |
-| Tests and CI | 3,755 .NET tests (233 of them against a real PostgreSQL in Docker), 569 database constraint tests, a check of the whole container stack through the HTTPS proxy, and a secret scan, run on every push. |
+| Tests and CI | 3,803 .NET tests (233 of them against a real PostgreSQL in Docker), 569 database constraint tests, a check of the whole container stack through the HTTPS proxy, and a secret scan, run on every push. |
 
 What it does **not** do yet, and what is needed to get there, is in
 [docs/decisions.md](docs/decisions.md).
@@ -418,6 +419,17 @@ failed since, so that a merchant notices when somebody else is trying.
 
 | On the page | What the merchant can do |
 |---|---|
+| Home | See what the gateway holds for it, what it owes, when the next payout is due, the disputes that wait for its answer and its latest payments. Before the first payment it says what is still missing. |
+| Payments | See its orders and its payments in crypto in one list, newest first, and find one by its whole ID or by the customer's. |
+| One payment | See its steps, how the customer paid, the fees, what the merchant gets and its refunds; [refund](#merchant-refunds) it, all or part; answer or accept its [dispute](#card-disputes). |
+| Refunds, Disputes | See all of them. Disputes that wait for an answer come first, the nearest deadline on top. |
+| Payouts | Add a wallet, a bank account or a UPI address to be paid on, or stop using one. New ones wait 24 hours, as [through the API](#payout-destinations). |
+| Statement | Read the books of any days, up to a year at once: the balances at the start and the end, and every movement between them. |
+
+Settings has the rest:
+
+| Under Settings | What the merchant can do |
+|---|---|
 | Your business | Send the number its business is registered under, and see where the check stands. The sandbox lists the test businesses there. See [Business checks](#business-checks). |
 | API keys | Make one, with a label, and revoke one, which stops it at once. A key is shown once, when it is made: the gateway keeps only its SHA-256 and its last four characters. At most five can be in use, so that a new one can be brought into use before the old one is revoked. |
 | Notifications | Say where they are sent, change that, or stop them. The gateway makes the secret they are signed with and shows it once, when an address is first set; another address keeps the secret. "Make a new secret" replaces it, and the old one is not used again. |
@@ -450,9 +462,26 @@ page signs the merchant out, and the page loads nothing from other sites.
 **Through the API.** The page uses `/v1/account/...`, with the session token as the bearer token; see [API](#api). An API key is refused
 there (403) and a session is refused on the payment endpoints, so neither can stand in for the other.
 
-Known limits: whoever is at a signed-in page can make a key without entering a new code. There are no recovery codes: a merchant that
-loses its phone asks staff for a new link. The merchant's balance, payments, refunds and disputes are not on the page yet (they are in the
-API), and neither are its wallets, its payout accounts, or whether its notifications arrive.
+**Before something that cannot be taken back,** such as a refund, the answer to a dispute or giving up a wallet, the page says what will
+happen and asks once more. When no clear answer comes to a refund, sending it again does not refund twice.
+
+**What the page shows of a customer** is the ID the merchant gave, the amounts and where the payment stands. How they paid is shown without
+who they are: `Visa ····1111`, or `a···@okbank` for a UPI address. The page keeps nothing in the browser, and what somebody looks for is not
+put in the page's address.
+
+**A suspended merchant** still sees everything, refunds customers, answers disputes and stops using a wallet, an account or a key. It cannot
+add any of these (`MERCHANT_SUSPENDED`).
+
+Known limits:
+
+- Whoever is at a signed-in page can refund, change where the merchant is paid and make a key without entering a new code.
+- The gateway does not keep whether a person on the page or the merchant's server made a refund, answered a dispute or changed a wallet.
+- **A payment made before a wallet or an account is withdrawn is still paid out to it.** The page says so where one is withdrawn.
+- When a merchant wins a dispute after its amount was taken out of a payout, that amount counts against what the merchant owes next. It is not
+  paid out by itself.
+- A payment in crypto cannot be refunded. The list of disputes ends at the newest 200.
+- There are no recovery codes: a merchant that loses its phone asks staff for a new link.
+- The page does not say whether the merchant's notifications arrive.
 
 ### Payment risk rules
 
@@ -1453,6 +1482,11 @@ storage keeps them with its own retention rules.
 | `GET /v1/account/keys`, `POST /v1/account/keys`, `POST /v1/account/keys/{keyId}/revoke` | The merchant's API keys by their last four characters, revoked ones too; make one (optional `label`), which answers `201` with the `apiKey`, shown this once (`TOO_MANY_API_KEYS` for a sixth in use); revoke one. |
 | `PUT /v1/account/webhook`, `DELETE /v1/account/webhook`, `POST /v1/account/webhook/secret` | Say where the merchant's notifications go (`url`), or stop them; replace the secret they are signed with. The answer has the `secret` only when it was made just now. |
 | `PUT /v1/account/return-url`, `DELETE /v1/account/return-url` | Set or remove the address the payment page sends customers back to (`url`). |
+| `GET /v1/account/balance`, `GET /v1/account/statement` | The same as `GET /v1/balance` and `GET /v1/statement`, for a signed-in person. |
+| `GET /v1/account/payments?find=&before=&limit=25` | The merchant's orders and payments in crypto in one list, newest first (100 at most): `paymentId`, `kind` (`Order` or `CryptoPayment`), `status`, `customerId`, the `price`, what the customer pays and the merchant gets, what was `refunded`, and where a `dispute` stands. `find` is a whole payment ID or customer ID. While `hasMore` is true, `before` with the last ID shown gives the next part. |
+| `GET /v1/account/payments/{id}` | One payment in full: the `order` with its `quote`, or the `cryptoPayment`, as the merchant's server reads it; for an order also how the customer paid (`paidWith`), its `refunds` and `disputes`, and what can be refunded now (`refundable`: how much is `left`, the `most` one refund may be, `until` when, or the `refusal`). |
+| `GET /v1/account/refunds?before=&limit=25` | The merchant's refunds of all its payments, newest first, in parts like the payments. |
+| `POST /v1/account/payments/{id}/refunds`, `GET /v1/account/disputes`, `POST /v1/account/disputes/{id}/evidence`, `/accept`, `GET` and `POST /v1/account/settlement/wallets`, `/payout-destinations`, and `/{id}/disable` on both | The same as with an API key under `/v1/orders`, `/v1/disputes`, `/v1/settlement/wallets` and `/v1/payout-destinations`, by the same rules. A refund needs an `Idempotency-Key` header here too. |
 | `POST /v1/account/sign-out` | Ends the merchant's session. |
 | `GET /v1/review/settlement-wallets`, `GET /v1/review/settlement-wallets/{id}` | Reviewers only: wallets waiting for review, with their screening and history. |
 | `GET /v1/review/settlement-wallets/{id}/webhooks` | Reviewers only: the merchant notifications about a wallet, with their delivery state. |
