@@ -84,6 +84,13 @@ crypto_link="fedcba9876543210fedcba9876543210.BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB
 https --output /dev/null "$base/checkout/$order_link/status"
 https --output /dev/null "$base/pay/$crypto_link?problem=x"
 https --output /dev/null "$base/v1/account/payments?find=customer-0815&limit=7"
+# The API understands capitals and an encoded dot as well, a link may stand somewhere else in an address, and a browser may name
+# the page it came from.
+https --output /dev/null "$base/CHECKOUT/${order_link/./%2E}/status"
+https --output /dev/null "$base/PAY/${crypto_link/./%2E}"
+https --output /dev/null "$base/v1/account/payments?FIND=customer-0815"
+https --output /dev/null "$base/health?from=$order_link"
+https --output /dev/null --referer "$base/pay/$crypto_link" "$base/health"
 sleep 1
 log="$("${compose[@]}" logs --no-color proxy 2>&1)"
 grep -q '/checkout/\[hidden\]/status' <<<"$log" || failed "the proxy's log does not show a checkout link as a placeholder"

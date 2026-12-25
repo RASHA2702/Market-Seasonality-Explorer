@@ -49,6 +49,7 @@ if [[ -n "${SMOKE_MERCHANT_KEY:-}" ]]; then
   passed "created, paid and completed order $order"
 
   # The other orders are paid on the hosted page, as a customer pays them.
+  links=()
   page() { curl --silent --show-error --cacert "$work/root.crt" "$@"; }
   # Creates an order and sets $order and $checkout, the link to its page.
   open_order() {
@@ -57,6 +58,7 @@ if [[ -n "${SMOKE_MERCHANT_KEY:-}" ]]; then
     order="$(sed -n 's/.*"orderId":"\([^"]*\)".*/\1/p' <<<"$created")"
     checkout="$(sed -n 's/.*"checkoutUrl":"\([^"]*\)".*/\1/p' <<<"$created")"
     [[ "$checkout" == https://localhost/checkout/* ]] || failed "the order's checkout link is $checkout"
+    links+=("$checkout")
   }
   # Sends a form of the page (its path, then its fields); the page answers every form with a redirect back to itself.
   submit() {
@@ -108,6 +110,14 @@ if [[ -n "${SMOKE_MERCHANT_KEY:-}" ]]; then
   received
   finish_order "$order"
   passed "a customer paid order $order by bank transfer; a wrong amount sent first went back"
+
+  # A payment link stood in every address above, and in every answer that sent the browser back to the page.
+  log="$("${compose[@]}" logs --no-color proxy 2>&1)"
+  grep -q '/checkout/\[hidden\]/pay' <<<"$log" || failed "the proxy's log does not show the payments"
+  for link in "${links[@]}"; do
+    if grep -qF "${link##*.}" <<<"$log"; then failed "the proxy wrote the payment link of a paid order to its log"; fi
+  done
+  passed "the payment links of these orders are not in the proxy's log"
 fi
 
 [[ "$(docker inspect --format '{{.State.Health.Status}}' "$("${compose[@]}" ps -q backup)")" == healthy ]] || failed "the backup container is not healthy"

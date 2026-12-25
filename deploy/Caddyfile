@@ -4,12 +4,17 @@
 
 # What no log line of the proxy may hold. A customer's payment link (/checkout/ for cards and UPI, /pay/ for crypto) is
 # their only credential, so it is not written down: the logs keep the path after it and the query, not the link itself.
+# Neither is anything else in an address that looks like one (32 hexadecimal digits, a dot, 43 more characters).
 # What a merchant searches its payments for (?find=) can name a customer, so that is not written down either.
+# The headers of an answer are left out, because after a payment one of them is the link of the page to go back to, and so
+# is the page a browser says it came from.
 (without_secrets) {
 	format filter {
 		wrap json
 		fields {
-			request>uri regexp ^(/(?:checkout|pay)/)[^/?]+|([?&](?i:find)=)[^&]+ $1$2[hidden]
+			request>uri regexp (?i)^(/+(?:checkout|pay)/+)[^/?]+|([?&]find=)[^&]+|[0-9a-f]{32}\.[\w-]{43} $1$2[hidden]
+			request>headers>Referer delete
+			resp_headers delete
 		}
 	}
 }

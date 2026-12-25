@@ -688,11 +688,13 @@ The container setup (`Dockerfile`, `docker-compose.yml`, `deploy/`) puts the API
 - **Proxy.** Caddy terminates TLS with certificates it obtains and renews itself (a local authority for localhost,
   Let's Encrypt for a domain), redirects HTTP to HTTPS, sets HSTS, removes its `Server` header, caps request bodies
   at 1 MB, and answers the reviewer console and review API only from `GATEWAY_REVIEW_FROM` (private networks by
-  default); the merchants' page answers from anywhere. Its access log replaces payment links, which are customers'
-  credentials, with `/checkout/[hidden]` and `/pay/[hidden]`, and what a merchant searches its payments for, which can
-  name a customer, with `find=[hidden]`. Its log of errors, which names the request whenever the API cannot be reached,
-  does the same (the smoke test checks both logs); authorisation headers are never logged. Responses are not
-  compressed, so no secret shares a compressed response with attacker-chosen text.
+  default); the merchants' page answers from anywhere. Its logs hold no payment links, which are customers' credentials:
+  they stand as `/checkout/[hidden]` and `/pay/[hidden]`, and anything else in an address that looks like one is hidden too.
+  The headers of answers are left out, because after a payment one of them is the link of the page to go back to, and so is
+  the page a browser says it came from. What a merchant searches its payments for can name a customer and stands as
+  `find=[hidden]`. All of it holds for the access log and for the log of errors, which names the request whenever the API
+  cannot be reached; the container checks read both, with made-up links and with those of orders just paid. Authorisation
+  headers are never logged. Responses are not compressed, so no secret shares a compressed response with attacker-chosen text.
 - **Client addresses.** Behind the proxy every connection comes from the proxy. The proxy overwrites any
   `X-Forwarded-For` a client sends with the address it saw, and the API reads that header only from addresses in
   `Gateway:Proxy:TrustedNetworks` (the proxy's fixed address in Compose), using only the last entry. With no trusted
