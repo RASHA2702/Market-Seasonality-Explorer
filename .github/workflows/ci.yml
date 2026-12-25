@@ -23,7 +23,20 @@ jobs:
       - run: dotnet restore FiatCryptoGateway.sln
       # Warnings are errors (Directory.Build.props), so analyzer findings fail the build.
       - run: dotnet build FiatCryptoGateway.sln --no-restore --configuration Release
-      - run: dotnet test FiatCryptoGateway.sln --no-build --configuration Release
+      # All but the tests in a browser, which have a job of their own below.
+      - run: dotnet test FiatCryptoGateway.sln --no-build --configuration Release --filter "FullyQualifiedName!~FiatCryptoGateway.Browser.Tests"
+
+  browser:
+    name: Pages in a browser
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet build tests/FiatCryptoGateway.Browser.Tests --configuration Release
+      # They start the Chrome that is installed on GitHub's machines.
+      - run: dotnet test tests/FiatCryptoGateway.Browser.Tests --no-build --configuration Release
 
   database:
     name: Migrations and constraint tests

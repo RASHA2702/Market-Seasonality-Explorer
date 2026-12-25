@@ -16,4 +16,8 @@
   <ItemGroup>
     <Using Include="Xunit" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- The tests in a browser share the merchants, customers and staff of these. -->
+    <InternalsVisibleTo Include="FiatCryptoGateway.Browser.Tests" />
+  </ItemGroup>
 </Project>

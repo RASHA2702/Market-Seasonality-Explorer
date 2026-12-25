@@ -46,7 +46,7 @@ provider setting that looks live (a non-test environment or URL, or a live-looki
 | Containers and HTTPS | The API as a small container image (no shell, non-root, read-only), started with PostgreSQL behind an HTTPS proxy (Caddy) by one command. Caddy gets and renews certificates by itself: a local one for this machine, a public one for a real domain. The reviewer console and review API answer only from private networks (configurable), and per-client sign-in limits use the address the proxy saw, which clients cannot fake. Checked end to end in CI. |
 | Database backups | Every night (and at start), the database is dumped, restored into a scratch database and checked (the ledger balances, nothing is missing), then encrypted to a key you keep off the server. Old local copies are pruned; new ones can be copied off-site. A restore command recovers any backup into a new database, never over the live one. CI backs up, restores and compares on every push. |
 | Email alerts | Every 5 minutes the gateway checks for held payments, new wallets, payout accounts and merchants' businesses waiting long for review (and for a held payment again when its 24-hour limit passes), payments stuck between the payment network and their order, payouts of rupees that wait for a person, cannot be sent or never confirm, bank transfer money not finished with in time, reconciliation differences, notifications given up on, and failed or missing backups. Someone is emailed when something new appears, reminded while problems stay open, and told once when all is clear. Emails carry no customer details and link to the console. |
-| Tests and CI | 3,805 .NET tests (233 of them against a real PostgreSQL in Docker), 569 database constraint tests, a check of the whole container stack through the HTTPS proxy, and a secret scan, run on every push. |
+| Tests and CI | 3,812 .NET tests (233 of them against a real PostgreSQL in Docker, and 7 in a real browser), 569 database constraint tests, a check of the whole container stack through the HTTPS proxy, and a secret scan, run on every push. |
 
 What it does **not** do yet, and what is needed to get there, is in
 [docs/decisions.md](docs/decisions.md).
@@ -1538,7 +1538,13 @@ repeated `Idempotency-Key` is the same time when it is read again later.
 dotnet test FiatCryptoGateway.sln
 ```
 
-The PostgreSQL tests start their own database in Docker, so Docker must be running.
+The PostgreSQL tests start their own database in Docker, so Docker must be running. The browser tests open the gateway's pages in
+Google Chrome, so it must be installed. To use another Chrome, Chromium or Edge, set `GATEWAY_TEST_BROWSER` to its path. To run all the
+others without a browser:
+
+```bash
+dotnet test FiatCryptoGateway.sln --filter "FullyQualifiedName!~Browser.Tests"
+```
 
 Database scripts (need `psql` and a PostgreSQL server, for example `docker compose up -d` after copying
 `.env.example` to `.env`):
@@ -1563,4 +1569,5 @@ for test in db/tests/*.sql; do PGHOST=127.0.0.1 PGPORT=5433 PGUSER=gateway_app P
 | `src/FiatCryptoGateway.ReviewerSetup` | The command that creates a reviewer account's settings and authenticator QR code. |
 | `Dockerfile`, `docker-compose.yml`, `deploy/` | The container image, the database + API + HTTPS proxy + backup stack, the proxy's configuration (`deploy/Caddyfile`), the backup image and scripts (`deploy/backup`), and the container and backup tests. |
 | `db/` | PostgreSQL migration, runner and constraint tests. |
+| `tests/` | The .NET tests: the rules and services (`FiatCryptoGateway.Tests`), the PostgreSQL stores (`FiatCryptoGateway.Persistence.Tests`), the API (`FiatCryptoGateway.Api.Tests`) and the pages in a real browser (`FiatCryptoGateway.Browser.Tests`). |
 | `docs/` | [Architecture](docs/ARCHITECTURE.md), [decisions](docs/decisions.md), the plan for [our own payment gateway](docs/own-gateway.md), the [compliance backlog](docs/compliance-backlog.md) (what stands between the sample and real money, with an owner for each item) and the older [partner integration design](docs/partner-integration.md). |

@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup Condition="$([MSBuild]::IsOSPlatform('Linux'))">
+    <!-- Playwright does not know every name that builds of the .NET SDK give Linux, such as ubuntu.24.04-x64, and copies its driver for every
+         system then: 700 MB instead of 150. -->
+    <PlaywrightPlatform>linux-$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant())</PlaywrightPlatform>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\FiatCryptoGateway.Api\FiatCryptoGateway.Api.csproj" />
+    <!-- For the gateway the tests run against, and the merchants, customers and staff in it. Its tests are not run from here. -->
+    <ProjectReference Include="..\FiatCryptoGateway.Api.Tests\FiatCryptoGateway.Api.Tests.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="Microsoft.Playwright" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+    <PackageReference Include="coverlet.collector">
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+</Project>

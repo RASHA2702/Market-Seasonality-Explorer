@@ -1,5 +1,12 @@
 # Change log
 
+## 2026-12-25 — M6, fifth part: a new merchant, from invitation to first payment
+
+- **The merchant's page is opened in a real browser on every push.** New tests start the gateway and Chrome, and use the page as a merchant
+  does. The first ones set up a sign-in with the link from staff, sign in and out, leave the page alone for 30 minutes, and check that
+  nothing of the merchant is left in it afterwards. They need Google Chrome, or `GATEWAY_TEST_BROWSER` with the path of another Chrome,
+  Chromium or Edge.
+
 ## 2026-12-25 — M6, fourth part: the merchant's dashboard
 
 - **A merchant sees its money on its own page.** Home says what the gateway holds for it, what it owes, when the next payout is due and which

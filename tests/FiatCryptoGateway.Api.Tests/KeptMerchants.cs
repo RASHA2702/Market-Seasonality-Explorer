@@ -87,6 +87,13 @@ internal static class KeptMerchantSignIns
     public const string Password = "correct horse battery staple";
     private static readonly CancellationToken None = CancellationToken.None;
 
+    /// <summary>The link staff make, with which the merchant sets up its sign-in.</summary>
+    public static async Task<Uri> InvitedAsync(WebApplicationFactory<Program> host, KeptMerchant merchant)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        return (await host.Services.GetRequiredService<MerchantAccessService>().InviteAsync(merchant.Id, TestReviewer.Username, KeptMerchants.Why, None)).Link;
+    }
+
     /// <summary>The secret part of the link, which a browser keeps to itself.</summary>
     public static string TokenIn(Uri link)
     {
@@ -99,7 +106,7 @@ internal static class KeptMerchantSignIns
     {
         ArgumentNullException.ThrowIfNull(host);
         var access = host.Services.GetRequiredService<MerchantAccessService>();
-        var (_, link) = await access.InviteAsync(merchant.Id, TestReviewer.Username, KeptMerchants.Why, None);
+        var link = await InvitedAsync(host, merchant);
         var key = (await access.OpenInvitationAsync(TokenIn(link), None)).AuthenticatorKey;
         var code = Totp.Code(Base32.TryDecode(key), Totp.StepAt(host.Services.GetRequiredService<TimeProvider>().GetUtcNow()));
         return (key, (await access.AcceptInvitationAsync(TokenIn(link), Password, key, code, None)).Token);

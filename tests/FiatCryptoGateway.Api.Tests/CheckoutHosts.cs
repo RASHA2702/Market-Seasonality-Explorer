@@ -46,7 +46,10 @@ internal static partial class CheckoutHosts
     public static HttpClient Browser(WebApplicationFactory<Program> host)
     {
         ArgumentNullException.ThrowIfNull(host);
-        return host.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        // A gateway that is served on a port of its own is reached over the network, and the client the host makes for that follows redirects always.
+        return host.ClientOptions.BaseAddress.IsDefaultPort
+            ? host.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false })
+            : new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false }) { BaseAddress = host.ClientOptions.BaseAddress };
     }
 
     /// <summary>A page with its one-time script and style marks blanked, so two pages can be compared.</summary>
