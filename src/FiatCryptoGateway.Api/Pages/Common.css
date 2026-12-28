@@ -4,7 +4,7 @@
 * { box-sizing: border-box; }
 html { scroll-padding-top: 84px; } /* what the page moves to is not left under the bar */
 [hidden] { display: none !important; } /* a class's display must never reveal a hidden element */
-body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif; overflow-wrap: anywhere; } /* a long name or ID never runs over an edge */
 .bar { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; padding: 12px 20px; background: var(--card); border-bottom: 1px solid var(--line); }
 .brand { font-weight: 700; }
 .tag { margin-left: 8px; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); font-size: 12px; font-weight: 600; }
@@ -22,7 +22,7 @@ h3 { margin: 16px 0 6px; font-size: 14px; }
 label { display: block; font-weight: 600; margin: 10px 0 4px; }
 input, textarea, select { width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--text); font: inherit; }
 textarea { resize: vertical; }
-button { padding: 9px 14px; border: 0; border-radius: 10px; background: var(--accent); color: var(--on-accent); font: inherit; font-weight: 600; cursor: pointer; }
+button { padding: 9px 14px; border: 0; border-radius: 10px; background: var(--accent); color: var(--on-accent); font: inherit; font-weight: 600; cursor: pointer; overflow-wrap: normal; }
 button.secondary { background: transparent; color: var(--text); border: 1px solid var(--line); }
 button.danger { background: var(--danger); color: var(--on-accent); }
 button:disabled { opacity: 0.6; cursor: progress; }
@@ -36,8 +36,8 @@ button:disabled { opacity: 0.6; cursor: progress; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
 .once { margin: 12px 0; padding: 14px; border: 1px solid var(--ok); border-radius: 12px; background: color-mix(in srgb, var(--ok) 8%, transparent); }
-.secret { display: block; margin: 8px 0; padding: 10px 12px; border-radius: 10px; background: var(--card); border: 1px solid var(--line); overflow-wrap: anywhere; }
-.answer { margin: 8px 0 0; padding: 10px 12px; border-radius: 10px; background: var(--chip); white-space: pre-wrap; overflow-wrap: anywhere; }
+.secret { display: block; margin: 8px 0; padding: 10px 12px; border-radius: 10px; background: var(--card); border: 1px solid var(--line); }
+.answer { margin: 8px 0 0; padding: 10px 12px; border-radius: 10px; background: var(--chip); white-space: pre-wrap; }
 .muted { color: var(--muted); }
 .empty { color: var(--muted); margin: 8px 0 0; }
 .badge { white-space: nowrap; padding: 2px 8px; border-radius: 999px; background: var(--chip); font-size: 12px; font-weight: 600; }
@@ -46,7 +46,7 @@ button:disabled { opacity: 0.6; cursor: progress; }
 .badge.wait { background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); }
 dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 10px 0; font-size: 14px; }
 dt { color: var(--muted); }
-dd { margin: 0; overflow-wrap: anywhere; }
+dd { margin: 0; }
 code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
 details { margin-top: 8px; }
 summary { cursor: pointer; color: var(--accent); font-weight: 600; }

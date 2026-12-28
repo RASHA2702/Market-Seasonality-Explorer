@@ -7,6 +7,13 @@
   and read the statement. They also do what goes wrong: an answer that gets lost, one that comes too late, a session that ended, and a
   page left alone for 30 minutes, after which nothing of the merchant may be left in it. They need Google Chrome, or
   `GATEWAY_TEST_BROWSER` with the path of another Chrome, Chromium or Edge.
+- **A new merchant is taken on in three browsers on every push:** staff open its account and make the link, the merchant sets up its sign-in,
+  its business, its wallet and its API key, staff activate it, its server asks for a payment and a customer pays it. Nobody changes a setting.
+- **Every page has to fit and to be readable.** The same tests measure the merchant's page, the reviewers' console and the pages customers pay
+  on, at the width of a desk, a phone and a small phone: nothing may run over an edge, and every text needs enough contrast in light and in
+  dark colours.
+- **Fixed: what ran over the edge of a phone.** A long name or ID with nothing in it to break it at did so on all of these pages, and on the
+  smallest phones so did the two buttons that try out a bank transfer in the sandbox.
 
 ## 2026-12-25 — M6, fourth part: the merchant's dashboard
 

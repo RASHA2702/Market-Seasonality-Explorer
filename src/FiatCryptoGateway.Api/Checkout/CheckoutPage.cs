@@ -469,11 +469,11 @@ public static partial class CheckoutPage
         :root { color-scheme: light dark; --bg: #f3f4f6; --card: #ffffff; --text: #14161b; --muted: #596070; --line: #dfe2e8; --accent: #1d4ed8; --on-accent: #ffffff; --ok: #0f7a45; --warn: #8a4b00; }
         @media (prefers-color-scheme: dark) { :root { --bg: #0e1014; --card: #171a20; --text: #eef0f4; --muted: #a3a9b5; --line: #2b303a; --accent: #6d94ff; --on-accent: #0a0c10; --ok: #45c98b; --warn: #f2b25c; } }
         * { box-sizing: border-box; }
-        body { margin: 0; min-height: 100vh; display: flex; justify-content: center; align-items: flex-start; padding: 24px 16px; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif; }
+        body { margin: 0; min-height: 100vh; display: flex; justify-content: center; align-items: flex-start; padding: 24px 16px; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif; overflow-wrap: anywhere; }
         main { width: 100%; max-width: 420px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 24px; }
         .sandbox { margin: 0 0 20px; padding: 8px 12px; border-radius: 8px; background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); font-size: 13px; font-weight: 600; }
         .eyebrow { margin: 0; color: var(--muted); font-size: 14px; }
-        h1 { margin: 2px 0 12px; font-size: 22px; line-height: 1.3; overflow-wrap: anywhere; }
+        h1 { margin: 2px 0 12px; font-size: 22px; line-height: 1.3; }
         .amount { margin: 0; font-size: 36px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
         .meta { margin: 2px 0 20px; color: var(--muted); font-size: 14px; }
         .deadline { margin: 0 0 16px; font-size: 15px; }
@@ -489,29 +489,30 @@ public static partial class CheckoutPage
         details.other > summary { margin-bottom: 12px; }
         details.sandbox-help { margin: 16px 0 0; font-size: 14px; }
         .scroll { overflow-x: auto; margin: 0 0 12px; }
-        table { border-collapse: collapse; width: 100%; font-size: 13px; }
+        table { border-collapse: collapse; width: 100%; font-size: 13px; overflow-wrap: normal; }
         th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
         td small { display: block; color: var(--muted); }
         code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; white-space: nowrap; }
         code.wrap { white-space: normal; }
-        .buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0 0; }
+        .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0; }
         .after-status { margin: 12px 0 0; }
         button.secondary { background: transparent; color: var(--text); border: 1px solid var(--line); }
-        button { width: 100%; padding: 14px 16px; border: 0; border-radius: 12px; background: var(--accent); color: var(--on-accent); font: inherit; font-weight: 700; cursor: pointer; }
+        button { width: 100%; padding: 14px 16px; border: 0; border-radius: 12px; background: var(--accent); color: var(--on-accent); font: inherit; font-weight: 700; cursor: pointer; overflow-wrap: normal; }
+        .buttons button { flex: 1 1 140px; width: auto; }
         button:disabled { opacity: 0.6; cursor: progress; }
         :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
         .note { margin: 12px 0 0; color: var(--muted); font-size: 13px; }
         .option .note + button { margin-top: 12px; }
         select { display: block; width: 100%; padding: 12px 14px; margin: 0 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--text); font: inherit; }
         .how { margin: 0 0 4px; font-size: 14px; color: var(--muted); }
-        .send { margin: 0 0 8px; font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-        .address { display: block; margin: 0 0 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: color-mix(in srgb, var(--muted) 8%, transparent); font-size: 14px; white-space: normal; overflow-wrap: anywhere; word-break: break-all; user-select: all; }
+        .send { margin: 0 0 8px; font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+        .address { display: block; margin: 0 0 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: color-mix(in srgb, var(--muted) 8%, transparent); font-size: 14px; white-space: normal; word-break: break-all; user-select: all; }
         button.copy { width: auto; margin: 0 0 12px; padding: 8px 12px; font-size: 14px; font-weight: 600; }
         .warnings { margin: 4px 0 0; padding: 0 0 0 20px; color: var(--muted); font-size: 14px; }
         .warnings li { margin: 0 0 6px; }
         dl.details { margin: 0 0 8px; }
         dl.details dt { color: var(--muted); font-size: 13px; }
-        dl.details dd { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin: 0 0 10px; font-weight: 600; overflow-wrap: anywhere; }
+        dl.details dd { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin: 0 0 10px; font-weight: 600; }
         dl.details button.copy { margin: 0; padding: 4px 10px; }
         .status { display: flex; gap: 12px; align-items: flex-start; padding: 16px; border-radius: 12px; }
         .status.ok { background: color-mix(in srgb, var(--ok) 12%, transparent); color: var(--ok); }

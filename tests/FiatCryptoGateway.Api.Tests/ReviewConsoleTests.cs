@@ -290,7 +290,11 @@ public sealed partial class ReviewConsoleTests(GatewayApiFactory factory) : ICla
 
         // The merchant's own words go in as text: no markup in an answer, or in a name, becomes part of the page.
         Assert.Contains("h('p', { class: 'answer', text: evidence.text })", page, StringComparison.Ordinal);
-        Assert.Contains(".answer { margin: 8px 0 0; padding: 10px 12px; border-radius: 10px; background: var(--chip); white-space: pre-wrap; overflow-wrap: anywhere; }", page, StringComparison.Ordinal);
+        Assert.Contains(".answer { margin: 8px 0 0; padding: 10px 12px; border-radius: 10px; background: var(--chip); white-space: pre-wrap; }", page, StringComparison.Ordinal);
+
+        // A long word in it is broken at the edge, as everywhere on the page: the rule is on the body, and an answer keeps it.
+        var body = page[page.IndexOf("body { margin: 0;", StringComparison.Ordinal)..];
+        Assert.Contains("overflow-wrap: anywhere;", body[..body.IndexOf('}', StringComparison.Ordinal)], StringComparison.Ordinal);
         foreach (var unsafeCall in new[] { "innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(" })
         {
             Assert.DoesNotContain(unsafeCall, page, StringComparison.Ordinal);
