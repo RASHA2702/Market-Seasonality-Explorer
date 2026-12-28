@@ -8,6 +8,9 @@ internal static class Looks
     // A desk, a phone, and a phone that is as small as they come.
     private static readonly int[] Widths = [1280, 390, 320];
 
+    // As the machine's font sets them, and as far apart as people may set them (WCAG 2.2, 1.4.12). Fonts differ in width from machine to machine, too.
+    private static readonly string[] Letters = ["normal", "0.12em"];
+
     // Whatever ends beyond the screen, or is wider than the box it is in. A table may be scrolled sideways inside its own box.
     private const string TooWide = """
         (width) => {
@@ -62,7 +65,11 @@ internal static class Looks
         foreach (var width in Widths)
         {
             await it.Page.SetViewportSizeAsync(width, 800);
-            wrong.AddRange((await it.Page.EvaluateAsync<string[]>(TooWide, width)).Select(part => $"{width} wide: {part}"));
+            foreach (var letters in Letters)
+            {
+                await it.Page.EvaluateAsync("(space) => { document.documentElement.style.letterSpacing = space; }", letters);
+                wrong.AddRange((await it.Page.EvaluateAsync<string[]>(TooWide, width)).Select(part => $"{width} wide, letters {letters}: {part}"));
+            }
         }
 
         foreach (var colours in new[] { ColorScheme.Dark, ColorScheme.Light })

@@ -40,11 +40,12 @@ button:disabled { opacity: 0.6; cursor: progress; }
 .answer { margin: 8px 0 0; padding: 10px 12px; border-radius: 10px; background: var(--chip); white-space: pre-wrap; }
 .muted { color: var(--muted); }
 .empty { color: var(--muted); margin: 8px 0 0; }
-.badge { white-space: nowrap; padding: 2px 8px; border-radius: 999px; background: var(--chip); font-size: 12px; font-weight: 600; }
+.badge { display: inline-block; max-width: 100%; padding: 2px 8px; border-radius: 12px; background: var(--chip); font-size: 12px; font-weight: 600; } /* one line, or more where a small screen has no room for one */
+td .badge { white-space: nowrap; } /* a table can be scrolled sideways */
 .badge.warn { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); }
 .badge.ok { background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); }
 .badge.wait { background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); }
-dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 10px 0; font-size: 14px; }
+dl { display: grid; grid-template-columns: fit-content(50%) 1fr; gap: 2px 12px; margin: 10px 0; font-size: 14px; } /* a long label takes two lines rather than more than half of a small screen */
 dt { color: var(--muted); }
 dd { margin: 0; }
 code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }

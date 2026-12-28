@@ -14,6 +14,8 @@
   dark colours.
 - **Fixed: what ran over the edge of a phone.** A long name or ID with nothing in it to break it at did so on all of these pages, and on the
   smallest phones so did the two buttons that try out a bank transfer in the sandbox.
+- **Fixed: long labels and badges on a small phone.** With a font wider than most, some in the reviewers' console and on the merchant's page
+  still did. Machines have different fonts, so the tests now measure every page a second time with its letters set further apart.
 
 ## 2026-12-25 — M6, fourth part: the merchant's dashboard
 
