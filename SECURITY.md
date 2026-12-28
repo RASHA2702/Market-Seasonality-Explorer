@@ -43,6 +43,8 @@ explicit change to this policy.
 - Never set `Gateway:MerchantSettings:AllowLocalUrls` on a server: merchants could then make the gateway call what only it
   can reach. The API refuses to start with it when `Gateway:Checkout:BaseUrl` is not the machine it runs on.
 - Raise the pinned image versions (Dockerfile, docker-compose.yml) regularly to pick up security fixes, and rebuild.
+- Delete the proxy's logs from before 25 December 2026. They can hold customers' payment links, and whoever has a link can see
+  that order and pay it. Since then no log holds one.
 - Keep `.env` and `gateway.env` out of version control (both are ignored); on a server, use the platform's secret
   store instead.
 - The alert mail password (`Gateway:Alerts:Smtp:Password`) is a secret: keep it in `gateway.env` or a secret store.

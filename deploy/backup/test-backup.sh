@@ -5,7 +5,9 @@
 # bank transfer money: one paid through the sandbox API, and three paid the way a customer does on the hosted page,
 # through the HTTPS proxy and the real database: by card (a typed test card and the bank's one-time password), by
 # netbanking (approved at the bank) and by bank transfer (a wrong amount, which is sent back, then the right one).
-# CI runs it after deploy/smoke-test.sh.
+# With ONBOARDING_FILE set to the file of deploy/onboarding-test.py, it also runs a gateway on the restored copy, as
+# after a real recovery, where the merchant that script took on must still be able to sign in and use its key.
+# CI runs it after deploy/onboarding-test.py and deploy/smoke-test.sh.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -15,7 +17,8 @@ db="$(sed -n 's/^POSTGRES_DB=//p' .env)"
 db_user="$(sed -n 's/^POSTGRES_USER=//p' .env)"
 backups="${BACKUP_DIR:-./backups}"
 work="$(mktemp -d)"
-trap 'rm -rf -- "${work:?}"' EXIT
+second="" # a gateway on the restored copy, while there is one
+trap 'rm -rf -- "${work:?}"; [[ -z "$second" ]] || docker rm --force "$second" >/dev/null' EXIT
 
 failed() { echo "FAILED: $*" >&2; exit 1; }
 passed() { echo "ok: $*"; }
@@ -115,7 +118,7 @@ if [[ -n "${SMOKE_MERCHANT_KEY:-}" ]]; then
   log="$("${compose[@]}" logs --no-color proxy 2>&1)"
   grep -q '/checkout/\[hidden\]/pay' <<<"$log" || failed "the proxy's log does not show the payments"
   for link in "${links[@]}"; do
-    if grep -qF "${link##*.}" <<<"$log"; then failed "the proxy wrote the payment link of a paid order to its log"; fi
+    if grep -qF -e "${link##*.}" <<<"$log"; then failed "the proxy wrote the payment link of a paid order to its log"; fi
   done
   passed "the payment links of these orders are not in the proxy's log"
 fi
@@ -151,8 +154,21 @@ if [[ -n "${SMOKE_MERCHANT_KEY:-}" ]]; then
   credits="$(sql gateway_restore_test "SELECT string_agg(status, ' ' ORDER BY status) FROM gateway.bank_credit")"
   [[ "$credits" == *APPLIED*RETURNED* ]] || failed "the restored bank transfers are: $credits"
 fi
-sql postgres 'DROP DATABASE gateway_restore_test' >/dev/null
 passed "restored with the private key into a new database that matches the live one"
+
+if [[ -n "${ONBOARDING_FILE:-}" ]]; then
+  # The same image and settings as the running gateway, down to the key that merchants' secrets are encrypted with; only the database differs.
+  second="$(POSTGRES_DB=gateway_restore_test "${compose[@]}" run --detach --no-deps --publish 127.0.0.1::8080 api)"
+  address="http://$(docker port "$second" 8080 | head -n 1)"
+  for _ in $(seq 1 60); do
+    curl --silent --fail --output /dev/null "$address/health" && break
+    sleep 1
+  done
+  ./deploy/onboarding-test.py still-there "$ONBOARDING_FILE" "$address" || { docker logs "$second" 2>&1 | tail -n 40; failed "a gateway on the restored copy does not know the merchant"; }
+  docker rm --force "$second" >/dev/null
+  second=""
+fi
+sql postgres 'DROP DATABASE gateway_restore_test' >/dev/null
 
 "${compose[@]}" run --rm --no-deps -T backup age-keygen > "$work/wrong-key.txt" 2>/dev/null
 if restore "$newest" "$work/wrong-key.txt" gateway_restore_wrong_key > "$work/wrong.log"; then failed "another key opened the backup"; fi

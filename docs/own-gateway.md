@@ -102,7 +102,7 @@ is a question for the lawyer and for partner talks, not the next piece of code.
 
 **Recommended order:** the held-payments part of M2, then M8 and M9 (without them only one direction of the goal exists),
 then M3 (refunds and disputes), M4 (balances, fees and the payout schedule, which M9 feeds), M5, M6 and M7. It was followed:
-M1 to M5, M8 and M9 are built, in the sandbox (2026-12-22); M6 is under way, and M7 remains.
+M1 to M6, M8 and M9 are built, in the sandbox (2026-12-28), and M7 remains.
 
 ## Milestones
 
@@ -601,15 +601,15 @@ payment is one problem.
 
 **Next:** M6, merchant onboarding and dashboard, then M7, the startup readiness pack.
 
-### M6: merchant onboarding and dashboard (started 2026-12-22)
+### M6: merchant onboarding and dashboard (started 2026-12-22, built 2026-12-28)
 
 **WORKING ASSUMPTIONS** (the plan of 2026-12-22), for the lawyer and for you to confirm or replace. None is a statement of what the
 law requires. All of it stays in the sandbox: the businesses that can be verified are names on a published test list, and no real
 person's or company's papers are ever asked for.
 
-**Where it starts.** A merchant is an entry in the gateway's settings (`Gateway:ApiKeys:Clients`): its ID, the hash of its key, its
-name, return address, webhook, fees and payout schedule. Another setting lists who is verified (`Gateway:Risk:VerifiedMerchants`).
-Adding or changing a merchant means editing the settings and restarting the gateway.
+**Where it started.** A merchant was an entry in the gateway's settings (`Gateway:ApiKeys:Clients`): its ID, the hash of its key, its
+name, return address, webhook, fees and payout schedule. Another setting listed who is verified (`Gateway:Risk:VerifiedMerchants`).
+Adding or changing a merchant meant editing the settings and restarting the gateway.
 
 1. **Merchants in settings keep working, unchanged.** New merchants are kept by the gateway itself, in its storage. The two never
    share an ID: a new merchant cannot take the ID of one in the settings, of an earlier one with payments in the books, or a
@@ -726,8 +726,17 @@ be reached. Neither holds one now, nor what a merchant searched for; logs writte
 **Known limits:** the gateway does not keep whether a person on the page or the merchant's server made a refund, answered a dispute or
 changed a wallet. A payment begun before a wallet is withdrawn is still paid out to it; one meant for a withdrawn bank account or UPI address
 waits for staff instead. A payment in crypto cannot be refunded. The balance and the statement read the merchant's whole history each time.
-The list of disputes ends at the newest 200. An answer to a dispute that was not sent is lost at sign-out. How the page behaves in a browser
-was checked with scripts run by hand; CI checks what the page and the API send, not a browser.
+The list of disputes ends at the newest 200. An answer to a dispute that was not sent is lost at sign-out.
+
+**Built (fifth part, 6e, 2026-12-28): the whole way of a new merchant, checked on every push.** CI opens the merchant's page in a real
+browser and uses it as a merchant does, with answers that get lost or come too late, and measures this page, the reviewers' console and the
+customers' pages at three widths, in light and dark colours. That found long names, labels and badges that ran over the edge of a phone,
+which are fixed. A new merchant is taken on twice on every push: once in three browsers, one each for staff, the merchant and its customer,
+and once from outside through the HTTPS proxy on the container stack (`deploy/onboarding-test.py`), from the sign-in link to the first
+payment. No setting is edited and nothing restarts, the database is then backed up and restored, and on a gateway that runs on the restored
+copy the merchant still signs in with its password and authenticator app, finds its payment and uses its API key.
+**Known limits:** the console is used in a browser for taking on a merchant and measured everywhere, but its other decisions are not clicked
+through in CI. Only Chrome is tried, not Safari or Firefox.
 
 **For the lawyer** (A7, and question 18 on the verification company): what checks the RBI's rules for payment aggregators and its
 KYC rules ask for on a merchant (which documents, which owners and signatories, whether the address must be visited, lighter checks
@@ -741,6 +750,8 @@ and what the merchant may then be told; what follows for a merchant's money when
 checked again (after some time, after a new name, after a change of owners). From 6d: whether and when a merchant must be paid what it won
 back in a dispute after we had taken it out of a payout; whether changing where money goes needs a new code or a second person; and whether
 the gateway must keep which person made a refund or answered a dispute.
+
+**M6 is built.** **Next:** M7, the startup readiness pack.
 
 ### M8: customers pay in stablecoins (started 2026-12-01)
 

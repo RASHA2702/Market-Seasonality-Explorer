@@ -1,6 +1,6 @@
 # Change log
 
-## 2026-12-25 — M6, fifth part: a new merchant, from invitation to first payment
+## 2026-12-28 — M6, fifth part: a new merchant, from invitation to first payment
 
 - **The merchant's page is opened in a real browser on every push.** New tests start the gateway and Chrome, and use the page as a merchant
   does: they set up a sign-in with the link from staff, find their way around, refund, answer disputes, add and stop wallets and accounts,
@@ -9,6 +9,10 @@
   `GATEWAY_TEST_BROWSER` with the path of another Chrome, Chromium or Edge.
 - **A new merchant is taken on in three browsers on every push:** staff open its account and make the link, the merchant sets up its sign-in,
   its business, its wallet and its API key, staff activate it, its server asks for a payment and a customer pays it. Nobody changes a setting.
+- **The same through the HTTPS proxy, on the containers that would run on a server** (`deploy/onboarding-test.py`). The check fails if the API
+  had to restart on the way, or if a password, key, sign-in link, payment link or session of the merchant stands in any container's log.
+- **A backup has to bring the merchant back.** After the restore, CI starts a second gateway on the restored copy. The merchant must be able to
+  sign in there with the same password and authenticator app, find its payment and use its API key.
 - **Every page has to fit and to be readable.** The same tests measure the merchant's page, the reviewers' console and the pages customers pay
   on, at the width of a desk, a phone and a small phone: nothing may run over an edge, and every text needs enough contrast in light and in
   dark colours.

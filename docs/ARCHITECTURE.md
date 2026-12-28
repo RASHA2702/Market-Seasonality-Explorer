@@ -735,6 +735,13 @@ The container setup (`Dockerfile`, `docker-compose.yml`, `deploy/`) puts the API
   manifest. `gateway-restore` checks the manifest, decrypts, restores into a new database (it refuses the live one
   and any existing one), and runs the same checks. The container is unhealthy after a failed run or 26 hours without
   a success. Backups are point-in-time snapshots; continuous WAL archiving belongs with the managed database.
+- **Checks.** On every push CI builds the images, starts the whole stack with throwaway settings and uses it from outside.
+  `onboarding-test.py` makes a reviewer with the setup command and takes on a merchant through the proxy, up to its first payment,
+  while the API keeps running, and then looks for every password, key, link and session of it in the containers' logs.
+  `smoke-test.sh` checks the proxy: certificates, headers, who may reach what, and what it logs. `test-backup.sh` pays with every
+  method, backs up, restores and compares, and starts a second gateway on the restored copy with the same settings, where that
+  merchant must be able to sign in, see its payment and use its key. All that a recovery needs beside the backup is
+  `Gateway:Secrets:Key`: with another one the merchant cannot sign in.
 
 ## Deliberately not built yet
 

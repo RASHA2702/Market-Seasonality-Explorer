@@ -50,13 +50,15 @@ grep -q '^HTTP/[0-9.]* 200' "$work/headers.txt" || failed "the console did not a
 passed "security headers are set, and the console answers from a private network"
 
 # Behind the proxy, each client has its own sign-in limit: this machine uses up its attempts, then a client inside
-# the proxy's container (another address) still gets an ordinary answer, not 429.
+# the proxy's container (another address) still gets an ordinary answer, not 429. There are 10 attempts a minute, and
+# somebody at this machine may have signed in just before.
 attempt='{"username":"smoke-test","password":"not a real password","code":"000000"}'
 codes=""
 for _ in $(seq 1 11); do
   codes+="$(https --output /dev/null --write-out '%{http_code}' -H 'Content-Type: application/json' --data "$attempt" "$base/v1/review/sign-in") "
+  [[ "$codes" != *429* ]] || break
 done
-[[ "$codes" == "401 401 401 401 401 401 401 401 401 401 429 " ]] || failed "sign-in attempts from this machine answered: $codes"
+[[ "$codes" =~ ^(401\ ){1,10}429\ $ ]] || failed "sign-in attempts from this machine answered: $codes"
 other=$("${compose[@]}" exec -T proxy wget -q -O /dev/null --no-check-certificate --header 'Content-Type: application/json' \
   --post-data "$attempt" https://localhost/v1/review/sign-in 2>&1 || true)
 [[ "$other" == *"401"* ]] || failed "another client was not given its own limit: $other"
