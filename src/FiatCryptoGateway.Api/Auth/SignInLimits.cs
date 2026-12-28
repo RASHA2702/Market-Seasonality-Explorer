@@ -3,46 +3,55 @@ using FiatCryptoGateway.Api.Contracts;
 using FiatCryptoGateway.Application.Access;
 using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Application.Reviewers;
+using FiatCryptoGateway.Application.Wallets;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Options;
 
 namespace FiatCryptoGateway.Api.Auth;
 
-/// <summary>What keeps guessing slow, and keeps the checking of passwords from loading the server.</summary>
+/// <summary>
+/// What keeps guessing slow, keeps the checking of passwords from loading the server, and keeps one address from filling the sandbox with
+/// wallets, which anybody may open.
+/// </summary>
 public static class SignInLimits
 {
     public const string Reviewer = "reviewer-sign-in";
     public const string Merchant = "merchant-sign-in";
+    public const string Wallet = "sandbox-wallet";
 
     /// <summary>
-    /// Limits sign-in requests per network address, before any password is checked. Behind a proxy that is not trusted to say who is
-    /// asking, every request shares the proxy's address; limit at the proxy too.
+    /// Limits requests per network address: sign-ins before any password is checked, and what the sandbox does for a wallet. Behind a proxy
+    /// that is not trusted to say who is asking, every request shares the proxy's address; limit at the proxy too.
     /// </summary>
     public static IServiceCollection AddSignInLimits(this IServiceCollection services)
     {
         services.AddSingleton(_ => new PublicPasswordChecks(atOnce: Math.Max(1, Environment.ProcessorCount / 2), waiting: 16));
         return services.AddRateLimiter(limiter =>
         {
-            limiter.AddPolicy(Reviewer, PerAddress<ReviewerAccessOptions>);
-            limiter.AddPolicy(Merchant, PerAddress<MerchantAccessOptions>);
+            limiter.AddPolicy(Reviewer, http => PerAddress<ReviewerAccessOptions>(http, options => options.SignInAttemptsPerMinute));
+            limiter.AddPolicy(Merchant, http => PerAddress<MerchantAccessOptions>(http, options => options.SignInAttemptsPerMinute));
+            limiter.AddPolicy(Wallet, http => PerAddress<WalletOptions>(http, options => options.SandboxRequestsPerMinute));
             limiter.OnRejected = async (context, cancellationToken) =>
             {
                 context.HttpContext.Response.StatusCode = StatusCodes.Status429TooManyRequests;
                 context.HttpContext.Response.Headers.RetryAfter = "60";
+                var policy = context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<EnableRateLimitingAttribute>()?.PolicyName;
                 await context.HttpContext.Response.WriteAsJsonAsync(
-                    new ErrorResponse(new ErrorDetail("TOO_MANY_ATTEMPTS", "Too many sign-in attempts from this address. Wait a minute and try again.")),
+                    new ErrorResponse(policy == Wallet
+                        ? new ErrorDetail("TOO_MANY_REQUESTS", "Too many requests from this address. Wait a minute and try again.")
+                        : new ErrorDetail("TOO_MANY_ATTEMPTS", "Too many sign-in attempts from this address. Wait a minute and try again.")),
                     cancellationToken);
             };
         });
     }
 
-    private static RateLimitPartition<string> PerAddress<TOptions>(HttpContext http)
-        where TOptions : AccessOptions =>
+    private static RateLimitPartition<string> PerAddress<TOptions>(HttpContext http, Func<TOptions, int> permitsPerMinute)
+        where TOptions : class =>
         RateLimitPartition.GetFixedWindowLimiter(
             http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
             _ => new FixedWindowRateLimiterOptions
             {
-                PermitLimit = http.RequestServices.GetRequiredService<IOptions<TOptions>>().Value.SignInAttemptsPerMinute,
+                PermitLimit = permitsPerMinute(http.RequestServices.GetRequiredService<IOptions<TOptions>>().Value),
                 Window = TimeSpan.FromMinutes(1),
                 QueueLimit = 0,
             });

@@ -513,6 +513,20 @@ own storage, where a reviewer opens and changes its account while the gateway ru
   history or a log means one party. The API does not start when its settings name a merchant it already keeps, or a reviewer who has
   a merchant's ID.
 
+## People's wallets
+
+What a person keeps in the app and spends in shops ([wallet.md](wallet.md) has the rules, the settings and what comes next). It is a part of
+its own beside the merchants' gateway and shares the ledger, the clock and the way errors and repeated requests are answered.
+
+- **One owner of the rules.** `WalletBalance` (in the domain, with no I/O) changes a balance only by a `WalletMovement`, and `WalletService` is the only
+  thing that asks it to. Money goes in and out of a wallet nowhere else.
+- **Saved together or not at all.** A movement, the balance it leaves and its journal entry are one transaction, made over the balance that was
+  read (a version check) and once for a request (`Idempotency-Key`). Whoever comes second looks again.
+- **Checked against the ledger.** `liabilities:wallet_balances` is what people are owed. The database lets nothing but a movement touch it and
+  refuses a movement whose entry says something else; `CheckBooksAsync` still compares every wallet with the ledger, for the reviewers' console.
+- **A session of its own.** The app's token gives the role `WalletHolder` and one wallet. No other endpoint accepts that role, and
+  the wallet's endpoints accept no other.
+
 ## Reviewer sign-in
 
 Each reviewer is a person with their own account; there are no reviewer API keys (an API client with the `Reviewer`
@@ -653,8 +667,11 @@ The schema enforces in the database what the domain enforces in code:
 - a business a merchant sent (migration 037) keeps what was sent and found as it was: only its status moves, forward, and one on a sanctions
   list can never be approved. A merchant has one that waits or is approved at most. The number has a masked form only. A merchant becomes
   active, or gets a higher tier, only with an approved one (migration 038), and none can be taken back while it is or has;
-- a journal entry belongs to an order or to a crypto payment: the foreign key to orders was replaced by a check at commit
-  that the entry's subject exists in either table, so an entry for neither is refused (and its payment's change with it).
+- a person's wallet (migration 040): a balance starts empty, never goes below nothing, and when a transaction ends is what its last movement
+  left; movements continue one from another without a gap, are made once for a request and never change; each is in the ledger with
+  exactly its amount, and nothing else touches what is owed to people;
+- a journal entry belongs to an order, a crypto payment, a bank credit or a movement of a wallet: the foreign key to orders was replaced by a
+  check at commit that the entry's subject exists in one of these tables, so an entry for none is refused (and its payment's change with it).
 
 
 ## Alerts
@@ -745,6 +762,7 @@ The container setup (`Dockerfile`, `docker-compose.yml`, `deploy/`) puts the API
 
 ## Deliberately not built yet
 
+- For people's wallets: signing up, adding money by card, paying by a shop's code, and everything else in [wallet.md](wallet.md#what-comes-next).
 - Any real provider adapter, real KYC, real prices.
 - Keeping who made a refund, answered a dispute or changed a wallet: a person on the merchant's page or its server. The merchant's account
   keeps who made and revoked its keys and changed its webhook and return address; payments, disputes and wallets do not.

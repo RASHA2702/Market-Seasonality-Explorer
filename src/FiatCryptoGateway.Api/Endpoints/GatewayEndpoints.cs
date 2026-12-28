@@ -16,6 +16,7 @@ using FiatCryptoGateway.Application.Payments;
 using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Application.Reconciliation;
 using FiatCryptoGateway.Application.Settlement;
+using FiatCryptoGateway.Application.Wallets;
 using FiatCryptoGateway.Domain;
 using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Domain.Ledger;
@@ -445,7 +446,8 @@ public static class GatewayEndpoints
     private static async Task<SystemStatusResponse> GetSystemStatus(SystemStatusService status, CancellationToken cancellationToken) =>
         SystemStatusResponse.From(await status.GetAsync(cancellationToken));
 
-    private static async Task<LedgerBalancesResponse> GetLedgerBalances(ILedgerStore ledger, MerchantAccountService merchants, CancellationToken cancellationToken)
+    private static async Task<LedgerBalancesResponse> GetLedgerBalances(
+        ILedgerStore ledger, MerchantAccountService merchants, WalletService wallets, CancellationToken cancellationToken)
     {
         var balances = LedgerBalances.Compute(await ledger.ListAsync(orderId: null, cancellationToken));
         var books = await merchants.CheckAsync(cancellationToken);
@@ -457,7 +459,8 @@ public static class GatewayEndpoints
                 balance.Asset.ToString(),
                 balance.DebitMinusCredit.ToString(CultureInfo.InvariantCulture)))],
             books.AddUp,
-            books.UnattributedEntries);
+            books.UnattributedEntries,
+            WalletBooksResponse.From(await wallets.CheckBooksAsync(cancellationToken)));
     }
 
     private static IResult Error(int status, string code, string message) =>
@@ -467,10 +470,13 @@ public static class GatewayEndpoints
 /// <summary>Turns rule violations into 422 and missing resources into 404, with a stable error code.</summary>
 internal sealed class GatewayErrorFilter : IEndpointFilter
 {
-    /// <summary>Refusals that mean "try again later", not "this request is wrong".</summary>
-    private static readonly HashSet<string> TemporaryCodes = new(StringComparer.Ordinal)
+    /// <summary>Refusals that mean "try again later", not "this request is wrong", and after how many seconds.</summary>
+    private static readonly Dictionary<string, string> TemporaryCodes = new(StringComparer.Ordinal)
     {
-        "PAYOUT_VERIFICATION_UNAVAILABLE", "PAYOUT_NETWORK_UNAVAILABLE", "BUSINESS_CHECK_UNAVAILABLE",
+        ["PAYOUT_VERIFICATION_UNAVAILABLE"] = "30",
+        ["PAYOUT_NETWORK_UNAVAILABLE"] = "30",
+        ["BUSINESS_CHECK_UNAVAILABLE"] = "30",
+        ["WALLET_BUSY"] = "1",
     };
 
     public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
@@ -482,10 +488,10 @@ internal sealed class GatewayErrorFilter : IEndpointFilter
         catch (GatewayRuleException exception)
         {
             // Nothing is wrong with the request when a partner cannot be reached: say so with a status a client retries on.
-            var temporary = TemporaryCodes.Contains(exception.Code);
+            var temporary = TemporaryCodes.TryGetValue(exception.Code, out var seconds);
             if (temporary)
             {
-                context.HttpContext.Response.Headers.RetryAfter = "30";
+                context.HttpContext.Response.Headers.RetryAfter = seconds;
             }
 
             return Results.Json(

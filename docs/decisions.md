@@ -12,7 +12,7 @@ What has been decided for the crypto payment gateway, what is proposed, and what
 **[Lawyer]** and **[Accountant]** mark points to take to your lawyer or accountant. Nothing in this
 file is legal or tax advice.
 
-Last updated: 2026-11-28.
+Last updated: 2026-12-28.
 
 ## Still needed from you
 
@@ -73,6 +73,9 @@ consumer on-ramp.
   layer that takes a customer's payment in whatever form and settles the merchant in whatever form it chooses, over the
   existing money networks, and not as a new card network (Visa and Mastercard are licensed networks of banks). Say if you
   meant something else. The road to it is in [own-gateway.md](own-gateway.md).
+- **ANSWERED** (2026-12-28): a wallet for people as well: somebody keeps money in one country and uses it in another, "one by one" for each
+  country, with an app for phones, Linux and the web. The payment gateway goes on as it was and becomes the engine under it. What is
+  built is in [wallet.md](wallet.md).
 - **PROPOSED** build order: (1) customer pays INR, merchant receives stablecoins: built in the sandbox (M1, M2);
   (2) customer pays stablecoins, merchant receives stablecoins: milestone M8; (3) merchants settled in INR, which is
   crypto to fiat: milestone M9. Recommended next: M8 and M9, because without them only one direction of the goal exists.
@@ -91,6 +94,11 @@ customers pay on that page.
   grievance contact under the rules for payment aggregators and consumer protection), and what a customer may be
   told when a received payment is later refunded after a compliance hold.
 
+- **WORKING ASSUMPTION** (2026-12-28): people are customers too, through the wallet. The first ones are visitors to India, who spend in
+  rupees what they added from home. Crypto stays out of the wallet. Their interface is one app, made with Flutter, for Android, iPhone, Linux, the
+  web, Windows and Mac.
+- **[Lawyer]** What a person must be shown and must agree to before they put money into a wallet.
+
 ### 3. Operate as a regulated operator, or partner with licensed providers first?
 **ANSWERED**: "Yes partners." Start by partnering with licensed providers.
 - **Updated 2026-11-27:** for collecting rupees this is superseded: we build our own payment gateway as a sample
@@ -101,7 +109,9 @@ customers pay on that page.
   aggregator's adapter into the existing rail port, so the licensed partner holds customer funds and we do not. If we ever
   hold funds ourselves, an escrow account with a bank, merchant KYC/KYB, settlement timelines, a grievance officer and
   incident reporting are needed before launch ([compliance-backlog.md](compliance-backlog.md)).
-- **[Lawyer]** The points listed at the end of [own-gateway.md](own-gateway.md).
+- **WORKING ASSUMPTION** (2026-12-28), the same for the wallet: a company licensed to issue wallets issues it and holds people's money. We
+  make the app and keep the balances and the books.
+- **[Lawyer]** The points listed at the end of [own-gateway.md](own-gateway.md) and of [wallet.md](wallet.md#for-your-advisers-before-any-real-money).
 
 ### 4. Launch markets and currencies, and the payment partner and price source for each
 **ANSWERED** (part): "India for now later all over the world"; currency "INR".
@@ -371,6 +381,8 @@ wallet-screening interface.
 **ANSWERED** (you asked me to decide): keep .NET 10 and PostgreSQL. The gateway is already built and tested
 on them; .NET's `decimal` gives exact money arithmetic; .NET 10 is a long-term support release; and
 PostgreSQL's transactions and constraints are what keep the ledger correct.
+- **Added 2026-12-28:** Flutter (Dart) for the wallet's app, so that one code makes the app for phones, Linux, the web, Windows and Mac. The rules for
+  money stay on the server.
 
 ### 25. Repository: rename or move?
 **WORKING ANSWER** (2026-11-28): do it only after question 22 is decided, and keep a redirect.

@@ -32,10 +32,9 @@ internal static class IdempotentCreate
         ArgumentNullException.ThrowIfNull(execute);
         var clientId = http.User.GetClientId();
         var json = jsonOptions.Value.SerializerOptions;
-        var key = http.Request.Headers[IdempotencyKeyHeader].ToString();
-        if (key.Length is 0 or > 255)
+        if (KeyOf(http) is not { } key)
         {
-            return Error(StatusCodes.Status400BadRequest, "IDEMPOTENCY_KEY_REQUIRED", "Send a unique Idempotency-Key header (1-255 characters).");
+            return KeyRequired();
         }
 
         string body;
@@ -80,6 +79,17 @@ internal static class IdempotentCreate
         await idempotency.CompleteAsync(clientId, key, response, cancellationToken);
         return Results.Content(response.Body, "application/json", Encoding.UTF8, response.StatusCode);
     }
+
+    /// <summary>The request's Idempotency-Key; null when it has none that can be used, which <see cref="KeyRequired"/> answers.</summary>
+    public static string? KeyOf(HttpContext http)
+    {
+        ArgumentNullException.ThrowIfNull(http);
+        var key = http.Request.Headers[IdempotencyKeyHeader].ToString();
+        return string.IsNullOrWhiteSpace(key) || key.Length > 255 ? null : key;
+    }
+
+    public static IResult KeyRequired() =>
+        Error(StatusCodes.Status400BadRequest, "IDEMPOTENCY_KEY_REQUIRED", "Send a unique Idempotency-Key header (1-255 characters).");
 
     /// <summary>A response to store for replay: an error with its stable code.</summary>
     public static StoredResponse Failure(JsonSerializerOptions json, int status, string code, string message) =>

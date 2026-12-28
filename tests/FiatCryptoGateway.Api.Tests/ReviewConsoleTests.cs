@@ -536,6 +536,12 @@ public sealed partial class ReviewConsoleTests(GatewayApiFactory factory) : ICla
         Assert.Contains("books.className = 'count ' + (balances.merchantsAddUp ? 'good' : 'bad');", page, StringComparison.Ordinal);
         Assert.Contains("const unattributed = balances.unattributedEntries.length;", page, StringComparison.Ordinal);
         Assert.Contains("byId('hint-merchants-books').textContent = unattributed ? unattributed + (unattributed === 1 ? ' entry belongs' : ' entries belong') + ' to no merchant' : '';", page, StringComparison.Ordinal);
+        // People's wallets are checked against the ledger the same way, and the tile says how much they hold.
+        Assert.Contains("id=\"wallets-books-state\">–</span><span class=\"label\">People’s wallets</span><span class=\"hint\" id=\"hint-wallets-books\"></span>", page, StringComparison.Ordinal);
+        Assert.Contains("held.textContent = wallets.addUp ? 'Add up' : 'Do not add up';", page, StringComparison.Ordinal);
+        Assert.Contains("held.className = 'count ' + (wallets.addUp ? 'good' : 'bad');", page, StringComparison.Ordinal);
+        Assert.Contains("? wallets.differences.length + (wallets.differences.length === 1 ? ' does' : ' do') + ' not match the ledger'", page, StringComparison.Ordinal);
+        Assert.Contains(": wallets.count ? wallets.count + (wallets.count === 1 ? ' wallet holds ' : ' wallets hold ') + amounts : 'None yet';", page, StringComparison.Ordinal);
         // The ledger's own balance is still shown as it was, next to it.
         Assert.Contains("state.textContent = balances.balancedPerAsset ? 'Balanced' : 'Out of balance';", page, StringComparison.Ordinal);
     }

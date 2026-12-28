@@ -84,6 +84,9 @@ public static class ApiPolicies
 
     /// <summary>A reviewer who signed in.</summary>
     public const string Reviewer = nameof(ApiClientRole.Reviewer);
+
+    /// <summary>The app of a person with a wallet (<see cref="WalletSessionAuthenticationHandler"/>).</summary>
+    public const string WalletHolder = nameof(WalletHolder);
 }
 
 public sealed class ApiKeyOptions
@@ -287,11 +290,13 @@ public static class ApiKeyAuthenticationExtensions
                 options.ForwardDefaultSelector = context => GatewayAuthentication.SchemeFor(context.Request))
             .AddScheme<AuthenticationSchemeOptions, ApiKeyAuthenticationHandler>(ApiKeyAuthenticationHandler.SchemeName, configureOptions: null)
             .AddScheme<AuthenticationSchemeOptions, ReviewerSessionAuthenticationHandler>(ReviewerSessionAuthenticationHandler.SchemeName, configureOptions: null)
-            .AddScheme<AuthenticationSchemeOptions, MerchantSessionAuthenticationHandler>(MerchantSessionAuthenticationHandler.SchemeName, configureOptions: null);
+            .AddScheme<AuthenticationSchemeOptions, MerchantSessionAuthenticationHandler>(MerchantSessionAuthenticationHandler.SchemeName, configureOptions: null)
+            .AddScheme<AuthenticationSchemeOptions, WalletSessionAuthenticationHandler>(WalletSessionAuthenticationHandler.SchemeName, configureOptions: null);
         services.AddAuthorizationBuilder()
             .AddPolicy(ApiPolicies.Merchant, policy => policy.RequireRole(ApiPolicies.Merchant))
             .AddPolicy(ApiPolicies.MerchantSession, policy => policy.RequireRole(ApiPolicies.MerchantSession))
-            .AddPolicy(ApiPolicies.Reviewer, policy => policy.RequireRole(ApiPolicies.Reviewer));
+            .AddPolicy(ApiPolicies.Reviewer, policy => policy.RequireRole(ApiPolicies.Reviewer))
+            .AddPolicy(ApiPolicies.WalletHolder, policy => policy.RequireRole(ApiPolicies.WalletHolder));
         return services;
     }
 

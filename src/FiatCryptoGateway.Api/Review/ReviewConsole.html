@@ -77,6 +77,7 @@ td button { padding: 4px 10px; font-size: 13px; }
       <a class="tile" href="#merchants"><span class="count" id="count-merchants">0</span><span class="label">Merchants</span><span class="hint" id="hint-merchants"></span></a>
       <div class="tile"><span class="count" id="ledger-state">–</span><span class="label">Ledger</span><span class="hint"></span></div>
       <div class="tile"><span class="count" id="merchants-books-state">–</span><span class="label">Merchants’ books</span><span class="hint" id="hint-merchants-books"></span></div>
+      <div class="tile"><span class="count" id="wallets-books-state">–</span><span class="label">People’s wallets</span><span class="hint" id="hint-wallets-books"></span></div>
       <a class="tile" href="#system"><span class="count" id="count-open">0</span><span class="label">Open problems</span><span class="hint" id="hint-open"></span></a>
       <a class="tile" href="#system"><span class="count" id="backup-state">–</span><span class="label">Last backup</span><span class="hint" id="hint-backup"></span></a>
     </nav>
@@ -882,6 +883,15 @@ td button { padding: 4px 10px; font-size: 13px; }
     books.className = 'count ' + (balances.merchantsAddUp ? 'good' : 'bad');
     const unattributed = balances.unattributedEntries.length;
     byId('hint-merchants-books').textContent = unattributed ? unattributed + (unattributed === 1 ? ' entry belongs' : ' entries belong') + ' to no merchant' : '';
+    // What people's wallets say they hold must be what the ledger says they are owed.
+    const wallets = balances.wallets;
+    const held = byId('wallets-books-state');
+    held.textContent = wallets.addUp ? 'Add up' : 'Do not add up';
+    held.className = 'count ' + (wallets.addUp ? 'good' : 'bad');
+    const amounts = wallets.held.map((amount) => money(amount.amount, amount.asset)).join(', ');
+    byId('hint-wallets-books').textContent = !wallets.addUp
+      ? wallets.differences.length + (wallets.differences.length === 1 ? ' does' : ' do') + ' not match the ledger'
+      : wallets.count ? wallets.count + (wallets.count === 1 ? ' wallet holds ' : ' wallets hold ') + amounts : 'None yet';
   }
 
   // Ages are measured against the server's clock, so a browser with the wrong time still reads right.

@@ -1,5 +1,21 @@
 # Change log
 
+## 2026-12-28 — People's wallets, first step: the balance, its books and the API
+
+The start of an app in which people keep money in one country and spend it in another ([docs/wallet.md](docs/wallet.md)). First come visitors to
+India, with a balance in rupees. Test money and made-up people only; the app's first screen is next.
+
+- **A balance that is always right.** It starts empty, changes only by a numbered movement, never goes below nothing and never above the
+  most it may hold (₹2,00,000, a setting). Two payments at the same moment cannot spend the same money, and a request sent twice is one movement.
+- **Every movement is in the ledger** with exactly its amount: what the company that issues the wallet holds for people, and what they are owed. The
+  database refuses a movement without its entry, an entry without its movement, and any change to either.
+- **An API for the app:** open a test wallet, read it and its statement, add test money, pay a test shop, disconnect
+  (`/v1/sandbox/wallets`, `/v1/wallet`, `/v1/sandbox/wallet`). Its token opens that one wallet and nothing else of the gateway.
+- **Staff see whether the wallets add up.** The console has a tile "People's wallets", and `GET /v1/review/ledger/balances` says more under `wallets`.
+- **Migration 040** adds the schema `wallet`.
+- **Known limits:** whoever has a wallet's token has the wallet, since there is no sign-up yet, and a lost token cannot be replaced; no cards, no
+  exchange rates, no real shops, and no company that issues wallets is connected.
+
 ## 2026-12-28 — M6, fifth part: a new merchant, from invitation to first payment
 
 - **The merchant's page is opened in a real browser on every push.** New tests start the gateway and Chrome, and use the page as a merchant
