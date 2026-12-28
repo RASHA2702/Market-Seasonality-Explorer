@@ -89,6 +89,15 @@ public sealed record LedgerAccount(string Code, AssetId Asset)
     /// the currency of the debt it repays (see <see cref="AccountCodes.SetOffClearing"/>).
     /// </summary>
     public static LedgerAccount SetOffClearing(AssetId asset) => new(AccountCodes.SetOffClearing, asset);
+
+    /// <summary>
+    /// The money of people's wallets, held for them by the licensed company that issued the wallets: an asset only so that it can be
+    /// seen next to what is owed, and never the gateway's to use.
+    /// </summary>
+    public static LedgerAccount WalletFunds(string issuer, AssetId asset) => new($"assets:wallet_funds:{issuer}", asset);
+
+    /// <summary>What people have in their wallets: a liability, never revenue. Each line belongs to a movement of one wallet.</summary>
+    public static LedgerAccount WalletBalances(AssetId asset) => new(AccountCodes.WalletBalances, asset);
 }
 
 public sealed record JournalLine(LedgerAccount Account, EntrySide Side, Money Amount);
@@ -145,6 +154,12 @@ public static class EntryKinds
     /// the quote charged for the network fee is kept, as it is when a transfer is sent.
     /// </summary>
     public const string SettlementClosed = "SETTLEMENT_CLOSED";
+
+    /// <summary>A person added money to their wallet.</summary>
+    public const string WalletMoneyAdded = "WALLET_MONEY_ADDED";
+
+    /// <summary>A person paid a shop out of their wallet.</summary>
+    public const string WalletPayment = "WALLET_PAYMENT";
 }
 
 /// <summary>

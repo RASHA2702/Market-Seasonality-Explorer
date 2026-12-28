@@ -27,4 +27,7 @@ public static class AccountCodes
     /// balances on its own; together they are the gateway's position from turning a debt in rupees into crypto it keeps.
     /// </summary>
     public const string SetOffClearing = "assets:merchant_set_off_clearing";
+
+    /// <summary>What people have in their wallets, which only a movement of a wallet changes (it belongs to no merchant).</summary>
+    public const string WalletBalances = "liabilities:wallet_balances";
 }

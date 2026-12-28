@@ -69,6 +69,12 @@ public static class GatewayServiceCollectionExtensions
             .ValidateOnStart();
         services.AddSingleton<Merchants.MerchantOwnSettings>();
         services.AddSingleton<Merchants.BusinessVerification>();
+
+        // People's wallets, first step: test money only, and no licensed issuer is connected.
+        services.AddSingleton<IValidateOptions<Wallets.WalletOptions>, Wallets.WalletOptionsValidator>();
+        services.AddOptions<Wallets.WalletOptions>().Bind(configuration.GetSection(Wallets.WalletOptions.SectionName)).ValidateOnStart();
+        services.AddSingleton<Wallets.WalletService>();
+
         services.AddSingleton<Ports.ICustomerVolumeSource>(provider => provider.GetRequiredService<Ports.IOrderStore>());
         services.AddSingleton<ComplianceScreeningService>();
         services.AddSingleton(provider => new OnRampProviders(

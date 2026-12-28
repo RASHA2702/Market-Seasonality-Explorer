@@ -1,0 +1,424 @@
+using System.Security.Cryptography;
+using FiatCryptoGateway.Application.Ports;
+using FiatCryptoGateway.Application.Wallets;
+using FiatCryptoGateway.Domain;
+using FiatCryptoGateway.Domain.Assets;
+using FiatCryptoGateway.Domain.Ledger;
+using FiatCryptoGateway.Domain.Wallets;
+using FiatCryptoGateway.Sandbox;
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
+
+namespace FiatCryptoGateway.Persistence.Tests;
+
+/// <summary>
+/// People's wallets on the real database: a movement is saved with its balance and its entry in the books or not at all, only over the balance
+/// it was made from, and once for a request, also when several copies of the gateway are asked at the same moment.
+/// </summary>
+[Collection(SharedPostgres.Name)]
+public sealed class PostgresWalletStoreTests(PostgresFixture fixture)
+{
+    private const string Issuer = "test-issuer";
+    private static readonly CancellationToken None = CancellationToken.None;
+    private static readonly AssetCatalog Catalog = SandboxAssets.CreateCatalog();
+    private static readonly Asset Rupee = Catalog.Get(AssetId.Fiat("INR"));
+    private static readonly Asset Dollar = Catalog.Get(AssetId.Fiat("USD"));
+    private static readonly DateTimeOffset At = new(2061, 3, 1, 9, 30, 0, TimeSpan.Zero);
+
+    [Fact]
+    public async Task AWallet_IsKeptWhole_AndReadByAnotherCopyOfTheGateway()
+    {
+        await using var services = fixture.BuildServices(TimeProvider.System);
+        await using var another = fixture.BuildServices(TimeProvider.System);
+        var at = At.AddTicks(1_234_560); // as fine as the database keeps a time
+        var (wallet, balances, session) = New(at.ToOffset(TimeSpan.FromHours(5.5)), Dollar, Rupee);
+
+        await Store(services).AddAsync(wallet, balances, session, None);
+
+        Assert.All(balances, balance => Assert.Equal(1, balance.Version));
+        var store = Store(another);
+        Assert.Equal(wallet with { OpenedAt = at }, await store.FindAsync(wallet.WalletId, None));
+        var kept = await store.ListBalancesAsync(wallet.WalletId, None);
+        Assert.Equal([(Money.Zero(Rupee), 0, 1), (Money.Zero(Dollar), 0, 1)], kept.Select(balance => (balance.Amount, balance.MovementCount, balance.Version)));
+        Assert.All(kept, balance => Assert.Equal((wallet.WalletId, Issuer), (balance.WalletId, balance.Issuer)));
+        Assert.Equal(session with { OpenedAt = at, ExpiresAt = at.AddDays(30) }, await store.FindSessionAsync(session.TokenSha256, None));
+        Assert.Null(await store.FindAsync(Guid.NewGuid(), None));
+        Assert.Empty(await store.ListBalancesAsync(Guid.NewGuid(), None));
+    }
+
+    [Fact]
+    public async Task AWalletWhoseSessionCannotBeKept_IsNotKeptEither()
+    {
+        await using var services = fixture.BuildServices(TimeProvider.System);
+        var store = Store(services);
+        var (_, _, taken) = await OpenAsync(store, Rupee);
+        var (wallet, balances, session) = New(At, Rupee);
+
+        await Assert.ThrowsAsync<PostgresException>(() => store.AddAsync(wallet, balances, session with { TokenSha256 = taken.TokenSha256 }, None));
+
+        Assert.Null(await store.FindAsync(wallet.WalletId, None));
+        Assert.Empty(await store.ListBalancesAsync(wallet.WalletId, None));
+        Assert.Equal(0, Assert.Single(balances).Version);
+    }
+
+    [Fact]
+    public async Task AMovement_IsSavedWithItsBalanceAndItsEntry()
+    {
+        await using var services = fixture.BuildServices(TimeProvider.System);
+        var store = Store(services);
+        var (wallet, _, _) = await OpenAsync(store, Rupee);
+        var balance = await BalanceAsync(store, wallet);
+
+        var added = await AddAsync(store, balance, 15_000m, "request-1");
+        var paid = balance.Pay(new Money(480.50m, Rupee), "Asha's Tea – Fort", "request-2", At.AddMinutes(1).ToOffset(TimeSpan.FromHours(5.5)));
+        await store.SaveMovementAsync(balance, paid, WalletPostings.For(balance, paid), None);
+
+        Assert.Equal(3, balance.Version); // it can be used for the next movement
+        var kept = await BalanceAsync(store, wallet);
+        Assert.Equal((new Money(14_519.50m, Rupee), 2, 3), (kept.Amount, kept.MovementCount, kept.Version));
+        Assert.Equal(added, await store.FindMovementAsync(wallet.WalletId, "request-1", None));
+        Assert.Equal(paid with { At = At.AddMinutes(1) }, await store.FindMovementAsync(wallet.WalletId, "request-2", None));
+        Assert.Null(await store.FindMovementAsync(wallet.WalletId, "REQUEST-1", None));
+
+        var entry = Assert.Single(await services.GetRequiredService<ILedgerStore>().ListAsync(paid.MovementId, None));
+        Assert.Equal(("WALLET_PAYMENT", new ExternalReference(Issuer, $"sbx_wm_{paid.MovementId:N}", new Money(480.50m, Rupee), At.AddMinutes(1))), (entry.Kind, entry.External));
+        Assert.Equal(
+            [("assets:wallet_funds:test-issuer", EntrySide.Credit, 480.50m), ("liabilities:wallet_balances", EntrySide.Debit, 480.50m)],
+            entry.Lines.OrderBy(line => line.Account.Code, StringComparer.Ordinal).Select(line => (line.Account.Code, line.Side, line.Amount.Amount)));
+        Assert.True((await LineAsync(store, wallet)).AddsUp);
+    }
+
+    [Fact]
+    public async Task AMovementMadeFromAnOlderBalance_ChangesNothing()
+    {
+        await using var services = fixture.BuildServices(TimeProvider.System);
+        var store = Store(services);
+        var (wallet, _, _) = await OpenAsync(store, Rupee);
+        var older = await BalanceAsync(store, wallet);
+        var first = await AddAsync(store, await BalanceAsync(store, wallet), 100m, "request-1");
+
+        await Assert.ThrowsAsync<WalletConcurrencyException>(() => AddAsync(store, older, 50m, "request-2"));
+
+        Assert.Equal(1, older.Version);
+        var kept = await BalanceAsync(store, wallet);
+        Assert.Equal((new Money(100m, Rupee), 1, 2), (kept.Amount, kept.MovementCount, kept.Version));
+        Assert.Equal([first], await store.ListMovementsAsync(wallet.WalletId, Rupee.Id, null, 10, None));
+        Assert.Equal(new WalletBooksLine(wallet.WalletId, Rupee.Id, 100m, 100m), await LineAsync(store, wallet));
+
+        var nobodys = WalletBalance.Open(Guid.NewGuid(), Issuer, Rupee);
+        await Assert.ThrowsAsync<WalletConcurrencyException>(() => AddAsync(store, nobodys, 50m, "request-3"));
+    }
+
+    [Fact]
+    public async Task ARequest_MakesOneMovementOfAWallet_WhicheverBalanceItWasFor()
+    {
+        await using var services = fixture.BuildServices(TimeProvider.System);
+        var store = Store(services);
+        var (wallet, _, _) = await OpenAsync(store, Rupee, Dollar);
+        var (another, _, _) = await OpenAsync(store, Rupee);
+        var first = await AddAsync(store, await BalanceAsync(store, wallet), 100m, "request-1");
+        var dollars = (await store.ListBalancesAsync(wallet.WalletId, None))[1];
+
+        await Assert.ThrowsAsync<WalletConcurrencyException>(() => AddAsync(store, dollars, 5m, "request-1"));
+
+        Assert.Equal((Money.Zero(Dollar), 1), ((await store.ListBalancesAsync(wallet.WalletId, None))[1].Amount, dollars.Version));
+        var others = await AddAsync(store, await BalanceAsync(store, another), 7m, "request-1"); // somebody else's request is another one
+        Assert.Equal(first, await store.FindMovementAsync(wallet.WalletId, "request-1", None));
+        Assert.Equal(others, await store.FindMovementAsync(another.WalletId, "request-1", None));
+    }
+
+    [Fact]
+    public async Task WhatTheDatabaseRefuses_IsNotTakenForAnotherMovement()
+    {
+        await using var services = fixture.BuildServices(TimeProvider.System);
+        var store = Store(services);
+        var (wallet, _, _) = await OpenAsync(store, Rupee);
+        var balance = await BalanceAsync(store, wallet);
+        var movement = balance.Add(new Money(100m, Rupee), new Money(1_000m, Rupee), "Test money", "request-1", At);
+        var less = movement with { Amount = new Money(99m, Rupee) };
+
+        // The books would say 99 where the balance says 100.
+        var refusal = await Assert.ThrowsAsync<PostgresException>(() => store.SaveMovementAsync(balance, movement, WalletPostings.For(balance, less), None));
+
+        Assert.Equal("WA004", refusal.SqlState);
+        await AssertNothingWasKeptAsync();
+
+        // A movement that cannot be right by itself, and one with an identifier that another movement already has.
+        var nameless = movement with { Description = " " };
+        refusal = await Assert.ThrowsAsync<PostgresException>(() => store.SaveMovementAsync(balance, nameless, WalletPostings.For(balance, nameless), None));
+        Assert.Equal("23514", refusal.SqlState);
+        await AssertNothingWasKeptAsync();
+        var (another, _, _) = await OpenAsync(store, Rupee);
+        var made = await AddAsync(store, await BalanceAsync(store, another), 5m, "request-1");
+        var same = movement with { MovementId = made.MovementId };
+        refusal = await Assert.ThrowsAsync<PostgresException>(() => store.SaveMovementAsync(balance, same, WalletPostings.For(balance, same), None));
+        Assert.Equal("movement_pkey", refusal.ConstraintName);
+        await AssertNothingWasKeptAsync();
+
+        async Task AssertNothingWasKeptAsync()
+        {
+            Assert.Equal(1, balance.Version);
+            var kept = await BalanceAsync(store, wallet);
+            Assert.Equal((Money.Zero(Rupee), 0, 1), (kept.Amount, kept.MovementCount, kept.Version));
+            Assert.Null(await store.FindMovementAsync(wallet.WalletId, "request-1", None));
+        }
+    }
+
+    [Fact]
+    public async Task Movements_AreListedLatestFirst_OnePageAfterAnother()
+    {
+        await using var services = fixture.BuildServices(TimeProvider.System);
+        var store = Store(services);
+        var (wallet, _, _) = await OpenAsync(store, Rupee, Dollar);
+        var (another, _, _) = await OpenAsync(store, Rupee);
+        await AddAsync(store, await BalanceAsync(store, another), 7m, "request-1");
+        await AddAsync(store, (await store.ListBalancesAsync(wallet.WalletId, None))[1], 7m, "request-usd");
+        var balance = await BalanceAsync(store, wallet);
+        var made = new List<WalletMovement>();
+        for (var request = 1; request <= 5; request++)
+        {
+            made.Insert(0, await AddAsync(store, balance, request, $"request-{request}"));
+        }
+
+        Assert.Equal(made, await PageAsync(before: null, limit: 10));
+        Assert.Equal(made[..2], await PageAsync(before: null, limit: 2));
+        Assert.Equal(made[2..4], await PageAsync(before: 4, limit: 2));
+        Assert.Equal(made[4..], await PageAsync(before: 2, limit: 2));
+        Assert.Empty(await PageAsync(before: 1, limit: 2));
+
+        Task<IReadOnlyList<WalletMovement>> PageAsync(int? before, int limit) => store.ListMovementsAsync(wallet.WalletId, Rupee.Id, before, limit, None);
+    }
+
+    [Fact]
+    public async Task ASession_IsFoundByTheHashOfItsToken_AndEndsOnce()
+    {
+        await using var services = fixture.BuildServices(TimeProvider.System);
+        var store = Store(services);
+        var (_, _, session) = await OpenAsync(store, Rupee);
+        var (_, _, another) = await OpenAsync(store, Rupee);
+        Assert.Null(await store.FindSessionAsync(NewHash(), None));
+
+        await store.EndSessionAsync(session.SessionId, At.AddDays(1).ToOffset(TimeSpan.FromHours(-5)), None);
+        await store.EndSessionAsync(session.SessionId, At.AddDays(2), None);
+
+        Assert.Equal(session with { EndedAt = At.AddDays(1) }, await store.FindSessionAsync(session.TokenSha256, None));
+        Assert.Equal(another, await store.FindSessionAsync(another.TokenSha256, None));
+    }
+
+    [Fact]
+    public async Task ManyPaymentsAtOnce_NeverSpendMoreThanThereIs()
+    {
+        await using var one = fixture.BuildServices(time: null);
+        await using var two = fixture.BuildServices(time: null);
+        var services = new[] { one.GetRequiredService<WalletService>(), two.GetRequiredService<WalletService>() };
+        var wallet = (await services[0].OpenAsync(None)).View.Wallet;
+        await services[0].AddMoneyAsync(wallet.WalletId, 100m, "Test money", "request-money", None);
+
+        // Twelve payments of 30 out of 100, asked for at the same moment from two copies of the gateway: three fit.
+        var answers = await Task.WhenAll(Enumerable.Range(1, 12).Select(async request =>
+        {
+            try
+            {
+                await services[request % 2].PayAsync(wallet.WalletId, 30m, "Asha's Tea", $"request-{request}", None);
+                return "PAID";
+            }
+            catch (GatewayRuleException refusal)
+            {
+                return refusal.Code;
+            }
+        }));
+
+        Assert.Equal((3, 9), (answers.Count(answer => answer == "PAID"), answers.Count(answer => answer == "NOT_ENOUGH_MONEY")));
+        var store = Store(one);
+        Assert.Equal((new Money(10m, Rupee), 4), ((await BalanceAsync(store, wallet)).Amount, (await BalanceAsync(store, wallet)).MovementCount));
+        Assert.Equal([10m, 40m, 70m, 100m], (await store.ListMovementsAsync(wallet.WalletId, Rupee.Id, null, 100, None)).Select(movement => movement.BalanceAfter.Amount));
+        Assert.Equal(new WalletBooksLine(wallet.WalletId, Rupee.Id, 10m, 10m), await LineAsync(store, wallet));
+    }
+
+    [Fact]
+    public async Task TwoMovementsMadeFromTheSameAmountAtOnce_AreNeverBothKept_WhateverTheCodeDoes()
+    {
+        await using var services = fixture.BuildServices(TimeProvider.System);
+        var store = Store(services);
+        var (wallet, _, _) = await OpenAsync(store, Rupee);
+        await AddAsync(store, await BalanceAsync(store, wallet), 100m, "request-1");
+
+        // Both pay all there is and look at no version, as code with a mistake in it would. The second is made while the first is not saved
+        // yet, so it waits for the first.
+        await using var one = await ConnectAsync();
+        await using var two = await ConnectAsync();
+        await using var first = await one.BeginTransactionAsync();
+        await using var second = await two.BeginTransactionAsync();
+        await ExecuteAsync(one, Payment("request-2"));
+        var waiting = ExecuteAsync(two, Payment("request-3"));
+        await UntilItWaitsAsync(two.ProcessID);
+        await first.CommitAsync();
+
+        var refusal = await Assert.ThrowsAsync<PostgresException>(() => waiting);
+        Assert.Equal("ux_movement_number", refusal.ConstraintName);
+        await second.RollbackAsync();
+        Assert.Equal((Money.Zero(Rupee), 2), ((await BalanceAsync(store, wallet)).Amount, (await BalanceAsync(store, wallet)).MovementCount));
+        Assert.Equal(new WalletBooksLine(wallet.WalletId, Rupee.Id, 0m, 0m), await LineAsync(store, wallet));
+
+        string Payment(string request)
+        {
+            var (movement, entry) = (Guid.NewGuid(), Guid.NewGuid());
+            return $"""
+                INSERT INTO wallet.movement (movement_id, wallet_id, asset_key, number, kind, change, balance_after, description, request_id, occurred_at)
+                VALUES ('{movement}', '{wallet.WalletId}', 'INR', 2, 'PAYMENT', -100, 0, 'Asha''s Tea', '{request}', '2061-03-01T10:00:00Z');
+                INSERT INTO ledger.journal_entry (entry_id, kind, order_id, posted_at) VALUES ('{entry}', 'TEST', '{movement}', '2061-03-01T10:00:00Z');
+                INSERT INTO ledger.journal_line (entry_id, line_number, account_code, asset_key, side, amount)
+                VALUES ('{entry}', 1, 'liabilities:wallet_balances', 'INR', 'DEBIT', 100), ('{entry}', 2, 'assets:wallet_funds:test-issuer', 'INR', 'CREDIT', 100);
+                UPDATE wallet.balance SET amount = 0, movement_count = 2, row_version = row_version + 1 WHERE wallet_id = '{wallet.WalletId}'
+                """;
+        }
+    }
+
+    [Fact]
+    public async Task TheSameRequestManyTimesAtOnce_IsDoneOnce()
+    {
+        await using var one = fixture.BuildServices(time: null);
+        await using var two = fixture.BuildServices(time: null);
+        var services = new[] { one.GetRequiredService<WalletService>(), two.GetRequiredService<WalletService>() };
+        var wallet = (await services[0].OpenAsync(None)).View.Wallet;
+        await services[0].AddMoneyAsync(wallet.WalletId, 100m, "Test money", "request-money", None);
+
+        var answers = await Task.WhenAll(Enumerable.Range(1, 10).Select(copy =>
+            services[copy % 2].PayAsync(wallet.WalletId, 30m, "Asha's Tea", "request-1", None)));
+
+        Assert.Single(answers, answer => !answer.MadeBefore);
+        Assert.Single(answers.Select(answer => answer.Movement).Distinct());
+        Assert.Equal(new Money(70m, Rupee), (await BalanceAsync(Store(one), wallet)).Amount);
+    }
+
+    [Fact]
+    public async Task WhatDoesNotAddUp_IsShownToStaff()
+    {
+        await using var services = fixture.BuildServices(TimeProvider.System);
+        var store = Store(services);
+        var (later, _, _) = await OpenAsync(store, At.AddYears(1).AddMinutes(1), Rupee);
+        var (wallet, _, _) = await OpenAsync(store, At.AddYears(1), Rupee, Dollar);
+        await AddAsync(store, await BalanceAsync(store, wallet), 60m, "request-1");
+        await AddAsync(store, (await store.ListBalancesAsync(wallet.WalletId, None))[1], 3m, "request-2");
+
+        // Other tests leave wallets too, all of them opened earlier.
+        var lines = await store.ReadBooksAsync(None);
+        Assert.Equal(
+            [
+                new WalletBooksLine(wallet.WalletId, Rupee.Id, 60m, 60m),
+                new WalletBooksLine(wallet.WalletId, Dollar.Id, 3m, 3m),
+                new WalletBooksLine(later.WalletId, Rupee.Id, 0m, 0m),
+            ],
+            lines.TakeLast(3));
+        Assert.All(lines, line => Assert.True(line.AddsUp));
+
+        // The database refuses all of this. So its rules are switched off for a moment, to see what staff would be shown.
+        var stray = Guid.NewGuid();
+        await WithoutRulesAsync(
+            $"UPDATE wallet.balance SET amount = 61 WHERE wallet_id = '{wallet.WalletId}' AND asset_key = 'INR'",
+            $"""
+            INSERT INTO ledger.journal_entry (entry_id, kind, order_id, posted_at) VALUES ('{stray}', 'TEST', NULL, '2061-03-01T00:00:00Z');
+            INSERT INTO ledger.journal_line (entry_id, line_number, account_code, asset_key, side, amount)
+            VALUES ('{stray}', 1, 'assets:wallet_funds:test-issuer', 'INR', 'DEBIT', 5), ('{stray}', 2, 'liabilities:wallet_balances', 'INR', 'CREDIT', 5),
+                   ('{stray}', 3, 'liabilities:wallet_balances', 'USD', 'DEBIT', 2), ('{stray}', 4, 'liabilities:wallet_balances', 'USD', 'CREDIT', 2)
+            """);
+        try
+        {
+            lines = await store.ReadBooksAsync(None);
+        }
+        finally
+        {
+            await WithoutRulesAsync(
+                $"UPDATE wallet.balance SET amount = 60 WHERE wallet_id = '{wallet.WalletId}' AND asset_key = 'INR'",
+                $"DELETE FROM ledger.journal_line WHERE entry_id = '{stray}'; DELETE FROM ledger.journal_entry WHERE entry_id = '{stray}'");
+        }
+
+        Assert.Equal(
+            [new WalletBooksLine(wallet.WalletId, Rupee.Id, 61m, 60m), new WalletBooksLine(null, Rupee.Id, 0m, 5m)],
+            lines.Where(line => !line.AddsUp));
+        Assert.Null(lines[^1].WalletId); // what belongs to nobody comes last, and only what does not come to nothing
+        Assert.Single(lines, line => line.WalletId is null);
+        Assert.All(await store.ReadBooksAsync(None), line => Assert.True(line.AddsUp));
+    }
+
+    private static IWalletStore Store(IServiceProvider services)
+    {
+        var store = services.GetRequiredService<IWalletStore>();
+        Assert.Equal("PostgresWalletStore", store.GetType().Name);
+        return store;
+    }
+
+    private static string NewHash() => Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
+
+    private static (PersonalWallet Wallet, IReadOnlyList<WalletBalance> Balances, WalletSession Session) New(DateTimeOffset at, params Asset[] currencies)
+    {
+        var wallet = new PersonalWallet(Guid.NewGuid(), "Test visitor 0001", at);
+        return (
+            wallet,
+            [.. currencies.Select(currency => WalletBalance.Open(wallet.WalletId, Issuer, currency))],
+            new WalletSession(Guid.NewGuid(), NewHash(), wallet.WalletId, at, at.AddDays(30), EndedAt: null));
+    }
+
+    private static Task<(PersonalWallet Wallet, IReadOnlyList<WalletBalance> Balances, WalletSession Session)> OpenAsync(
+        IWalletStore store, params Asset[] currencies) => OpenAsync(store, At, currencies);
+
+    private static async Task<(PersonalWallet Wallet, IReadOnlyList<WalletBalance> Balances, WalletSession Session)> OpenAsync(
+        IWalletStore store, DateTimeOffset at, params Asset[] currencies)
+    {
+        var opened = New(at, currencies);
+        await store.AddAsync(opened.Wallet, opened.Balances, opened.Session, None);
+        return opened;
+    }
+
+    /// <summary>The wallet's balance in rupees, as it is kept.</summary>
+    private static async Task<WalletBalance> BalanceAsync(IWalletStore store, PersonalWallet wallet) =>
+        (await store.ListBalancesAsync(wallet.WalletId, None)).Single(balance => balance.Amount.Asset == Rupee);
+
+    private static async Task<WalletBooksLine> LineAsync(IWalletStore store, PersonalWallet wallet) =>
+        Assert.Single(await store.ReadBooksAsync(None), line => line.WalletId == wallet.WalletId);
+
+    private static async Task<WalletMovement> AddAsync(IWalletStore store, WalletBalance balance, decimal amount, string request)
+    {
+        var currency = balance.Amount.Asset;
+        var movement = balance.Add(new Money(amount, currency), new Money(100_000m, currency), "Test money", request, At);
+        await store.SaveMovementAsync(balance, movement, WalletPostings.For(balance, movement), None);
+        return movement;
+    }
+
+    private static async Task ExecuteAsync(NpgsqlConnection connection, string statements)
+    {
+        await using var command = new NpgsqlCommand(statements, connection);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private async Task<NpgsqlConnection> ConnectAsync()
+    {
+        var connection = new NpgsqlConnection(fixture.ConnectionString);
+        await connection.OpenAsync();
+        return connection;
+    }
+
+    private async Task UntilItWaitsAsync(int process)
+    {
+        await using var connection = await ConnectAsync();
+        await using var command = new NpgsqlCommand("SELECT count(*) FROM pg_stat_activity WHERE pid = @process AND wait_event_type = 'Lock'", connection);
+        command.Parameters.AddWithValue("process", process);
+        for (var tries = 0; await command.ExecuteScalarAsync() is not 1L; tries++)
+        {
+            Assert.True(tries < 500, "The second payment does not wait for the first.");
+            await Task.Delay(20);
+        }
+    }
+
+    private async Task WithoutRulesAsync(params string[] statements)
+    {
+        await using var connection = await ConnectAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        foreach (var statement in statements.Prepend("SET LOCAL session_replication_role = replica"))
+        {
+            await ExecuteAsync(connection, statement);
+        }
+
+        await transaction.CommitAsync();
+    }
+}
