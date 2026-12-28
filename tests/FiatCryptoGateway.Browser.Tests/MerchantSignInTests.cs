@@ -111,7 +111,7 @@ public sealed partial class MerchantSignInTests(GatewayInChrome chrome) : IClass
     public Task SigningOut_ForgetsEverything_EvenWhatComesAfterwards() => chrome.VisitAsync(async it =>
     {
         var paid = await it.Merchant.PaidOrderAsync();
-        await LookAndTypeEverywhereAsync(it, paid.OrderId);
+        var disputed = await LookAndTypeEverywhereAsync(it, paid.OrderId);
 
         // A new key is asked for, and its answer is still on its way.
         var answer = await it.HoldNextAnswerAsync("/v1/account/keys", "POST");
@@ -135,6 +135,12 @@ public sealed partial class MerchantSignInTests(GatewayInChrome chrome) : IClass
         await it.WaitAsync();
         await it.ShowsAsync("#sign-in");
         Assert.DoesNotMatch(OfTheMerchant(), await it.LeftAsync());
+
+        // Not even what was written about a dispute and not sent is there for whoever signs in next.
+        await it.SignInAsync();
+        await it.ShowsAsync("#account");
+        await it.PaymentAsync(disputed);
+        await it.HoldsAsync("#dispute-answer", "");
     });
 
     [Fact]
@@ -184,8 +190,32 @@ public sealed partial class MerchantSignInTests(GatewayInChrome chrome) : IClass
         });
     }
 
-    /// <summary>Looks at every place, and leaves something typed in the forms and a question open on this payment.</summary>
-    private static async Task LookAndTypeEverywhereAsync(MerchantVisit it, Guid paid)
+    [Fact]
+    public Task WhatThePageAsksFor_GoesWithoutCookies_AndIsNeverAnsweredFromTheBrowsersMemory() => chrome.VisitAsync(async it =>
+    {
+        // Something else at this address has left a cookie in the browser, which would send it along by itself.
+        await it.Page.Context.AddCookiesAsync([new() { Name = "left", Value = "by-another-page", Url = chrome.Address.ToString() }]);
+        var plain = await it.HeadersAsync("/health", () => it.Page.EvaluateAsync("() => fetch('/health').then(() => null)"));
+        Assert.Equal("left=by-another-page", plain["cookie"]);
+
+        foreach (var (path, ask) in new (string, Func<Task>)[]
+        {
+            ("/v1/account/payments", () => it.GoAsync("#payments", "payments")),
+            ("/v1/account/sign-out", () => it.At("#sign-out").ClickAsync()),
+        })
+        {
+            var headers = await it.HeadersAsync(path, ask);
+            Assert.StartsWith("Bearer ", headers["authorization"], StringComparison.Ordinal);
+            Assert.DoesNotContain("cookie", headers.Keys);
+            Assert.Equal("no-cache", headers["cache-control"]);
+        }
+    });
+
+    /// <summary>
+    /// Looks at every place, and leaves something typed in the forms and a question open on this payment. Returns another payment, whose
+    /// dispute has an answer that was written and not sent.
+    /// </summary>
+    private static async Task<Guid> LookAndTypeEverywhereAsync(MerchantVisit it, Guid paid)
     {
         await it.Merchant.RefundAsync(paid, 100m);
         var disputed = await it.Merchant.PaidOrderAsync("5000.00");
@@ -205,6 +235,7 @@ public sealed partial class MerchantSignInTests(GatewayInChrome chrome) : IClass
         await it.At("#refund-reason").FillAsync("secret words");
         await it.At("#refund-form button[type=submit]").ClickAsync();
         await it.ShowsAsync("#refund-form .question");
+        return disputed.OrderId;
     }
 
     [GeneratedRegex("Globex|cust_|₹|10,000|77\\.00|Visa|0x|Item returned|secret words|gwk_|Ethereum|USDC|2026")]

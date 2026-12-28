@@ -79,6 +79,11 @@ public sealed class MerchantRefundTests(GatewayInChrome chrome) : IClassFixture<
         await it.ReadsAsync(Problem, Unclear);
         await it.HoldsAsync("#refund-amount", "1000");
 
+        await it.BusyNextAsync($"/v1/account/payments/{paid.OrderId}/refunds"); // the gateway has not finished what it was asked first
+        await it.At(Send).ClickAsync();
+        await it.SureAsync(Form);
+        await it.ReadsAsync(Problem, Unclear);
+
         await it.At(Send).ClickAsync();
         await it.SureAsync(Form);
         await it.ReadsAsync(Said, "₹1,000.00 was refunded to customer cust_verified.");
@@ -91,9 +96,10 @@ public sealed class MerchantRefundTests(GatewayInChrome chrome) : IClassFixture<
         await it.SureAsync(Form);
         await it.CountsAsync(Made, 2);
         var sent = keys.ToArray();
-        Assert.Equal(3, sent.Length);
+        Assert.Equal(4, sent.Length);
         Assert.Equal(sent[0], sent[1]);
-        Assert.NotEqual(sent[1], sent[2]);
+        Assert.Equal(sent[1], sent[2]);
+        Assert.NotEqual(sent[2], sent[3]);
         var kept = await it.Merchant.Server.GetFromJsonAsync<RefundResponse[]>($"/v1/orders/{paid.OrderId}/refunds");
         Assert.Equal(["1000.00", "1000.00"], kept!.Select(refund => refund.Amount));
     });

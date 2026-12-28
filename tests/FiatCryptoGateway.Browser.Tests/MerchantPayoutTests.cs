@@ -91,8 +91,9 @@ public sealed class MerchantPayoutTests(GatewayInChrome chrome) : IClassFixture<
 
         await it.CountsAsync(Wallets + Item + " .badge.ok", 4);
 
-        // Whoever comes back starts anew.
+        // Whoever adds another one, or comes back, starts anew.
         await it.At("#wallets-add summary").ClickAsync();
+        await it.HoldsAsync("#wallet-address", "");
         await it.HoldsAsync("#wallet-label", "");
         await it.At("#wallet-address").FillAsync("0x123");
         await it.PressAsync("home");

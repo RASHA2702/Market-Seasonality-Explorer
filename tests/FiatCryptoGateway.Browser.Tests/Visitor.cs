@@ -98,6 +98,10 @@ internal partial class Visitor
         }
     }
 
+    /// <summary>What the browser sends along with the request for this path that <paramref name="ask"/> leads to.</summary>
+    public async Task<IReadOnlyDictionary<string, string>> HeadersAsync(string path, Func<Task> ask) =>
+        await (await Page.RunAndWaitForRequestAsync(ask, request => PathOf(request.Url).StartsWith(path, StringComparison.Ordinal))).AllHeadersAsync();
+
     // ---- What happens on the way between the page and the gateway.
 
     /// <summary>Changes the gateway's next answer to a request for this path before the page gets it.</summary>
@@ -115,6 +119,14 @@ internal partial class Visitor
         await route.FetchAsync();
         await route.AbortAsync();
     });
+
+    /// <summary>The gateway says next that it is still busy with the same request, sent before.</summary>
+    public Task BusyNextAsync(string path) => NextAsync(path, route => route.FulfillAsync(new()
+    {
+        Status = 409,
+        ContentType = "application/json",
+        Body = """{"error":{"code":"REQUEST_IN_PROGRESS","message":"A request with this Idempotency-Key is still running."}}""",
+    }));
 
     /// <summary>Holds the gateway's next answer back until the test lets it go.</summary>
     public async Task<HeldAnswer> HoldNextAnswerAsync(string path, string method = "GET")

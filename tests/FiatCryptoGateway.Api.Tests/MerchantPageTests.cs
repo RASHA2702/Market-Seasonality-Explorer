@@ -708,10 +708,10 @@ public sealed partial class MerchantPageTests(GatewayApiFactory factory) : IClas
             "byId('shown').inert = true;",
             "await refresh();");
 
-        // An answer that comes after a later question is dropped: in a view, in a list that grows, and once the session is over.
+        // An answer that comes after a later question is dropped, in a view and in a list that grows. One that comes after the session is over
+        // does not get this far: the session drops it.
         InOrder(Function(page, "async function refresh() {"), "const turn = ++asked;", "await Promise.all(", "if (turn !== asked) { return; }", "renderStatus(account);", "views[name].render(data, account);");
         InOrder(Function(page, "function inParts(name, { ask, items, after, row, none }) {"), "const turn = asked;", "const page = await ask(", "if (turn === asked) { add(page); }");
-        InOrder(Function(page, "function signedOut(message) {"), "own = nothing();", "asked++;");
 
         // Whoever signs out leaves no payment in the address for the next person.
         InOrder(page, "byId('sign-out').addEventListener('click', () => {", "history.replaceState(null, '', location.pathname);", "session.end('Signed out.');");
