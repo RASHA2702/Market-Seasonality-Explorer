@@ -22,7 +22,7 @@ Sandbox only:** the wallets hold made-up money of made-up people, and nothing he
 
 | Part | What it does |
 |---|---|
-| The app | Its first screen, on Linux and in a browser: what is in the wallet, the latest movements, adding test money and paying a test shop. Every screen says that nothing here is real. |
+| The app | Its first screen, on Linux and in a browser, which gets it from the gateway: what is in the wallet, the latest movements, adding test money and paying a test shop. Every screen says that nothing here is real. |
 | A test wallet | One press or one request opens one. The gateway makes up the holder's name, so that nobody enters a real one before the rules for keeping it are settled. |
 | The balance | In rupees. It starts empty, changes only by a movement, and never goes below nothing. At most ₹2,00,000 fits in a wallet (a setting). |
 | Movements | Money added and shops paid, numbered 1, 2, 3 without a gap. They are never changed or deleted. |
@@ -32,11 +32,10 @@ Sandbox only:** the wallets hold made-up money of made-up people, and nothing he
 
 ## Try it
 
-Start the gateway as in [Run it locally](../README.md#run-it-locally).
+**In a browser:** start the gateway [in containers](../README.md#run-it-in-containers-behind-https), whose image has the app in it, and open
+<https://localhost/wallet/>. [app/README.md](../app/README.md) says how to get the app in a browser without containers, and on Linux as a program of its own.
 
-**With the app** on Linux: [app/README.md](../app/README.md) says what it needs.
-
-**Without the app,** by asking for what its buttons ask for: open a test wallet. The answer has the `token` that opens it from now on, for 30
+**Without the app,** by asking for what its buttons ask for: start the gateway as in [Run it locally](../README.md#run-it-locally) and open a test wallet. The answer has the `token` that opens it from now on, for 30
 days; it is shown this once:
 
 ```bash
@@ -84,6 +83,7 @@ may be asked again with the same key. `WALLET_BUSY` (503) means that too much ha
 | `Gateway__Wallet__Currency` | `INR` | The currency a wallet holds, one the gateway supports. |
 | `Gateway__Wallet__MostItMayHold` | `200000` | The most a wallet may hold at any time, in that currency. |
 | `Gateway__Wallet__SessionDays` | `30` | How many days an app stays connected to a wallet, 1 to 365. |
+| `Gateway__Wallet__AppFolder` | empty | Where the app for browsers was built (`app/build/web`), for a gateway that is not in a container. Empty means the folder `wallet-app` beside the gateway's own files, where the container image has it. Without the app, `/wallet/` answers 404 and everything else works. |
 | `Gateway__Wallet__SandboxRequestsPerMinute` | `30` | How often a minute one network address may open a test wallet, add test money or pay a test shop, 1 to 1,000 (then `TOO_MANY_REQUESTS`, 429). |
 
 The gateway does not start with a setting that makes no sense. The ₹2,00,000 is my reading of today's monthly limit for visitors' wallets,
@@ -111,13 +111,17 @@ used here as the most one may hold; the lawyer and the issuer decide the real li
 - **The app decides nothing.** It shows what the gateway says and reads the wallet again after every movement. If no answer comes to a payment, it
   says that it does not know, and lets a person only try the same one again, with the same key. It keeps the token in memory only, and asks
   nobody but the gateway: no font, no script and no report goes anywhere else. More is in [app/README.md](../app/README.md).
+- **A browser gets the app from the gateway,** at `/wallet/`, and so from the same address as everything the app asks for. The gateway gives out the app's own files
+  and nothing else in their folder. It tells the browser that the page may run only the gateway's scripts, talk only to the gateway, and never be shown inside another
+  site's page. The proxy sends the app compressed, about 3 MB the first time; after that the browser only asks whether it is still the same.
 - **It is not a merchant's settlement wallet.** That is an address for crypto. The two share the word and nothing else.
 
 ## Known limits
 
 - Whoever has the token has the wallet. There is no sign-up, no PIN and no way back to a wallet whose token is lost. So the app cannot open a
   wallet again after it was closed, and says so before anybody opens one.
-- The app is there for Linux, and for browsers once the gateway serves it. It has no name of its own yet and speaks only English.
+- The app is there for Linux and for browsers. It has no name of its own yet and speaks only English. Every push is tried in Chrome; Safari and Firefox have not
+  been tried yet.
 - Money comes from nowhere and goes to no real shop.
 - One currency, and one limit: what a wallet may hold at any time. What may be added in a month comes with adding money by card.
 - Nothing can be sent back yet, neither by a shop nor to the card.
@@ -125,8 +129,7 @@ used here as the most one may hold; the lawyer and the issuer decide the real li
 
 ## What comes next
 
-1. **This step:** the balance and its books, and the app's first screen on Linux and the web. What is left is that the gateway serves the app to
-   browsers.
+1. **Done:** the balance and its books, and the app's first screen on Linux and the web.
 2. Signing up: the person, passport and visa details, a check by staff, signing in, and a button that freezes the wallet.
 3. Adding money with a foreign test card, with the rate and the fee shown first, and sending back what is left.
 4. Paying a shop by its code, with a PIN, a receipt and refunds by the shop. The app for Android comes here.

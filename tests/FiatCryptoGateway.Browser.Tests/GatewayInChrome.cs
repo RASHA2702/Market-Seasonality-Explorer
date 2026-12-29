@@ -1,6 +1,7 @@
 using System.Net;
 using FiatCryptoGateway.Api.Tests;
 using FiatCryptoGateway.Application.Checkout;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -26,7 +27,12 @@ public sealed class GatewayInChrome : IAsyncLifetime, IDisposable
 
     static GatewayInChrome() => Assertions.SetDefaultExpectTimeout(PatienceMs);
 
-    public WebApplicationFactory<Program> Host => _gateway.Host;
+    public GatewayInChrome() => Host = _gateway.Host.WithWebHostBuilder(builder => builder.UseSetting("Gateway:Wallet:AppFolder", WalletApp ?? ""));
+
+    /// <summary>Where the wallet's app for browsers was built in this copy of the project, if it was.</summary>
+    public static string? WalletApp { get; } = FindWalletApp();
+
+    public WebApplicationFactory<Program> Host { get; }
 
     public ManualTimeProvider Time => _gateway.Time;
 
@@ -92,6 +98,20 @@ public sealed class GatewayInChrome : IAsyncLifetime, IDisposable
         browser.SetDefaultTimeout(PatienceMs);
         await browser.Clock.InstallAsync(new() { TimeDate = Time.GetUtcNow().UtcDateTime });
         return browser;
+    }
+
+    private static string? FindWalletApp()
+    {
+        for (var folder = new DirectoryInfo(AppContext.BaseDirectory); folder is not null; folder = folder.Parent)
+        {
+            var app = Path.Combine(folder.FullName, "app", "build", "web");
+            if (File.Exists(Path.Combine(app, "index.html")))
+            {
+                return app;
+            }
+        }
+
+        return null;
     }
 
     private static async Task<IBrowser> StartAsync(IPlaywright playwright)

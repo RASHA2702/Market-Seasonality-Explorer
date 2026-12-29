@@ -16,6 +16,7 @@ var app = builder.Build();
 
 // First, so the rate limits and logs see the client's address rather than the proxy's.
 app.UseForwardedHeaders();
+app.UseWalletApp();
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseRateLimiter();

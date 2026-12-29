@@ -12,6 +12,7 @@
 .tile .count { display: block; font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .tile .label { display: block; color: var(--muted); font-size: 13px; }
 .tile .hint { display: block; color: var(--danger); font-size: 12px; font-weight: 600; min-height: 18px; }
+.tile .hint.calm { color: var(--muted); font-weight: 400; }
 .tile.attention { border-color: var(--warn); }
 .tile .count.good { color: var(--ok); }
 .tile .count.bad { color: var(--danger); }
@@ -889,7 +890,9 @@ td button { padding: 4px 10px; font-size: 13px; }
     held.textContent = wallets.addUp ? 'Add up' : 'Do not add up';
     held.className = 'count ' + (wallets.addUp ? 'good' : 'bad');
     const amounts = wallets.held.map((amount) => money(amount.amount, amount.asset)).join(', ');
-    byId('hint-wallets-books').textContent = !wallets.addUp
+    const hint = byId('hint-wallets-books');
+    hint.className = wallets.addUp ? 'hint calm' : 'hint';
+    hint.textContent = !wallets.addUp
       ? wallets.differences.length + (wallets.differences.length === 1 ? ' does' : ' do') + ' not match the ledger'
       : wallets.count ? wallets.count + (wallets.count === 1 ? ' wallet holds ' : ' wallets hold ') + amounts : 'None yet';
   }

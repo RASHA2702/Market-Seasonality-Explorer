@@ -1,4 +1,4 @@
-# Only what the API image needs goes to the build: src/, db/migrations/ and the build settings.
+# Only what the API image needs goes to the build: src/, db/migrations/, the build settings, and the wallet's app.
 **/bin/
 **/obj/
 **/TestResults/
@@ -12,6 +12,10 @@ docs/
 tests/
 deploy/
 db/tests/
+app/.dart_tool/
+app/build/
+app/linux/
+app/test/
 # Local settings and secrets never enter an image.
 .env
 .env.*

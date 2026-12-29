@@ -49,6 +49,28 @@ if grep -qi '^server:' "$work/headers.txt"; then failed "the proxy names its sof
 grep -q '^HTTP/[0-9.]* 200' "$work/headers.txt" || failed "the console did not answer from this machine"
 passed "security headers are set, and the console answers from a private network"
 
+# The wallet's app for browsers comes from the same address, under rules of its own for what its page may use. It is a few
+# megabytes, so it is sent compressed, and only once: after that a browser is told that it is still the same.
+https --dump-header "$work/headers.txt" --output "$work/app.html" "$base/wallet/"
+grep -q '^HTTP/[0-9.]* 200' "$work/headers.txt" || failed "the wallet's app did not answer"
+grep -q '<title>Test wallet</title>' "$work/app.html" || failed "what answers at /wallet/ is not the wallet's app"
+grep -qi "^content-security-policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval';" "$work/headers.txt" ||
+  failed "the wallet's app lost its content security policy"
+https --location --output "$work/led.html" "$base/wallet"
+cmp -s "$work/led.html" "$work/app.html" || failed "$base/wallet does not lead to the wallet's app"
+app="$base/wallet/main.dart.wasm"
+plain=$(https --output "$work/app.wasm" --write-out '%{size_download} %{content_type}' "$app")
+sent=$(https --header 'Accept-Encoding: gzip' --dump-header "$work/headers.txt" --output "$work/app.wasm.gz" --write-out '%{size_download}' "$app")
+[[ "$plain" == *" application/wasm" ]] || failed "the wallet's app is sent as something else: $plain"
+(( sent * 2 < ${plain% *} )) || failed "the wallet's app is not sent compressed: $sent of ${plain% *} bytes"
+cmp -s <(gzip --decompress --stdout "$work/app.wasm.gz") "$work/app.wasm" || failed "the wallet's app is not the same after it was compressed"
+tag=$(sed -n 's/^etag: *//Ip' "$work/headers.txt" | tr -d '\r')
+status=$(https --header 'Accept-Encoding: gzip' --header "If-None-Match: $tag" --output /dev/null --write-out '%{http_code}' "$app")
+[[ -n "$tag" && "$status" == 304 ]] || failed "the wallet's app is sent again although it is still the same: $status"
+https --header 'Accept-Encoding: gzip' --dump-header "$work/headers.txt" --output /dev/null "$base/merchant"
+! grep -qi '^content-encoding:' "$work/headers.txt" || failed "more than the wallet's app is compressed: how small an answer gets says something about what is in it"
+passed "the wallet's app is there: $(( sent / 1024 )) KB of $(( ${plain% *} / 1024 )) KB are sent of its largest part, and only once"
+
 # Behind the proxy, each client has its own sign-in limit: this machine uses up its attempts, then a client inside
 # the proxy's container (another address) still gets an ordinary answer, not 429. There are 10 attempts a minute, and
 # somebody at this machine may have signed in just before.

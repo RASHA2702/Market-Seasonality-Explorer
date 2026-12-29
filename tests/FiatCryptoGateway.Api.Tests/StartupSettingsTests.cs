@@ -132,6 +132,7 @@ public sealed class StartupSettingsTests
     [InlineData("Gateway:Refunds:MaxOwedByMerchant", "0")]
     [InlineData("Gateway:Refunds:MaxOwedByMerchant", "10000000.01")]
     [InlineData("Gateway:Refunds:MaxOwedByMerchant", "50000.005")]                              // smaller than a paisa
+    [InlineData("Gateway:Wallet:AppFolder", "no-such-folder")]
     public void InvalidLimitsOrDeliverySettings_StopStartup(string key, string value)
     {
         Assert.Throws<OptionsValidationException>(() => Validate((key, value)));

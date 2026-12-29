@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using FiatCryptoGateway.Api.Auth;
+using FiatCryptoGateway.Api.Pages;
 using FiatCryptoGateway.Api.Review;
 using FiatCryptoGateway.Application;
 using FiatCryptoGateway.Application.CryptoPayments;
@@ -40,6 +41,7 @@ public static class GatewayApiServiceCollectionExtensions
         services.AddHostedService<ReconciliationWorker>();
         services.AddSingleton<Application.Alerts.IAlertSender, Alerts.SmtpAlertSender>();
         services.AddHostedService<Alerts.AlertWorker>();
+        services.AddWalletApp(configuration);
         services.AddOptions<Review.ReviewConsoleOptions>().Bind(configuration.GetSection(Review.ReviewConsoleOptions.SectionName));
         return services;
     }

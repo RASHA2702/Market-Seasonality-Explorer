@@ -52,6 +52,10 @@
 	}
 	respond @review_elsewhere 404
 
+	# The wallet's app is a few megabytes of files that anybody may have, so a browser gets them compressed. Nothing else is:
+	# how small an answer with somebody's data in it becomes would say something about what is in it.
+	encode /wallet/* zstd gzip
+
 	# Caddy replaces any X-Forwarded-For a client sends with the address it really sees. The API trusts that header
 	# only from this proxy's address, and uses it for per-client limits.
 	reverse_proxy api:8080 {

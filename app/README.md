@@ -29,6 +29,26 @@ It is one app, made with [Flutter](https://flutter.dev), for Linux and the web t
    cd app && flutter run -d linux
    ```
 
+## Run it in a browser
+
+A browser gets the app from the gateway, at `/wallet/`. The container image has it ([Run it in containers](../README.md#run-it-in-containers-behind-https)).
+Without containers, get Flutter as in step 1 above and build the app for browsers:
+
+```bash
+(cd app && flutter build web --release --wasm --no-web-resources-cdn --base-href /wallet/)
+```
+
+Then tell the gateway where it is when you start it, and open <http://127.0.0.1:5080/wallet/>:
+
+```bash
+Gateway__Wallet__AppFolder="$PWD/app/build/web" ASPNETCORE_URLS=http://127.0.0.1:5080 dotnet run --project src/FiatCryptoGateway.Api
+```
+
+`--no-web-resources-cdn` makes everything the app needs a part of it. Without it the app would ask one of Google's servers for its drawing engine, which the
+gateway does not let a page of its own do.
+
+## Which gateway it asks
+
 The app asks the gateway at `http://127.0.0.1:5080`. For another one, add `--dart-define=WALLET_SERVER=https://gateway.example`. It has to be
 `https`, except on this computer. In a browser the app asks the gateway that the page came from, and no other.
 

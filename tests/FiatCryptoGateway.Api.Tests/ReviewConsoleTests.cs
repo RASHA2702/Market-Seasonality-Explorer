@@ -542,6 +542,7 @@ public sealed partial class ReviewConsoleTests(GatewayApiFactory factory) : ICla
         Assert.Contains("held.className = 'count ' + (wallets.addUp ? 'good' : 'bad');", page, StringComparison.Ordinal);
         Assert.Contains("? wallets.differences.length + (wallets.differences.length === 1 ? ' does' : ' do') + ' not match the ledger'", page, StringComparison.Ordinal);
         Assert.Contains(": wallets.count ? wallets.count + (wallets.count === 1 ? ' wallet holds ' : ' wallets hold ') + amounts : 'None yet';", page, StringComparison.Ordinal);
+        Assert.Contains("hint.className = wallets.addUp ? 'hint calm' : 'hint';", page, StringComparison.Ordinal);
         // The ledger's own balance is still shown as it was, next to it.
         Assert.Contains("state.textContent = balances.balancedPerAsset ? 'Balanced' : 'Out of balance';", page, StringComparison.Ordinal);
     }

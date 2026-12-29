@@ -12,10 +12,14 @@
 - **Everybody can use it:** with the keyboard alone, with a screen reader, with letters twice as large, on a phone 320 points wide, in light and in
   dark colours, and without movement if the device asks for that. Tests hold it to that.
 - **It asks nobody but the gateway.** Its font is part of it, and nothing is loaded from or reported to anybody else.
-- **CI has a job of its own for it:** it gets the exact version of Flutter the app was tried with, checks the code, runs the tests and builds the app
-  for Linux.
-- **Known limits:** the wallet is gone when the app is closed, since there is no sign-in yet; the gateway does not serve the app to browsers yet; the
-  app has no name of its own and speaks only English.
+- **Browsers get it from the gateway,** at `/wallet/`. The container image has the app in it; for a gateway without a container a setting says where the app is
+  (`Gateway__Wallet__AppFolder`). Its page may run only the gateway's scripts and talk only to the gateway. The proxy sends the app compressed, about 3 MB,
+  and once: after that the browser only asks whether it is still the same.
+- **CI tries it on every push:** a job of its own gets the exact version of Flutter the app is made with, checks the code, runs the tests and builds the app
+  for Linux. The browser tests open the app in Chrome as the gateway gives it out, also as an older phone gets it, and the check of the container stack
+  asks for it through the proxy.
+- **Known limits:** the wallet is gone when the app is closed, since there is no sign-in yet; the app has no name of its own and speaks only English; it
+  has been tried in Chrome only.
 
 ## 2026-12-28 — People's wallets, first step: the balance, its books and the API
 

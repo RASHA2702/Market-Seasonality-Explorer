@@ -34,6 +34,14 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
+      # The wallet's app is one of the pages. The gateway gives it out to browsers.
+      - name: Build the wallet's app for browsers
+        run: |
+          app/get-flutter.sh "$RUNNER_TEMP/flutter"
+          export PATH="$RUNNER_TEMP/flutter/bin:$PATH"
+          cd app
+          flutter pub get --enforce-lockfile
+          flutter build web --release --wasm --no-web-resources-cdn --base-href /wallet/ --no-pub
       - run: dotnet build tests/FiatCryptoGateway.Browser.Tests --configuration Release
       # They start the Chrome that is installed on GitHub's machines.
       - run: dotnet test tests/FiatCryptoGateway.Browser.Tests --no-build --configuration Release
@@ -59,7 +67,10 @@ jobs:
       - run: flutter pub get --enforce-lockfile
       - run: dart format --output none --set-exit-if-changed lib test
       - run: flutter analyze --no-pub
+      # Away from the server's time, as people's clocks are: a time shown as the server says it would otherwise look right.
       - run: flutter test --no-pub
+        env:
+          TZ: Asia/Kolkata
       - run: flutter build linux --release --no-pub
 
   database:
