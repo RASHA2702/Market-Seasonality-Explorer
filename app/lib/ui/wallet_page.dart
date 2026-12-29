@@ -4,7 +4,6 @@ import '../data/wallet_api.dart';
 import '../data/wallet_model.dart';
 import 'heading.dart';
 import 'hem.dart';
-import 'keyboard_focus.dart';
 import 'look.dart';
 import 'money_sheet.dart';
 import 'movement_list.dart';
@@ -276,16 +275,12 @@ class _FieldButton extends StatelessWidget {
     final look = Look.of(context);
     final words = Text(label, textAlign: TextAlign.center);
     if (second) {
-      final theme = Theme.of(context).outlinedButtonTheme.style!;
       return OutlinedButton(
         onPressed: onPressed,
-        style: OutlinedButton.styleFrom(foregroundColor: look.onField, disabledForegroundColor: look.print).copyWith(
-          side: WidgetStateProperty.resolveWith(
-            (states) => states.contains(WidgetState.focused) && KeyboardFocus.isShown
-                ? theme.side?.resolve(states)
-                : BorderSide(color: look.print, width: 1.5),
-          ),
-        ),
+        style: OutlinedButton.styleFrom(
+          foregroundColor: look.onField,
+          disabledForegroundColor: look.print,
+        ).copyWith(side: look.edge(always: look.print)),
         child: words,
       );
     }

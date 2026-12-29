@@ -47,6 +47,16 @@ final class Look extends ThemeExtension<Look> {
   final Color strip;
   final Color onStrip;
 
+  /// The edge of a button. Whoever moves around with the keyboard has to see where they are, so it is wide there, and otherwise of the colour that is
+  /// [always] there.
+  WidgetStateProperty<BorderSide?> edge({Color? always}) => WidgetStateProperty.resolveWith(
+    (states) => states.contains(WidgetState.focused) && KeyboardFocus.isShown
+        ? BorderSide(color: strip, width: 3)
+        : always == null
+        ? null
+        : BorderSide(color: states.contains(WidgetState.disabled) ? always.withValues(alpha: 0.4) : always, width: 1.5),
+  );
+
   @override
   Look copyWith() => this;
 
@@ -100,15 +110,6 @@ ThemeData walletTheme(Brightness brightness) {
   // The letters of this font sit a little low in their line, so what is around them is a little higher.
   const room = EdgeInsets.fromLTRB(18, 11, 18, 13);
 
-  // Whoever moves around with the keyboard has to see where they are.
-  WidgetStateProperty<BorderSide?> edge({Color? always}) => WidgetStateProperty.resolveWith(
-    (states) => states.contains(WidgetState.focused) && KeyboardFocus.isShown
-        ? BorderSide(color: look.strip, width: 3)
-        : always == null
-        ? null
-        : BorderSide(color: states.contains(WidgetState.disabled) ? always.withValues(alpha: 0.4) : always, width: 1.5),
-  );
-
   return ThemeData(
     colorScheme: colors,
     scaffoldBackgroundColor: page,
@@ -116,7 +117,12 @@ ThemeData walletTheme(Brightness brightness) {
     textTheme: text,
     extensions: [look],
     filledButtonTheme: FilledButtonThemeData(
-      style: FilledButton.styleFrom(minimumSize: size, padding: room, shape: corners, textStyle: text.labelLarge).copyWith(side: edge()),
+      style: FilledButton.styleFrom(
+        minimumSize: size,
+        padding: room,
+        shape: corners,
+        textStyle: text.labelLarge,
+      ).copyWith(side: look.edge()),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
@@ -124,7 +130,7 @@ ThemeData walletTheme(Brightness brightness) {
         padding: room,
         shape: corners,
         textStyle: text.labelLarge,
-      ).copyWith(side: edge(always: colors.outline)),
+      ).copyWith(side: look.edge(always: colors.outline)),
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
@@ -132,7 +138,7 @@ ThemeData walletTheme(Brightness brightness) {
         padding: const EdgeInsets.fromLTRB(Look.linkRoom, 0, Look.linkRoom, 2),
         shape: corners,
         textStyle: text.titleMedium,
-      ).copyWith(side: edge()),
+      ).copyWith(side: look.edge()),
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,

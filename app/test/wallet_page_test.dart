@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/gestures.dart';
-import 'package:flutter/semantics.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -220,25 +220,34 @@ void main() {
       return (drawn.shape! as OutlinedBorder).side.width == 3;
     }
 
+    Future<void> press(LogicalKeyboardKey key) async {
+      await tester.sendKeyEvent(key);
+      await tester.pumpAndSettle();
+    }
+
+    const buttons = ['Pay a test shop', 'Add test money', 'Close this test wallet', 'Licences'];
     await show(tester);
     await open(tester);
     await add(tester, '100');
+    expect(buttons.where(ringed), isEmpty);
+
+    final seen = <String>[];
+    for (final _ in buttons) {
+      await press(LogicalKeyboardKey.tab);
+      seen.addAll(buttons.where(ringed));
+    }
+    expect(seen, unorderedEquals(buttons), reason: 'each in its turn');
+    expect(await tester.sendKeyEvent(LogicalKeyboardKey.f5), isFalse, reason: 'a key the app has no use for is left to the browser');
+
     for (final button in ['Pay a test shop', 'Add test money']) {
-      await tester.tap(find.text(button), kind: PointerDeviceKind.mouse);
-      await tester.pumpAndSettle();
+      while (!ringed(button)) {
+        await press(LogicalKeyboardKey.tab);
+      }
+      await press(LogicalKeyboardKey.enter);
       await tester.tap(find.text('Close'), kind: PointerDeviceKind.mouse);
       await tester.pumpAndSettle();
-      expect(ringed(button), isFalse, reason: 'the keyboard is back at it, and nobody uses the keyboard');
+      expect(buttons.where(ringed), isEmpty, reason: 'the keyboard is back at the button, and somebody uses the mouse now');
     }
-
-    final seen = <String>{};
-    for (var i = 0; i < 6; i++) {
-      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-      await tester.pumpAndSettle();
-      seen.addAll(['Pay a test shop', 'Add test money', 'Close this test wallet', 'Licences'].where(ringed));
-    }
-    expect(seen, unorderedEquals(['Pay a test shop', 'Add test money', 'Close this test wallet', 'Licences']));
-    expect(await tester.sendKeyEvent(LogicalKeyboardKey.f5), isFalse, reason: 'a key the app has no use for is left to the browser');
   });
 
   testWidgets('The licences of what the app is made of can be read', (tester) async {
@@ -262,6 +271,10 @@ void main() {
         testWidgets('$name, ${brightness.name}', (tester) async {
           final handle = tester.ensureSemantics();
           Future<void> check() async {
+            for (final text in find.byType(RichText).evaluate()) {
+              final drawn = text.renderObject! as RenderParagraph;
+              expect(drawn.didExceedMaxLines, isFalse, reason: 'cut off: ${drawn.text.toPlainText()}');
+            }
             if (find.byType(TextField).evaluate().isEmpty) {
               // It takes the box of a text field for its letters; see the test of the colours for those.
               await expectLater(tester, meetsGuideline(textContrastGuideline));

@@ -52,6 +52,8 @@ void main() {
       lessThan(tester.getTopLeft(find.text('+₹1,000.00')).dy),
       reason: 'the latest first',
     );
+    Color? colour(String amount) => tester.widget<Text>(find.text(amount)).style!.color;
+    expect(colour('+₹1,000.00'), isNot(colour('−₹262.50')), reason: 'they can be told apart at a glance');
   });
 
   testWidgets('What cannot be is said beside the amount, and nothing is asked of the gateway', (tester) async {
@@ -74,6 +76,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text(said), findsOneWidget, reason: typed);
     }
+    expect(find.text('Pay'), findsOneWidget, reason: 'the button names no amount when it is nothing');
     await tap(tester, 'Close');
     await tap(tester, 'Add test money');
     await enter(tester, '1,99,900.01');
@@ -134,12 +137,23 @@ void main() {
   });
 
   testWidgets('Each thing that is done is said at once, not after the one before it', (tester) async {
+    Future<void> aMoment() async {
+      for (var frame = 0; frame < 10; frame++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
     await show(tester);
     await open(tester);
-    await add(tester, '100');
-    await add(tester, '200');
+    for (final amount in ['100', '200']) {
+      await tester.tap(find.text('Add test money'));
+      await aMoment();
+      await tester.enterText(find.byType(TextField), amount);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await aMoment();
+      expect(find.text('Added ₹$amount.00.'), findsOneWidget);
+    }
 
-    expect(find.text('Added ₹200.00.'), findsOneWidget);
     expect(find.text('Added ₹100.00.'), findsNothing);
   });
 
@@ -161,9 +175,9 @@ void main() {
     await show(tester, size: computer);
     await open(tester);
     await add(tester, '100');
-    for (final (what, send, sending, other) in const [
-      ('Add test money', 'Add ₹500.00', 'Adding…', '₹5,000'),
-      ('Pay a test shop', 'Pay ₹20.00', 'Paying…', 'Meera’s Thali House'),
+    for (final (what, behind, send, sending, other) in const [
+      ('Add test money', 'Pay a test shop', 'Add ₹500.00', 'Adding…', '₹5,000'),
+      ('Pay a test shop', 'Add test money', 'Pay ₹20.00', 'Paying…', 'Meera’s Thali House'),
     ]) {
       await tap(tester, what);
       if (find.text('₹500').evaluate().isNotEmpty) {
@@ -178,7 +192,7 @@ void main() {
       await tester.tap(find.text(other), warnIfMissed: false);
       await tester.pumpAndSettle();
       expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, amount);
-      expect(find.text('Checking your wallet…'), findsNothing);
+      expect(usable(tester, behind), isTrue, reason: 'it would flicker otherwise');
       held.complete();
       await tester.pumpAndSettle();
       expect(find.byType(TextField), findsNothing);

@@ -112,6 +112,7 @@ void main() {
     final noAnswers = [
       http.Response('<html>502 Bad Gateway</html>', 502),
       http.Response('<html>403 Forbidden</html>', 403),
+      http.Response('', 403),
       http.Response('', 500),
       http.Response('{"message":"no code"}', 400),
       http.Response('{"error":"text"}', 422),
