@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json.Serialization;
+using FiatCryptoGateway.Application.Access;
 using FiatCryptoGateway.Application.Wallets;
 using FiatCryptoGateway.Domain.Wallets;
 
@@ -13,9 +14,47 @@ public sealed record AddWalletMoneyRequest(decimal? Amount);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record WalletPaymentRequest(string? Shop, decimal? Amount);
 
-/// <summary>Whose wallet it is, what is in it, and the most it may hold.</summary>
+/// <summary>What someone signs up or signs in with. A code is mailed to <c>Email</c>.</summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record WalletSignInRequest(string? Email, string? Password);
+
+/// <summary>
+/// A code was mailed to <c>SentTo</c> and works until <c>ExpiresAt</c>. Send it back with <c>Ticket</c>. The sandbox mails nothing: there the
+/// mail is <c>TestMail</c>. Everywhere else that is null.
+/// </summary>
+public sealed record WalletCodeSentResponse(string Ticket, string SentTo, DateTimeOffset ExpiresAt, WalletMailResponse? TestMail)
+{
+    public static WalletCodeSentResponse From(WalletCodeSent sent)
+    {
+        ArgumentNullException.ThrowIfNull(sent);
+        return new WalletCodeSentResponse(
+            sent.Ticket, sent.SentTo, sent.ExpiresAt, sent.TestMail is { } mail ? new WalletMailResponse(mail.To, mail.Subject, mail.Text) : null);
+    }
+}
+
+/// <summary>A mail that the sandbox would have sent.</summary>
+public sealed record WalletMailResponse(string To, string Subject, string Text);
+
+/// <summary>The code from the mail, and the ticket that came when it was sent.</summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record WalletCodeRequest(string? Ticket, string? Code);
+
+/// <summary>
+/// Signed in. <c>Token</c> opens the wallet until <c>ExpiresAt</c>, or until nothing was asked with it for <c>IdleMinutes</c>; it is shown here
+/// only, so the app has to keep it.
+/// </summary>
+public sealed record WalletSignedInResponse(string Token, DateTimeOffset ExpiresAt, int IdleMinutes, WalletResponse Wallet)
+{
+    public static WalletSignedInResponse From(AccessSignIn signIn, int idleMinutes, WalletView wallet)
+    {
+        ArgumentNullException.ThrowIfNull(signIn);
+        return new WalletSignedInResponse(signIn.Token, signIn.Identity.ExpiresAt, idleMinutes, WalletResponse.From(wallet));
+    }
+}
+
+/// <summary>What is in the wallet, and the most it may hold. <c>HolderName</c> is null when the gateway does not know whose it is.</summary>
 public sealed record WalletResponse(
-    Guid WalletId, string HolderName, DateTimeOffset OpenedAt, IReadOnlyList<AmountResponse> Balances, AmountResponse MostItMayHold)
+    Guid WalletId, string? HolderName, DateTimeOffset OpenedAt, IReadOnlyList<AmountResponse> Balances, AmountResponse MostItMayHold)
 {
     public static WalletResponse From(WalletView view)
     {

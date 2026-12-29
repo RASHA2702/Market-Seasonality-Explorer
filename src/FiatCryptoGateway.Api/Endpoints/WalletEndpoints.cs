@@ -4,12 +4,13 @@ using FiatCryptoGateway.Api.Contracts;
 using FiatCryptoGateway.Application.Wallets;
 using FiatCryptoGateway.Domain;
 using FiatCryptoGateway.Domain.Wallets;
+using Microsoft.Extensions.Options;
 
 namespace FiatCryptoGateway.Api.Endpoints;
 
 /// <summary>
-/// What a person's wallet app calls: its wallet, its statement, and, in the sandbox only, a wallet for a made-up person, money that is not
-/// real and shops that do not exist. Whoever holds the token a wallet was opened with holds the wallet; signing up and in come later.
+/// What a person's wallet app calls: signing up and signing in, the wallet, its statement, and, in the sandbox only, a wallet for a made-up
+/// person, money that is not real and shops that do not exist.
 /// </summary>
 public static class WalletEndpoints
 {
@@ -26,6 +27,10 @@ public static class WalletEndpoints
             context.HttpContext.Response.Headers.CacheControl = "no-store";
             return next(context);
         });
+        var anyone = all.MapGroup("/wallet").AllowAnonymous().RequireRateLimiting(SignInLimits.WalletSignIn);
+        anyone.MapPost("/sign-up", SignUp).AddEndpointFilter(PublicPasswordChecks.TakeTurnsAsync);
+        anyone.MapPost("/sign-in", SignIn).AddEndpointFilter(PublicPasswordChecks.TakeTurnsAsync);
+        anyone.MapPost("/session", EnterCode);
         all.MapPost("/sandbox/wallets", Open).AllowAnonymous().RequireRateLimiting(SignInLimits.Wallet);
 
         var holder = all.MapGroup(string.Empty).RequireAuthorization(ApiPolicies.WalletHolder);
@@ -35,6 +40,37 @@ public static class WalletEndpoints
         holder.MapPost("/sandbox/wallet/money", AddMoney).RequireRateLimiting(SignInLimits.Wallet);
         holder.MapPost("/sandbox/wallet/payments", Pay).RequireRateLimiting(SignInLimits.Wallet);
         return app;
+    }
+
+    /// <summary>The same answer whether or not the address has a wallet: which addresses have one is nobody's business.</summary>
+    private static async Task<WalletCodeSentResponse> SignUp(HttpContext http, WalletAccessService access, CancellationToken cancellationToken)
+    {
+        var request = await JsonBody.ReadAsync<WalletSignInRequest>(http, cancellationToken);
+        return WalletCodeSentResponse.From(await access.SignUpAsync(request.Email, request.Password, cancellationToken));
+    }
+
+    private static async Task<IResult> SignIn(HttpContext http, WalletAccessService access, CancellationToken cancellationToken)
+    {
+        var request = await JsonBody.ReadAsync<WalletSignInRequest>(http, cancellationToken);
+        return await access.StartSignInAsync(request.Email, request.Password, cancellationToken) is { } sent
+            ? Results.Ok(WalletCodeSentResponse.From(sent))
+            : Results.Json(
+                new ErrorResponse(new ErrorDetail("SIGN_IN_FAILED", "That email address and password do not belong together. Check both.")),
+                statusCode: StatusCodes.Status401Unauthorized);
+    }
+
+    private static async Task<IResult> EnterCode(
+        HttpContext http,
+        WalletAccessService access,
+        WalletService wallets,
+        IOptions<WalletAccessOptions> options,
+        CancellationToken cancellationToken)
+    {
+        var request = await JsonBody.ReadAsync<WalletCodeRequest>(http, cancellationToken);
+        var signIn = await access.EnterCodeAsync(request.Ticket, request.Code, cancellationToken);
+        var wallet = await wallets.GetAsync(Guid.Parse(signIn.Identity.Account), cancellationToken);
+        return Results.Json(
+            WalletSignedInResponse.From(signIn, options.Value.SessionIdleMinutes, wallet), statusCode: StatusCodes.Status201Created);
     }
 
     private static async Task<IResult> Open(WalletService wallets, CancellationToken cancellationToken) =>
@@ -47,9 +83,13 @@ public static class WalletEndpoints
         ClaimsPrincipal user, WalletService wallets, int? before, int? limit, CancellationToken cancellationToken) =>
         WalletMovementsResponse.From(await wallets.ListMovementsAsync(user.GetWallet().WalletId, before, limit, cancellationToken));
 
-    private static async Task<IResult> EndSession(ClaimsPrincipal user, WalletService wallets, CancellationToken cancellationToken)
+    private static async Task<IResult> EndSession(
+        HttpContext http, WalletAccessService access, WalletService wallets, CancellationToken cancellationToken)
     {
-        await wallets.EndSessionAsync(user.GetWallet(), cancellationToken);
+        var wallet = http.User.GetWallet();
+        await (WalletAccessService.IsSessionToken(GatewayAuthentication.BearerToken(http.Request))
+            ? access.SignOutAsync(wallet, cancellationToken)
+            : wallets.EndSessionAsync(wallet, cancellationToken));
         return Results.NoContent();
     }
 

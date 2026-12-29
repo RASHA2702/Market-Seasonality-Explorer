@@ -4,7 +4,6 @@ using System.Text.Encodings.Web;
 using FiatCryptoGateway.Application.Access;
 using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Application.Reviewers;
-using FiatCryptoGateway.Application.Wallets;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Options;
 
@@ -61,7 +60,7 @@ public sealed class MerchantSessionAuthenticationHandler(
     public const string SchemeName = "MerchantSession";
 }
 
-/// <summary>Chooses how a request is authenticated: the session of a reviewer, a merchant or a wallet's app, or else a merchant's API key.</summary>
+/// <summary>Chooses how a request is authenticated: the session of a reviewer, a merchant or a person with a wallet, or else a merchant's API key.</summary>
 public static class GatewayAuthentication
 {
     public const string Scheme = "Gateway";
@@ -71,7 +70,7 @@ public static class GatewayAuthentication
         var token = BearerToken(request);
         return ReviewerAccessService.IsSessionToken(token) ? ReviewerSessionAuthenticationHandler.SchemeName
             : MerchantAccessService.IsSessionToken(token) ? MerchantSessionAuthenticationHandler.SchemeName
-            : WalletService.IsSessionToken(token) ? WalletSessionAuthenticationHandler.SchemeName
+            : WalletSessionAuthenticationHandler.IsSessionToken(token) ? WalletSessionAuthenticationHandler.SchemeName
             : ApiKeyAuthenticationHandler.SchemeName;
     }
 

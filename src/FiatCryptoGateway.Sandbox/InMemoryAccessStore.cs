@@ -1,6 +1,7 @@
 using FiatCryptoGateway.Application.Access;
 using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Application.Reviewers;
+using FiatCryptoGateway.Application.Wallets;
 
 namespace FiatCryptoGateway.Sandbox;
 
@@ -151,3 +152,5 @@ public abstract class InMemoryAccessStore : IAccessStore
 public sealed class InMemoryReviewerAccessStore : InMemoryAccessStore, IReviewerAccessStore;
 
 public sealed class InMemoryMerchantAccessStore : InMemoryAccessStore, IMerchantAccessStore;
+
+public sealed class InMemoryWalletAccessStore : InMemoryAccessStore, IWalletAccessStore;

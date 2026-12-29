@@ -151,7 +151,8 @@ passed "the backup file is encrypted"
 restore "$newest" "$key_file" gateway_restore_test > "$work/restore.log" || { cat "$work/restore.log"; failed "restoring with the right key failed"; }
 grep -q 'restore check passed' "$work/restore.log" || { cat "$work/restore.log"; failed "the restored database was not checked"; }
 for table in ledger.journal_entry ledger.journal_line gateway.order_event gateway.payment_order gateway.payment_attempt gateway.payment_attempt_event \
-  gateway.bank_credit gateway.bank_credit_event wallet.wallet wallet.balance wallet.movement wallet.session; do
+  gateway.bank_credit gateway.bank_credit_event wallet.wallet wallet.balance wallet.movement wallet.session \
+  wallet.holder wallet.holder_guard wallet.holder_session wallet.holder_access_event; do
   live="$(sql "$db" "SELECT count(*) FROM $table")"
   copy="$(sql gateway_restore_test "SELECT count(*) FROM $table")"
   [[ "$copy" == "$live" ]] || failed "$table: $copy rows restored, $live in the live database"

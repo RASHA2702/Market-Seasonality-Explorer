@@ -18,6 +18,7 @@ public static class SignInLimits
     public const string Reviewer = "reviewer-sign-in";
     public const string Merchant = "merchant-sign-in";
     public const string Wallet = "sandbox-wallet";
+    public const string WalletSignIn = "wallet-sign-in";
 
     /// <summary>
     /// Limits requests per network address: sign-ins before any password is checked, and what the sandbox does for a wallet. Behind a proxy
@@ -31,13 +32,14 @@ public static class SignInLimits
             limiter.AddPolicy(Reviewer, http => PerAddress<ReviewerAccessOptions>(http, options => options.SignInAttemptsPerMinute));
             limiter.AddPolicy(Merchant, http => PerAddress<MerchantAccessOptions>(http, options => options.SignInAttemptsPerMinute));
             limiter.AddPolicy(Wallet, http => PerAddress<WalletOptions>(http, options => options.SandboxRequestsPerMinute));
+            limiter.AddPolicy(WalletSignIn, http => PerAddress<WalletAccessOptions>(http, options => options.SignInAttemptsPerMinute));
             limiter.OnRejected = async (context, cancellationToken) =>
             {
                 context.HttpContext.Response.StatusCode = StatusCodes.Status429TooManyRequests;
                 context.HttpContext.Response.Headers.RetryAfter = "60";
                 var policy = context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<EnableRateLimitingAttribute>()?.PolicyName;
                 await context.HttpContext.Response.WriteAsJsonAsync(
-                    new ErrorResponse(policy == Wallet
+                    new ErrorResponse(policy is Wallet or WalletSignIn
                         ? new ErrorDetail("TOO_MANY_REQUESTS", "Too many requests from this address. Wait a minute and try again.")
                         : new ErrorDetail("TOO_MANY_ATTEMPTS", "Too many sign-in attempts from this address. Wait a minute and try again.")),
                     cancellationToken);
@@ -58,9 +60,9 @@ public static class SignInLimits
 }
 
 /// <summary>
-/// Checking a password takes a processor a good part of a second, on purpose. Anyone on the internet can ask for it on the merchants'
-/// sign-in, from as many addresses as they have. So only <paramref name="atOnce"/> are checked there at once, which leaves room for
-/// payments; <paramref name="waiting"/> more wait for their turn, and the others are told to try again.
+/// Checking a password takes a processor a good part of a second, on purpose. Anyone on the internet can ask for it where merchants and
+/// people with a wallet sign in, from as many addresses as they have. So only <paramref name="atOnce"/> are checked there at once, which
+/// leaves room for payments; <paramref name="waiting"/> more wait for their turn, and the others are told to try again.
 /// </summary>
 public sealed class PublicPasswordChecks(int atOnce, int waiting) : IDisposable
 {

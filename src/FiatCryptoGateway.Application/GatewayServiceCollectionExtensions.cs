@@ -74,6 +74,11 @@ public static class GatewayServiceCollectionExtensions
         services.AddSingleton<IValidateOptions<Wallets.WalletOptions>, Wallets.WalletOptionsValidator>();
         services.AddOptions<Wallets.WalletOptions>().Bind(configuration.GetSection(Wallets.WalletOptions.SectionName)).ValidateOnStart();
         services.AddSingleton<Wallets.WalletService>();
+        services.AddSingleton<IValidateOptions<Wallets.WalletAccessOptions>, Wallets.WalletAccessOptionsValidator>();
+        services.AddOptions<Wallets.WalletAccessOptions>()
+            .Bind(configuration.GetSection(Wallets.WalletAccessOptions.SectionName))
+            .ValidateOnStart();
+        services.AddSingleton<Wallets.WalletAccessService>();
 
         services.AddSingleton<Ports.ICustomerVolumeSource>(provider => provider.GetRequiredService<Ports.IOrderStore>());
         services.AddSingleton<ComplianceScreeningService>();

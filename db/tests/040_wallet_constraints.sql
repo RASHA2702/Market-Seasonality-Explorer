@@ -309,6 +309,7 @@ BEGIN
     PERFORM pg_temp.must_refuse('the balances truncated', 'TRUNCATE wallet.balance', 'LG003 wallet.balance is');
     ALTER TABLE wallet.balance DROP CONSTRAINT balance_wallet_id_fkey;
     ALTER TABLE wallet.session DROP CONSTRAINT session_wallet_id_fkey;
+    ALTER TABLE wallet.holder DROP CONSTRAINT holder_wallet_id_fkey; -- which came with 041
     PERFORM pg_temp.must_refuse('the wallets truncated', 'TRUNCATE wallet.wallet', 'LG003 wallet.wallet is');
     RAISE NOTICE 'ok: no table of the wallets can be emptied';
 END $$;

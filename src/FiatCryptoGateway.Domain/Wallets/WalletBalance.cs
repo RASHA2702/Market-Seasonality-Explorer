@@ -8,9 +8,12 @@ namespace FiatCryptoGateway.Domain.Wallets;
 /// balance for each currency it can be spent in: rupees today.
 /// </summary>
 /// <param name="WalletId">The gateway's own identifier.</param>
-/// <param name="HolderName">Whose it is. In the sandbox a made-up name that the gateway gives, so that it is never a real person's.</param>
+/// <param name="HolderName">
+/// The name of a test wallet that was opened with one press: the gateway made it up. Null for the wallet of someone who signed up. Who they
+/// are is kept with <see cref="WalletHolder"/>, apart from the money.
+/// </param>
 /// <param name="OpenedAt">When it was opened.</param>
-public sealed record PersonalWallet(Guid WalletId, string HolderName, DateTimeOffset OpenedAt);
+public sealed record PersonalWallet(Guid WalletId, string? HolderName, DateTimeOffset OpenedAt);
 
 /// <summary>Why the money in a wallet changed.</summary>
 public enum WalletMovementKind

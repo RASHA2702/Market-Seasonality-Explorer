@@ -56,6 +56,7 @@ public static class SandboxServiceCollectionExtensions
         services.AddSingleton<SandboxBeneficiaryDirectory>();                          // test accounts only; the payout network asks it who is who
         services.AddSingleton<IBeneficiaryDirectory>(provider => provider.GetRequiredService<SandboxBeneficiaryDirectory>());
         services.AddSingleton<IBusinessVerifier, SandboxBusinessVerifier>();                 // test businesses only
+        services.AddSingleton<Application.Wallets.IWalletMailer, SandboxWalletMailer>();     // sends nothing, and only to addresses nobody has
         services.AddSingleton<SandboxExchange>();
         services.AddSingleton<IExchangeProvider>(provider => provider.GetRequiredService<SandboxExchange>());
         services.AddSingleton<SandboxPayoutNetwork>();
@@ -98,7 +99,11 @@ public static class SandboxServiceCollectionExtensions
         services.AddSingleton<Application.Payments.IMerchantRefundStore, InMemoryMerchantRefundStore>();
         services.AddSingleton<Application.Payments.ICardDisputeStore, InMemoryCardDisputeStore>();
         services.AddSingleton<Application.Payments.IBankCreditStore, InMemoryBankCreditStore>();
-        services.AddSingleton<Application.Wallets.IWalletStore, InMemoryWalletStore>();
+        services.AddSingleton<InMemoryWalletStore>();
+        services.AddSingleton<Application.Wallets.IWalletStore>(provider => provider.GetRequiredService<InMemoryWalletStore>());
+        services.AddSingleton<Application.Wallets.IWalletHolderStore, InMemoryWalletHolderStore>();
+        services.AddSingleton<Application.Wallets.IWalletCodeStore, InMemoryWalletCodeStore>();
+        services.AddSingleton<Application.Wallets.IWalletAccessStore, InMemoryWalletAccessStore>();
         services.AddSingleton<Application.Alerts.IAlertLog, InMemoryAlertLog>();
         services.AddSingleton<IStorageInitializer, InMemoryStorageInitializer>();
         return services;

@@ -53,7 +53,8 @@ public sealed class WalletService(IWalletStore store, AssetCatalog catalog, IOpt
     // Movements of one wallet come from one person, so more than a few at the same moment is not somebody paying.
     private const int MaxTries = 20;
 
-    private Asset Currency => catalog.Get(AssetId.Fiat(options.Value.Currency));
+    /// <summary>The currency a wallet holds.</summary>
+    public Asset Currency => catalog.Get(AssetId.Fiat(options.Value.Currency));
 
     private Money MostItMayHold => new(options.Value.MostItMayHold, Currency);
 

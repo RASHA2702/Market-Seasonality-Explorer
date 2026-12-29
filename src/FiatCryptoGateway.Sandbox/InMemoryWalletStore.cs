@@ -19,9 +19,21 @@ public sealed class InMemoryWalletStore(InMemoryLedgerStore ledger) : IWalletSto
 
     public Task AddAsync(PersonalWallet wallet, IReadOnlyList<WalletBalance> balances, WalletSession session, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(session);
+        lock (_gate)
+        {
+            Add(wallet, balances);
+            _sessions.Add(session.TokenSha256, session);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    /// <summary>Keeps a wallet that has just been opened, with its empty balances.</summary>
+    internal void Add(PersonalWallet wallet, IReadOnlyList<WalletBalance> balances)
+    {
         ArgumentNullException.ThrowIfNull(wallet);
         ArgumentNullException.ThrowIfNull(balances);
-        ArgumentNullException.ThrowIfNull(session);
         lock (_gate)
         {
             _wallets.Add(wallet);
@@ -30,11 +42,7 @@ public sealed class InMemoryWalletStore(InMemoryLedgerStore ledger) : IWalletSto
                 balance.Version = 1;
                 _balances.Add((wallet.WalletId, balance.Amount.Asset.Id), balance.Copy());
             }
-
-            _sessions.Add(session.TokenSha256, session);
         }
-
-        return Task.CompletedTask;
     }
 
     public Task<PersonalWallet?> FindAsync(Guid walletId, CancellationToken cancellationToken)

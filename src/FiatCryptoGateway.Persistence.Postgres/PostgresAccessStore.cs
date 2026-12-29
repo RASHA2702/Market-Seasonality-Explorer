@@ -1,6 +1,7 @@
 using FiatCryptoGateway.Application.Access;
 using FiatCryptoGateway.Application.Merchants;
 using FiatCryptoGateway.Application.Reviewers;
+using FiatCryptoGateway.Application.Wallets;
 using Npgsql;
 
 namespace FiatCryptoGateway.Persistence.Postgres;
@@ -12,16 +13,17 @@ namespace FiatCryptoGateway.Persistence.Postgres;
 /// <param name="dataSource">The database.</param>
 /// <param name="tables">What the names of the three tables start with: <c>ops.reviewer</c> for <c>ops.reviewer_guard</c> and so on.</param>
 /// <param name="account">The column that names the account in each of them.</param>
-public abstract class PostgresAccessStore(NpgsqlDataSource dataSource, string tables, string account) : IAccessStore
+/// <param name="type">That column's type.</param>
+public abstract class PostgresAccessStore(NpgsqlDataSource dataSource, string tables, string account, string type = "text") : IAccessStore
 {
-    private readonly string _readGuard = $"SELECT failed_attempts, locked_until, last_totp_step, wrong_passwords FROM {tables}_guard WHERE {account} = @account";
+    private readonly string _readGuard = $"SELECT failed_attempts, locked_until, last_totp_step, wrong_passwords FROM {tables}_guard WHERE {account} = @account::{type}";
 
     // The row lock taken by the upsert serialises concurrent failures. A failure that reaches the limit starts a
     // pause and resets the count, so after it the count is 0; any other failure leaves it at 1 or more.
     private readonly string _countFailure =
         $"""
         INSERT INTO {tables}_guard AS guard ({account}, failed_attempts, locked_until)
-        VALUES (@account, CASE WHEN @max <= 1 THEN 0 ELSE 1 END, CASE WHEN @max <= 1 THEN @locked_until END)
+        VALUES (@account::{type}, CASE WHEN @max <= 1 THEN 0 ELSE 1 END, CASE WHEN @max <= 1 THEN @locked_until END)
         ON CONFLICT ({account}) DO UPDATE SET
             failed_attempts = CASE WHEN guard.failed_attempts + 1 >= @max THEN 0 ELSE guard.failed_attempts + 1 END,
             locked_until = CASE WHEN guard.failed_attempts + 1 >= @max THEN @locked_until ELSE guard.locked_until END
@@ -30,17 +32,17 @@ public abstract class PostgresAccessStore(NpgsqlDataSource dataSource, string ta
 
     private readonly string _countWrongPassword =
         $"""
-        INSERT INTO {tables}_guard AS guard ({account}, wrong_passwords) VALUES (@account, 1)
+        INSERT INTO {tables}_guard AS guard ({account}, wrong_passwords) VALUES (@account::{type}, 1)
         ON CONFLICT ({account}) DO UPDATE SET wrong_passwords = guard.wrong_passwords + 1
         """;
 
     private readonly string _startAfresh =
-        $"UPDATE {tables}_guard SET failed_attempts = 0, locked_until = NULL, last_totp_step = 0 WHERE {account} = @account";
+        $"UPDATE {tables}_guard SET failed_attempts = 0, locked_until = NULL, last_totp_step = 0 WHERE {account} = @account::{type}";
 
     private readonly string _useStep =
         $"""
         INSERT INTO {tables}_guard AS guard ({account}, failed_attempts, locked_until, last_totp_step)
-        VALUES (@account, 0, NULL, coalesce(@step::bigint, 0))
+        VALUES (@account::{type}, 0, NULL, coalesce(@step::bigint, 0))
         ON CONFLICT ({account}) DO UPDATE SET
             failed_attempts = 0, locked_until = NULL, last_totp_step = coalesce(@step::bigint, guard.last_totp_step), wrong_passwords = 0
             WHERE (@step::bigint IS NULL OR guard.last_totp_step < @step::bigint) AND (guard.locked_until IS NULL OR guard.locked_until <= @now)
@@ -50,12 +52,12 @@ public abstract class PostgresAccessStore(NpgsqlDataSource dataSource, string ta
     private readonly string _openSession =
         $"""
         INSERT INTO {tables}_session (session_id, token_sha256, {account}, credential_fingerprint, created_at, last_seen_at, expires_at)
-        VALUES (@id, @token, @account, @fingerprint, @created, @created, @expires)
+        VALUES (@id, @token, @account::{type}, @fingerprint, @created, @created, @expires)
         """;
 
     private readonly string _findSession =
         $"""
-        SELECT session_id, token_sha256, {account}, credential_fingerprint, created_at, last_seen_at, expires_at, ended_at
+        SELECT session_id, token_sha256, {account}::text, credential_fingerprint, created_at, last_seen_at, expires_at, ended_at
           FROM {tables}_session
          WHERE token_sha256 = @token
         """;
@@ -64,25 +66,25 @@ public abstract class PostgresAccessStore(NpgsqlDataSource dataSource, string ta
         $"UPDATE {tables}_session SET last_seen_at = @now WHERE session_id = @id AND ended_at IS NULL AND last_seen_at < @now";
 
     private readonly string _endSession =
-        $"UPDATE {tables}_session SET ended_at = @now WHERE session_id = @id AND ended_at IS NULL RETURNING {account}";
+        $"UPDATE {tables}_session SET ended_at = @now WHERE session_id = @id AND ended_at IS NULL RETURNING {account}::text";
 
     private readonly string _readHistory =
         $"""
         WITH previous AS (
             SELECT event_id, occurred_at FROM {tables}_access_event
-             WHERE {account} = @account AND kind = 'SIGNED_IN' ORDER BY event_id DESC LIMIT 1)
+             WHERE {account} = @account::{type} AND kind = 'SIGNED_IN' ORDER BY event_id DESC LIMIT 1)
         SELECT (SELECT occurred_at FROM previous),
                (SELECT count(*)::int FROM {tables}_access_event
-                 WHERE {account} = @account AND kind IN ('SIGN_IN_FAILED', 'SIGN_IN_BLOCKED')
+                 WHERE {account} = @account::{type} AND kind IN ('SIGN_IN_FAILED', 'SIGN_IN_BLOCKED')
                    AND event_id > coalesce((SELECT event_id FROM previous), 0)),
-               coalesce((SELECT wrong_passwords FROM {tables}_guard WHERE {account} = @account), 0)
+               coalesce((SELECT wrong_passwords FROM {tables}_guard WHERE {account} = @account::{type}), 0)
         """;
 
     private readonly string _listEvents =
-        $"SELECT kind, occurred_at, session_id FROM {tables}_access_event WHERE {account} = @account ORDER BY event_id DESC LIMIT @limit";
+        $"SELECT kind, occurred_at, session_id FROM {tables}_access_event WHERE {account} = @account::{type} ORDER BY event_id DESC LIMIT @limit";
 
     private readonly string _logEvent =
-        $"INSERT INTO {tables}_access_event ({account}, kind, occurred_at, session_id) VALUES (@account, @kind, @at, @session)";
+        $"INSERT INTO {tables}_access_event ({account}, kind, occurred_at, session_id) VALUES (@account::{type}, @kind, @at, @session)";
 
     protected NpgsqlDataSource DataSource { get; } = dataSource;
 
@@ -272,3 +274,6 @@ public sealed class PostgresReviewerAccessStore(NpgsqlDataSource dataSource)
 
 public sealed class PostgresMerchantAccessStore(NpgsqlDataSource dataSource)
     : PostgresAccessStore(dataSource, tables: "ops.merchant", account: "client_id"), IMerchantAccessStore;
+
+public sealed class PostgresWalletAccessStore(NpgsqlDataSource dataSource)
+    : PostgresAccessStore(dataSource, tables: "wallet.holder", account: "wallet_id", type: "uuid"), IWalletAccessStore;

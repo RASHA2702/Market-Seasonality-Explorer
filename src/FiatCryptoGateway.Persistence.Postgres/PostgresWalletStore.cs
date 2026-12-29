@@ -23,39 +23,11 @@ public sealed class PostgresWalletStore(NpgsqlDataSource dataSource, AssetCatalo
     public async Task AddAsync(
         PersonalWallet wallet, IReadOnlyList<WalletBalance> balances, WalletSession session, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(wallet);
         ArgumentNullException.ThrowIfNull(balances);
         ArgumentNullException.ThrowIfNull(session);
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
-        await using (var insert = new NpgsqlCommand(
-            "INSERT INTO wallet.wallet (wallet_id, holder_name, opened_at) VALUES (@wallet, @holder, @opened)", connection, transaction))
-        {
-            await insert
-                .With("wallet", wallet.WalletId)
-                .With("holder", wallet.HolderName)
-                .With("opened", wallet.OpenedAt.Utc())
-                .ExecuteNonQueryAsync(cancellationToken);
-        }
-
-        foreach (var balance in balances)
-        {
-            await using var insert = new NpgsqlCommand(
-                """
-                INSERT INTO wallet.balance (wallet_id, asset_key, issuer, amount, movement_count, row_version)
-                VALUES (@wallet, @asset, @issuer, @amount, @count, 1)
-                """,
-                connection,
-                transaction);
-            await insert
-                .With("wallet", balance.WalletId)
-                .With("asset", balance.Amount.Asset.Id.ToString())
-                .With("issuer", balance.Issuer)
-                .With("amount", balance.Amount.Amount)
-                .With("count", balance.MovementCount)
-                .ExecuteNonQueryAsync(cancellationToken);
-        }
-
+        await WalletRows.InsertAsync(connection, transaction, wallet, balances, cancellationToken);
         await using (var insert = new NpgsqlCommand(
             """
             INSERT INTO wallet.session (session_id, token_sha256, wallet_id, opened_at, expires_at, ended_at)
@@ -86,7 +58,8 @@ public sealed class PostgresWalletStore(NpgsqlDataSource dataSource, AssetCatalo
         await using var command = dataSource.CreateCommand("SELECT holder_name, opened_at FROM wallet.wallet WHERE wallet_id = @wallet");
         await using var reader = await command.With("wallet", walletId).ExecuteReaderAsync(cancellationToken);
         return await reader.ReadAsync(cancellationToken)
-            ? new PersonalWallet(walletId, reader.GetString(0), reader.GetFieldValue<DateTimeOffset>(1))
+            ? new PersonalWallet(
+                walletId, await reader.IsDBNullAsync(0, cancellationToken) ? null : reader.GetString(0), reader.GetFieldValue<DateTimeOffset>(1))
             : null;
     }
 
@@ -276,4 +249,46 @@ public sealed class PostgresWalletStore(NpgsqlDataSource dataSource, AssetCatalo
             reader.GetString(7),
             reader.GetString(8),
             reader.GetFieldValue<DateTimeOffset>(9));
+}
+
+/// <summary>Writes a wallet that has just been opened, with its empty balances, in the transaction of whoever opens it.</summary>
+internal static class WalletRows
+{
+    public static async Task InsertAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        PersonalWallet wallet,
+        IReadOnlyList<WalletBalance> balances,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(wallet);
+        ArgumentNullException.ThrowIfNull(balances);
+        await using (var insert = new NpgsqlCommand(
+            "INSERT INTO wallet.wallet (wallet_id, holder_name, opened_at) VALUES (@wallet, @holder, @opened)", connection, transaction))
+        {
+            await insert
+                .With("wallet", wallet.WalletId)
+                .With("holder", wallet.HolderName)
+                .With("opened", wallet.OpenedAt.Utc())
+                .ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        foreach (var balance in balances)
+        {
+            await using var insert = new NpgsqlCommand(
+                """
+                INSERT INTO wallet.balance (wallet_id, asset_key, issuer, amount, movement_count, row_version)
+                VALUES (@wallet, @asset, @issuer, @amount, @count, 1)
+                """,
+                connection,
+                transaction);
+            await insert
+                .With("wallet", balance.WalletId)
+                .With("asset", balance.Amount.Asset.Id.ToString())
+                .With("issuer", balance.Issuer)
+                .With("amount", balance.Amount.Amount)
+                .With("count", balance.MovementCount)
+                .ExecuteNonQueryAsync(cancellationToken);
+        }
+    }
 }

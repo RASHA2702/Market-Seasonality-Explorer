@@ -29,6 +29,7 @@ public sealed class GatewayOfWallets : IDisposable
     public WebApplicationFactory<Program> With(string requestsPerMinute, Action<IServiceCollection>? services = null) =>
         _factory.WithWebHostBuilder(builder => builder
             .UseSetting("Gateway:Wallet:SandboxRequestsPerMinute", requestsPerMinute)
+            .UseSetting("Gateway:Wallet:SignIn:SignInAttemptsPerMinute", requestsPerMinute)
             .ConfigureTestServices(services ?? (_ => { })));
 
     public void Dispose()
