@@ -51,13 +51,16 @@ internal partial class Visitor
     /// <summary>Waits until <paramref name="words"/> can be read there, among other things.</summary>
     public Task SaysAsync(string selector, string words) => Expect(At(selector)).ToContainTextAsync(words, new() { UseInnerText = true });
 
-    /// <summary>Waits until something that fits the pattern can be read there. A space in the pattern is any gap on the page.</summary>
-    public Task SaysAsync(string selector, Regex words) =>
-        Expect(At(selector)).ToContainTextAsync(new Regex(words.ToString().Replace(" ", @"\s+", StringComparison.Ordinal)), new() { UseInnerText = true });
+    /// <summary>Waits until something that fits the pattern can be read there. A space in the pattern is any gap on the page, and a dot anything.</summary>
+    public Task SaysAsync(string selector, Regex words) => Expect(At(selector)).ToContainTextAsync(
+        new Regex(words.ToString().Replace(" ", @"\s+", StringComparison.Ordinal), RegexOptions.Singleline), new() { UseInnerText = true });
 
     public Task ShowsAsync(string selector) => Expect(At(selector)).ToBeVisibleAsync();
 
     public Task HidesAsync(string selector) => Expect(At(selector)).ToBeHiddenAsync();
+
+    /// <summary>Waits until it can be seen without scrolling. A sliver may be missing: a page scrolls by whole pixels.</summary>
+    public Task IsInSightAsync(string selector) => Expect(At(selector)).ToBeInViewportAsync(new() { Ratio = 0.75f });
 
     /// <summary>Waits until this is what stands in a field.</summary>
     public Task HoldsAsync(string field, string value) => Expect(At(field)).ToHaveValueAsync(value);

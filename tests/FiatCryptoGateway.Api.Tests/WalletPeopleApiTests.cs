@@ -202,6 +202,8 @@ public sealed class WalletPeopleApiTests(GatewayOfWallets gateway) : IClassFixtu
 
         var frozen = await DoAsync(staff, $"{person}/freeze", "The hotel says the phone was stolen.");
         Assert.Equal((Now, null), (frozen.FrozenByStaffAt, frozen.FrozenByPersonAt));
+        var listed = (await PeopleAsync(staff)).Latest.Single(one => one.WalletId == signedIn.Wallet.WalletId);
+        Assert.Equal((Now, null), (listed.FrozenByStaffAt, listed.FrozenByPersonAt));
         Assert.Equal(HttpStatusCode.Unauthorized, (await phone.GetAsync(At(Wallet))).StatusCode);
         var again = await gateway.Host.SignInToTheWalletAsync(email);
         using var app = gateway.Host.ClientWith(again.Token);
@@ -267,8 +269,10 @@ public sealed class WalletPeopleApiTests(GatewayOfWallets gateway) : IClassFixtu
         await AssertRefusedAsync(staff, $"{decisions}/approve", " ", "REASON_REQUIRED");
         await AssertRefusedAsync(staff, $"{decisions}/revoke", "Seen.", "PAPERS_NOT_APPROVED");
         await AssertRefusedAsync(staff, $"{Person(walletId)}/papers/{Guid.NewGuid()}/approve", "Seen.", "PAPERS_NOT_UNDER_REVIEW");
+        gateway.Time.Advance(TimeSpan.FromMinutes(1));
         var approved = await DoAsync(staff, $"{decisions}/approve", "Seen at the counter.");
         Assert.Equal(("Approved", "Approved", false), (approved.PersonSees, approved.Papers.Single().Status, approved.Papers.Single().CanBeApproved));
+        Assert.Equal((papers.SentAt, Now), (approved.Papers.Single().SentAt, approved.Papers.Single().Since));
         Assert.Equal(new WalletPersonActionResponse(3, "PapersApproved", TestReviewer.Username, "Seen at the counter.", papers.CheckId, Now), approved.History[^1]);
         Assert.Empty((await PeopleAsync(staff)).Waiting);
 
@@ -339,6 +343,23 @@ public sealed class WalletPeopleApiTests(GatewayOfWallets gateway) : IClassFixtu
             [HttpStatusCode.NotFound, HttpStatusCode.NotFound, HttpStatusCode.UnprocessableEntity, HttpStatusCode.UnprocessableEntity, HttpStatusCode.NotFound],
             new[] { unknownWallet.StatusCode, unknownAddress.StatusCode, noAddress.StatusCode, more.StatusCode, decision.StatusCode });
         Assert.Equal(("INVALID_EMAIL", "INVALID_REQUEST"), (await DisputeFlows.CodeAsync(noAddress), await DisputeFlows.CodeAsync(more)));
+    }
+
+    [Fact]
+    public async Task OnlyWhoeverIsSignedInToAWallet_SendsPapersOrFreezesIt()
+    {
+        using var staff = await gateway.Host.SignInReviewerAsync();
+        using var merchant = gateway.Host.ClientWith(GatewayApiFactory.ClientAKey);
+        using var nobody = gateway.Host.CreateClient();
+
+        foreach (var path in new[] { Papers, Freeze, Unfreeze })
+        {
+            foreach (var (who, status) in new[] { (staff, HttpStatusCode.Forbidden), (merchant, HttpStatusCode.Forbidden), (nobody, HttpStatusCode.Unauthorized) })
+            {
+                using var response = await who.PostAsJsonAsync(At(path), new { passportNumber = NewPassport(), visaNumber = "VISA00030" });
+                Assert.True(status == response.StatusCode, $"{path} answers {response.StatusCode} instead of {status}.");
+            }
+        }
     }
 
     [Fact]

@@ -8,6 +8,7 @@ namespace FiatCryptoGateway.Browser.Tests;
 internal sealed class ReviewerVisit(GatewayInChrome gateway, IPage page) : Visitor(page)
 {
     private const string Account = "#merchant-account";
+    private const string Person = "#person";
 
     public async Task OpenAsync()
     {
@@ -34,11 +35,38 @@ internal sealed class ReviewerVisit(GatewayInChrome gateway, IPage page) : Visit
     }
 
     /// <summary>Decides something about the merchant whose account is open. Every decision takes a reason.</summary>
-    public async Task DecideAsync(string decision, string reason)
+    public Task DecideAsync(string decision, string reason) => DecideAsync(Account, decision, reason);
+
+    /// <summary>Has the console read everything again.</summary>
+    public async Task RefreshAsync()
     {
-        await At($"{Account} .decisions button", decision).ClickAsync();
-        await At($"{Account} .decision-form textarea").FillAsync(reason);
-        await At($"{Account} .decision-form button[type=submit]").ClickAsync();
-        await CountsAsync($"{Account} .decision-form", 0);
+        await Page.EvaluateAsync("() => { document.getElementById('updated').textContent = ''; }");
+        await At("#refresh").ClickAsync();
+        await SaysAsync("#updated", "Updated ");
+    }
+
+    /// <summary>Asks for the person who signs in to a wallet with this address.</summary>
+    public async Task LookForPersonAsync(string typed)
+    {
+        await At("#find-person").FillAsync(typed);
+        await At("#find-person-form button[type=submit]").ClickAsync();
+    }
+
+    /// <summary>Finds the person who signs in to a wallet with this address, and has them shown.</summary>
+    public async Task FindPersonAsync(string typed, string? email = null)
+    {
+        await LookForPersonAsync(typed);
+        await SaysAsync(Person, email ?? typed);
+    }
+
+    /// <summary>Decides something about the person with a wallet who is shown.</summary>
+    public Task DecideAboutPersonAsync(string decision, string reason) => DecideAsync(Person, decision, reason);
+
+    private async Task DecideAsync(string where, string decision, string reason)
+    {
+        await At($"{where} .decisions button", decision).ClickAsync();
+        await At($"{where} .decision-form textarea").FillAsync(reason);
+        await At($"{where} .decision-form button[type=submit]").ClickAsync();
+        await CountsAsync($"{where} .decision-form", 0);
     }
 }

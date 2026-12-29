@@ -17,7 +17,10 @@ public sealed class AlertOptions
 
     public int CheckIntervalMinutes { get; set; } = 5;
 
-    /// <summary>A held payment or a wallet waiting for review is reported once it has waited this long, and again when the review limit passes.</summary>
+    /// <summary>
+    /// What waits for a reviewer is reported once it has waited this long: a held payment (and again when the review limit passes), a
+    /// merchant's new wallet, payout account or business, and a person's passport and visa if something was found about them.
+    /// </summary>
     public int ReviewWarnAfterHours { get; set; } = 18;
 
     /// <summary>While problems stay open, they are emailed again after this long.</summary>

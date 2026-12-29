@@ -466,9 +466,10 @@ check, and changed under a per-merchant lock on every instance.
 - **What it shows.** Held and frozen payments, wallets under review, money that arrived by bank transfer and is not
   finished with (and what was sent back last, both read only), the latest reconciliation run per provider and
   day with its differences, notifications given up on in the last 7 days (listed newest first from a partial index
-  on `dead_at`), every merchant with what may be done to it, whether the ledger balances, and `GET /v1/review/system`:
-  backups, open problems and alert emails (see Alerts). `Gateway:Review:ConsoleEnabled=false` turns the page off; the
-  API is unaffected.
+  on `dead_at`), every merchant with what may be done to it, the people with a wallet whose papers wait, and whoever of
+  them is looked for by address (sent in the body of a request, never in an address of the page or the API), whether the
+  ledger balances, and `GET /v1/review/system`: backups, open problems and alert emails (see Alerts).
+  `Gateway:Review:ConsoleEnabled=false` turns the page off; the API is unaffected.
 - **Shared with the merchants' page.** This page and `GET /merchant` are each put together from their own file and one
   common style sheet and script (`Pages/Common.css`, `Pages/Common.js`), which hold the session, the requests and how
   things are shown. `EmbeddedPage` does that and sets the headers, so the rules above hold for both.

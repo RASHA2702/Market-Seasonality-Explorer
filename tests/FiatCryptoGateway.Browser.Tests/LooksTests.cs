@@ -79,6 +79,12 @@ public sealed class LooksTests(GatewayInChrome chrome) : IClassFixture<GatewayIn
             new { network = "polygon", address = SandboxWalletScreening.HighRiskAddress, label = ALongName });
         await ApiFlows.PostAsync<object>(merchant.Server, "/v1/payout-destinations",
             new { kind = "BankAccount", accountNumber = SandboxBeneficiaries.BankSimilar, ifsc = SandboxBeneficiaries.TestIfsc, label = "Current account" });
+        var visitor = WalletFlows.NewEmail();
+        var signedUp = await chrome.Host.SignUpForAWalletAsync(visitor);
+        using var app = chrome.Host.ClientWith(signedUp.Token);
+        await WalletFlows.SendPapersAsync(app, "TEST30018");
+        await chrome.Host.DecideAsync(signedUp.Wallet.WalletId, "reject", "The photo shows somebody else.");
+        await WalletFlows.SendPapersAsync(app, "TEST30026");
 
         await using var browser = await chrome.BrowserAsync(desk: true);
         var it = new ReviewerVisit(chrome, await browser.NewPageAsync());
@@ -90,6 +96,9 @@ public sealed class LooksTests(GatewayInChrome chrome) : IClassFixture<GatewayIn
             await it.ReadsAsync("#count-held", "1");
             await it.ShowMerchantAsync(ALongName);
             await it.At("#merchant-account button", "Suspend").First.ClickAsync();
+            await it.FindPersonAsync(visitor);
+            await it.DecideAboutPersonAsync("Freeze the wallet", "Until it is clear whose passport this is.");
+            await it.At("#person button", "Approve").ClickAsync();
             await it.LooksRightAsync("The console");
         });
     }

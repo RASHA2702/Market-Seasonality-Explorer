@@ -7,6 +7,7 @@ using FiatCryptoGateway.Api.Contracts;
 using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Application.Webhooks;
 using FiatCryptoGateway.Domain.Payments;
+using FiatCryptoGateway.Domain.Wallets;
 using FiatCryptoGateway.Sandbox;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -470,6 +471,44 @@ public sealed partial class ReviewConsoleTests(GatewayApiFactory factory) : ICla
     }
 
     [Fact]
+    public async Task ConsolePage_NamesWhateverCanBeSo_OfPeopleWithWallets_AndNothingElse()
+    {
+        using var browser = factory.CreateClient();
+
+        var page = await browser.GetStringAsync(new Uri("/review", UriKind.Relative));
+
+        var standings = Table(page, "papersStandings");
+        Assert.Equal(Enum.GetNames<PersonCheckStatus>().Order(), Keys(standings));
+        Assert.Contains($"{nameof(PersonCheckStatus.UnderReview)}: ['Waiting for a decision', 'wait'], {nameof(PersonCheckStatus.Approved)}: ['Approved', 'ok']", standings, StringComparison.Ordinal);
+        Assert.Contains($"{nameof(PersonCheckStatus.Rejected)}: ['Rejected', 'warn']", standings, StringComparison.Ordinal);
+        Assert.Contains($"{nameof(PersonCheckStatus.Revoked)}: ['Approval taken back', 'warn'], {nameof(PersonCheckStatus.Replaced)}: ['Replaced by newer ones', '']", standings, StringComparison.Ordinal);
+        AssertWorded(
+            Table(page, "papersFindings"),
+            (nameof(PersonFinding.HoldsPublicOffice), "the person holds a public office"),
+            (nameof(PersonFinding.PassportReportedLost), "the passport was reported lost or stolen"),
+            (nameof(PersonFinding.OnSanctionsList), "the person is on a sanctions list"));
+        Assert.Equal(Enum.GetNames<PersonFinding>().Order(), Keys(Table(page, "papersFindings")));
+        AssertWorded(
+            Table(page, "toldAboutPapers"),
+            ("NoPapers", "To send a passport and a visa"),
+            ("UnderReview", "That the papers are being checked"),
+            ("NotAccepted", "That the papers were not accepted, and not why"),
+            ("Approved", "That the papers are approved"),
+            ("VisaOver", "That the visa has ended"));
+        AssertWorded(
+            Table(page, "personActionNames"),
+            (nameof(WalletHolderActionKind.SignedUp), "Signed up"),
+            (nameof(WalletHolderActionKind.PapersSent), "Papers sent"),
+            (nameof(WalletHolderActionKind.PapersNotAccepted), "Papers refused at once"),
+            (nameof(WalletHolderActionKind.PapersApproved), "Papers approved"),
+            (nameof(WalletHolderActionKind.PapersRejected), "Papers rejected"),
+            (nameof(WalletHolderActionKind.ApprovalRevoked), "Approval taken back"),
+            (nameof(WalletHolderActionKind.Frozen), "Wallet frozen"),
+            (nameof(WalletHolderActionKind.FreezeLifted), "Freeze lifted"));
+        Assert.Equal(Enum.GetNames<WalletHolderActionKind>().Order(), Keys(Table(page, "personActionNames")));
+    }
+
+    [Fact]
     public async Task ConsolePage_ListsTheMerchantsThatOwe_AsTheServerOrdersThem_MarkingTheOnesWithNothingWaitingThatHaveOwedTheDaysTheAlertSettingsGive()
     {
         using var browser = factory.CreateClient();
@@ -688,7 +727,7 @@ public sealed partial class ReviewConsoleTests(GatewayApiFactory factory) : ICla
     [GeneratedRegex("'nonce-([^']+)'")]
     private static partial Regex NonceInPolicy();
 
-    [GeneratedRegex("([A-Za-z_]+): '")]
+    [GeneratedRegex(@"([A-Za-z_]+): \[?'")]
     private static partial Regex TableKey();
 
     /// <summary>The part of the page's script that shows card disputes, from their first comment to the one that starts the refunds.</summary>

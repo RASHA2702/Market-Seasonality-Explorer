@@ -25,7 +25,9 @@
 .decision-form .row { margin-top: 10px; }
 .inline-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin: 0 0 8px; }
 .inline-form label { margin: 0; }
-.inline-form input { width: auto; }
+.inline-form input { width: auto; max-width: 100%; }
+.inline-form .error { flex-basis: 100%; margin: 0; }
+.day { white-space: nowrap; }
 ul.plain { list-style: none; margin: 8px 0 0; padding: 0; }
 ul.plain li { padding: 6px 0; border-bottom: 1px solid var(--line); }
 ul.plain li:last-child { border-bottom: 0; }
@@ -76,6 +78,7 @@ td button { padding: 4px 10px; font-size: 13px; }
       <a class="tile" href="#reconciliation"><span class="count" id="count-differences">0</span><span class="label">Reconciliation differences</span><span class="hint"></span></a>
       <a class="tile" href="#failed"><span class="count" id="count-failed">0</span><span class="label">Failed notifications</span><span class="hint"></span></a>
       <a class="tile" href="#merchants"><span class="count" id="count-merchants">0</span><span class="label">Merchants</span><span class="hint" id="hint-merchants"></span></a>
+      <a class="tile" href="#people"><span class="count" id="count-people">0</span><span class="label">Passports to check</span><span class="hint" id="hint-people"></span></a>
       <div class="tile"><span class="count" id="ledger-state">–</span><span class="label">Ledger</span><span class="hint"></span></div>
       <div class="tile"><span class="count" id="merchants-books-state">–</span><span class="label">Merchants’ books</span><span class="hint" id="hint-merchants-books"></span></div>
       <div class="tile"><span class="count" id="wallets-books-state">–</span><span class="label">People’s wallets</span><span class="hint" id="hint-wallets-books"></span></div>
@@ -189,6 +192,25 @@ td button { padding: 4px 10px; font-size: 13px; }
           <p class="error" role="alert" hidden></p>
           <p><button type="submit">Open the account</button></p>
         </form>
+      </details>
+    </section>
+
+    <section class="card" id="people">
+      <h2>People with wallets</h2>
+      <p class="lead">Visitors who signed up for a wallet in the app. No money goes in or out until you approve the person's passport and visa, and none once the visa has ended. Their papers wait here until the person comes to you. A reason is kept for good, so write no name, address or number in it.</p>
+      <form class="inline-form" id="find-person-form">
+        <label for="find-person">Find the person in front of you</label>
+        <input id="find-person" type="email" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="254" placeholder="Email address of the wallet" required>
+        <button type="submit" class="secondary">Find</button>
+        <p class="error" role="alert" hidden></p>
+      </form>
+      <p class="error" id="person-error" role="alert" hidden></p>
+      <div id="person"></div>
+      <h3>Waiting for your decision</h3>
+      <div id="people-waiting"></div>
+      <details>
+        <summary>Signed up last</summary>
+        <div id="people-latest"></div>
       </details>
     </section>
 
@@ -820,6 +842,140 @@ td button { padding: 4px 10px; font-size: 13px; }
     BusinessRejected: 'Business rejected', BusinessApprovalRevoked: 'Business approval taken back',
   };
 
+  // People with wallets: whose papers wait for staff, who signed up last, and the one being looked at.
+  let shownPerson = null; // the ID of their wallet
+  const peoplePath = '/v1/review/wallets/people';
+  const personPath = (walletId) => peoplePath + '/' + walletId;
+  const calendarDay = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeZone: 'UTC' });
+  const day = (date) => calendarDay.format(new Date(date + 'T00:00:00Z')); // a day is the same day everywhere
+
+  const papersStandings = {
+    UnderReview: ['Waiting for a decision', 'wait'], Approved: ['Approved', 'ok'], Rejected: ['Rejected', 'warn'],
+    Revoked: ['Approval taken back', 'warn'], Replaced: ['Replaced by newer ones', ''],
+  };
+  const papersFindings = {
+    HoldsPublicOffice: 'the person holds a public office', PassportReportedLost: 'the passport was reported lost or stolen',
+    OnSanctionsList: 'the person is on a sanctions list',
+  };
+  // What the app tells the person, who is told neither what was found nor why staff decided as they did.
+  const toldAboutPapers = {
+    NoPapers: 'To send a passport and a visa', UnderReview: 'That the papers are being checked', NotAccepted: 'That the papers were not accepted, and not why',
+    Approved: 'That the papers are approved', VisaOver: 'That the visa has ended',
+  };
+  const personActionNames = {
+    SignedUp: 'Signed up', PapersSent: 'Papers sent', PapersNotAccepted: 'Papers refused at once', PapersApproved: 'Papers approved',
+    PapersRejected: 'Papers rejected', ApprovalRevoked: 'Approval taken back', Frozen: 'Wallet frozen', FreezeLifted: 'Freeze lifted',
+  };
+  const foundIn = (papers) => papers.findings.map((finding) => papersFindings[finding] ?? finding).join('; ');
+  const sentence = (words) => words.charAt(0).toUpperCase() + words.slice(1);
+
+  // Where papers stand, and whether the visa in them has ended.
+  function papersBadges(papers) {
+    const [words, tone] = papersStandings[papers.status] ?? [papers.status, ''];
+    return [h('span', { class: 'badge ' + tone, text: words }),
+      papers.visaIsOver && papers.status !== 'Replaced' ? h('span', { class: 'badge warn', text: 'Visa ended' }) : null];
+  }
+  const frozenBadge = (person) => (person.frozenByStaffAt || person.frozenByPersonAt ? h('span', { class: 'badge warn', text: 'Frozen' }) : null);
+
+  function renderPeople({ waiting, latest }) {
+    const found = waiting.filter((person) => person.papers.findings.length).length;
+    // Papers with nothing found in them wait for the person to come, so only the others are for staff to look at now.
+    setTile('count-people', 'hint-people', String(waiting.length), '', found ? found + ' with something found' : '', found > 0);
+    const list = (people, emptyText) => (people.length
+      ? table(['Name', 'Signs in with', 'Papers', 'Found', 'Visa until', 'Sent', ''], people.map((person) => [
+        person.papers?.name ?? '–', person.email,
+        [person.papers ? papersBadges(person.papers).map((badge) => [badge, ' ']) : 'Not sent yet ', frozenBadge(person)],
+        person.papers ? sentence(foundIn(person.papers) || 'nothing') : '–',
+        person.papers ? h('span', { class: 'day', text: day(person.papers.visaUntil) }) : '–',
+        person.papers ? when(person.papers.sentAt) : 'Signed up ' + when(person.signedUpAt),
+        h('button', { type: 'button', class: 'secondary', text: 'Show', 'aria-label': 'Show ' + person.email, onclick: () => showPerson(person.walletId) })]))
+      : h('p', { class: 'empty', text: emptyText }));
+    byId('people-waiting').replaceChildren(list(waiting, 'Nobody is waiting.'));
+    byId('people-latest').replaceChildren(list(latest, 'Nobody has signed up yet.'));
+  }
+
+  async function showPerson(walletId) {
+    byId('person-error').hidden = true;
+    shownPerson = walletId;
+    try {
+      renderPerson(await api(personPath(walletId)));
+      byId('person').scrollIntoView(); // the list they were chosen from is below, and may be long
+    } catch (failure) { show(byId('person-error'), failure); }
+  }
+
+  function papersItem(papers, base) {
+    const path = base + '/papers/' + papers.checkId;
+    const waits = papers.status === 'UnderReview';
+    const [standingWords] = papersStandings[papers.status] ?? [papers.status];
+    const holdsOffice = papers.findings.includes('HoldsPublicOffice');
+    return h('article', { class: 'item' },
+      h('div', { class: 'row' }, h('strong', { text: papers.name }), papersBadges(papers)),
+      pairs([
+        ['Passport', h('code', { text: papers.passport })],
+        ['Country', papers.nationality],
+        ['Visa', h('code', { text: papers.visa })],
+        ['Visa until', day(papers.visaUntil)],
+        ['Found', foundIn(papers) || 'nothing'],
+        ['Checked by', papers.provider + ' (' + papers.reference + ')'],
+        ['Sent', when(papers.sentAt)],
+        waits ? null : [standingWords, when(papers.since)],
+      ]),
+      waits && papers.visaIsOver ? h('p', { class: 'help', text: 'The visa has ended, so these cannot be approved. Reject them, and the person can send newer ones.' }) : null,
+      waits && !papers.visaIsOver && !papers.canBeApproved ? h('p', { class: 'help', text: 'Nobody can be approved with a passport that was reported lost, or when they are on a sanctions list.' }) : null,
+      h('div', { class: 'decisions' },
+        papers.canBeApproved ? decision('Approve', path + '/approve', {
+          note: 'Approve only with the person, the passport and the visa in front of you. Their money can move from then on, until the visa ends.'
+            + (holdsOffice ? ' This person holds a public office: say in the reason who agreed to it.' : '') }) : null,
+        waits ? decision('Reject', path + '/reject', { danger: true, note: 'The person is told that the papers were not accepted, and not why. They can send others.' }) : null,
+        papers.status === 'Approved' ? decision('Take the approval back', path + '/revoke', {
+          quiet: true, danger: true, note: 'No money goes in or out from then on. The person is told that the papers are not accepted, and not why. They can send others.' }) : null));
+  }
+
+  // The person being looked at: an answer about somebody else came too late.
+  function renderPerson(person) {
+    if (person?.walletId !== shownPerson) { return; }
+    const base = personPath(person.walletId);
+    const papers = person.papers.at(-1);
+    const earlier = person.papers.slice(0, -1).reverse();
+    byId('person').replaceChildren(
+      h('h3', { class: 'account-title' }, papers?.name ?? person.email, frozenBadge(person), h('button', {
+        type: 'button', class: 'secondary', text: 'Close', onclick: () => { shownPerson = null; byId('person').replaceChildren(); },
+      })),
+      h('article', { class: 'item' },
+        pairs([
+          ['Signs in with', person.email],
+          ['Signed up', when(person.signedUpAt)],
+          ['In the wallet', person.balances.map((balance) => money(balance.amount, balance.asset)).join(', ')],
+          ['Number of the wallet', h('code', { text: short(person.walletId) })],
+          ['The app tells them', toldAboutPapers[person.personSees] ?? person.personSees],
+          person.frozenByPersonAt ? ['Frozen by the person', 'Since ' + when(person.frozenByPersonAt) + '. Only they can lift it.'] : null,
+          person.frozenByStaffAt ? ['Frozen by staff', 'Since ' + when(person.frozenByStaffAt) + '. Only staff can lift it.'] : null,
+        ]),
+        h('div', { class: 'decisions' }, person.frozenByStaffAt
+          ? decision('Lift the freeze', base + '/unfreeze', {
+            note: person.frozenByPersonAt ? 'The wallet stays frozen until the person lifts their own freeze too.' : 'Money can move again, as far as the papers allow.' })
+          : decision('Freeze the wallet', base + '/freeze', {
+            danger: true, note: 'No money goes in or out, and whoever is signed in to the wallet is signed out. The person sees that staff froze it, and not why. Only staff can lift it.' }))),
+      h('h3', { text: 'Passport and visa' }),
+      papers ? papersItem(papers, base) : h('p', { class: 'empty', text: 'None sent yet. The person sends them in the app.' }),
+      earlier.length ? h('details', null, h('summary', { text: 'Earlier ones (' + earlier.length + ')' }), earlier.map((older) => papersItem(older, base))) : '',
+      h('details', null, h('summary', { text: 'History (' + person.history.length + ')' }),
+        table(['#', 'What', 'By', 'Reason', 'At'], person.history.map((action) => [
+          action.sequence, personActionNames[action.action] ?? action.action, action.reviewer ?? 'the person', action.reason ?? '', when(action.occurredAt)]))));
+  }
+
+  // Whoever was shown before goes first, so that nobody decides about them for the person who is looked for.
+  onSubmit(byId('find-person-form'), async () => {
+    shownPerson = null;
+    byId('person').replaceChildren();
+    byId('person-error').hidden = true;
+    const found = await api(peoplePath + '/find', 'POST', { email: byId('find-person').value });
+    byId('find-person-form').reset();
+    shownPerson = found.walletId;
+    renderPerson(found);
+    byId('person').scrollIntoView({ block: 'nearest' });
+  });
+
   const showLink = ({ link, merchant }) => showOnce(byId('merchant-link'), 'The sign-in link for ' + merchant.name, link,
     'Send it to the merchant alone: whoever uses it first can act for the merchant. It works once, until ' + when(merchant.invitation.expiresAt)
       + ', and is not shown again. If it is lost, make another.', 'I have passed it on');
@@ -963,8 +1119,8 @@ td button { padding: 4px 10px; font-size: 13px; }
 
     byId('alert-summary').replaceChildren(h('p', null, alerts.emailOn
       ? 'Alert emails are on: sent to ' + alerts.recipients + (alerts.recipients === 1 ? ' address' : ' addresses') + ', checked every '
-        + alerts.checkIntervalMinutes + (alerts.checkIntervalMinutes === 1 ? ' minute' : ' minutes') + '. A held payment, wallet or payout account is reported '
-        + (alerts.reviewWarnAfterHours === 0 ? 'as soon as it is waiting.' : 'after ' + alerts.reviewWarnAfterHours + ' hours.')
+        + alerts.checkIntervalMinutes + (alerts.checkIntervalMinutes === 1 ? ' minute' : ' minutes') + '. What waits for your decision is reported '
+        + (alerts.reviewWarnAfterHours === 0 ? 'at once' : 'after ' + alerts.reviewWarnAfterHours + ' hours') + ', a person’s passport and visa only if something was found.'
       : 'Alert emails are off: nobody is emailed. Set Gateway:Alerts:To and the mail server to turn them on (README, Email alerts).'));
     byId('email-list').replaceChildren(alerts.recentEmails.length
       ? table(['Sent', 'Kind', 'What it reported'], alerts.recentEmails.map((email) => [
@@ -975,7 +1131,7 @@ td button { padding: 4px 10px; font-size: 13px; }
 
   async function refresh() {
     const [held, frozen, cryptoHeld, cryptoFrozen, wallets, destinations, payouts, runs, failed, ledger, system, disputes, endedDisputes, pendingRefunds, owing,
-      bankCredits, returnedCredits, merchants, account] = await Promise.all([
+      bankCredits, returnedCredits, merchants, account, people, person] = await Promise.all([
       api('/v1/review/queue'), api('/v1/review/frozen'),
       api('/v1/review/crypto-payments/queue'), api('/v1/review/crypto-payments/frozen'),
       api('/v1/review/settlement-wallets'),
@@ -986,6 +1142,7 @@ td button { padding: 4px 10px; font-size: 13px; }
       api('/v1/review/merchants/owing'),
       api('/v1/review/bank-credits'), api('/v1/review/bank-credits/returned'),
       api('/v1/review/merchants'), shownMerchant ? api(merchantPath(shownMerchant)) : null,
+      api(peoplePath), shownPerson ? api(personPath(shownPerson)) : null,
     ]);
     renderHeld(held, cryptoHeld);
     renderFrozen(frozen, cryptoFrozen);
@@ -1002,6 +1159,8 @@ td button { padding: 4px 10px; font-size: 13px; }
     renderBankCredits(bankCredits, returnedCredits);
     renderMerchants(merchants);
     renderAccount(account);
+    renderPeople(people);
+    renderPerson(person);
     byId('console-error').hidden = true;
     byId('updated').textContent = 'Updated ' + when(new Date().toISOString()) + '.';
     for (const tile of document.querySelectorAll('.tile')) {
@@ -1017,10 +1176,14 @@ td button { padding: 4px 10px; font-size: 13px; }
   function signedOut(message) {
     byId('who').textContent = '';
     byId('sign-in-notice').hidden = true;
-    for (const id of ['held-list', 'wallet-list', 'destination-list', 'payout-list', 'frozen-list', 'dispute-list', 'ended-dispute-list', 'refund-list', 'bank-credit-list', 'bank-returned-list', 'owing-list', 'reconciliation-list', 'failed-list', 'open-list', 'backup-summary', 'backup-list', 'alert-summary', 'email-list', 'merchant-list', 'merchant-link', 'merchant-account']) { byId(id).replaceChildren(); }
+    for (const id of ['held-list', 'wallet-list', 'destination-list', 'payout-list', 'frozen-list', 'dispute-list', 'ended-dispute-list', 'refund-list', 'bank-credit-list', 'bank-returned-list', 'owing-list', 'reconciliation-list', 'failed-list', 'open-list', 'backup-summary', 'backup-list', 'alert-summary', 'email-list', 'merchant-list', 'merchant-link', 'merchant-account', 'people-waiting', 'people-latest', 'person']) { byId(id).replaceChildren(); }
     shownMerchant = null;
     byId('merchant-error').hidden = true;
     byId('open-form').reset();
+    shownPerson = null;
+    byId('person-error').hidden = true;
+    byId('find-person-form').reset();
+    byId('find-person-form').querySelector('.error').hidden = true;
     byId('console').hidden = true;
     byId('session').hidden = true;
     byId('sign-in').hidden = false;

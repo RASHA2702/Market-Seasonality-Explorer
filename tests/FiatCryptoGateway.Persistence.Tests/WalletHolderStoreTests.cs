@@ -460,6 +460,33 @@ public sealed partial class WalletHolderStoreTests(PostgresFixture fixture)
     }
 
     [Fact]
+    public async Task APersonIsRead_AsTheyWereAtOneMoment_WhateverIsSavedMeanwhile()
+    {
+        await using var stores = Of(Postgres);
+        var maya = await SignUpAsync(stores);
+        await using var connection = new NpgsqlConnection(fixture.ConnectionString);
+        await connection.OpenAsync(None);
+        await using var transaction = await connection.BeginTransactionAsync(None);
+        await RunAsync(connection, maya.WalletId, "LOCK TABLE wallet.holder_action IN ACCESS EXCLUSIVE MODE");
+
+        // The person is read, and their history has to wait. In the meantime staff freeze the wallet.
+        var reading = Task.Run(() => stores.Holders.FindAsync(maya.WalletId, None));
+        await Task.WhenAny(reading, Task.Delay(TimeSpan.FromMilliseconds(500), None));
+        Assert.False(reading.IsCompleted);
+        await RunAsync(connection, maya.WalletId, """
+            UPDATE wallet.holder SET row_version = row_version + 1, sign_outs = sign_outs + 1, frozen_by_staff_at = '2060-03-01T09:30:00Z' WHERE wallet_id = @wallet;
+            INSERT INTO wallet.holder_action (wallet_id, sequence, action, reviewer, reason, occurred_at)
+            SELECT wallet_id, 2, 'FROZEN', 'asha', 'The phone is gone', frozen_by_staff_at FROM wallet.holder WHERE wallet_id = @wallet;
+            """);
+        await transaction.CommitAsync(None);
+
+        Assert.Equal(Everything(maya), Everything((await reading)!));
+        var frozen = (await stores.Holders.FindAsync(maya.WalletId, None))!;
+        Assert.NotNull(frozen.FrozenByStaffAt);
+        Assert.Equal(2, frozen.History.Count);
+    }
+
+    [Fact]
     public async Task StaffDecideOnOneCopyOfTheGateway_WhatAPersonSentToAnother()
     {
         var time = new ManualTimeProvider(At);

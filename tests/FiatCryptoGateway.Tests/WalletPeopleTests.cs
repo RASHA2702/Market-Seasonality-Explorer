@@ -239,11 +239,29 @@ public sealed class WalletPeopleTests
     }
 
     [Fact]
+    public async Task TwoChangesAtOnce_ComeOneAfterTheOther_AndNeitherIsLost()
+    {
+        var maya = await SignUpAsync("maya@example.com");
+        var letGo = new TaskCompletionSource();
+        _store.BeforeSaving = letGo.Task;
+
+        var hers = _people.FreezeAsync(maya, None);
+        var theirs = _people.FreezeByStaffAsync(maya, "asha", Why, None);
+        Assert.Equal(1, _store.Saves); // the second waits for the first
+        letGo.SetResult();
+        await Task.WhenAll(hers, theirs);
+
+        var kept = await _people.GetAsync(maya, None);
+        Assert.Equal((3, 2), (kept.Version, kept.SignIn.SignOuts));
+        Assert.Equal([null, null, "asha"], kept.History.Select(action => action.Reviewer));
+    }
+
+    [Fact]
     public async Task Staff_SeeWhoWaitsLongest_AndWhoCameLast_AndFindWhoeverIsInFrontOfThem()
     {
         Assert.Empty((await _people.ListAsync(None)).Waiting);
         var wallets = new List<Guid>();
-        for (var person = 1; person <= WalletPeople.LatestShown + 2; person++)
+        for (var person = 1; person <= 52; person++)
         {
             wallets.Add(await SignUpAsync($"person{person}@example.com"));
             _time.Advance(TimeSpan.FromMinutes(1));
@@ -258,7 +276,7 @@ public sealed class WalletPeopleTests
 
         var list = await _people.ListAsync(None);
         Assert.Equal([wallets[7], wallets[3]], list.Waiting.Select(person => person.WalletId));
-        Assert.Equal(wallets.AsEnumerable().Reverse().Take(WalletPeople.LatestShown), list.Latest.Select(person => person.WalletId));
+        Assert.Equal(wallets.AsEnumerable().Reverse().Take(50), list.Latest.Select(person => person.WalletId));
         var fourth = await _people.GetAsync(wallets[3], None);
         Assert.Equal(
             new WalletHolderOverview(wallets[3], "person4@example.com", fourth.SignedUpAt, fourth.Standing, fourth.LatestPapers), list.Waiting[1]);
@@ -278,13 +296,7 @@ public sealed class WalletPeopleTests
         return refusal;
     }
 
-    private async Task<Guid> SignUpAsync(string address)
-    {
-        var holder = WalletHolder.SignUp(Guid.NewGuid(), address, "a password, hashed", _time.GetUtcNow());
-        var wallet = new PersonalWallet(holder.WalletId, HolderName: null, _time.GetUtcNow());
-        Assert.True(await _store.AddAsync(holder, wallet, [WalletBalance.Open(holder.WalletId, "test-issuer", Fixtures.Inr)], None));
-        return holder.WalletId;
-    }
+    private Task<Guid> SignUpAsync(string address) => _store.SignUpAsync(address, _time.GetUtcNow());
 
     /// <summary>Remembers what the company was asked, and can make it fail or slow.</summary>
     private sealed class WatchedCompany(IPersonVerifier inner) : IPersonVerifier
@@ -312,10 +324,14 @@ public sealed class WalletPeopleTests
     {
         public int Saves { get; private set; }
 
-        public Task<Guid?> SaveAsync(WalletHolder holder, CancellationToken cancellationToken)
+        /// <summary>What a save waits for before it happens.</summary>
+        public Task BeforeSaving { get; set; } = Task.CompletedTask;
+
+        public async Task<Guid?> SaveAsync(WalletHolder holder, CancellationToken cancellationToken)
         {
             Saves++;
-            return inner.SaveAsync(holder, cancellationToken);
+            await BeforeSaving;
+            return await inner.SaveAsync(holder, cancellationToken);
         }
 
         public Task<WalletHolder?> FindAsync(Guid walletId, CancellationToken cancellationToken) => inner.FindAsync(walletId, cancellationToken);

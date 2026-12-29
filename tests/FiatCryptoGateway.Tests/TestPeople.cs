@@ -1,3 +1,4 @@
+using FiatCryptoGateway.Application.Wallets;
 using FiatCryptoGateway.Domain;
 using FiatCryptoGateway.Domain.Wallets;
 
@@ -17,6 +18,15 @@ internal static class TestPeople
 
     public static WalletHolder Maya(DateTimeOffset? at = null) =>
         WalletHolder.SignUp(Guid.NewGuid(), "maya@example.com", "maya's password, hashed", at ?? At);
+
+    /// <summary>Keeps somebody who signs up with this address, and their empty wallet.</summary>
+    public static async Task<Guid> SignUpAsync(this IWalletHolderStore store, string address, DateTimeOffset at)
+    {
+        var holder = WalletHolder.SignUp(Guid.NewGuid(), address, "a password, hashed", at);
+        var wallet = new PersonalWallet(holder.WalletId, HolderName: null, at);
+        Assert.True(await store.AddAsync(holder, wallet, [WalletBalance.Open(holder.WalletId, "test-issuer", Fixtures.Inr)], CancellationToken.None));
+        return holder.WalletId;
+    }
 
     /// <summary>What the company says: Maya, whose visa ends in 30 days, unless told otherwise.</summary>
     public static PersonReport Report(

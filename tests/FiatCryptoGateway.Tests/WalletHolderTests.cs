@@ -185,6 +185,21 @@ public sealed class WalletHolderTests
     }
 
     [Fact]
+    public void AWalletStaysWithThePerson_AlsoOnceTheirVisaHasEnded()
+    {
+        var maya = Maya();
+        maya.Approve(At);
+        var after = At.AddDays(31);
+
+        var ravi = maya.SendPapers(Guid.NewGuid(), Passport, Visa, Report("person-ravi", visaDays: 60), after); // hers are replaced by his now
+
+        AssertRefused("ANOTHER_PERSON", () => maya.ApprovePapers(ravi.CheckId, "asha", Why, after));
+        maya.RejectPapers(ravi.CheckId, "asha", Why, after);
+        maya.Approve(after, Report(visaDays: 60));
+        Assert.Equal(Today.AddDays(60), maya.Standing.ApprovedUntil);
+    }
+
+    [Fact]
     public void SomebodyUnder18_OrWithAVisaThatHasEnded_CannotSendPapers()
     {
         var maya = Maya();
@@ -288,13 +303,13 @@ public sealed class WalletHolderTests
     [InlineData("too long")]
     public void StaffAlwaysSayWhy(string? given)
     {
-        var reason = given == "too long" ? new string('x', WalletHolder.MaxReasonLength + 1) : given;
+        var reason = given == "too long" ? new string('x', 2_001) : given;
         var waiting = Maya();
         var papers = waiting.SendPapers(Guid.NewGuid(), Passport, Visa, Report(), At).CheckId;
         var approved = Maya();
         var approval = approved.Approve(At);
         var frozen = Maya();
-        frozen.FreezeByStaff("asha", new string('x', WalletHolder.MaxReasonLength), At);
+        frozen.FreezeByStaff("asha", new string('x', 2_000), At);
 
         foreach (var (holder, act) in new (WalletHolder, Action)[]
                  {
@@ -403,7 +418,7 @@ public sealed class WalletHolderTests
         foreach (var report in new[]
                  {
                      Report() with { Provider = " " }, Report() with { Reference = " " }, Report(person: " "),
-                     Report() with { Name = " " }, Report() with { Name = new string('x', PersonCheck.MaxNameLength + 1) }, Report() with { Name = "Maya\u202Eayam" },
+                     Report() with { Name = " " }, Report() with { Name = new string('x', 201) }, Report() with { Name = "Maya\u202Eayam" },
                      Report() with { Nationality = "UT" }, Report() with { Nationality = "UTOP" }, Report() with { Nationality = "uto" }, Report() with { Nationality = "UTO\n" },
                  })
         {
@@ -412,7 +427,7 @@ public sealed class WalletHolderTests
             Assert.Equal((0, 1), (maya.Papers.Count, maya.History.Count));
         }
 
-        Maya().SendPapers(Guid.NewGuid(), Passport, Visa, Report() with { Name = new string('x', PersonCheck.MaxNameLength) }, At);
+        Maya().SendPapers(Guid.NewGuid(), Passport, Visa, Report() with { Name = new string('x', 200) }, At);
     }
 
     [Fact]
