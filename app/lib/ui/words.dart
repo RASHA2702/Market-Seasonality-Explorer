@@ -7,11 +7,16 @@ const String noAnswer = 'No answer came. Check your connection, then try again.'
 /// What the gateway's refusal means for the person who asked. It may be about a second try, so it says nothing about the first.
 String sayRefusal(Refused refused, Wallet wallet) => switch (refused.code) {
   'NOT_ENOUGH_MONEY' => 'You have ${wallet.balance}. Enter that or less.',
+  'WALLET_FULL' when wallet.room.isZero => sayRoom(wallet),
   'WALLET_FULL' => 'This wallet may hold ${wallet.mostItMayHold}. Enter ${wallet.room} or less.',
   'TOO_MANY_REQUESTS' => 'That was a lot in a short time. Wait a minute, then try again.',
   'WALLET_BUSY' => 'The wallet is busy. Try again in a moment.',
   final code => 'This was not accepted ($code).',
 };
+
+/// How much can be added.
+String sayRoom(Wallet wallet) =>
+    wallet.room.isZero ? 'This wallet is full. It may hold ${wallet.mostItMayHold}.' : 'You can add ${wallet.room} or less.';
 
 /// What is wrong with an amount before it is sent; null if it can be.
 String? sayAmount(Money? amount, Wallet wallet, {required bool paying}) {

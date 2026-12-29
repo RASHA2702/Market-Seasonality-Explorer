@@ -5,7 +5,6 @@
 Uri walletServer({required String configured, required bool inBrowser, required Uri page}) {
   final address = Uri.tryParse(configured.isNotEmpty ? configured : (inBrowser ? page.origin : 'http://127.0.0.1:5080'));
   if (address == null ||
-      !address.isAbsolute ||
       address.host.isEmpty ||
       address.userInfo.isNotEmpty ||
       address.hasQuery ||

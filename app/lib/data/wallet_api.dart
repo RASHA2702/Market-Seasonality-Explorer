@@ -132,11 +132,7 @@ class WalletApi {
     }
 
     if (status >= 200 && status < 300) {
-      return switch (answer) {
-        null => const {},
-        final Map<String, dynamic> fields => fields,
-        _ => throw const NoAnswer(),
-      };
+      return answer is Map<String, dynamic> ? answer : const {}; // what is missing in it is found out where it is read
     }
 
     if (status == 401) {
@@ -162,7 +158,10 @@ class WalletApi {
 
   static Wallet _wallet(Map<String, dynamic> fields) => Wallet(
     holder: fields['holderName'] as String,
-    balance: _amount((fields['balances'] as List<dynamic>).first as Map<String, dynamic>),
+    balance: switch (fields['balances']) {
+      [final Map<String, dynamic> only, ...] => _amount(only),
+      final none => throw FormatException('No balance', none),
+    },
     mostItMayHold: _amount(fields['mostItMayHold'] as Map<String, dynamic>),
   );
 

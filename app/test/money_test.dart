@@ -104,7 +104,10 @@ void main() {
     expect(rupees('0.00').isZero, isTrue);
     expect(rupees('0.01').isZero, isFalse);
     expect(rupees('1.00').hashCode, rupees('1.00').hashCode);
-    expect(rupees('1.00') == Money.fromGateway('USD', '1.00'), isFalse);
+    for (final other in [Money.fromGateway('USD', '1.00'), rupees('1.01'), const Money(Money.rupee, 100, decimals: 3)]) {
+      expect(rupees('1.00') == other, isFalse, reason: '$other');
+    }
+    expect(() => rupees('1.00') - rupees('1.01'), throwsAssertionError, reason: 'there is no less than nothing');
     expect(() => rupees('1.00') + Money.fromGateway('USD', '1.00'), throwsArgumentError);
     expect(() => rupees('1.00') > const Money(Money.rupee, 1, decimals: 0), throwsArgumentError);
   });

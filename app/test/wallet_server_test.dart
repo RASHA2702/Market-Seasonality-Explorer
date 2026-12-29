@@ -35,8 +35,10 @@ void main() {
   test('Anything but a plain address is refused', () {
     for (final address in [
       'pay.example.com',
+      '//pay.example.com',
       '/wallet',
       'ftp://pay.example.com',
+      'ftp://localhost',
       'https://',
       'https://me@pay.example.com',
       'https://pay.example.com/api',

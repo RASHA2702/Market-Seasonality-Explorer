@@ -161,7 +161,8 @@ class WalletModel extends ChangeNotifier {
     }
   }
 
-  /// Asks the gateway something about the wallet that is open. False if there is none, or if it was closed before the answer came.
+  /// Asks the gateway something about the wallet that is open. False if there is none, or if it was closed before the answer came. Whoever
+  /// uses this tells the listeners afterwards.
   Future<bool> _asHolder(Future<void> Function(String token) ask) async {
     final token = _token;
     if (token == null) {
@@ -174,7 +175,6 @@ class WalletModel extends ChangeNotifier {
       if (token == _token) {
         _forget();
         _ended = true;
-        _tell();
       }
       rethrow;
     }

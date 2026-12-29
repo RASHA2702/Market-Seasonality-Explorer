@@ -20,6 +20,14 @@ void main() {
     expect(adding(const Money(Money.rupee, 19850001)), 'This wallet may hold ₹2,00,000.00. Enter ₹1,98,500.00 or less.');
   });
 
+  test('How much can be added is said, and that a wallet is full', () {
+    final full = Wallet(holder: 'Test visitor 0001', balance: rupees(200000), mostItMayHold: rupees(200000));
+
+    expect(sayRoom(wallet), 'You can add ₹1,98,500.00 or less.');
+    expect(sayRoom(full), 'This wallet is full. It may hold ₹2,00,000.00.');
+    expect(sayAmount(rupees(1), full, paying: false), 'This wallet is full. It may hold ₹2,00,000.00.');
+  });
+
   test('A refusal is said in words', () {
     String say(String code) => sayRefusal(Refused(code), wallet);
 

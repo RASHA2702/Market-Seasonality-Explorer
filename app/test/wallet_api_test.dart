@@ -87,10 +87,31 @@ void main() {
     );
   });
 
+  test('Only a refusal by the wallet’s own rules says that an earlier try was not done either', () {
+    final settle = {
+      for (final code in ['NOT_ENOUGH_MONEY', 'WALLET_FULL', 'WALLET_BUSY', 'TOO_MANY_REQUESTS', 'INVALID_AMOUNT', ''])
+        if (Refused(code).settlesEarlierTries) code,
+    };
+    expect(settle, {'NOT_ENOUGH_MONEY', 'WALLET_FULL'});
+  });
+
   test('Without an answer that can be understood, the app does not claim to know what happened', () async {
     final token = (await gateway.api.open()).token;
+    const added = {
+      'movementId': 'a',
+      'number': 1,
+      'kind': 'MoneyAdded',
+      'asset': 'INR',
+      'amount': '5.00',
+      'balanceAfter': '5.00',
+      'description': 'Test money',
+      'at': '2026-12-28T09:02:00Z',
+    };
+    gateway.answerOnceWith = PretendGateway.json(added, 201);
+    expect((await gateway.api.addMoney(token, five, key: 'one')).amount, five, reason: 'this one can be understood');
     final noAnswers = [
       http.Response('<html>502 Bad Gateway</html>', 502),
+      http.Response('<html>403 Forbidden</html>', 403),
       http.Response('', 500),
       http.Response('{"message":"no code"}', 400),
       http.Response('{"error":"text"}', 422),
@@ -99,26 +120,9 @@ void main() {
       http.Response('[]', 200),
       http.Response('', 200),
       http.Response('{"number":1}', 201),
-      PretendGateway.json({
-        'movementId': 'a',
-        'number': 1,
-        'kind': 'Gift',
-        'asset': 'INR',
-        'amount': '5.00',
-        'balanceAfter': '5.00',
-        'description': 'Test money',
-        'at': '2026-12-28T09:02:00Z',
-      }, 201),
-      PretendGateway.json({
-        'movementId': 'a',
-        'number': 1,
-        'kind': 'Payment',
-        'asset': 'INR',
-        'amount': '5,00',
-        'balanceAfter': '5.00',
-        'description': 'Test money',
-        'at': '2026-12-28T09:02:00Z',
-      }, 201),
+      PretendGateway.json(added, 302),
+      PretendGateway.json({...added, 'kind': 'Gift'}, 201),
+      PretendGateway.json({...added, 'amount': '5,00'}, 201),
     ];
     for (final answer in noAnswers) {
       gateway.answerOnceWith = answer;
@@ -129,18 +133,28 @@ void main() {
       );
     }
 
+    for (final balances in [null, const <Object>[], '5.00']) {
+      gateway.answerOnceWith = PretendGateway.json({
+        'holderName': 'Test visitor 0001',
+        'balances': balances,
+        'mostItMayHold': {'asset': 'INR', 'amount': '200000.00'},
+      });
+      await expectLater(gateway.api.wallet(token), throwsA(isA<NoAnswer>()), reason: '$balances');
+    }
+
     gateway.offline = true;
     await expectLater(gateway.api.wallet(token), throwsA(isA<NoAnswer>()));
   });
 
-  test('The app does not wait for an answer for ever', () async {
-    final silent = WalletApi(
-      Uri.parse('https://gateway.example/'),
+  test('The app does not wait for an answer for ever, nor for the rest of one', () async {
+    final never = StreamController<List<int>>();
+    for (final client in [
       MockClient((_) => Completer<http.Response>().future),
-      patience: const Duration(milliseconds: 20),
-    );
-
-    await expectLater(silent.open(), throwsA(isA<NoAnswer>()));
+      MockClient.streaming((_, _) async => http.StreamedResponse(never.stream, 200)),
+    ]) {
+      final silent = WalletApi(Uri.parse('https://gateway.example/'), client, patience: const Duration(milliseconds: 20));
+      await expectLater(silent.open(), throwsA(isA<NoAnswer>()));
+    }
     expect(WalletApi(Uri.parse('https://gateway.example/'), http.Client()).patience, const Duration(seconds: 20));
   });
 

@@ -105,8 +105,12 @@ class _MoneySheetState extends State<MoneySheet> {
       await widget.model.move(request);
       done = request;
     } on Refused catch (refused) {
-      wrong = sayRefusal(refused, wallet);
-      unsure = refused.settlesEarlierTries ? null : _unsure;
+      if (refused.settlesEarlierTries) {
+        await widget.model.refresh(); // the gateway knows of money that moved since the wallet was read
+      } else {
+        unsure = _unsure;
+      }
+      wrong = sayRefusal(refused, _wallet ?? wallet);
     } on NoAnswer {
       unsure = request;
     } on SessionOver {
@@ -180,7 +184,7 @@ class _MoneySheetState extends State<MoneySheet> {
                       labelText: 'Amount',
                       prefixText: wallet.balance.asset == Money.rupee ? '₹ ' : '${wallet.balance.asset} ',
                       errorText: _wrong,
-                      helperText: widget.paying ? 'You have ${wallet.balance}.' : 'You can add ${wallet.room} or less.',
+                      helperText: widget.paying ? 'You have ${wallet.balance}.' : sayRoom(wallet),
                       helperMaxLines: 3,
                     ),
                     onChanged: (_) => setState(() => _wrong = null),

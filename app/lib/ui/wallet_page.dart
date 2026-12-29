@@ -316,6 +316,7 @@ class _Problem extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Semantics(
+            container: true, // so that only this is read out, not what follows as well
             liveRegion: true,
             child: Text(noAnswer, style: theme.textTheme.titleMedium?.copyWith(color: theme.colorScheme.error)),
           ),

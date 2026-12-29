@@ -20,6 +20,9 @@ class PretendGateway {
   /// Answers this once instead of doing what is asked.
   http.Response? answerOnceWith;
 
+  /// A fault of the app itself while it asks, once.
+  Error? faultOnce;
+
   /// Whether nobody answers at all.
   bool offline = false;
 
@@ -50,6 +53,10 @@ class PretendGateway {
 
   Future<http.Response> _answer(http.Request request) async {
     asked.add(request);
+    if (faultOnce case final fault?) {
+      faultOnce = null;
+      throw fault;
+    }
     if (answersLeft case final left?) {
       offline = left <= 0;
       answersLeft = left - 1;
@@ -156,7 +163,7 @@ class _Kept {
       'amount': Money(balance.asset, units.abs()).toGateway(),
       'balanceAfter': balance.toGateway(),
       'description': description,
-      'at': at.toIso8601String(),
+      'at': at.toUtc().toIso8601String(),
     };
     movements.add(made);
     return made;

@@ -1,0 +1,63 @@
+import 'package:flutter/semantics.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:wallet_app/main.dart';
+
+import 'pretend_gateway.dart';
+
+const phone = Size(390, 844);
+const smallPhone = Size(320, 568);
+const computer = Size(1280, 720);
+
+/// What the app on the screen asks. Each test starts with a new one.
+late PretendGateway gateway;
+
+/// Shows the app on a screen of this size, at twenty past nine in the evening wherever the test runs.
+Future<void> show(WidgetTester tester, {Size size = phone, double textScale = 1, Brightness brightness = Brightness.light}) async {
+  tester.platformDispatcher
+    ..textScaleFactorTestValue = textScale
+    ..platformBrightnessTestValue = brightness
+    ..alwaysUse24HourFormatTestValue = true;
+  tester
+      .view // last, because this is what makes the app look at all of it
+    ..physicalSize = size
+    ..devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  addTearDown(tester.platformDispatcher.clearAllTestValues);
+  gateway.now = DateTime(2026, 12, 28, 21, 15);
+  await tester.pumpWidget(WalletApp(model: gateway.model, now: () => DateTime(2026, 12, 28, 21, 20)));
+}
+
+Future<void> tap(WidgetTester tester, String label) async {
+  await tester.ensureVisible(find.text(label).last);
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(label).last);
+  await tester.pumpAndSettle();
+}
+
+Future<void> open(WidgetTester tester) => tap(tester, 'Open a test wallet');
+
+/// Enters an amount in the sheet that is open and presses the key for done.
+Future<void> enter(WidgetTester tester, String amount) async {
+  await tester.enterText(find.byType(TextField), amount);
+  await tester.testTextInput.receiveAction(TextInputAction.done);
+  await tester.pumpAndSettle();
+}
+
+Future<void> add(WidgetTester tester, String amount) async {
+  await tap(tester, 'Add test money');
+  await enter(tester, amount);
+}
+
+/// As when somebody looks at something else and then at the app again.
+Future<void> comeBack(WidgetTester tester) async {
+  tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+  tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+  await tester.pumpAndSettle();
+}
+
+bool usable(WidgetTester tester, String label) =>
+    tester.widget<ButtonStyleButton>(find.ancestor(of: find.text(label), matching: find.bySubtype<ButtonStyleButton>())).enabled;
+
+/// What a screen reader says without being asked, when it comes up. The tester has to ensure semantics first.
+List<String> readOut() => [for (final node in find.semantics.byFlag(SemanticsFlag.isLiveRegion).evaluate()) node.label];

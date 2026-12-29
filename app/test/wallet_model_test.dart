@@ -91,6 +91,8 @@ void main() {
     final keys = {for (var i = 0; i < 200; i++) MoneyRequest.add(rupees(1)).key};
     expect(keys, hasLength(200));
     expect(keys.every(RegExp(r'^[0-9a-f]{32}$').hasMatch), isTrue);
+    final bytes = {for (final key in keys) ...RegExp('..').allMatches(key).map((byte) => byte[0])};
+    expect(bytes.length, greaterThan(200), reason: 'any of the 256 there are is as likely as the others');
   });
 
   test('If the wallet cannot be read after money moved, the app says that what it shows may be old', () async {
@@ -131,6 +133,24 @@ void main() {
     held.complete();
     await Future.wait([adding, reading]);
 
+    expect(state(), '₹500.00 #1 new #1');
+  });
+
+  test('Reading the wallet does not settle what is still being sent', () async {
+    await model.open();
+    final slow = gateway.holdNextAnswer = Completer<void>();
+    final readings = [model.refresh(), model.refresh()];
+    await pumpEventQueue();
+    final held = gateway.holdNextAnswer = Completer<void>();
+    final adding = model.move(MoneyRequest.add(rupees(500)));
+    await pumpEventQueue();
+
+    slow.complete();
+    await Future.wait(readings);
+    expect(state(), '₹500.00 #1 behind', reason: 'the second reading began while the money was being sent');
+
+    held.complete();
+    await adding;
     expect(state(), '₹500.00 #1 new #1');
   });
 
@@ -184,9 +204,35 @@ void main() {
     expect(gateway.asked, hasLength(asked));
   });
 
+  test('The wallet is read once at a time, so that an old answer never replaces a newer one', () async {
+    await model.open();
+    final slow = gateway.holdNextAnswer = Completer<void>();
+    final readings = [model.refresh(), model.refresh()];
+    await pumpEventQueue();
+    expect(gateway.asksFor('GET', '/v1/wallet'), hasLength(1));
+
+    slow.complete();
+    await Future.wait(readings);
+    expect(gateway.asksFor('GET', '/v1/wallet'), hasLength(2));
+  });
+
+  test('A fault of the app in one request does not stop the next', () async {
+    await model.open();
+    gateway.moveElsewhere(50000);
+    gateway.faultOnce = StateError('This is a fault');
+    await expectLater(model.refresh(), throwsStateError);
+
+    await model.refresh();
+    expect(state(), '₹500.00 #1');
+  });
+
   test('A wallet the gateway no longer knows is over, and nothing of it stays', () async {
+    gateway = PretendGateway(pageSize: 1);
+    model = gateway.model;
     await model.open();
     await model.move(MoneyRequest.add(rupees(500)));
+    await model.move(MoneyRequest.add(rupees(500)));
+    expect(state(), '₹1,000.00 #2 and earlier new #2');
     gateway.forgetEverybody();
 
     await model.refresh();
@@ -205,6 +251,19 @@ void main() {
     expect(state(), 'no wallet over');
   });
 
+  test('A wallet that was closed here is not said to be over as well', () async {
+    await model.open();
+    gateway.forgetEverybody();
+    final held = gateway.holdNextAnswer = Completer<void>();
+    final adding = model.move(MoneyRequest.add(rupees(500)));
+    await pumpEventQueue();
+    await model.close();
+
+    held.complete();
+    await expectLater(adding, throwsA(isA<SessionOver>()));
+    expect(state(), 'no wallet');
+  });
+
   test('Closing a wallet tells the gateway and forgets it, whether or not the gateway answers', () async {
     await model.open();
     await model.close();
@@ -213,6 +272,8 @@ void main() {
 
     await model.open();
     gateway.offline = true;
+    await model.refresh();
+    expect(state(), '₹0.00 NoAnswer');
     await model.close();
     expect(state(), 'no wallet');
 
@@ -222,6 +283,7 @@ void main() {
     await model.showEarlier();
     await model.move(MoneyRequest.add(rupees(500)));
     expect(gateway.asked, hasLength(asked), reason: 'there is nothing to ask about');
+    expect(state(), 'no wallet');
   });
 
   test('An answer that comes after the wallet was closed is not shown', () async {
@@ -251,13 +313,32 @@ void main() {
   });
 
   test('Whoever listens hears of every change, and nothing after the model is done with', () async {
-    var heard = 0;
-    void listen() => heard++;
-    model.addListener(listen);
-    await model.open();
-    expect(heard, 2, reason: 'busy, and then open');
+    final heard = <String>[];
+    Future<void> hears(Future<void> Function() work, List<String> states) async {
+      heard.clear();
+      await work();
+      expect(heard, states);
+    }
 
-    final reading = model.refresh();
+    model.addListener(() => heard.add(state()));
+    await hears(model.open, ['no wallet busy', '₹0.00']);
+    await hears(() => model.move(MoneyRequest.add(rupees(10))), [
+      '₹0.00 behind',
+      '₹0.00 behind',
+      '₹0.00 new #1 busy behind',
+      '₹10.00 #1 new #1',
+    ]);
+    await hears(() => expectLater(model.move(MoneyRequest.pay('Asha’s Tea Stall', rupees(20))), throwsA(isA<Refused>())), [
+      '₹10.00 #1 new #1 behind',
+      '₹10.00 #1 new #1',
+    ]);
+    gateway.forgetEverybody();
+    await hears(() => expectLater(model.move(MoneyRequest.add(rupees(10))), throwsA(isA<SessionOver>())), [
+      '₹10.00 #1 new #1 behind',
+      'no wallet over',
+    ]);
+
+    final reading = model.open();
     model.dispose();
     await reading;
   });
