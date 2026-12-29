@@ -1,0 +1,6 @@
+/* The page before the app is there: the same strip and field that the app then draws in their place. */
+html, body { height: 100%; margin: 0; }
+#opening { box-sizing: border-box; min-height: 100%; background: #2a2f78; color: #fff; font: 17px/1.5 system-ui, sans-serif; }
+#opening p { margin: 0; padding: 24px 20px 0; }
+#opening .strip { padding: 8px 20px; background: #f4b320; color: #1c1a3c; font-weight: 600; }
+@media (prefers-color-scheme: dark) { #opening { background: #343b92; } }

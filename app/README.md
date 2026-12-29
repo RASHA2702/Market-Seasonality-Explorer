@@ -1,0 +1,61 @@
+# The wallet's app
+
+The app with which a person keeps money in one country and spends it in another. [docs/wallet.md](../docs/wallet.md) says what it is for,
+what works today and what comes next. **Test money only:** it opens a test wallet of the gateway's sandbox, and says so on every screen.
+
+It is one app, made with [Flutter](https://flutter.dev), for Linux and the web today and for Android, iPhone, Windows and Mac later.
+
+## Run it
+
+1. Get Flutter in the version the app is made with, and put it on the `PATH`:
+
+   ```bash
+   app/get-flutter.sh "$HOME/flutter"
+   ```
+
+   ```bash
+   export PATH="$HOME/flutter/bin:$PATH"
+   ```
+
+2. On Linux, get what the app is built with (Ubuntu and Debian):
+
+   ```bash
+   sudo apt-get install clang cmake ninja-build pkg-config libgtk-3-dev
+   ```
+
+3. Start the gateway as in [Run it locally](../README.md#run-it-locally). Then start the app:
+
+   ```bash
+   cd app && flutter run -d linux
+   ```
+
+The app asks the gateway at `http://127.0.0.1:5080`. For another one, add `--dart-define=WALLET_SERVER=https://gateway.example`. It has to be
+`https`, except on this computer. In a browser the app asks the gateway that the page came from, and no other.
+
+## Test it
+
+```bash
+cd app && flutter analyze && flutter test
+```
+
+The tests use the app as a person does, on the smallest phone, a phone and a computer, in light and dark and with large letters, against a
+stand-in for the gateway that keeps its rules (`test/pretend_gateway.dart`). They need neither a gateway nor a network.
+
+## How it is made
+
+| Folder | What is in it |
+|---|---|
+| `lib/data/` | What the app knows: amounts, the wallet, and how to ask the gateway. Nothing here draws anything. |
+| `lib/ui/` | What a person sees: the page, the sheet that adds money or pays, the list, and the look. |
+| `web/`, `linux/` | What a browser and Linux need around the app. |
+| `fonts/` | [Anek Latin](https://github.com/EkType/Anek) by Ek Type, Mumbai, under the SIL Open Font License (`fonts/OFL.txt`), unchanged. |
+
+- **The gateway decides.** The app never works out a balance. After every movement it reads the wallet and the list again.
+- **Amounts are whole numbers of the smallest unit** (paise), and go to the gateway as text. No amount is ever a floating-point number.
+- **It never guesses.** If no answer comes to a payment, the app says that it does not know, and lets a person only try the same payment again.
+  That has the same `Idempotency-Key`, so it is made once. Whoever closes the sheet instead can pay again only after the app has read the wallet
+  and so shows what became of the first payment.
+- **The wallet's token stays in memory.** It is gone when the app is closed, and no file or browser storage holds it.
+- **It asks nobody but the gateway.** The font is part of the app, and nothing is loaded from or reported to anybody else.
+- **Everybody can use it:** with a keyboard, with a screen reader, with letters twice as large, on a phone 320 points wide, and without movement
+  if the device asks for that.

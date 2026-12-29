@@ -1,0 +1,33 @@
+name: wallet_app
+description: A wallet in rupees for people who visit India. Test money only.
+publish_to: none
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.14.4
+  flutter: ">=3.50.4"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  http: ^1.5.0
+  material_ui: ^1.1.0
+
+dev_dependencies:
+  flutter_lints: ^6.0.0
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true
+  assets:
+    - fonts/OFL.txt
+  fonts:
+    - family: Anek Latin
+      fonts:
+        - asset: fonts/AnekLatin.ttf
+    # In a browser Flutter fetches a font of this name from Google unless the app has one. Then nobody but the gateway would learn that
+    # somebody opened the wallet, so the app has one: its own font once more.
+    - family: Roboto
+      fonts:
+        - asset: fonts/AnekLatin.ttf

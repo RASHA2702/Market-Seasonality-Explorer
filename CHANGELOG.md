@@ -1,5 +1,22 @@
 # Change log
 
+## 2026-12-29 — People's wallets, first step: the app's first screen
+
+- **An app for people, for Linux and browsers, from one code** (`app/`, made with Flutter). It opens a test wallet, shows what is in it and the
+  latest movements, adds test money and pays a test shop. A line at the top of every screen says that nothing here is real.
+- **It never guesses about money.** After every movement it reads the wallet again from the gateway. If no answer comes to a payment, it says that it
+  does not know, and lets a person only try the same one again, which the gateway makes once. Nobody can start another one before the app has
+  seen what became of the first.
+- **It says how to read the numbers.** Amounts are written as in India (₹1,50,000.00), and where that differs from what a visitor is
+  used to, the app says so.
+- **Everybody can use it:** with the keyboard alone, with a screen reader, with letters twice as large, on a phone 320 points wide, in light and in
+  dark colours, and without movement if the device asks for that. Tests hold it to that.
+- **It asks nobody but the gateway.** Its font is part of it, and nothing is loaded from or reported to anybody else.
+- **CI has a job of its own for it:** it gets the exact version of Flutter the app was tried with, checks the code, runs the tests and builds the app
+  for Linux.
+- **Known limits:** the wallet is gone when the app is closed, since there is no sign-in yet; the gateway does not serve the app to browsers yet; the
+  app has no name of its own and speaks only English.
+
 ## 2026-12-28 — People's wallets, first step: the balance, its books and the API
 
 The start of an app in which people keep money in one country and spend it in another ([docs/wallet.md](docs/wallet.md)). First come visitors to

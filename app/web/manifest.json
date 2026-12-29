@@ -1,0 +1,16 @@
+{
+    "name": "Test wallet",
+    "short_name": "Test wallet",
+    "description": "A wallet in rupees for people who visit India. Test money only.",
+    "start_url": ".",
+    "display": "standalone",
+    "background_color": "#2a2f78",
+    "theme_color": "#f4b320",
+    "prefer_related_applications": false,
+    "icons": [
+        { "src": "icons/Icon-192.png", "sizes": "192x192", "type": "image/png" },
+        { "src": "icons/Icon-512.png", "sizes": "512x512", "type": "image/png" },
+        { "src": "icons/Icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+        { "src": "icons/Icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    ]
+}

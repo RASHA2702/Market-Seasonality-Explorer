@@ -526,6 +526,8 @@ its own beside the merchants' gateway and shares the ledger, the clock and the w
   refuses a movement whose entry says something else; `CheckBooksAsync` still compares every wallet with the ledger, for the reviewers' console.
 - **A session of its own.** The app's token gives the role `WalletHolder` and one wallet. No other endpoint accepts that role, and
   the wallet's endpoints accept no other.
+- **One app, and it only shows and asks** ([app/README.md](../app/README.md)). It is made with Flutter, from one code for Linux and browsers now and
+  for phones later. It has no rule about money that counts: it says early what the gateway would refuse, and the gateway still decides.
 
 ## Reviewer sign-in
 

@@ -18,11 +18,12 @@ Sandbox only:** the wallets hold made-up money of made-up people, and nothing he
   adding money and seeing the balance.
 - **Not in it:** crypto, sending money to people, taking out cash, credit, and paying abroad for people who live in India.
 
-## What works today (step 1, the server)
+## What works today (step 1)
 
 | Part | What it does |
 |---|---|
-| A test wallet | One request opens one. The gateway makes up the holder's name, so that nobody enters a real one before the rules for keeping it are settled. |
+| The app | Its first screen, on Linux and in a browser: what is in the wallet, the latest movements, adding test money and paying a test shop. Every screen says that nothing here is real. |
+| A test wallet | One press or one request opens one. The gateway makes up the holder's name, so that nobody enters a real one before the rules for keeping it are settled. |
 | The balance | In rupees. It starts empty, changes only by a movement, and never goes below nothing. At most ₹2,00,000 fits in a wallet (a setting). |
 | Movements | Money added and shops paid, numbered 1, 2, 3 without a gap. They are never changed or deleted. |
 | Test money and a test shop | Money is added and spent by asking for it. Cards, exchange rates, shop codes and a PIN come in later steps. |
@@ -31,8 +32,12 @@ Sandbox only:** the wallets hold made-up money of made-up people, and nothing he
 
 ## Try it
 
-Start the gateway as in [Run it locally](../README.md#run-it-locally), then open a test wallet. The answer has the `token` that opens it
-from now on, for 30 days; it is shown this once:
+Start the gateway as in [Run it locally](../README.md#run-it-locally).
+
+**With the app** on Linux: [app/README.md](../app/README.md) says what it needs.
+
+**Without the app,** by asking for what its buttons ask for: open a test wallet. The answer has the `token` that opens it from now on, for 30
+days; it is shown this once:
 
 ```bash
 curl -s -X POST http://127.0.0.1:5080/v1/sandbox/wallets
@@ -103,11 +108,16 @@ used here as the most one may hold; the lawyer and the issuer decide the real li
 - **The session.** The token is `wls_` and 256 random bits. The gateway keeps only its SHA-256. The token opens this one wallet and nothing
   else: neither a merchant's nor a reviewer's part of the API takes it, and theirs open no wallet. `DELETE /v1/wallet/session` disconnects the app; the wallet and its
   money stay. A sandbox wallet has no other way in, so then nobody can open it again. Signing up and signing in are step 2.
+- **The app decides nothing.** It shows what the gateway says and reads the wallet again after every movement. If no answer comes to a payment, it
+  says that it does not know, and lets a person only try the same one again, with the same key. It keeps the token in memory only, and asks
+  nobody but the gateway: no font, no script and no report goes anywhere else. More is in [app/README.md](../app/README.md).
 - **It is not a merchant's settlement wallet.** That is an address for crypto. The two share the word and nothing else.
 
 ## Known limits
 
-- Whoever has the token has the wallet. There is no sign-up, no PIN and no way back to a wallet whose token is lost.
+- Whoever has the token has the wallet. There is no sign-up, no PIN and no way back to a wallet whose token is lost. So the app cannot open a
+  wallet again after it was closed, and says so before anybody opens one.
+- The app is there for Linux, and for browsers once the gateway serves it. It has no name of its own yet and speaks only English.
 - Money comes from nowhere and goes to no real shop.
 - One currency, and one limit: what a wallet may hold at any time. What may be added in a month comes with adding money by card.
 - Nothing can be sent back yet, neither by a shop nor to the card.
@@ -115,7 +125,8 @@ used here as the most one may hold; the lawyer and the issuer decide the real li
 
 ## What comes next
 
-1. **This step:** the balance and its books, which are here, and the app's first screen on Linux and the web, which is next.
+1. **This step:** the balance and its books, and the app's first screen on Linux and the web. What is left is that the gateway serves the app to
+   browsers.
 2. Signing up: the person, passport and visa details, a check by staff, signing in, and a button that freezes the wallet.
 3. Adding money with a foreign test card, with the rate and the fee shown first, and sending back what is left.
 4. Paying a shop by its code, with a PIN, a receipt and refunds by the shop. The app for Android comes here.
