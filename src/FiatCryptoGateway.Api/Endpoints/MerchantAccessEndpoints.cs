@@ -18,12 +18,7 @@ public static class MerchantAccessEndpoints
     {
         ArgumentNullException.ThrowIfNull(app);
 
-        // Nothing here may be kept by a browser or a proxy: the answers hold tokens, authenticator keys and what is the merchant's own.
-        var all = app.MapGroup("/v1/account").AddEndpointFilter<GatewayErrorFilter>().AddEndpointFilter((context, next) =>
-        {
-            context.HttpContext.Response.Headers.CacheControl = "no-store";
-            return next(context);
-        });
+        var all = app.MapGroup("/v1/account").AddEndpointFilter<GatewayErrorFilter>().WithAnswersNotKept();
         var anyone = all.MapGroup(string.Empty).AllowAnonymous().RequireRateLimiting(SignInLimits.Merchant);
         anyone.MapPost("/sign-in", SignIn).AddEndpointFilter(PublicPasswordChecks.TakeTurnsAsync);
         anyone.MapPost("/invitation", OpenInvitation);

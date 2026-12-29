@@ -26,6 +26,9 @@ public sealed record WalletCodeSent(string Ticket, string SentTo, DateTimeOffset
 /// that is wrong. Wrong passwords are counted and never pause a person's sign-in, or strangers could keep them out of it. Wrong codes do:
 /// they take someone who knows the password.
 /// </para>
+/// <para>
+/// Freezing the wallet signs everybody out, and takes only the address and the password when it has to be done from somewhere else.
+/// </para>
 /// </summary>
 public sealed class WalletAccessService(
     IWalletAccessStore access,
@@ -33,6 +36,7 @@ public sealed class WalletAccessService(
     IWalletCodeStore codes,
     IWalletMailer mailer,
     WalletService wallets,
+    WalletPeople people,
     IOptions<WalletAccessOptions> options,
     TimeProvider time,
     ILogger<WalletAccessService> logger)
@@ -63,7 +67,7 @@ public sealed class WalletAccessService(
         }
 
         var passwordHash = PasswordHashing.Hash(password!);
-        return await holders.FindByAddressAsync(to, cancellationToken) is null
+        return await holders.FindSignInAsync(to, cancellationToken) is null
             ? await SendAsync(WalletCodePurpose.SignUp, to, walletId: null, passwordHash, WalletMails.SignUp, cancellationToken)
             : await SendAsync(WalletCodePurpose.SignUp, to, walletId: null, passwordHash, mail: null, cancellationToken);
     }
@@ -71,28 +75,34 @@ public sealed class WalletAccessService(
     /// <summary>Starts signing in: mails a code when the address and the password belong together. Null when they do not.</summary>
     public async Task<WalletCodeSent?> StartSignInAsync(string? address, string? password, CancellationToken cancellationToken)
     {
-        var holder = MailAddresses.TryParse(address) is { } name ? await holders.FindByAddressAsync(name, cancellationToken) : null;
-        if (!IsPassword(password, holder?.PasswordHash))
+        if (await FindByPasswordAsync(address, password, cancellationToken) is not { } signIn)
         {
-            if (holder is null)
-            {
-                LogUnknown();
-            }
-            else
-            {
-                await CountWrongPasswordAsync(AccountOf(holder.WalletId), cancellationToken);
-            }
-
             return null;
         }
 
-        var account = AccountOf(holder!.WalletId);
+        var account = AccountOf(signIn.WalletId);
         if (await IsBlockedAsync(account, await Store.GetGuardAsync(account, cancellationToken), Time.GetUtcNow(), cancellationToken))
         {
             throw Paused();
         }
 
-        return await SendAsync(WalletCodePurpose.SignIn, holder.Address, holder.WalletId, passwordHash: null, WalletMails.SignIn, cancellationToken);
+        return await SendAsync(WalletCodePurpose.SignIn, signIn.Address, signIn.WalletId, passwordHash: null, WalletMails.SignIn, cancellationToken);
+    }
+
+    /// <summary>
+    /// Freezes the wallet of somebody who cannot sign in just now: their phone is gone, and their mail with it. So this asks for no code, and
+    /// works while signing in is paused, which may be the work of whoever has the phone. False when the address and the password do not belong
+    /// together. Lifting the freeze takes signing in.
+    /// </summary>
+    public async Task<bool> FreezeAsync(string? address, string? password, CancellationToken cancellationToken)
+    {
+        if (await FindByPasswordAsync(address, password, cancellationToken) is not { } signIn)
+        {
+            return false;
+        }
+
+        await people.FreezeAsync(signIn.WalletId, cancellationToken);
+        return true;
     }
 
     /// <summary>
@@ -126,10 +136,10 @@ public sealed class WalletAccessService(
             throw tried.TriesLeft > 0 ? NotTheCode() : NoLongerWorks();
         }
 
-        var holder = tried.Sent.WalletId is { } known
-            ? await holders.FindAsync(known, cancellationToken) ?? throw NoLongerWorks()
+        var signIn = tried.Sent.WalletId is { } known
+            ? await holders.FindSignInAsync(known, cancellationToken) ?? throw NoLongerWorks()
             : await OpenWalletAsync(tried.Sent, now, cancellationToken);
-        return await OpenSessionAsync(ToAccount(holder), totpStep: null, now, cancellationToken) ?? throw Paused();
+        return await OpenSessionAsync(ToAccount(signIn), totpStep: null, now, cancellationToken) ?? throw Paused();
     }
 
     /// <summary>Which wallet a session token opens; null when the session has ended for any reason.</summary>
@@ -145,12 +155,14 @@ public sealed class WalletAccessService(
     }
 
     protected override async Task<AccessAccount?> FindAccountAsync(string name, CancellationToken cancellationToken) =>
-        await holders.FindAsync(Guid.Parse(name), cancellationToken) is { } holder ? ToAccount(holder) : null;
+        await holders.FindSignInAsync(Guid.Parse(name), cancellationToken) is { } signIn ? ToAccount(signIn) : null;
 
     /// <summary>What the sign-in state and the log call somebody: their wallet's identifier. Their address is nobody's business there.</summary>
     private static string AccountOf(Guid walletId) => walletId.ToString();
 
-    private static AccessAccount ToAccount(WalletHolder holder) => new(AccountOf(holder.WalletId), holder.Address, holder.PasswordHash);
+    /// <summary>Everybody's session ends when the password changes, and when everybody was signed out.</summary>
+    private static AccessAccount ToAccount(WalletSignIn signIn) => new(
+        AccountOf(signIn.WalletId), signIn.Address, string.Create(CultureInfo.InvariantCulture, $"{signIn.PasswordHash}\n{signIn.SignOuts}"));
 
     private static GatewayRuleException NotTheCode() =>
         new("CODE_NOT_VALID", "That is not the code we sent. Look for the latest mail from us, and enter the 6 digits in it.");
@@ -162,14 +174,38 @@ public sealed class WalletAccessService(
             CultureInfo.InvariantCulture,
             $"Too many wrong codes were entered, so signing in is paused for up to {Rules.LockoutMinutes} minutes. Try again then."));
 
+    /// <summary>
+    /// Who signs in with this address and this password; null when they do not belong together. A wrong password is counted, and an address that
+    /// nobody has takes as long.
+    /// </summary>
+    private async Task<WalletSignIn?> FindByPasswordAsync(string? address, string? password, CancellationToken cancellationToken)
+    {
+        var signIn = MailAddresses.TryParse(address) is { } name ? await holders.FindSignInAsync(name, cancellationToken) : null;
+        if (IsPassword(password, signIn?.PasswordHash))
+        {
+            return signIn;
+        }
+
+        if (signIn is null)
+        {
+            LogUnknown();
+        }
+        else
+        {
+            await CountWrongPasswordAsync(AccountOf(signIn.WalletId), cancellationToken);
+        }
+
+        return null;
+    }
+
     /// <summary>Opens the wallet of somebody whose address is now known to be theirs.</summary>
-    private async Task<WalletHolder> OpenWalletAsync(WalletCode sent, DateTimeOffset now, CancellationToken cancellationToken)
+    private async Task<WalletSignIn> OpenWalletAsync(WalletCode sent, DateTimeOffset now, CancellationToken cancellationToken)
     {
         var walletId = Guid.NewGuid();
-        var holder = new WalletHolder(walletId, sent.Address, sent.PasswordHash!, now);
+        var holder = WalletHolder.SignUp(walletId, sent.Address, sent.PasswordHash!, now);
         var balance = WalletBalance.Open(walletId, WalletService.SandboxIssuer, wallets.Currency);
         return await holders.AddAsync(holder, new PersonalWallet(walletId, HolderName: null, now), [balance], cancellationToken)
-            ? holder
+            ? holder.SignIn
             : throw new GatewayRuleException("WALLET_EXISTS", "This address has a wallet by now. Sign in to it instead.");
     }
 

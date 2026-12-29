@@ -34,6 +34,7 @@ public static class GatewayApiServiceCollectionExtensions
         });
         services.AddSingleton<Endpoints.MerchantTermsView>();
         services.AddSingleton<Endpoints.MerchantReviewView>();
+        services.AddSingleton<Endpoints.WalletReviewView>();
         services.AddOptions<ProcessingOptions>().Bind(configuration.GetSection(ProcessingOptions.SectionName));
         services.AddHostedService<OrderProcessingWorker>();
         services.AddHostedService<PaymentProcessingWorker>();

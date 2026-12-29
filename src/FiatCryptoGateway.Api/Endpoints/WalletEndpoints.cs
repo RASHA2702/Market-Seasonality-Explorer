@@ -9,8 +9,8 @@ using Microsoft.Extensions.Options;
 namespace FiatCryptoGateway.Api.Endpoints;
 
 /// <summary>
-/// What a person's wallet app calls: signing up and signing in, the wallet, its statement, and, in the sandbox only, a wallet for a made-up
-/// person, money that is not real and shops that do not exist.
+/// What a person's wallet app calls: signing up and signing in, sending a passport and a visa, freezing the wallet, the wallet itself and its
+/// statement, and, in the sandbox only, a wallet for a made-up person, money that is not real and shops that do not exist.
 /// </summary>
 public static class WalletEndpoints
 {
@@ -20,23 +20,22 @@ public static class WalletEndpoints
     public static IEndpointRouteBuilder MapWalletEndpoints(this IEndpointRouteBuilder app)
     {
         ArgumentNullException.ThrowIfNull(app);
-
-        // Nothing here may be kept by a browser or a proxy: the answers hold tokens and what a person has and pays.
-        var all = app.MapGroup("/v1").AddEndpointFilter<GatewayErrorFilter>().AddEndpointFilter((context, next) =>
-        {
-            context.HttpContext.Response.Headers.CacheControl = "no-store";
-            return next(context);
-        });
+        var all = app.MapGroup("/v1").AddEndpointFilter<GatewayErrorFilter>().WithAnswersNotKept();
         var anyone = all.MapGroup("/wallet").AllowAnonymous().RequireRateLimiting(SignInLimits.WalletSignIn);
         anyone.MapPost("/sign-up", SignUp).AddEndpointFilter(PublicPasswordChecks.TakeTurnsAsync);
         anyone.MapPost("/sign-in", SignIn).AddEndpointFilter(PublicPasswordChecks.TakeTurnsAsync);
         anyone.MapPost("/session", EnterCode);
+        anyone.MapPost("/emergency-freeze", FreezeWithoutSigningIn).AddEndpointFilter(PublicPasswordChecks.TakeTurnsAsync);
         all.MapPost("/sandbox/wallets", Open).AllowAnonymous().RequireRateLimiting(SignInLimits.Wallet);
 
         var holder = all.MapGroup(string.Empty).RequireAuthorization(ApiPolicies.WalletHolder);
         holder.MapGet("/wallet", Get);
         holder.MapGet("/wallet/movements", ListMovements);
         holder.MapDelete("/wallet/session", EndSession);
+        holder.MapPost("/wallet/papers", SendPapers);
+        holder.MapPost("/wallet/freeze", Freeze);
+        holder.MapPost("/wallet/unfreeze", async (ClaimsPrincipal user, WalletPeople people, TimeProvider time, CancellationToken ct) =>
+            WalletPersonResponse.From(await people.LiftFreezeAsync(user.GetWallet().WalletId, ct), time.GetUtcNow()));
         holder.MapPost("/sandbox/wallet/money", AddMoney).RequireRateLimiting(SignInLimits.Wallet);
         holder.MapPost("/sandbox/wallet/payments", Pay).RequireRateLimiting(SignInLimits.Wallet);
         return app;
@@ -54,30 +53,57 @@ public static class WalletEndpoints
         var request = await JsonBody.ReadAsync<WalletSignInRequest>(http, cancellationToken);
         return await access.StartSignInAsync(request.Email, request.Password, cancellationToken) is { } sent
             ? Results.Ok(WalletCodeSentResponse.From(sent))
-            : Results.Json(
-                new ErrorResponse(new ErrorDetail("SIGN_IN_FAILED", "That email address and password do not belong together. Check both.")),
-                statusCode: StatusCodes.Status401Unauthorized);
+            : SignInFailed();
     }
+
+    /// <summary>For somebody whose phone is gone: the address and the password freeze the wallet, without the code that is mailed.</summary>
+    private static async Task<IResult> FreezeWithoutSigningIn(HttpContext http, WalletAccessService access, CancellationToken cancellationToken)
+    {
+        var request = await JsonBody.ReadAsync<WalletSignInRequest>(http, cancellationToken);
+        return await access.FreezeAsync(request.Email, request.Password, cancellationToken) ? Results.NoContent() : SignInFailed();
+    }
+
+    private static IResult SignInFailed() =>
+        Results.Json(
+            new ErrorResponse(new ErrorDetail("SIGN_IN_FAILED", "That email address and password do not belong together. Check both.")),
+            statusCode: StatusCodes.Status401Unauthorized);
 
     private static async Task<IResult> EnterCode(
         HttpContext http,
         WalletAccessService access,
         WalletService wallets,
         IOptions<WalletAccessOptions> options,
+        TimeProvider time,
         CancellationToken cancellationToken)
     {
         var request = await JsonBody.ReadAsync<WalletCodeRequest>(http, cancellationToken);
         var signIn = await access.EnterCodeAsync(request.Ticket, request.Code, cancellationToken);
         var wallet = await wallets.GetAsync(Guid.Parse(signIn.Identity.Account), cancellationToken);
         return Results.Json(
-            WalletSignedInResponse.From(signIn, options.Value.SessionIdleMinutes, wallet), statusCode: StatusCodes.Status201Created);
+            WalletSignedInResponse.From(signIn, options.Value.SessionIdleMinutes, wallet, time.GetUtcNow()), statusCode: StatusCodes.Status201Created);
     }
 
     private static async Task<IResult> Open(WalletService wallets, CancellationToken cancellationToken) =>
         Results.Json(OpenedWalletResponse.From(await wallets.OpenAsync(cancellationToken)), statusCode: StatusCodes.Status201Created);
 
-    private static async Task<WalletResponse> Get(ClaimsPrincipal user, WalletService wallets, CancellationToken cancellationToken) =>
-        WalletResponse.From(await wallets.GetAsync(user.GetWallet().WalletId, cancellationToken));
+    private static async Task<WalletResponse> Get(
+        ClaimsPrincipal user, WalletService wallets, TimeProvider time, CancellationToken cancellationToken) =>
+        WalletResponse.From(await wallets.GetAsync(user.GetWallet().WalletId, cancellationToken), time.GetUtcNow());
+
+    private static async Task<WalletPersonResponse> SendPapers(
+        HttpContext http, WalletPeople people, TimeProvider time, CancellationToken cancellationToken)
+    {
+        var request = await JsonBody.ReadAsync<WalletPapersRequest>(http, cancellationToken);
+        var holder = await people.SendPapersAsync(http.User.GetWallet().WalletId, request.PassportNumber, request.VisaNumber, cancellationToken);
+        return WalletPersonResponse.From(holder, time.GetUtcNow());
+    }
+
+    /// <summary>This request's own session ends with all the others, so there is nothing left to show.</summary>
+    private static async Task<IResult> Freeze(ClaimsPrincipal user, WalletPeople people, CancellationToken cancellationToken)
+    {
+        await people.FreezeAsync(user.GetWallet().WalletId, cancellationToken);
+        return Results.NoContent();
+    }
 
     private static async Task<WalletMovementsResponse> ListMovements(
         ClaimsPrincipal user, WalletService wallets, int? before, int? limit, CancellationToken cancellationToken) =>

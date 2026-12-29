@@ -19,17 +19,18 @@ public sealed class GatewayOfWallets : IDisposable
 {
     private readonly GatewayApiFactory _factory = new();
 
-    public GatewayOfWallets() => Host = With("1000");
+    public GatewayOfWallets() => Host = With();
 
     public WebApplicationFactory<Program> Host { get; }
 
     public ManualTimeProvider Time => _factory.Time;
 
     /// <summary>Another gateway, without a wallet in it.</summary>
-    public WebApplicationFactory<Program> With(string requestsPerMinute, Action<IServiceCollection>? services = null) =>
+    public WebApplicationFactory<Program> With(
+        string testRequestsPerMinute = "1000", string signInsPerMinute = "1000", Action<IServiceCollection>? services = null) =>
         _factory.WithWebHostBuilder(builder => builder
-            .UseSetting("Gateway:Wallet:SandboxRequestsPerMinute", requestsPerMinute)
-            .UseSetting("Gateway:Wallet:SignIn:SignInAttemptsPerMinute", requestsPerMinute)
+            .UseSetting("Gateway:Wallet:SandboxRequestsPerMinute", testRequestsPerMinute)
+            .UseSetting("Gateway:Wallet:SignIn:SignInAttemptsPerMinute", signInsPerMinute)
             .ConfigureTestServices(services ?? (_ => { })));
 
     public void Dispose()
@@ -249,7 +250,7 @@ public sealed class WalletApiTests(GatewayOfWallets gateway) : IClassFixture<Gat
     [Fact]
     public async Task OneAddress_CannotOpenWalletsAndMoveTestMoneyWithoutEnd_AndNobodyElseIsHeldUp()
     {
-        using var host = gateway.With(requestsPerMinute: "3");
+        using var host = gateway.With(testRequestsPerMinute: "3");
         using var app = await OpenAsync(host);
         await AddAsync(app, "10.00");
         await PayAsync(app, "Asha's Tea", "1.00");
@@ -291,7 +292,7 @@ public sealed class WalletApiTests(GatewayOfWallets gateway) : IClassFixture<Gat
     [Fact]
     public async Task AWalletWithTooMuchGoingOnAtOnce_AsksToTryAgain()
     {
-        using var host = gateway.With("1000", services => services.AddSingleton<IWalletStore>(provider =>
+        using var host = gateway.With(services: services => services.AddSingleton<IWalletStore>(provider =>
             new AlwaysBusy(ActivatorUtilities.CreateInstance<Sandbox.InMemoryWalletStore>(provider))));
         using var app = await OpenAsync(host);
 
@@ -305,7 +306,7 @@ public sealed class WalletApiTests(GatewayOfWallets gateway) : IClassFixture<Gat
     [Fact]
     public async Task StaffSeeHowManyWalletsThereAre_WhatTheyHold_AndWhetherTheBooksSayTheSame()
     {
-        using var host = gateway.With("1000");
+        using var host = gateway.With();
         using var reviewer = await host.SignInReviewerAsync();
         Assert.Equivalent(new WalletBooksResponse(0, [], AddUp: true, []), (await LedgerAsync(reviewer)).Wallets, strict: true);
 

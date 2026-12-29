@@ -476,6 +476,7 @@ internal sealed class GatewayErrorFilter : IEndpointFilter
         ["PAYOUT_VERIFICATION_UNAVAILABLE"] = "30",
         ["PAYOUT_NETWORK_UNAVAILABLE"] = "30",
         ["BUSINESS_CHECK_UNAVAILABLE"] = "30",
+        ["PAPERS_CHECK_UNAVAILABLE"] = "30",
         ["WALLET_BUSY"] = "1",
     };
 

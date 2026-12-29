@@ -7,7 +7,8 @@ namespace FiatCryptoGateway.Sandbox;
 
 /// <summary>
 /// People's wallets in process memory, lost on restart. A movement is saved with its balance and its entry in the books under one lock, as
-/// the database does in one transaction, only over the balance it was made from and once for a request.
+/// the database does in one transaction, only over the balance it was made from, once for a request, and only while the person's papers and
+/// freezes let their money move.
 /// </summary>
 public sealed class InMemoryWalletStore(InMemoryLedgerStore ledger) : IWalletStore
 {
@@ -16,6 +17,7 @@ public sealed class InMemoryWalletStore(InMemoryLedgerStore ledger) : IWalletSto
     private readonly Dictionary<(Guid WalletId, AssetId Currency), WalletBalance> _balances = [];
     private readonly List<WalletMovement> _movements = [];
     private readonly Dictionary<string, WalletSession> _sessions = new(StringComparer.Ordinal);
+    private readonly Dictionary<Guid, WalletStanding> _standings = [];
 
     public Task AddAsync(PersonalWallet wallet, IReadOnlyList<WalletBalance> balances, WalletSession session, CancellationToken cancellationToken)
     {
@@ -45,6 +47,15 @@ public sealed class InMemoryWalletStore(InMemoryLedgerStore ledger) : IWalletSto
         }
     }
 
+    /// <summary>What decides from now on whether the money in this wallet may move.</summary>
+    internal void SetStanding(Guid walletId, WalletStanding standing)
+    {
+        lock (_gate)
+        {
+            _standings[walletId] = standing;
+        }
+    }
+
     public Task<PersonalWallet?> FindAsync(Guid walletId, CancellationToken cancellationToken)
     {
         lock (_gate)
@@ -70,7 +81,8 @@ public sealed class InMemoryWalletStore(InMemoryLedgerStore ledger) : IWalletSto
         {
             var key = (balance.WalletId, balance.Amount.Asset.Id);
             if (!_balances.TryGetValue(key, out var stored) || stored.Version != balance.Version ||
-                MadeFor(movement.WalletId, movement.RequestId) is not null)
+                MadeFor(movement.WalletId, movement.RequestId) is not null ||
+                _standings.GetValueOrDefault(movement.WalletId)?.WhyMoneyStands(movement.At) is not null)
             {
                 throw new WalletConcurrencyException();
             }

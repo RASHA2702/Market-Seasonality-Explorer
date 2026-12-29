@@ -56,6 +56,7 @@ public static class SandboxServiceCollectionExtensions
         services.AddSingleton<SandboxBeneficiaryDirectory>();                          // test accounts only; the payout network asks it who is who
         services.AddSingleton<IBeneficiaryDirectory>(provider => provider.GetRequiredService<SandboxBeneficiaryDirectory>());
         services.AddSingleton<IBusinessVerifier, SandboxBusinessVerifier>();                 // test businesses only
+        services.AddSingleton<Application.Wallets.IPersonVerifier, SandboxPersonVerifier>(); // test people only
         services.AddSingleton<Application.Wallets.IWalletMailer, SandboxWalletMailer>();     // sends nothing, and only to addresses nobody has
         services.AddSingleton<SandboxExchange>();
         services.AddSingleton<IExchangeProvider>(provider => provider.GetRequiredService<SandboxExchange>());

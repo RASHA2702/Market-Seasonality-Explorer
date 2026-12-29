@@ -3,7 +3,11 @@ using FiatCryptoGateway.Domain.Wallets;
 
 namespace FiatCryptoGateway.Sandbox;
 
-/// <summary>The people with a wallet, in process memory: lost on restart, one instance only.</summary>
+/// <summary>
+/// The people with a wallet, in process memory: lost on restart, one instance only. Keeps copies, so a change is visible only once saved and
+/// a stale copy cannot overwrite a newer one. Whether money may move is told to the wallets with every change, which look at it again when
+/// they save a movement.
+/// </summary>
 public sealed class InMemoryWalletHolderStore(InMemoryWalletStore wallets) : IWalletHolderStore
 {
     private readonly Lock _gate = new();
@@ -13,15 +17,55 @@ public sealed class InMemoryWalletHolderStore(InMemoryWalletStore wallets) : IWa
     {
         lock (_gate)
         {
-            return Task.FromResult(_holders.GetValueOrDefault(walletId));
+            return Task.FromResult(_holders.GetValueOrDefault(walletId)?.Copy());
         }
     }
 
-    public Task<WalletHolder?> FindByAddressAsync(string address, CancellationToken cancellationToken)
+    public Task<WalletSignIn?> FindSignInAsync(Guid walletId, CancellationToken cancellationToken)
     {
         lock (_gate)
         {
-            return Task.FromResult(_holders.Values.FirstOrDefault(holder => holder.Address == address));
+            return Task.FromResult(_holders.GetValueOrDefault(walletId)?.SignIn);
+        }
+    }
+
+    public Task<WalletSignIn?> FindSignInAsync(string address, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            return Task.FromResult(_holders.Values.FirstOrDefault(holder => holder.SignIn.Address == address)?.SignIn);
+        }
+    }
+
+    public Task<WalletStanding?> FindStandingAsync(Guid walletId, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            return Task.FromResult(_holders.GetValueOrDefault(walletId)?.Standing);
+        }
+    }
+
+    public Task<IReadOnlyList<WalletHolderOverview>> ListWaitingAsync(CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            return Task.FromResult<IReadOnlyList<WalletHolderOverview>>([.. _holders.Values
+                .Where(holder => holder.LatestPapers is { Status: PersonCheckStatus.UnderReview })
+                .OrderBy(holder => holder.LatestPapers!.SentAt)
+                .ThenBy(holder => holder.WalletId)
+                .Select(Overview)]);
+        }
+    }
+
+    public Task<IReadOnlyList<WalletHolderOverview>> ListLatestAsync(int limit, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            return Task.FromResult<IReadOnlyList<WalletHolderOverview>>([.. _holders.Values
+                .OrderByDescending(holder => holder.SignedUpAt)
+                .ThenBy(holder => holder.WalletId)
+                .Take(limit)
+                .Select(Overview)]);
         }
     }
 
@@ -29,17 +73,51 @@ public sealed class InMemoryWalletHolderStore(InMemoryWalletStore wallets) : IWa
         WalletHolder holder, PersonalWallet wallet, IReadOnlyList<WalletBalance> balances, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(holder);
+        ArgumentOutOfRangeException.ThrowIfNotEqual(holder.Version, 0);
         lock (_gate)
         {
-            if (_holders.Values.Any(other => other.Address == holder.Address))
+            if (_holders.Values.Any(other => other.SignIn.Address == holder.SignIn.Address))
             {
                 return Task.FromResult(false);
             }
 
             wallets.Add(wallet, balances);
-            _holders.Add(holder.WalletId, holder);
+            Keep(holder);
             return Task.FromResult(true);
         }
+    }
+
+    public Task<Guid?> SaveAsync(WalletHolder holder, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(holder);
+        lock (_gate)
+        {
+            if (!_holders.TryGetValue(holder.WalletId, out var stored) || stored.Version != holder.Version)
+            {
+                throw new WalletConcurrencyException();
+            }
+
+            if (holder.LatestPapers is { Status: PersonCheckStatus.Approved } approved &&
+                _holders.Values.FirstOrDefault(other =>
+                    other.WalletId != holder.WalletId && other.LatestPapers is { Status: PersonCheckStatus.Approved } theirs &&
+                    theirs.IsOfTheSamePersonAs(approved)) is { } elsewhere)
+            {
+                return Task.FromResult<Guid?>(elsewhere.WalletId);
+            }
+
+            Keep(holder);
+            return Task.FromResult<Guid?>(null);
+        }
+    }
+
+    private static WalletHolderOverview Overview(WalletHolder holder) =>
+        new(holder.WalletId, holder.SignIn.Address, holder.SignedUpAt, holder.Standing, holder.LatestPapers);
+
+    private void Keep(WalletHolder holder)
+    {
+        wallets.SetStanding(holder.WalletId, holder.Standing);
+        holder.Version++;
+        _holders[holder.WalletId] = holder.Copy();
     }
 }
 

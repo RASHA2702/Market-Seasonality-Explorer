@@ -45,18 +45,77 @@ public sealed record WalletCodeRequest(string? Ticket, string? Code);
 /// </summary>
 public sealed record WalletSignedInResponse(string Token, DateTimeOffset ExpiresAt, int IdleMinutes, WalletResponse Wallet)
 {
-    public static WalletSignedInResponse From(AccessSignIn signIn, int idleMinutes, WalletView wallet)
+    public static WalletSignedInResponse From(AccessSignIn signIn, int idleMinutes, WalletView wallet, DateTimeOffset now)
     {
         ArgumentNullException.ThrowIfNull(signIn);
-        return new WalletSignedInResponse(signIn.Token, signIn.Identity.ExpiresAt, idleMinutes, WalletResponse.From(wallet));
+        return new WalletSignedInResponse(signIn.Token, signIn.Identity.ExpiresAt, idleMinutes, WalletResponse.From(wallet, now));
     }
 }
 
-/// <summary>What is in the wallet, and the most it may hold. <c>HolderName</c> is null when the gateway does not know whose it is.</summary>
-public sealed record WalletResponse(
-    Guid WalletId, string? HolderName, DateTimeOffset OpenedAt, IReadOnlyList<AmountResponse> Balances, AmountResponse MostItMayHold)
+/// <summary>The number of a passport, and the number of the visa in it.</summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record WalletPapersRequest(string? PassportNumber, string? VisaNumber);
+
+/// <summary>
+/// Whoever signed up for the wallet, and whether their money may move. <c>Status</c> is <c>NoPapers</c> until they send the numbers of their
+/// passport and visa, <c>UnderReview</c> while staff look at those, <c>NotAccepted</c> when they have to send others, <c>Approved</c>, and
+/// <c>VisaOver</c> when the visa that was approved has ended. Money moves while it is <c>Approved</c> and nobody froze the wallet.
+/// <para>
+/// Of the numbers that were sent last there are only the last characters. Whose they are and until when the visa runs is there once staff have
+/// approved them: nobody learns that by typing somebody else's numbers. What was found, and why staff decided as they did, is never here.
+/// </para>
+/// </summary>
+public sealed record WalletPersonResponse(
+    string Email,
+    string Status,
+    string? Passport,
+    string? Visa,
+    DateTimeOffset? PapersSentAt,
+    string? Name,
+    DateOnly? VisaUntil,
+    DateTimeOffset? FrozenByYouAt,
+    DateTimeOffset? FrozenByUsAt)
 {
-    public static WalletResponse From(WalletView view)
+    public static WalletPersonResponse From(WalletHolder holder, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(holder);
+        var papers = holder.LatestPapers;
+        var approved = papers is { Status: PersonCheckStatus.Approved } ? papers : null;
+        return new WalletPersonResponse(
+            holder.SignIn.Address,
+            StatusOf(papers, now),
+            papers?.Passport,
+            papers?.Visa,
+            papers?.SentAt,
+            approved?.Name,
+            approved?.VisaUntil,
+            holder.FrozenByHolderAt,
+            holder.FrozenByStaffAt);
+    }
+
+    /// <summary>What a person is told about the papers they sent last.</summary>
+    internal static string StatusOf(PersonCheck? papers, DateTimeOffset now) => papers?.Status switch
+    {
+        null => "NoPapers",
+        PersonCheckStatus.UnderReview => "UnderReview",
+        PersonCheckStatus.Approved => papers.IsOverAt(now) ? "VisaOver" : "Approved",
+        _ => "NotAccepted",
+    };
+}
+
+/// <summary>
+/// What is in the wallet, the most it may hold, and whose it is. <c>Person</c> is whoever signed up for it. A test wallet that was opened with
+/// one press has none, but a made-up <c>HolderName</c>.
+/// </summary>
+public sealed record WalletResponse(
+    Guid WalletId,
+    string? HolderName,
+    DateTimeOffset OpenedAt,
+    IReadOnlyList<AmountResponse> Balances,
+    AmountResponse MostItMayHold,
+    WalletPersonResponse? Person)
+{
+    public static WalletResponse From(WalletView view, DateTimeOffset now)
     {
         ArgumentNullException.ThrowIfNull(view);
         return new WalletResponse(
@@ -64,7 +123,8 @@ public sealed record WalletResponse(
             view.Wallet.HolderName,
             view.Wallet.OpenedAt,
             [.. view.Balances.Select(balance => AmountResponse.From(balance.Amount))],
-            AmountResponse.From(view.MostItMayHold));
+            AmountResponse.From(view.MostItMayHold),
+            view.Holder is null ? null : WalletPersonResponse.From(view.Holder, now));
     }
 }
 
@@ -74,7 +134,7 @@ public sealed record OpenedWalletResponse(string Token, DateTimeOffset ExpiresAt
     public static OpenedWalletResponse From(OpenedWallet opened)
     {
         ArgumentNullException.ThrowIfNull(opened);
-        return new OpenedWalletResponse(opened.Token, opened.ExpiresAt, WalletResponse.From(opened.View));
+        return new OpenedWalletResponse(opened.Token, opened.ExpiresAt, WalletResponse.From(opened.View, opened.View.Wallet.OpenedAt));
     }
 }
 

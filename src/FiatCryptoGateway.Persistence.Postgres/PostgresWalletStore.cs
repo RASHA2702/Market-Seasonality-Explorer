@@ -9,11 +9,14 @@ namespace FiatCryptoGateway.Persistence.Postgres;
 /// <summary>
 /// People's wallets in PostgreSQL. A movement is saved in one transaction with the balance it makes and its entry in the books, and only
 /// over the balance it was made from. The database itself refuses a balance below nothing, one that is not what its movements add up to,
-/// and a movement that is not in the books with its amount.
+/// a movement that is not in the books with its amount, and one of somebody whose money may not move.
 /// </summary>
 public sealed class PostgresWalletStore(NpgsqlDataSource dataSource, AssetCatalog catalog) : IWalletStore
 {
     private const string UniqueViolation = "23505";
+
+    /// <summary>The database's own rule: papers that are not approved, a visa that has ended, or a wallet that is frozen.</summary>
+    private const string MoneyMayNotMove = "WA007";
 
     private const string MovementColumns =
         "movement_id, wallet_id, number, kind, change, asset_key, balance_after, description, request_id, occurred_at";
@@ -138,6 +141,10 @@ public sealed class PostgresWalletStore(NpgsqlDataSource dataSource, AssetCatalo
             catch (PostgresException exception) when (exception is { SqlState: UniqueViolation, ConstraintName: "ux_movement_request" })
             {
                 throw new WalletConcurrencyException("A movement was made for the same request in the meantime.", exception);
+            }
+            catch (PostgresException exception) when (exception.SqlState == MoneyMayNotMove)
+            {
+                throw new WalletConcurrencyException("The wallet was frozen in the meantime, or its owner's papers no longer let money move.", exception);
             }
         }
 

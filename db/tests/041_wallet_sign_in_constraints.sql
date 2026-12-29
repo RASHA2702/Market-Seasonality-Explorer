@@ -81,7 +81,7 @@ BEGIN
     FROM information_schema.columns
     WHERE table_schema = 'wallet' AND table_name IN ('holder', 'mailed_code', 'holder_guard', 'holder_session', 'holder_access_event') AND is_nullable = 'YES';
     IF may_be_missing IS DISTINCT FROM
-        'holder_access_event.session_id, holder_guard.locked_until, holder_session.ended_at, mailed_code.closed_at, mailed_code.password_hash, mailed_code.wallet_id' THEN
+        'holder.frozen_by_holder_at, holder.frozen_by_staff_at, holder_access_event.session_id, holder_guard.locked_until, holder_session.ended_at, mailed_code.closed_at, mailed_code.password_hash, mailed_code.wallet_id' THEN
         RAISE EXCEPTION 'FAILED: these may be missing: %', may_be_missing;
     END IF;
     RAISE NOTICE 'ok: only what is not always known may be left out';
@@ -91,7 +91,7 @@ END $$;
 
 DO $$
 DECLARE
-    change TEXT := 'UPDATE wallet.holder SET %s WHERE wallet_id = pg_temp.id(1)';
+    change TEXT := 'UPDATE wallet.holder SET row_version = row_version + 1, %s WHERE wallet_id = pg_temp.id(1)';
     longest TEXT := repeat('n', 64) || '@' || repeat('d', 185) || '.com';
     bad TEXT;
 BEGIN

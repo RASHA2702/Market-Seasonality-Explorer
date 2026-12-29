@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 using FiatCryptoGateway.Application.Access;
+using FiatCryptoGateway.Application.OnRamp;
 using FiatCryptoGateway.Application.Wallets;
 using FiatCryptoGateway.Domain;
 using FiatCryptoGateway.Domain.Assets;
@@ -21,6 +22,7 @@ public sealed partial class WalletAccessTests
 
     private readonly ManualTimeProvider _time = new(Fixtures.Start);
     private readonly WalletService _wallets;
+    private readonly WalletPeople _people;
     private readonly WatchedHolders _holders;
     private readonly WatchedCodes _codes = new();
     private readonly InMemoryWalletAccessStore _store = new();
@@ -31,10 +33,19 @@ public sealed partial class WalletAccessTests
     public WalletAccessTests()
     {
         var wallets = new InMemoryWalletStore(new InMemoryLedgerStore());
-        _wallets = new WalletService(wallets, Fixtures.Catalog, Options.Create(new WalletOptions()), _time);
         _holders = new WatchedHolders(new InMemoryWalletHolderStore(wallets));
+        _wallets = new WalletService(wallets, _holders, Fixtures.Catalog, Options.Create(new WalletOptions()), _time);
+        _people = new WalletPeople(_holders, new SandboxPersonVerifier(_time), new InMemoryOrderLocks(), _time, new CapturingLogger<WalletPeople>(_log));
         _access = new WalletAccessService(
-            _store, _holders, _codes, new SandboxWalletMailer(), _wallets, Options.Create(_options), _time, new CapturingLogger<WalletAccessService>(_log));
+            _store,
+            _holders,
+            _codes,
+            new SandboxWalletMailer(),
+            _wallets,
+            _people,
+            Options.Create(_options),
+            _time,
+            new CapturingLogger<WalletAccessService>(_log));
     }
 
     [Fact]
@@ -46,7 +57,7 @@ public sealed partial class WalletAccessTests
         Assert.Equal((Maya, _time.GetUtcNow().AddMinutes(10)), (sent.SentTo, sent.ExpiresAt));
         Assert.Equal((Maya, "Your code to open a wallet"), (sent.TestMail!.To, sent.TestMail.Subject));
         Assert.Matches(@"\AYour code is [0-9]{6}\. It works for 10 minutes\.\n\nSomebody, probably you, is opening a wallet", sent.TestMail.Text);
-        Assert.Null(await _holders.FindByAddressAsync(Maya, None)); // nobody has a wallet yet
+        Assert.Null(await _holders.FindSignInAsync(Maya, None)); // nobody has a wallet yet
         Assert.Equal(0, _holders.Added);
 
         _time.Advance(TimeSpan.FromMinutes(2));
@@ -58,13 +69,14 @@ public sealed partial class WalletAccessTests
         Assert.Equal(new AccessHistory(null, 0, 0), signIn.History);
         Assert.Equal(new WalletIdentity(walletId, signIn.Identity.SessionId), await _access.FindWalletAsync(signIn.Token, None));
 
-        var (wallet, balances, _) = await _wallets.GetAsync(walletId, None);
+        var (wallet, balances, _, holderShown) = await _wallets.GetAsync(walletId, None);
         Assert.Equal(new PersonalWallet(walletId, HolderName: null, _time.GetUtcNow()), wallet);
         var balance = Assert.Single(balances);
         Assert.Equal((Money.Zero(Fixtures.Inr), "sandbox-wallet-issuer"), (balance.Amount, balance.Issuer));
         var holder = (await _holders.FindAsync(walletId, None))!;
-        Assert.Equal((walletId, Maya, _time.GetUtcNow()), (holder.WalletId, holder.Address, holder.SignedUpAt));
-        Assert.True(PasswordHashing.Verify(Password, holder.PasswordHash));
+        Assert.Equal((walletId, Maya, _time.GetUtcNow()), (holder.WalletId, holder.SignIn.Address, holder.SignedUpAt));
+        Assert.Equal((holder.SignIn, holder.SignedUpAt), (holderShown!.SignIn, holderShown.SignedUpAt));
+        Assert.True(PasswordHashing.Verify(Password, holder.SignIn.PasswordHash));
     }
 
     [Fact]
@@ -142,7 +154,7 @@ public sealed partial class WalletAccessTests
         Assert.Equal((others.Purpose, others.WalletId, others.ExpiresAt), (theirs.Purpose, theirs.WalletId, theirs.ExpiresAt));
         Assert.Equal((64, 64), (theirs.CodeSha256.Length, others.CodeSha256.Length));
         await AssertRefusedAsync("CODE_NOT_VALID", "That is not the code we sent. Look for the latest mail from us, and enter the 6 digits in it.", taken.Ticket, "123456");
-        Assert.True(PasswordHashing.Verify(Password, (await _holders.FindByAddressAsync(Maya, None))!.PasswordHash)); // nothing was changed
+        Assert.True(PasswordHashing.Verify(Password, (await _holders.FindSignInAsync(Maya, None))!.PasswordHash)); // nothing was changed
 
         static int CodesThatWork(string ticket, WalletCode kept) => Enumerable.Range(0, 1_000_000).AsParallel()
             .Count(code => WalletCodes.Hash(ticket, code.ToString("D6", CultureInfo.InvariantCulture)) == kept.CodeSha256);
@@ -176,7 +188,7 @@ public sealed partial class WalletAccessTests
         Assert.Equal(Maya, (await _access.EnterCodeAsync(first.Ticket, CodeIn(first), None)).Identity.DisplayName);
         _time.Advance(TimeSpan.FromTicks(1));
         await AssertNoLongerWorksAsync(second);
-        Assert.Null(await _holders.FindByAddressAsync(Ravi, None));
+        Assert.Null(await _holders.FindSignInAsync(Ravi, None));
     }
 
     [Fact]
@@ -204,7 +216,7 @@ public sealed partial class WalletAccessTests
 
         await AssertRefusedAsync("CODE_NO_LONGER_WORKS", "This code no longer works. Ask for a new one.", sent.Ticket, wrong);
         await AssertNoLongerWorksAsync(sent);
-        Assert.Null(await _holders.FindByAddressAsync(Maya, None));
+        Assert.Null(await _holders.FindSignInAsync(Maya, None));
     }
 
     [Fact]
@@ -322,7 +334,7 @@ public sealed partial class WalletAccessTests
         await AssertRefusedAsync("WALLET_EXISTS", "This address has a wallet by now. Sign in to it instead.", second.Ticket, CodeIn(second));
 
         Assert.Equal(1, _holders.Added);
-        var holder = (await _holders.FindByAddressAsync(Maya, None))!;
+        var holder = (await _holders.FindSignInAsync(Maya, None))!;
         Assert.Equal(signIn.Identity.Account, holder.WalletId.ToString());
         Assert.True(PasswordHashing.Verify(Password, holder.PasswordHash));
         await AssertNoLongerWorksAsync(second);
@@ -382,6 +394,87 @@ public sealed partial class WalletAccessTests
     }
 
     [Fact]
+    public async Task ANewPassword_EndsTheSessionsThatWereOpenedWithTheOldOne()
+    {
+        var before = await SignUpAsync(Maya);
+        _holders.NewPasswordHash = PasswordHashing.Hash(Wrong);
+
+        Assert.Null(await _access.FindWalletAsync(before.Token, None));
+        Assert.Null(await _access.StartSignInAsync(Maya, Password, None));
+        var sent = (await _access.StartSignInAsync(Maya, Wrong, None))!;
+        Assert.NotNull(await _access.FindWalletAsync((await _access.EnterCodeAsync(sent.Ticket, CodeIn(sent), None)).Token, None));
+    }
+
+    [Fact]
+    public async Task FreezingTheWallet_SignsEverybodyOut_AndWhoeverSignsInAgainStaysIn()
+    {
+        var phone = await SignUpAsync(Maya);
+        var laptop = await SignInAsync(Maya);
+        var ravi = await SignUpAsync(Ravi);
+        var waiting = (await _access.StartSignInAsync(Maya, Password, None))!;
+
+        await _people.FreezeAsync(Guid.Parse(phone.Identity.Account), None);
+
+        Assert.Null(await _access.FindWalletAsync(phone.Token, None));
+        Assert.Null(await _access.FindWalletAsync(laptop.Token, None));
+        Assert.NotNull(await _access.FindWalletAsync(ravi.Token, None));
+        var again = await _access.EnterCodeAsync(waiting.Ticket, CodeIn(waiting), None);
+        Assert.NotNull(await _access.FindWalletAsync(again.Token, None));
+
+        await _people.LiftFreezeAsync(Guid.Parse(phone.Identity.Account), None);
+        Assert.NotNull(await _access.FindWalletAsync(again.Token, None));
+        Assert.Null(await _access.FindWalletAsync(phone.Token, None)); // it never comes back
+    }
+
+    [Fact]
+    public async Task WhoeverHasNoPhone_FreezesWithTheAddressAndThePasswordAlone()
+    {
+        var phone = await SignUpAsync(Maya);
+        var ravi = await SignUpAsync(Ravi);
+        var walletId = Guid.Parse(phone.Identity.Account);
+        var codes = _codes.Kept.Count;
+
+        Assert.False(await _access.FreezeAsync(Maya, Wrong, None));
+        Assert.False(await _access.FreezeAsync(Maya, null, None));
+        Assert.False(await _access.FreezeAsync("nobody@example.com", Password, None));
+        Assert.False(await _access.FreezeAsync("not an address", Password, None));
+        Assert.Null((await _people.GetAsync(walletId, None)).FrozenByHolderAt);
+        Assert.NotNull(await _access.FindWalletAsync(phone.Token, None));
+        Assert.Equal(2, (await _store.GetGuardAsync(phone.Identity.Account, None)).WrongPasswords);
+        Assert.Equal(2, _log.Lines.Count(line => line == $"Warning: Wallet holder sign-in failed for {walletId}. "));
+        Assert.Equal(2, _log.Lines.Count(line => line == "Warning: Wallet holder sign-in failed: nobody signs in with that name. "));
+
+        Assert.True(await _access.FreezeAsync(" MAYA@example.com ", Password, None));
+
+        Assert.Equal(_time.GetUtcNow(), (await _people.GetAsync(walletId, None)).FrozenByHolderAt);
+        Assert.Null(await _access.FindWalletAsync(phone.Token, None));
+        Assert.Null((await _people.GetAsync(Guid.Parse(ravi.Identity.Account), None)).FrozenByHolderAt);
+        Assert.Equal(codes, _codes.Kept.Count); // nothing was mailed
+    }
+
+    [Fact]
+    public async Task SomebodyWhoPausedTheSignIn_CannotKeepItsOwnerFromFreezing()
+    {
+        var phone = await SignUpAsync(Maya);
+        await GuessAsync(5);
+        Assert.Equal("SIGN_IN_PAUSED", (await Assert.ThrowsAsync<GatewayRuleException>(() => _access.StartSignInAsync(Maya, Password, None))).Code);
+
+        Assert.True(await _access.FreezeAsync(Maya, Password, None));
+
+        Assert.Null(await _access.FindWalletAsync(phone.Token, None));
+    }
+
+    [Fact]
+    public async Task HowManyCodesAnAddressGets_IsASetting()
+    {
+        _options.CodesPerHour = 2;
+        await _access.SignUpAsync(Maya, Password, None);
+        await _access.SignUpAsync(Maya, Password, None);
+        Assert.Equal("TOO_MANY_CODES", (await Assert.ThrowsAsync<GatewayRuleException>(() => _access.SignUpAsync(Maya, Password, None))).Code);
+        await _access.SignUpAsync(Ravi, Password, None);
+    }
+
+    [Fact]
     public async Task NoPasswordCodeTicketTokenOrAddress_IsKeptInTheOpenOrLogged()
     {
         var sent = await _access.SignUpAsync(Maya, Password, None);
@@ -393,7 +486,7 @@ public sealed partial class WalletAccessTests
         var kept = Assert.Single(_codes.Kept);
         Assert.Equal((WalletCodes.HashTicket(sent.Ticket), WalletCodes.Hash(sent.Ticket, CodeIn(sent))), (kept.TicketSha256, kept.CodeSha256));
         Assert.True(PasswordHashing.Verify(Password, kept.PasswordHash!));
-        var holder = await _holders.FindByAddressAsync(Maya, None);
+        var holder = await _holders.FindSignInAsync(Maya, None);
         foreach (var secret in new[] { Password, sent.Ticket, signIn.Token })
         {
             Assert.DoesNotContain(secret, $"{kept} {holder}", StringComparison.Ordinal);
@@ -420,6 +513,7 @@ public sealed partial class WalletAccessTests
         Assert.Equal(WalletCodes.Hash("wct_a", "123456"), WalletCodes.Hash("wct_a", "123456"));
         Assert.NotEqual(WalletCodes.Hash("wct_a", "123456"), WalletCodes.Hash("wct_b", "123456"));
         Assert.NotEqual(WalletCodes.Hash("wct_a", "123456"), WalletCodes.Hash("wct_a", "123457"));
+        Assert.NotEqual(WalletCodes.Hash("wct_a", "123456"), WalletCodes.Hash("wct_a1", "23456")); // where one ends and the other begins counts
         Assert.Matches("^[0-9a-f]{64}$", WalletCodes.HashTicket("wct_a"));
     }
 
@@ -533,18 +627,33 @@ public sealed partial class WalletAccessTests
         }
     }
 
-    /// <summary>Counts who signed up, and can forget everybody.</summary>
+    /// <summary>Counts who signed up, can forget everybody, and can give everybody another password.</summary>
     private sealed class WatchedHolders(InMemoryWalletHolderStore inner) : IWalletHolderStore
     {
         public int Added { get; private set; }
 
         public bool Forgotten { get; set; }
 
+        public string? NewPasswordHash { get; set; }
+
         public async Task<WalletHolder?> FindAsync(Guid walletId, CancellationToken cancellationToken) =>
             Forgotten ? null : await inner.FindAsync(walletId, cancellationToken);
 
-        public async Task<WalletHolder?> FindByAddressAsync(string address, CancellationToken cancellationToken) =>
-            Forgotten ? null : await inner.FindByAddressAsync(address, cancellationToken);
+        public async Task<WalletSignIn?> FindSignInAsync(Guid walletId, CancellationToken cancellationToken) =>
+            Now(await inner.FindSignInAsync(walletId, cancellationToken));
+
+        public async Task<WalletSignIn?> FindSignInAsync(string address, CancellationToken cancellationToken) =>
+            Now(await inner.FindSignInAsync(address, cancellationToken));
+
+        public Task<WalletStanding?> FindStandingAsync(Guid walletId, CancellationToken cancellationToken) =>
+            inner.FindStandingAsync(walletId, cancellationToken);
+
+        public Task<IReadOnlyList<WalletHolderOverview>> ListWaitingAsync(CancellationToken cancellationToken) => inner.ListWaitingAsync(cancellationToken);
+
+        public Task<IReadOnlyList<WalletHolderOverview>> ListLatestAsync(int limit, CancellationToken cancellationToken) =>
+            inner.ListLatestAsync(limit, cancellationToken);
+
+        public Task<Guid?> SaveAsync(WalletHolder holder, CancellationToken cancellationToken) => inner.SaveAsync(holder, cancellationToken);
 
         public async Task<bool> AddAsync(
             WalletHolder holder, PersonalWallet wallet, IReadOnlyList<WalletBalance> balances, CancellationToken cancellationToken)
@@ -553,5 +662,8 @@ public sealed partial class WalletAccessTests
             Added += added ? 1 : 0;
             return added;
         }
+
+        private WalletSignIn? Now(WalletSignIn? kept) =>
+            kept is null || Forgotten ? null : kept with { PasswordHash = NewPasswordHash ?? kept.PasswordHash };
     }
 }

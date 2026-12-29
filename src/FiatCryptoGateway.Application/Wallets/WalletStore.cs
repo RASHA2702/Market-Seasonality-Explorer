@@ -24,11 +24,11 @@ public sealed record WalletBooksLine(Guid? WalletId, AssetId Currency, decimal B
     public bool AddsUp => Balance == InBooks;
 }
 
-/// <summary>Another movement of the same wallet was saved since its balance was read.</summary>
+/// <summary>The wallet, or the person whose it is, was changed since it was read.</summary>
 public sealed class WalletConcurrencyException : Exception
 {
     public WalletConcurrencyException()
-        : this("The wallet has changed since its balance was read; read it again.")
+        : this("The wallet has changed since it was read; read it again.")
     {
     }
 
@@ -57,7 +57,8 @@ public interface IWalletStore
 
     /// <summary>
     /// Saves a movement, the balance it makes and its entry in the books together. Throws <see cref="WalletConcurrencyException"/> and
-    /// saves nothing when the balance has changed since it was read, or when a movement was made for the same request in the meantime.
+    /// saves nothing when the balance has changed since it was read, when a movement was made for the same request in the meantime, or when
+    /// the person's money may not move (<see cref="WalletStanding"/>), which may have come about since that was looked at.
     /// </summary>
     Task SaveMovementAsync(WalletBalance balance, WalletMovement movement, JournalEntry entry, CancellationToken cancellationToken);
 

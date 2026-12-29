@@ -1,0 +1,105 @@
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.RegularExpressions;
+using FiatCryptoGateway.Api.Contracts;
+using Microsoft.AspNetCore.Mvc.Testing;
+
+namespace FiatCryptoGateway.Api.Tests;
+
+/// <summary>What somebody with a wallet, and the staff who look at their papers, do over HTTP.</summary>
+internal static partial class WalletFlows
+{
+    public const string SignUp = "/v1/wallet/sign-up";
+    public const string SignIn = "/v1/wallet/sign-in";
+    public const string Session = "/v1/wallet/session";
+    public const string Wallet = "/v1/wallet";
+    public const string Papers = "/v1/wallet/papers";
+    public const string AddMoney = "/v1/sandbox/wallet/money";
+    public const string Pay = "/v1/sandbox/wallet/payments";
+    public const string Password = "monsoon in the western ghats";
+
+    private static int _people;
+
+    public static Uri At(string path) => new(path, UriKind.Relative);
+
+    public static string NewEmail() => $"visitor-{Guid.NewGuid():N}@example.com";
+
+    /// <summary>A passport that nobody else has. What the last digit says about the person is in <c>SandboxPeople</c>; 1 is nothing.</summary>
+    public static string NewPassport(char lastDigit = '1') => $"TEST{Interlocked.Increment(ref _people):D4}{lastDigit}";
+
+    public static string CodeIn(WalletCodeSentResponse sent)
+    {
+        ArgumentNullException.ThrowIfNull(sent);
+        return SixDigits().Match(sent.TestMail!.Text).Value;
+    }
+
+    /// <summary>The app, or a browser, with this token.</summary>
+    public static HttpClient ClientWith(this WebApplicationFactory<Program> host, string token)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        var client = host.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return client;
+    }
+
+    public static Task<WalletSignedInResponse> SignUpForAWalletAsync(this WebApplicationFactory<Program> host, string email) =>
+        host.EnterAsync(SignUp, email);
+
+    public static Task<WalletSignedInResponse> SignInToTheWalletAsync(this WebApplicationFactory<Program> host, string email) =>
+        host.EnterAsync(SignIn, email);
+
+    /// <summary>Somebody who signed up, and whose passport and visa staff have approved. Their money may move.</summary>
+    public static async Task<WalletSignedInResponse> SignUpAndBeApprovedAsync(
+        this WebApplicationFactory<Program> host, string email, string? passport = null, string visa = "VISA00030")
+    {
+        var signedIn = await host.SignUpForAWalletAsync(email);
+        using var app = host.ClientWith(signedIn.Token);
+        await SendPapersAsync(app, passport ?? NewPassport(), visa);
+        await host.DecideAsync(signedIn.Wallet.WalletId, "approve");
+        return signedIn;
+    }
+
+    public static async Task<WalletPersonResponse> SendPapersAsync(HttpClient app, string passport, string visa = "VISA00030")
+    {
+        ArgumentNullException.ThrowIfNull(app);
+        using var response = await app.PostAsJsonAsync(At(Papers), new { passportNumber = passport, visaNumber = visa });
+        response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync<WalletPersonResponse>())!;
+    }
+
+    /// <summary>Staff approve, reject or revoke the papers that the person sent last.</summary>
+    public static async Task<ReviewWalletPersonResponse> DecideAsync(
+        this WebApplicationFactory<Program> host, Guid walletId, string decision, string reason = "Seen at the counter.")
+    {
+        using var staff = await host.SignInReviewerAsync();
+        var person = (await staff.GetFromJsonAsync<ReviewWalletPersonResponse>(At(Person(walletId))))!;
+        using var response = await staff.PostAsJsonAsync(At($"{Person(walletId)}/papers/{person.Papers[^1].CheckId}/{decision}"), new { reason });
+        response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync<ReviewWalletPersonResponse>())!;
+    }
+
+    /// <summary>Where staff see this person.</summary>
+    public static string Person(Guid walletId) => $"/v1/review/wallets/people/{walletId}";
+
+    public static async Task<HttpResponseMessage> MoveMoneyAsync(HttpClient app, string path, object body)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+        using var request = new HttpRequestMessage(HttpMethod.Post, At(path)) { Content = JsonContent.Create(body) };
+        request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+        return await app.SendAsync(request);
+    }
+
+    private static async Task<WalletSignedInResponse> EnterAsync(this WebApplicationFactory<Program> host, string path, string email)
+    {
+        using var browser = host.CreateClient();
+        using var asking = await browser.PostAsJsonAsync(At(path), new { email, password = Password });
+        asking.EnsureSuccessStatusCode();
+        var sent = (await asking.Content.ReadFromJsonAsync<WalletCodeSentResponse>())!;
+        using var entering = await browser.PostAsJsonAsync(At(Session), new { ticket = sent.Ticket, code = CodeIn(sent) });
+        entering.EnsureSuccessStatusCode();
+        return (await entering.Content.ReadFromJsonAsync<WalletSignedInResponse>())!;
+    }
+
+    [GeneratedRegex("[0-9]{6}")]
+    private static partial Regex SixDigits();
+}

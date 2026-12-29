@@ -12,7 +12,8 @@ namespace FiatCryptoGateway.Application.Wallets;
 /// <param name="Wallet">The wallet.</param>
 /// <param name="Balances">What it holds, one for each of its currencies.</param>
 /// <param name="MostItMayHold">The most it may hold in its currency.</param>
-public sealed record WalletView(PersonalWallet Wallet, IReadOnlyList<WalletBalance> Balances, Money MostItMayHold);
+/// <param name="Holder">Whoever signed up for it; null for a test wallet that was opened with one press.</param>
+public sealed record WalletView(PersonalWallet Wallet, IReadOnlyList<WalletBalance> Balances, Money MostItMayHold, WalletHolder? Holder);
 
 /// <summary>A wallet that was just opened, and the token with which the app opens it from now on. The token is shown here once.</summary>
 public sealed record OpenedWallet(WalletView View, string Token, DateTimeOffset ExpiresAt);
@@ -36,10 +37,12 @@ public sealed record WalletBooksCheck(int Wallets, IReadOnlyList<Money> Held, IR
 }
 
 /// <summary>
-/// People's wallets: opening one, showing it, and moving money in it. In this first step everybody is made up and money comes and goes by
-/// request, because signing up, cards and shops come later. The rules of the balance (<see cref="WalletBalance"/>) and the books are the real ones.
+/// People's wallets: opening one, showing it, and moving money in it. Money comes and goes by request for now, because cards and shops come
+/// later. The rules of the balance (<see cref="WalletBalance"/>), of whose money may move (<see cref="WalletStanding"/>) and the books are the
+/// real ones.
 /// </summary>
-public sealed class WalletService(IWalletStore store, AssetCatalog catalog, IOptions<WalletOptions> options, TimeProvider time)
+public sealed class WalletService(
+    IWalletStore store, IWalletHolderStore holders, AssetCatalog catalog, IOptions<WalletOptions> options, TimeProvider time)
 {
     public const string TokenPrefix = "wls_";
     public const int DefaultLimit = 20;
@@ -73,7 +76,7 @@ public sealed class WalletService(IWalletStore store, AssetCatalog catalog, IOpt
         var token = TokenPrefix + Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(TokenBytes));
         var session = new WalletSession(Guid.NewGuid(), Hash(token), walletId, now, now.AddDays(options.Value.SessionDays), EndedAt: null);
         await store.AddAsync(wallet, [balance], session, cancellationToken);
-        return new OpenedWallet(new WalletView(wallet, [balance], MostItMayHold), token, session.ExpiresAt);
+        return new OpenedWallet(new WalletView(wallet, [balance], MostItMayHold, Holder: null), token, session.ExpiresAt);
     }
 
     /// <summary>Which wallet this token opens; null when it never did, has expired or was ended.</summary>
@@ -100,7 +103,8 @@ public sealed class WalletService(IWalletStore store, AssetCatalog catalog, IOpt
     public async Task<WalletView> GetAsync(Guid walletId, CancellationToken cancellationToken)
     {
         var wallet = await store.FindAsync(walletId, cancellationToken) ?? throw NotFound();
-        return new WalletView(wallet, await store.ListBalancesAsync(walletId, cancellationToken), MostItMayHold);
+        return new WalletView(
+            wallet, await store.ListBalancesAsync(walletId, cancellationToken), MostItMayHold, await holders.FindAsync(walletId, cancellationToken));
     }
 
     /// <summary>
@@ -190,6 +194,12 @@ public sealed class WalletService(IWalletStore store, AssetCatalog catalog, IOpt
                     : throw new GatewayRuleException("IDEMPOTENCY_KEY_REUSED", "This Idempotency-Key was used with a different request.");
             }
 
+            // A wallet that was opened without signing up has nobody whose papers could be asked for.
+            if (await holders.FindStandingAsync(walletId, cancellationToken) is { } standing && standing.WhyMoneyStands(time.GetUtcNow()) is { } refusal)
+            {
+                throw refusal;
+            }
+
             var movement = move(balance, money);
             try
             {
@@ -198,7 +208,7 @@ public sealed class WalletService(IWalletStore store, AssetCatalog catalog, IOpt
             }
             catch (WalletConcurrencyException)
             {
-                // Another movement was first. It may have left too little, or have been this same request: look again.
+                // Another movement was first, or a freeze. It may have left too little, or have been this same request: look again.
                 if (tries == MaxTries)
                 {
                     throw new GatewayRuleException("WALLET_BUSY", "This wallet has too many payments at the same moment. Try again.");

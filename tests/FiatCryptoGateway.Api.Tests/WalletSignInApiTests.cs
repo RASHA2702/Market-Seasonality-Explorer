@@ -1,29 +1,24 @@
 using System.Net;
-using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using FiatCryptoGateway.Api.Auth;
 using FiatCryptoGateway.Api.Contracts;
 using FiatCryptoGateway.Application.Wallets;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using static FiatCryptoGateway.Api.Tests.WalletFlows;
 
 namespace FiatCryptoGateway.Api.Tests;
 
 /// <summary>Signing up for a wallet, signing in and signing out over HTTP, as the app does it.</summary>
-public sealed partial class WalletSignInApiTests(GatewayOfWallets gateway) : IClassFixture<GatewayOfWallets>
+public sealed class WalletSignInApiTests(GatewayOfWallets gateway) : IClassFixture<GatewayOfWallets>
 {
-    private const string SignUp = "/v1/wallet/sign-up";
-    private const string SignIn = "/v1/wallet/sign-in";
-    private const string Session = "/v1/wallet/session";
-    private const string Wallet = "/v1/wallet";
-    private const string Password = "monsoon in the western ghats";
+    private const string EmergencyFreeze = "/v1/wallet/emergency-freeze";
 
     [Fact]
-    public async Task APersonSignsUp_AndHasAWalletToUse()
+    public async Task APersonSignsUp_AndHasAWallet()
     {
         var email = NewEmail();
         var now = gateway.Time.GetUtcNow();
@@ -45,17 +40,14 @@ public sealed partial class WalletSignInApiTests(GatewayOfWallets gateway) : ICl
 
         using var app = Client(signedIn.Token);
         Assert.Equivalent(signedIn.Wallet, await app.GetFromJsonAsync<WalletResponse>(At(Wallet)), strict: true);
-        using var adding = await SendMoneyAsync(app, "/v1/sandbox/wallet/money", new { amount = "500.00" });
-        using var paying = await SendMoneyAsync(app, "/v1/sandbox/wallet/payments", new { shop = "Asha's Tea", amount = "80.00" });
-        Assert.Equal((HttpStatusCode.Created, HttpStatusCode.Created), (adding.StatusCode, paying.StatusCode));
-        Assert.Equal(2, (await app.GetFromJsonAsync<WalletMovementsResponse>(At("/v1/wallet/movements")))!.Movements.Count);
+        Assert.Empty((await app.GetFromJsonAsync<WalletMovementsResponse>(At("/v1/wallet/movements")))!.Movements);
     }
 
     [Fact]
     public async Task ThePersonSignsInAgain_AndEachDeviceSignsOutForItself()
     {
         var email = NewEmail();
-        var first = await SignUpAsync(email);
+        var first = await gateway.Host.SignUpForAWalletAsync(email);
         using var browser = gateway.Host.CreateClient();
         using var asking = await PostAsync(browser, SignIn, new { email, password = Password });
         Assert.Equal((HttpStatusCode.OK, "no-store"), (asking.StatusCode, asking.Headers.CacheControl!.ToString()));
@@ -78,7 +70,7 @@ public sealed partial class WalletSignInApiTests(GatewayOfWallets gateway) : ICl
     public async Task AStranger_CannotTellWhichAddressesHaveAWallet()
     {
         var email = NewEmail();
-        await SignUpAsync(email);
+        await gateway.Host.SignUpForAWalletAsync(email);
         using var browser = gateway.Host.CreateClient();
 
         using var wrongPassword = await PostAsync(browser, SignIn, new { email, password = "not the password at all" });
@@ -114,6 +106,7 @@ public sealed partial class WalletSignInApiTests(GatewayOfWallets gateway) : ICl
     [InlineData(Session, """{ "ticket": "wct_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "code": "123456" }""", "CODE_NO_LONGER_WORKS")]
     [InlineData(Session, """{ "ticket": "wct_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "code": "12345" }""", "CODE_NOT_VALID")]
     [InlineData(Session, """{ "ticket": "wct_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "code": "123456", "email": "maya@example.com" }""", "INVALID_REQUEST")]
+    [InlineData(EmergencyFreeze, "", "INVALID_REQUEST")]
     public async Task WhatIsWrongWithARequest_IsSaid(string path, string body, string code)
     {
         using var browser = gateway.Host.CreateClient();
@@ -145,7 +138,7 @@ public sealed partial class WalletSignInApiTests(GatewayOfWallets gateway) : ICl
     [Fact]
     public async Task ASignedInPerson_AMerchantAndAReviewer_CannotDoEachOthersWork()
     {
-        using var app = Client((await SignUpAsync(NewEmail())).Token);
+        using var app = Client((await gateway.Host.SignUpForAWalletAsync(NewEmail())).Token);
         foreach (var path in new[] { "/v1/balance", "/v1/account", "/v1/review/queue", "/v1/review/ledger/balances" })
         {
             using var response = await app.GetAsync(At(path));
@@ -159,7 +152,7 @@ public sealed partial class WalletSignInApiTests(GatewayOfWallets gateway) : ICl
     [Fact]
     public async Task ASession_EndsWhenItIsNotUsed()
     {
-        using var app = Client((await SignUpAsync(NewEmail())).Token);
+        using var app = Client((await gateway.Host.SignUpForAWalletAsync(NewEmail())).Token);
         gateway.Time.Advance(TimeSpan.FromMinutes(30));
         Assert.Equal(HttpStatusCode.OK, (await app.GetAsync(At(Wallet))).StatusCode);
 
@@ -170,17 +163,18 @@ public sealed partial class WalletSignInApiTests(GatewayOfWallets gateway) : ICl
     [Fact]
     public async Task Attempts_AreLimitedPerAddress_AndNobodyElseIsHeldUpByThem()
     {
-        using var host = gateway.With(requestsPerMinute: "3");
+        using var host = gateway.With(signInsPerMinute: "4");
         using var browser = host.CreateClient();
         var body = new { email = NewEmail(), password = Password };
 
         using var signUp = await PostAsync(browser, SignUp, body);
         using var signIn = await PostAsync(browser, SignIn, body);
         using var entering = await PostAsync(browser, Session, new { });
+        using var freezing = await PostAsync(browser, EmergencyFreeze, body);
         Assert.Equal(
-            [HttpStatusCode.OK, HttpStatusCode.Unauthorized, HttpStatusCode.UnprocessableEntity],
-            new[] { signUp.StatusCode, signIn.StatusCode, entering.StatusCode });
-        foreach (var path in new[] { SignUp, SignIn, Session })
+            [HttpStatusCode.OK, HttpStatusCode.Unauthorized, HttpStatusCode.UnprocessableEntity, HttpStatusCode.Unauthorized],
+            new[] { signUp.StatusCode, signIn.StatusCode, entering.StatusCode, freezing.StatusCode });
+        foreach (var path in new[] { SignUp, SignIn, Session, EmergencyFreeze })
         {
             using var oneMore = await PostAsync(browser, path, body);
             var error = (await oneMore.Content.ReadFromJsonAsync<ErrorResponse>())!.Error;
@@ -198,15 +192,15 @@ public sealed partial class WalletSignInApiTests(GatewayOfWallets gateway) : ICl
     [Fact]
     public async Task ItsPasswords_AreCheckedInTurnsWithTheMerchants()
     {
-        using var host = gateway.With("1000", services => services.AddSingleton(new PublicPasswordChecks(atOnce: 1, waiting: 0)));
+        using var host = gateway.With(services: services => services.AddSingleton(new PublicPasswordChecks(atOnce: 1, waiting: 0)));
         using var browser = host.CreateClient();
         await PostAsync(browser, SignIn, new { email = NewEmail(), password = Password }); // everything has started
 
-        foreach (var path in new[] { SignIn, SignUp })
+        foreach (var path in new[] { SignIn, SignUp, EmergencyFreeze })
         {
             var answers = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => PostAsync(browser, path, new { email = NewEmail(), password = Password })));
             Assert.Equal(
-                [path == SignIn ? HttpStatusCode.Unauthorized : HttpStatusCode.OK, HttpStatusCode.ServiceUnavailable],
+                [path == SignUp ? HttpStatusCode.OK : HttpStatusCode.Unauthorized, HttpStatusCode.ServiceUnavailable],
                 answers.Select(answer => answer.StatusCode).Distinct().Order());
         }
     }
@@ -224,40 +218,10 @@ public sealed partial class WalletSignInApiTests(GatewayOfWallets gateway) : ICl
         WebApplicationFactory<Program> Host(string setting, string value) => gateway.Host.WithWebHostBuilder(builder => builder.UseSetting(setting, value));
     }
 
-    private static Uri At(string path) => new(path, UriKind.Relative);
-
-    private static string NewEmail() => $"visitor-{Guid.NewGuid():N}@example.com";
-
-    private static string CodeIn(WalletCodeSentResponse sent) => SixDigits().Match(sent.TestMail!.Text).Value;
-
-    [GeneratedRegex("[0-9]{6}")]
-    private static partial Regex SixDigits();
-
     private static Task<HttpResponseMessage> PostAsync(HttpClient browser, string path, object body) => browser.PostAsJsonAsync(At(path), body);
-
-    private static async Task<HttpResponseMessage> SendMoneyAsync(HttpClient app, string path, object body)
-    {
-        using var request = new HttpRequestMessage(HttpMethod.Post, At(path)) { Content = JsonContent.Create(body) };
-        request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
-        return await app.SendAsync(request);
-    }
 
     private static async Task<Dictionary<string, JsonElement>> FieldsAsync(HttpResponseMessage response) =>
         (await response.Content.ReadFromJsonAsync<Dictionary<string, JsonElement>>())!;
 
-    private async Task<WalletSignedInResponse> SignUpAsync(string email)
-    {
-        using var browser = gateway.Host.CreateClient();
-        using var asking = await PostAsync(browser, SignUp, new { email, password = Password });
-        var sent = (await asking.Content.ReadFromJsonAsync<WalletCodeSentResponse>())!;
-        using var entering = await PostAsync(browser, Session, new { ticket = sent.Ticket, code = CodeIn(sent) });
-        return (await entering.Content.ReadFromJsonAsync<WalletSignedInResponse>())!;
-    }
-
-    private HttpClient Client(string token)
-    {
-        var client = gateway.Host.CreateClient();
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        return client;
-    }
+    private HttpClient Client(string token) => gateway.Host.ClientWith(token);
 }
