@@ -23,6 +23,7 @@ public sealed class GatewayWithWalletApp : IDisposable
             "opening.css", "flutter_bootstrap.js", "main.dart.mjs", "main.dart.wasm", "manifest.json", "favicon.png", "assets/NOTICES", "assets/AssetManifest.bin",
             "assets/fonts/AnekLatin.ttf", "assets/fonts/MaterialIcons-Regular.otf", "assets/fonts/OFL.txt", "assets/shaders/stretch_effect.frag",
             "main.dart.js.symbols", "flutter.js.map", ".last_build_id", ".hidden.json", "notes", "page.htm", "NOTICES.exe", "../outside.json",
+            "default.html", // a first page by its name for many servers, but not this app's
         })
         {
             Write(name, name);
@@ -90,9 +91,8 @@ public sealed class WalletAppTests(GatewayWithWalletApp gateway) : IClassFixture
         Assert.Equal(GatewayWithWalletApp.FirstPage, await response.Content.ReadAsStringAsync());
         Assert.Equal(
             [
-                "base-uri 'self'", "connect-src 'self'", "default-src 'none'", "font-src 'self'", "form-action 'none'", "frame-ancestors 'none'",
-                "img-src 'self' data: blob:", "manifest-src 'self'", "script-src 'self' 'wasm-unsafe-eval'", "style-src 'self' 'unsafe-inline'",
-                "worker-src 'self' blob:",
+                "base-uri 'self'", "connect-src 'self'", "default-src 'none'", "form-action 'none'", "frame-ancestors 'none'", "img-src 'self'",
+                "manifest-src 'self'", "script-src 'self' 'wasm-unsafe-eval'", "style-src 'self' 'unsafe-inline'",
             ],
             Header(response, "Content-Security-Policy").Split("; ").Order(StringComparer.Ordinal));
         Assert.Equal(

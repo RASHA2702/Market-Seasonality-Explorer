@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using FiatCryptoGateway.Api.Contracts;
 using Microsoft.Playwright;
@@ -65,6 +66,27 @@ public sealed class WalletAppTests(GatewayInChrome chrome) : IClassFixture<Gatew
 
         await it.ShowsAsync("Open a test wallet");
         await it.HasNothingAsync();
+    });
+
+    [Fact]
+    public Task TheApp_CanBePutOnTheHomeScreen() => VisitAsync(webAssembly: true, async it =>
+    {
+        await it.ShowsAsync("Open a test wallet");
+        var browser = await it.Page.Context.NewCDPSessionAsync(it.Page);
+
+        // A browser reads there what the app is called and what its sign looks like. One without a window does so only when it is asked.
+        var read = (await browser.SendAsync("Page.getAppManifest"))!.Value;
+
+        Assert.Equal(new Uri(chrome.Address, "/wallet/manifest.json").ToString(), read.GetProperty("url").GetString());
+        Assert.Empty(read.GetProperty("errors").EnumerateArray());
+        using var app = JsonDocument.Parse(read.GetProperty("data").GetString()!);
+        Assert.Equal("Test wallet", app.RootElement.GetProperty("short_name").GetString());
+        using var gateway = new HttpClient { BaseAddress = new Uri(chrome.Address, "/wallet/") };
+        foreach (var sign in app.RootElement.GetProperty("icons").EnumerateArray())
+        {
+            using var picture = await gateway.GetAsync(new Uri(sign.GetProperty("src").GetString()!, UriKind.Relative));
+            Assert.Equal((HttpStatusCode.OK, "image/png"), (picture.StatusCode, picture.Content.Headers.ContentType!.ToString()));
+        }
     });
 
     [Fact]

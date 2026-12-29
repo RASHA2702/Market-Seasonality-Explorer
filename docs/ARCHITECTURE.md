@@ -528,10 +528,11 @@ its own beside the merchants' gateway and shares the ledger, the clock and the w
   the wallet's endpoints accept no other.
 - **One app, and it only shows and asks** ([app/README.md](../app/README.md)). It is made with Flutter, from one code for Linux and browsers now and
   for phones later. It has no rule about money that counts: it says early what the gateway would refuse, and the gateway still decides.
-- **Browsers get the app from the gateway** (`WalletApp`, at `/wallet/`), so the app and what it asks for have one address, and no other site needs leave to
-  use the wallet's API. The API gives out the files of one folder by a list of the kinds of file the app is made of, with a content security policy of their own: the
-  app draws itself with WebAssembly, or with JavaScript in an older browser. The files keep their names from one version to the next, so a browser
-  asks each time whether they are still the same. The proxy compresses them, and nothing else.
+- **Browsers get the app from the gateway** (`WalletApp`, at `/wallet/`), so the app and what it asks for have one address, and no other
+  site needs leave to use the wallet's API. The API gives out the files of one folder by a list of the kinds of file the app is made of,
+  with a content security policy of their own: the app draws itself with WebAssembly, or with JavaScript in an older browser. The files keep
+  their names from one version to the next, so a browser asks each time whether they are still the same. The proxy compresses them, and
+  nothing else.
 
 ## Reviewer sign-in
 

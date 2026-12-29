@@ -65,10 +65,11 @@ public static class WalletApp
 
     internal const string FirstPage = "index.html";
 
-    // Flutter draws the app with WebAssembly from its own files, and puts styles into the page. Nothing in the page comes from what somebody wrote.
+    // The app's own files and the gateway's answers, and nothing else. Flutter draws the app with WebAssembly and puts styles into the page, but
+    // nothing in the page comes from what somebody wrote. Each part of this is needed: the browser tests fail without it.
     private const string Policy =
-        "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; "
-        + "connect-src 'self'; manifest-src 'self'; worker-src 'self' blob:; base-uri 'self'; form-action 'none'; frame-ancestors 'none'";
+        "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self'; "
+        + "manifest-src 'self'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'";
 
     public static IServiceCollection AddWalletApp(this IServiceCollection services, IConfiguration configuration)
     {

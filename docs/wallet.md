@@ -35,8 +35,8 @@ Sandbox only:** the wallets hold made-up money of made-up people, and nothing he
 **In a browser:** start the gateway [in containers](../README.md#run-it-in-containers-behind-https), whose image has the app in it, and open
 <https://localhost/wallet/>. [app/README.md](../app/README.md) says how to get the app in a browser without containers, and on Linux as a program of its own.
 
-**Without the app,** by asking for what its buttons ask for: start the gateway as in [Run it locally](../README.md#run-it-locally) and open a test wallet. The answer has the `token` that opens it from now on, for 30
-days; it is shown this once:
+**Without the app,** by asking for what its buttons ask for: start the gateway as in [Run it locally](../README.md#run-it-locally) and open
+a test wallet. The answer has the `token` that opens it from now on, for 30 days; it is shown this once:
 
 ```bash
 curl -s -X POST http://127.0.0.1:5080/v1/sandbox/wallets
