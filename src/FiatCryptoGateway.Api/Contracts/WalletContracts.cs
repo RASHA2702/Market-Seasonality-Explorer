@@ -103,38 +103,19 @@ public sealed record WalletPersonResponse(
     };
 }
 
-/// <summary>
-/// What is in the wallet, the most it may hold, and whose it is. <c>Person</c> is whoever signed up for it. A test wallet that was opened with
-/// one press has none, but a made-up <c>HolderName</c>.
-/// </summary>
+/// <summary>What is in the wallet, the most it may hold, and whose it is. <c>Person</c> is whoever signed up for it.</summary>
 public sealed record WalletResponse(
-    Guid WalletId,
-    string? HolderName,
-    DateTimeOffset OpenedAt,
-    IReadOnlyList<AmountResponse> Balances,
-    AmountResponse MostItMayHold,
-    WalletPersonResponse? Person)
+    Guid WalletId, DateTimeOffset OpenedAt, IReadOnlyList<AmountResponse> Balances, AmountResponse MostItMayHold, WalletPersonResponse Person)
 {
     public static WalletResponse From(WalletView view, DateTimeOffset now)
     {
         ArgumentNullException.ThrowIfNull(view);
         return new WalletResponse(
             view.Wallet.WalletId,
-            view.Wallet.HolderName,
             view.Wallet.OpenedAt,
             [.. view.Balances.Select(balance => AmountResponse.From(balance.Amount))],
             AmountResponse.From(view.MostItMayHold),
-            view.Holder is null ? null : WalletPersonResponse.From(view.Holder, now));
-    }
-}
-
-/// <summary>A wallet that was just opened. <c>Token</c> opens it until <c>ExpiresAt</c>; it is shown here only, so the app has to keep it.</summary>
-public sealed record OpenedWalletResponse(string Token, DateTimeOffset ExpiresAt, WalletResponse Wallet)
-{
-    public static OpenedWalletResponse From(OpenedWallet opened)
-    {
-        ArgumentNullException.ThrowIfNull(opened);
-        return new OpenedWalletResponse(opened.Token, opened.ExpiresAt, WalletResponse.From(opened.View, opened.View.Wallet.OpenedAt));
+            WalletPersonResponse.From(view.Holder, now));
     }
 }
 

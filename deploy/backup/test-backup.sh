@@ -4,11 +4,11 @@
 # SMOKE_MERCHANT_KEY set, it first creates four paid orders, so the backup holds ledger entries, payment attempts and
 # bank transfer money: one paid through the sandbox API, and three paid the way a customer does on the hosted page,
 # through the HTTPS proxy and the real database: by card (a typed test card and the bank's one-time password), by
-# netbanking (approved at the bank) and by bank transfer (a wrong amount, which is sent back, then the right one). It
-# also opens a person's wallet, adds test money and pays a test shop out of it.
-# With ONBOARDING_FILE set to the file of deploy/onboarding-test.py, it also runs a gateway on the restored copy, as
-# after a real recovery, where the merchant that script took on must still be able to sign in and use its key.
-# CI runs it after deploy/onboarding-test.py and deploy/smoke-test.sh.
+# netbanking (approved at the bank) and by bank transfer (a wrong amount, which is sent back, then the right one).
+# With ONBOARDING_FILE set to the file of deploy/onboarding-test.py and deploy/wallet-test.py, it also runs a gateway on
+# the restored copy, as after a real recovery. There the merchant that the first took on must still be able to sign in
+# and use its key, and the person who signed up in the second must find their money.
+# CI runs it after both of them and deploy/smoke-test.sh.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -115,23 +115,13 @@ if [[ -n "${SMOKE_MERCHANT_KEY:-}" ]]; then
   finish_order "$order"
   passed "a customer paid order $order by bank transfer; a wrong amount sent first went back"
 
-  opened="$(curl --silent --show-error --fail --cacert "$work/root.crt" -X POST https://localhost/v1/sandbox/wallets)"
-  wallet="$(python3 -c 'import json, sys; print(json.load(sys.stdin)["wallet"]["walletId"])' <<<"$opened")"
-  wallet_token="$(python3 -c 'import json, sys; print(json.load(sys.stdin)["token"])' <<<"$opened")"
-  of_wallet() { curl --silent --show-error --fail --cacert "$work/root.crt" -H "Authorization: Bearer $wallet_token" -H 'Content-Type: application/json' "$@"; }
-  of_wallet -X POST https://localhost/v1/sandbox/wallet/money -H 'Idempotency-Key: backup-test-1' --data '{"amount":5000}' >/dev/null
-  of_wallet -X POST https://localhost/v1/sandbox/wallet/payments -H 'Idempotency-Key: backup-test-2' --data '{"shop":"Test Tea Stall","amount":480.50}' >/dev/null
-  grep -q '"amount":"4519.50"' <<<"$(of_wallet https://localhost/v1/wallet)" || failed "the wallet does not have 4519.50 left in it"
-  passed "a person's wallet was opened, filled and spent from"
-
   # A payment link stood in every address above, and in every answer that sent the browser back to the page.
   log="$("${compose[@]}" logs --no-color proxy 2>&1)"
   grep -q '/checkout/\[hidden\]/pay' <<<"$log" || failed "the proxy's log does not show the payments"
   for link in "${links[@]}"; do
     if grep -qF -e "${link##*.}" <<<"$log"; then failed "the proxy wrote the payment link of a paid order to its log"; fi
   done
-  if grep -qF -e "$wallet_token" <<<"$log"; then failed "the proxy wrote the token of a wallet to its log"; fi
-  passed "the payment links of these orders and the token of the wallet are not in the proxy's log"
+  passed "the payment links of these orders are not in the proxy's log"
 fi
 
 [[ "$(docker inspect --format '{{.State.Health.Status}}' "$("${compose[@]}" ps -q backup)")" == healthy ]] || failed "the backup container is not healthy"
@@ -151,7 +141,7 @@ passed "the backup file is encrypted"
 restore "$newest" "$key_file" gateway_restore_test > "$work/restore.log" || { cat "$work/restore.log"; failed "restoring with the right key failed"; }
 grep -q 'restore check passed' "$work/restore.log" || { cat "$work/restore.log"; failed "the restored database was not checked"; }
 for table in ledger.journal_entry ledger.journal_line gateway.order_event gateway.payment_order gateway.payment_attempt gateway.payment_attempt_event \
-  gateway.bank_credit gateway.bank_credit_event wallet.wallet wallet.balance wallet.movement wallet.session \
+  gateway.bank_credit gateway.bank_credit_event wallet.wallet wallet.balance wallet.movement \
   wallet.holder wallet.holder_guard wallet.holder_session wallet.holder_access_event \
   wallet.person_check wallet.holder_action; do
   live="$(sql "$db" "SELECT count(*) FROM $table")"
@@ -166,8 +156,6 @@ if [[ -n "${SMOKE_MERCHANT_KEY:-}" ]]; then
   [[ "$methods" == *BANK_TRANSFER*CARD*NETBANKING* ]] || failed "the restored payments are by: $methods"
   credits="$(sql gateway_restore_test "SELECT string_agg(status, ' ' ORDER BY status) FROM gateway.bank_credit")"
   [[ "$credits" == *APPLIED*RETURNED* ]] || failed "the restored bank transfers are: $credits"
-  held="$(sql gateway_restore_test "SELECT trim_scale(amount) || ' after ' || movement_count FROM wallet.balance WHERE wallet_id = '$wallet'")"
-  [[ "$held" == "4519.5 after 2" ]] || failed "the restored wallet holds: $held"
 fi
 passed "restored with the private key into a new database that matches the live one"
 
@@ -180,6 +168,7 @@ if [[ -n "${ONBOARDING_FILE:-}" ]]; then
     sleep 1
   done
   ./deploy/onboarding-test.py still-there "$ONBOARDING_FILE" "$address" || { docker logs "$second" 2>&1 | tail -n 40; failed "a gateway on the restored copy does not know the merchant"; }
+  ./deploy/wallet-test.py still-there "$ONBOARDING_FILE" "$address" || { docker logs "$second" 2>&1 | tail -n 40; failed "a gateway on the restored copy does not know the person with the wallet"; }
   docker rm --force "$second" >/dev/null
   second=""
 fi

@@ -23,47 +23,11 @@ public sealed class PostgresWalletStore(NpgsqlDataSource dataSource, AssetCatalo
 
     private readonly RecordMapper _mapper = new(catalog);
 
-    public async Task AddAsync(
-        PersonalWallet wallet, IReadOnlyList<WalletBalance> balances, WalletSession session, CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(balances);
-        ArgumentNullException.ThrowIfNull(session);
-        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
-        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
-        await WalletRows.InsertAsync(connection, transaction, wallet, balances, cancellationToken);
-        await using (var insert = new NpgsqlCommand(
-            """
-            INSERT INTO wallet.session (session_id, token_sha256, wallet_id, opened_at, expires_at, ended_at)
-            VALUES (@session, @token, @wallet, @opened, @expires, @ended)
-            """,
-            connection,
-            transaction))
-        {
-            await insert
-                .With("session", session.SessionId)
-                .With("token", Convert.FromHexString(session.TokenSha256))
-                .With("wallet", session.WalletId)
-                .With("opened", session.OpenedAt.Utc())
-                .With("expires", session.ExpiresAt.Utc())
-                .With("ended", session.EndedAt?.Utc())
-                .ExecuteNonQueryAsync(cancellationToken);
-        }
-
-        await transaction.CommitAsync(cancellationToken);
-        foreach (var balance in balances)
-        {
-            balance.Version = 1;
-        }
-    }
-
     public async Task<PersonalWallet?> FindAsync(Guid walletId, CancellationToken cancellationToken)
     {
-        await using var command = dataSource.CreateCommand("SELECT holder_name, opened_at FROM wallet.wallet WHERE wallet_id = @wallet");
+        await using var command = dataSource.CreateCommand("SELECT opened_at FROM wallet.wallet WHERE wallet_id = @wallet");
         await using var reader = await command.With("wallet", walletId).ExecuteReaderAsync(cancellationToken);
-        return await reader.ReadAsync(cancellationToken)
-            ? new PersonalWallet(
-                walletId, await reader.IsDBNullAsync(0, cancellationToken) ? null : reader.GetString(0), reader.GetFieldValue<DateTimeOffset>(1))
-            : null;
+        return await reader.ReadAsync(cancellationToken) ? new PersonalWallet(walletId, reader.GetFieldValue<DateTimeOffset>(0)) : null;
     }
 
     public async Task<IReadOnlyList<WalletBalance>> ListBalancesAsync(Guid walletId, CancellationToken cancellationToken)
@@ -188,29 +152,6 @@ public sealed class PostgresWalletStore(NpgsqlDataSource dataSource, AssetCatalo
         return movements;
     }
 
-    public async Task<WalletSession?> FindSessionAsync(string tokenSha256, CancellationToken cancellationToken)
-    {
-        await using var command = dataSource.CreateCommand(
-            "SELECT session_id, wallet_id, opened_at, expires_at, ended_at FROM wallet.session WHERE token_sha256 = @token");
-        await using var reader = await command.With("token", Convert.FromHexString(tokenSha256)).ExecuteReaderAsync(cancellationToken);
-        return await reader.ReadAsync(cancellationToken)
-            ? new WalletSession(
-                reader.GetGuid(0),
-                tokenSha256,
-                reader.GetGuid(1),
-                reader.GetFieldValue<DateTimeOffset>(2),
-                reader.GetFieldValue<DateTimeOffset>(3),
-                await reader.IsDBNullAsync(4, cancellationToken) ? null : reader.GetFieldValue<DateTimeOffset>(4))
-            : null;
-    }
-
-    public async Task EndSessionAsync(Guid sessionId, DateTimeOffset at, CancellationToken cancellationToken)
-    {
-        await using var command = dataSource.CreateCommand(
-            "UPDATE wallet.session SET ended_at = @at WHERE session_id = @session AND ended_at IS NULL");
-        await command.With("at", at.Utc()).With("session", sessionId).ExecuteNonQueryAsync(cancellationToken);
-    }
-
     public async Task<IReadOnlyList<WalletBooksLine>> ReadBooksAsync(CancellationToken cancellationToken)
     {
         // The books first, by the wallet each line's movement belongs to: none for a line that is no movement's.
@@ -271,11 +212,10 @@ internal static class WalletRows
         ArgumentNullException.ThrowIfNull(wallet);
         ArgumentNullException.ThrowIfNull(balances);
         await using (var insert = new NpgsqlCommand(
-            "INSERT INTO wallet.wallet (wallet_id, holder_name, opened_at) VALUES (@wallet, @holder, @opened)", connection, transaction))
+            "INSERT INTO wallet.wallet (wallet_id, opened_at) VALUES (@wallet, @opened)", connection, transaction))
         {
             await insert
                 .With("wallet", wallet.WalletId)
-                .With("holder", wallet.HolderName)
                 .With("opened", wallet.OpenedAt.Utc())
                 .ExecuteNonQueryAsync(cancellationToken);
         }

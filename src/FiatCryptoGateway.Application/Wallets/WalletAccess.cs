@@ -16,6 +16,9 @@ namespace FiatCryptoGateway.Application.Wallets;
 /// <param name="TestMail">The mail itself, where no mail is sent. Otherwise null.</param>
 public sealed record WalletCodeSent(string Ticket, string SentTo, DateTimeOffset ExpiresAt, WalletMail? TestMail);
 
+/// <summary>Which wallet a request is about, and the session that says so.</summary>
+public sealed record WalletIdentity(Guid WalletId, Guid SessionId);
+
 /// <summary>
 /// How people sign up for a wallet and sign in to it: with their e-mail address, a password, and then a code that is mailed to them. Not with
 /// a phone number: a visitor's Indian number ends some time after the trip, and their own may not work in India. The sessions are the same as
@@ -204,7 +207,7 @@ public sealed class WalletAccessService(
         var walletId = Guid.NewGuid();
         var holder = WalletHolder.SignUp(walletId, sent.Address, sent.PasswordHash!, now);
         var balance = WalletBalance.Open(walletId, WalletService.SandboxIssuer, wallets.Currency);
-        return await holders.AddAsync(holder, new PersonalWallet(walletId, HolderName: null, now), [balance], cancellationToken)
+        return await holders.AddAsync(holder, new PersonalWallet(walletId, now), [balance], cancellationToken)
             ? holder.SignIn
             : throw new GatewayRuleException("WALLET_EXISTS", "This address has a wallet by now. Sign in to it instead.");
     }

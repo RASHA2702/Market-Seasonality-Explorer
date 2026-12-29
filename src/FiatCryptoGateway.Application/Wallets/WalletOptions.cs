@@ -14,10 +14,7 @@ public sealed class WalletOptions
     /// <summary>The most a wallet may hold at any time, in that currency.</summary>
     public decimal MostItMayHold { get; set; } = 200_000m;
 
-    /// <summary>How many days the app stays connected to a wallet it opened.</summary>
-    public int SessionDays { get; set; } = 30;
-
-    /// <summary>How often a minute one network address may open a test wallet or move test money.</summary>
+    /// <summary>How often a minute one network address may move test money.</summary>
     public int SandboxRequestsPerMinute { get; set; } = 30;
 }
 
@@ -36,11 +33,6 @@ public sealed class WalletOptionsValidator(AssetCatalog catalog) : IValidateOpti
         {
             failures.Add(
                 $"{WalletOptions.SectionName}:MostItMayHold must be more than 0 and have at most {currency.Scale} decimal places.");
-        }
-
-        if (options.SessionDays is < 1 or > 365)
-        {
-            failures.Add($"{WalletOptions.SectionName}:SessionDays must be from 1 to 365.");
         }
 
         if (options.SandboxRequestsPerMinute is < 1 or > 1000)

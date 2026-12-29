@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
 using FiatCryptoGateway.Api.Contracts;
@@ -14,7 +13,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace FiatCryptoGateway.Api.Tests;
 
-/// <summary>One gateway for the tests of this class, which may ask for as many wallets and movements as they like.</summary>
+/// <summary>One gateway for the tests of a class, which may sign up and move money as often as they like.</summary>
 public sealed class GatewayOfWallets : IDisposable
 {
     private readonly GatewayApiFactory _factory = new();
@@ -40,10 +39,9 @@ public sealed class GatewayOfWallets : IDisposable
     }
 }
 
-/// <summary>A person's wallet over HTTP, as the app uses it.</summary>
+/// <summary>The wallet of somebody who was approved, over HTTP, as the app uses it.</summary>
 public sealed class WalletApiTests(GatewayOfWallets gateway) : IClassFixture<GatewayOfWallets>
 {
-    private const string Wallets = "/v1/sandbox/wallets";
     private const string Wallet = "/v1/wallet";
     private const string Movements = "/v1/wallet/movements";
     private const string Session = "/v1/wallet/session";
@@ -51,29 +49,19 @@ public sealed class WalletApiTests(GatewayOfWallets gateway) : IClassFixture<Gat
     private const string Payments = "/v1/sandbox/wallet/payments";
 
     [Fact]
-    public async Task AWallet_IsOpenedEmpty_AndOnlyItsOwnTokenOpensIt()
+    public async Task AWallet_ShowsWhatIsInIt_ToItsOwnPersonOnly()
     {
-        var now = gateway.Time.GetUtcNow();
-        using var anyone = gateway.Host.CreateClient();
-        using var opening = await anyone.PostAsync(At(Wallets), content: null);
-        Assert.Equal((HttpStatusCode.Created, "no-store"), (opening.StatusCode, opening.Headers.CacheControl!.ToString()));
-        var opened = (await opening.Content.ReadFromJsonAsync<OpenedWalletResponse>())!;
-
-        Assert.StartsWith("wls_", opened.Token, StringComparison.Ordinal);
-        Assert.Equal(now.AddDays(30), opened.ExpiresAt);
-        Assert.Matches("^Test visitor [0-9A-F]{4}$", opened.Wallet.HolderName);
-        Assert.Equal((now, Inr("200000.00")), (opened.Wallet.OpenedAt, opened.Wallet.MostItMayHold));
-        Assert.Equal([Inr("0.00")], opened.Wallet.Balances);
-
-        using var app = Client(opened.Token);
-        using var reading = await app.GetAsync(At(Wallet));
-        Assert.Equal((HttpStatusCode.OK, "no-store"), (reading.StatusCode, reading.Headers.CacheControl!.ToString()));
-        Assert.Equivalent(opened.Wallet, await reading.Content.ReadFromJsonAsync<WalletResponse>(), strict: true);
-
+        using var app = await OpenAsync();
         using var another = await OpenAsync();
         await AddAsync(another, "100.00");
-        Assert.Equal([Inr("0.00")], (await WalletAsync(app)).Balances);
+
+        using var reading = await app.GetAsync(At(Wallet));
+        Assert.Equal((HttpStatusCode.OK, "no-store"), (reading.StatusCode, reading.Headers.CacheControl!.ToString()));
+        var wallet = (await reading.Content.ReadFromJsonAsync<WalletResponse>())!;
+        Assert.Equal(Inr("200000.00"), wallet.MostItMayHold);
+        Assert.Equal([Inr("0.00")], wallet.Balances);
         Assert.Empty((await MovementsAsync(app)).Movements);
+        Assert.Equal([Inr("100.00")], (await WalletAsync(another)).Balances);
     }
 
     [Fact]
@@ -209,18 +197,18 @@ public sealed class WalletApiTests(GatewayOfWallets gateway) : IClassFixture<Gat
     }
 
     [Fact]
-    public async Task ADisconnectedApp_IsLockedOut_AndSoIsOneThatWasOpenedLongAgo()
+    public async Task WhoeverSignedOut_IsLockedOutOfEverything_AndSoIsWhoeverWasAway()
     {
         using var app = await OpenAsync();
         using var other = await OpenAsync();
 
-        using var ending = await app.DeleteAsync(At(Session));
-        Assert.Equal((HttpStatusCode.NoContent, "no-store"), (ending.StatusCode, ending.Headers.CacheControl!.ToString()));
-        await AssertLockedOutAsync(app);
+        using var leaving = await app.DeleteAsync(At(Session));
+        Assert.Equal((HttpStatusCode.NoContent, "no-store"), (leaving.StatusCode, leaving.Headers.CacheControl!.ToString()));
+        await AssertAnsweredAsync(HttpStatusCode.Unauthorized, app);
         Assert.Equal(HttpStatusCode.OK, (await other.GetAsync(At(Wallet))).StatusCode);
 
-        gateway.Time.Advance(TimeSpan.FromDays(30));
-        await AssertLockedOutAsync(other);
+        gateway.Time.Advance(TimeSpan.FromMinutes(31));
+        await AssertAnsweredAsync(HttpStatusCode.Unauthorized, other);
     }
 
     [Fact]
@@ -230,7 +218,8 @@ public sealed class WalletApiTests(GatewayOfWallets gateway) : IClassFixture<Gat
         using var merchant = Client(GatewayApiFactory.ClientAKey);
         using var reviewer = await gateway.Host.SignInReviewerAsync();
         using var nobody = gateway.Host.CreateClient();
-        using var madeUp = Client("wls_" + new string('A', 43));
+        using var madeUp = Client("whs_" + new string('A', 43));
+        using var fromBeforePeopleSignedUp = Client("wls_" + new string('A', 43)); // the app of an earlier version goes on asking with one
 
         foreach (var path in new[] { "/v1/balance", "/v1/account", "/v1/review/queue", "/v1/review/ledger/balances" })
         {
@@ -241,6 +230,7 @@ public sealed class WalletApiTests(GatewayOfWallets gateway) : IClassFixture<Gat
         foreach (var (who, status) in new[]
         {
             (merchant, HttpStatusCode.Forbidden), (reviewer, HttpStatusCode.Forbidden), (nobody, HttpStatusCode.Unauthorized), (madeUp, HttpStatusCode.Unauthorized),
+            (fromBeforePeopleSignedUp, HttpStatusCode.Unauthorized),
         })
         {
             await AssertAnsweredAsync(status, who);
@@ -248,19 +238,24 @@ public sealed class WalletApiTests(GatewayOfWallets gateway) : IClassFixture<Gat
     }
 
     [Fact]
-    public async Task OneAddress_CannotOpenWalletsAndMoveTestMoneyWithoutEnd_AndNobodyElseIsHeldUp()
+    public async Task NobodyOpensAWallet_WithoutSigningUp()
+    {
+        using var anyone = gateway.Host.CreateClient();
+        using var opening = await anyone.PostAsync(At("/v1/sandbox/wallets"), content: null); // which did, before people could sign up
+        Assert.Equal(HttpStatusCode.NotFound, opening.StatusCode);
+    }
+
+    [Fact]
+    public async Task OneAddress_CannotMoveTestMoneyWithoutEnd_AndNobodyElseIsHeldUp()
     {
         using var host = gateway.With(testRequestsPerMinute: "3");
-        using var app = await OpenAsync(host);
+        var email = WalletFlows.NewEmail();
+        using var app = host.ClientWith((await host.SignUpAndBeApprovedAsync(email)).Token);
         await AddAsync(app, "10.00");
         await PayAsync(app, "Asha's Tea", "1.00");
+        await PayAsync(app, "Asha's Tea", "1.00");
 
-        foreach (var asking in new[]
-        {
-            app.PostAsync(At(Wallets), content: null),
-            SendAsync(app, Money, new { amount = 1 }),
-            SendAsync(app, Payments, new { shop = "Asha's Tea", amount = 1 }),
-        })
+        foreach (var asking in new[] { SendAsync(app, Money, new { amount = 1 }), SendAsync(app, Payments, new { shop = "Asha's Tea", amount = 1 }) })
         {
             using var refused = await asking;
             var error = (await refused.Content.ReadFromJsonAsync<ErrorResponse>())!.Error;
@@ -269,31 +264,30 @@ public sealed class WalletApiTests(GatewayOfWallets gateway) : IClassFixture<Gat
                 (refused.StatusCode, refused.Headers.GetValues("Retry-After").Single(), error.Code, error.Message));
         }
 
-        Assert.Equal(2, (await MovementsAsync(app)).Movements.Count); // reading goes on
-        using var reviewer = await host.SignInReviewerAsync(); // and so does everybody's work
+        Assert.Equal(3, (await MovementsAsync(app)).Movements.Count); // reading goes on, signing in too, and so does everybody's work
+        Assert.StartsWith("whs_", (await host.SignInToTheWalletAsync(email)).Token, StringComparison.Ordinal);
+        using var reviewer = await host.SignInReviewerAsync();
         Assert.Equal(HttpStatusCode.OK, (await reviewer.GetAsync(At("/v1/review/queue"))).StatusCode);
     }
 
     [Fact]
-    public async Task UnlessSetOtherwise_AnAddressHasThirtyRequestsAMinute()
+    public async Task UnlessSetOtherwise_AnAddressMovesTestMoneyThirtyTimesAMinute()
     {
         using var host = new GatewayApiFactory();
-        using var app = host.CreateClient();
+        using var app = await OpenAsync(host);
         for (var request = 1; request <= 30; request++)
         {
-            using var opening = await app.PostAsync(At(Wallets), content: null);
-            Assert.Equal(HttpStatusCode.Created, opening.StatusCode);
+            await AddAsync(app, "1.00");
         }
 
-        using var oneMore = await app.PostAsync(At(Wallets), content: null);
-        Assert.Equal(HttpStatusCode.TooManyRequests, oneMore.StatusCode);
+        await AssertRefusedAsync(HttpStatusCode.TooManyRequests, "TOO_MANY_REQUESTS", SendAsync(app, Money, new { amount = 1 }));
     }
 
     [Fact]
     public async Task AWalletWithTooMuchGoingOnAtOnce_AsksToTryAgain()
     {
         using var host = gateway.With(services: services => services.AddSingleton<IWalletStore>(provider =>
-            new AlwaysBusy(ActivatorUtilities.CreateInstance<Sandbox.InMemoryWalletStore>(provider))));
+            new AlwaysBusy(provider.GetRequiredService<Sandbox.InMemoryWalletStore>())));
         using var app = await OpenAsync(host);
 
         using var refused = await SendAsync(app, Money, new { amount = 1 });
@@ -378,8 +372,6 @@ public sealed class WalletApiTests(GatewayOfWallets gateway) : IClassFixture<Gat
         Assert.Equal((status, code), (response.StatusCode, await DisputeFlows.CodeAsync(response)));
     }
 
-    private static Task AssertLockedOutAsync(HttpClient app) => AssertAnsweredAsync(HttpStatusCode.Unauthorized, app);
-
     /// <summary>Everything the wallet's app can ask for is answered like this.</summary>
     private static async Task AssertAnsweredAsync(HttpStatusCode status, HttpClient who)
     {
@@ -397,31 +389,20 @@ public sealed class WalletApiTests(GatewayOfWallets gateway) : IClassFixture<Gat
         }
     }
 
-    /// <summary>The app of a new wallet.</summary>
+    /// <summary>The app of somebody new, whose passport and visa were approved.</summary>
     private async Task<HttpClient> OpenAsync(WebApplicationFactory<Program>? host = null)
     {
-        var app = (host ?? gateway.Host).CreateClient();
-        using var response = await app.PostAsync(At(Wallets), content: null);
-        app.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
-            "Bearer", (await response.Content.ReadFromJsonAsync<OpenedWalletResponse>())!.Token);
-        return app;
+        host ??= gateway.Host;
+        return host.ClientWith((await host.SignUpAndBeApprovedAsync(WalletFlows.NewEmail())).Token);
     }
 
-    private HttpClient Client(string token)
-    {
-        var client = gateway.Host.CreateClient();
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        return client;
-    }
+    private HttpClient Client(string token) => gateway.Host.ClientWith(token);
 
     /// <summary>A store where somebody else's movement is always first.</summary>
     private sealed class AlwaysBusy(IWalletStore store) : IWalletStore
     {
         public Task SaveMovementAsync(WalletBalance balance, WalletMovement movement, JournalEntry entry, CancellationToken cancellationToken) =>
             throw new WalletConcurrencyException();
-
-        public Task AddAsync(PersonalWallet wallet, IReadOnlyList<WalletBalance> balances, WalletSession session, CancellationToken cancellationToken) =>
-            store.AddAsync(wallet, balances, session, cancellationToken);
 
         public Task<PersonalWallet?> FindAsync(Guid walletId, CancellationToken cancellationToken) => store.FindAsync(walletId, cancellationToken);
 
@@ -434,10 +415,6 @@ public sealed class WalletApiTests(GatewayOfWallets gateway) : IClassFixture<Gat
         public Task<IReadOnlyList<WalletMovement>> ListMovementsAsync(
             Guid walletId, AssetId currency, int? before, int limit, CancellationToken cancellationToken) =>
             store.ListMovementsAsync(walletId, currency, before, limit, cancellationToken);
-
-        public Task<WalletSession?> FindSessionAsync(string tokenSha256, CancellationToken cancellationToken) => store.FindSessionAsync(tokenSha256, cancellationToken);
-
-        public Task EndSessionAsync(Guid sessionId, DateTimeOffset at, CancellationToken cancellationToken) => store.EndSessionAsync(sessionId, at, cancellationToken);
 
         public Task<IReadOnlyList<WalletBooksLine>> ReadBooksAsync(CancellationToken cancellationToken) => store.ReadBooksAsync(cancellationToken);
     }

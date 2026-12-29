@@ -16,22 +16,9 @@ public sealed class InMemoryWalletStore(InMemoryLedgerStore ledger) : IWalletSto
     private readonly List<PersonalWallet> _wallets = [];
     private readonly Dictionary<(Guid WalletId, AssetId Currency), WalletBalance> _balances = [];
     private readonly List<WalletMovement> _movements = [];
-    private readonly Dictionary<string, WalletSession> _sessions = new(StringComparer.Ordinal);
     private readonly Dictionary<Guid, WalletStanding> _standings = [];
 
-    public Task AddAsync(PersonalWallet wallet, IReadOnlyList<WalletBalance> balances, WalletSession session, CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(session);
-        lock (_gate)
-        {
-            Add(wallet, balances);
-            _sessions.Add(session.TokenSha256, session);
-        }
-
-        return Task.CompletedTask;
-    }
-
-    /// <summary>Keeps a wallet that has just been opened, with its empty balances.</summary>
+    /// <summary>Keeps a wallet that has just been opened, with its empty balances. Whether its money may move is said next.</summary>
     internal void Add(PersonalWallet wallet, IReadOnlyList<WalletBalance> balances)
     {
         ArgumentNullException.ThrowIfNull(wallet);
@@ -82,7 +69,7 @@ public sealed class InMemoryWalletStore(InMemoryLedgerStore ledger) : IWalletSto
             var key = (balance.WalletId, balance.Amount.Asset.Id);
             if (!_balances.TryGetValue(key, out var stored) || stored.Version != balance.Version ||
                 MadeFor(movement.WalletId, movement.RequestId) is not null ||
-                _standings.GetValueOrDefault(movement.WalletId)?.WhyMoneyStands(movement.At) is not null)
+                _standings[movement.WalletId].WhyMoneyStands(movement.At) is not null)
             {
                 throw new WalletConcurrencyException();
             }
@@ -116,28 +103,6 @@ public sealed class InMemoryWalletStore(InMemoryLedgerStore ledger) : IWalletSto
                     .OrderByDescending(movement => movement.Number)
                     .Take(limit)]);
         }
-    }
-
-    public Task<WalletSession?> FindSessionAsync(string tokenSha256, CancellationToken cancellationToken)
-    {
-        lock (_gate)
-        {
-            return Task.FromResult(_sessions.GetValueOrDefault(tokenSha256));
-        }
-    }
-
-    public Task EndSessionAsync(Guid sessionId, DateTimeOffset at, CancellationToken cancellationToken)
-    {
-        lock (_gate)
-        {
-            var session = _sessions.Values.FirstOrDefault(session => session.SessionId == sessionId && session.EndedAt is null);
-            if (session is not null)
-            {
-                _sessions[session.TokenSha256] = session with { EndedAt = at };
-            }
-        }
-
-        return Task.CompletedTask;
     }
 
     public async Task<IReadOnlyList<WalletBooksLine>> ReadBooksAsync(CancellationToken cancellationToken)

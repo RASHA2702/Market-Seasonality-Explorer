@@ -22,15 +22,25 @@ final class MoneyRequest {
   }
 }
 
-/// The wallet this app has open, if any, and what it can do with it.
+/// Why nobody is signed in any more, although somebody was.
+enum SignedOut {
+  /// The gateway does not know this app any more, or nobody has used it for a while.
+  over,
+
+  /// The wallet was frozen from here, which signs everybody out.
+  frozen,
+}
+
+/// The wallet of whoever is signed in, if anybody is, and what they can do with it.
 ///
-/// What opens the wallet is kept in memory only: when the app is closed, the wallet is closed too. That is enough for test money, and
-/// leaves nothing behind on a computer that somebody else uses.
+/// What opens the wallet is kept in memory only, so closing the app signs out. That leaves nothing behind on a computer that somebody else
+/// uses.
 class WalletModel extends ChangeNotifier {
   WalletModel(this._api);
 
   final WalletApi _api;
   String? _token;
+  Duration? _idle;
   int? _next;
   bool _disposed = false;
 
@@ -42,21 +52,21 @@ class WalletModel extends ChangeNotifier {
   final Set<Completer<void>> _tries = {};
 
   Wallet? _wallet;
-  List<Movement> _movements = const [];
+  List<Movement>? _movements;
   WalletProblem? _problem;
-  bool _ended = false;
+  SignedOut? _signedOut;
   int? _fresh;
 
-  /// Null while no wallet is open.
+  /// Null while nobody is signed in.
   Wallet? get wallet => _wallet;
 
-  /// The latest first.
-  List<Movement> get movements => _movements;
+  /// The latest first. Null until they were read.
+  List<Movement>? get movements => _movements;
 
   /// Whether there are movements before the ones in [movements].
   bool get hasEarlier => _next != null;
 
-  /// What went wrong when the wallet was last opened or read. What goes wrong with a [MoneyRequest] goes to who asked for it.
+  /// What went wrong when the wallet was last read. What goes wrong with anything else goes to who asked for it.
   WalletProblem? get problem => _problem;
 
   bool get busy => _waiting > 0;
@@ -65,53 +75,89 @@ class WalletModel extends ChangeNotifier {
   /// else should be asked for in between, or a person who sees no trace of a payment makes it a second time.
   bool get behind => _tries.isNotEmpty;
 
-  /// Whether a wallet was open here and the gateway no longer lets this app use it.
-  bool get ended => _ended;
+  /// After how long without anybody here to sign out. The gateway does so too when it was asked nothing for as long. Null while nobody is
+  /// signed in.
+  Duration? get idle => _idle;
+
+  /// Why nobody is signed in any more. Null if nobody was, or they signed out themselves.
+  SignedOut? get signedOut => _signedOut;
 
   /// The number of the movement that was made last from here, to point it out once.
   int? get fresh => _fresh;
 
-  Future<void> open() async {
-    if (busy || _token != null) {
-      return;
-    }
+  /// Asks for a wallet for somebody new. They get a code, and [enterCode] opens the wallet with it. Throws a [WalletProblem], like
+  /// everything below that says nothing else.
+  Future<CodeSent> signUp(String email, String password) => _api.signUp(email, password);
 
-    await _inTurn(() async {
-      final opened = await _api.open();
-      _token = opened.token;
-      _wallet = opened.wallet;
-      _ended = false;
-    });
+  /// Asks for the code to sign in with.
+  Future<CodeSent> signIn(String email, String password) => _api.signIn(email, password);
+
+  /// Signs in with the code that was sent, and reads the wallet.
+  Future<void> enterCode(CodeSent sent, String code) async {
+    final opened = await _api.enterCode(sent.ticket, code);
+    _forget();
+    _token = opened.token;
+    _idle = opened.idle;
+    _wallet = opened.wallet;
+    _signedOut = null;
+    await refresh();
   }
 
-  /// Reads the balance and the latest movements again.
-  Future<void> refresh() => _token == null
-      ? Future.value()
-      : _inTurn(() async {
-          final ended = _tries.where((tried) => tried.isCompleted).toList();
-          late final Wallet wallet;
-          late final MovementPage page;
-          final read = await _asHolder((token) async {
-            await Future.wait([_api.wallet(token).then((read) => wallet = read), _api.movements(token).then((read) => page = read)]);
-          });
-          if (read) {
-            _wallet = wallet;
-            _movements = page.movements;
-            _next = page.next;
-            _tries.removeAll(ended);
-          }
-        });
+  /// Freezes the wallet of somebody who is not signed in here.
+  Future<void> freezeWithoutSigningIn(String email, String password) async {
+    await _api.freezeWithoutSigningIn(email, password);
+    _signedOut = SignedOut.frozen;
+    _tell();
+  }
 
+  /// Reads the wallet and the latest movements again. What goes wrong is in [problem].
+  Future<void> refresh() => _token == null ? Future.value() : _inTurn(_read);
+
+  /// Adds the movements before the ones in [movements]. What goes wrong is in [problem].
   Future<void> showEarlier() => _inTurn(() async {
     final next = _next;
     late final MovementPage page;
     if (next != null && await _asHolder((token) async => page = await _api.movements(token, before: next))) {
-      _movements = [..._movements, ...page.movements];
+      _movements = [...?_movements, ...page.movements];
       _next = page.next;
     }
   });
 
-  /// Adds money or pays a shop, then reads the wallet again. Throws a [WalletProblem] if it did not happen, or may not have happened.
+  /// Has a passport and a visa checked, and reads the wallet again whatever came of it: when no answer came, that says whether they arrived.
+  Future<void> sendPapers({required String passport, required String visa}) async {
+    try {
+      await _asHolder((token) => _api.sendPapers(token, passport: passport, visa: visa));
+    } finally {
+      _tell();
+      await refresh();
+    }
+  }
+
+  /// Freezes the wallet. That signs everybody out, here too.
+  Future<void> freeze() async {
+    try {
+      if (await _asHolder(_api.freeze)) {
+        _forget();
+        _signedOut = SignedOut.frozen;
+      }
+    } on NoAnswer {
+      await refresh(); // if it was done after all, nobody is signed in here any more
+      rethrow;
+    } finally {
+      _tell();
+    }
+  }
+
+  /// Lifts the freeze, and reads the wallet again whatever came of it. What goes wrong is in [problem].
+  Future<void> unfreeze() => _inTurn(() async {
+    try {
+      await _asHolder(_api.unfreeze);
+    } finally {
+      await _read();
+    }
+  });
+
+  /// Adds money or pays a shop, then reads the wallet again. When it throws, it did not happen, or may not have happened.
   Future<void> move(MoneyRequest request) async {
     if (_token == null) {
       return;
@@ -143,9 +189,9 @@ class WalletModel extends ChangeNotifier {
     }
   }
 
-  /// Closes the wallet. The gateway is told, so that what opened it opens nothing any more; if it cannot be told, the app forgets it all
-  /// the same.
-  Future<void> close() async {
+  /// Signs out. The gateway is told, so that what opened the wallet opens nothing any more; if it cannot be told, the app forgets it all the
+  /// same. [away] says that nobody asked for this, but that nobody was here any more.
+  Future<void> signOut({bool away = false}) async {
     final token = _token;
     if (token == null) {
       return;
@@ -153,6 +199,7 @@ class WalletModel extends ChangeNotifier {
 
     _forget();
     _problem = null;
+    _signedOut = away ? SignedOut.over : null;
     _tell();
     try {
       await _api.endSession(token);
@@ -161,8 +208,23 @@ class WalletModel extends ChangeNotifier {
     }
   }
 
-  /// Asks the gateway something about the wallet that is open. False if there is none, or if it was closed before the answer came. Whoever
-  /// uses this tells the listeners afterwards.
+  Future<void> _read() async {
+    final ended = _tries.where((tried) => tried.isCompleted).toList();
+    late final Wallet wallet;
+    late final MovementPage page;
+    final read = await _asHolder((token) async {
+      await Future.wait([_api.wallet(token).then((read) => wallet = read), _api.movements(token).then((read) => page = read)]);
+    });
+    if (read) {
+      _wallet = wallet;
+      _movements = page.movements;
+      _next = page.next;
+      _tries.removeAll(ended);
+    }
+  }
+
+  /// Asks the gateway something about the wallet of whoever is signed in. False if nobody is, or if they signed out before the answer came.
+  /// Whoever uses this tells the listeners afterwards.
   Future<bool> _asHolder(Future<void> Function(String token) ask) async {
     final token = _token;
     if (token == null) {
@@ -174,7 +236,7 @@ class WalletModel extends ChangeNotifier {
     } on SessionOver {
       if (token == _token) {
         _forget();
-        _ended = true;
+        _signedOut = SignedOut.over;
       }
       rethrow;
     }
@@ -189,7 +251,7 @@ class WalletModel extends ChangeNotifier {
       try {
         await work();
       } on SessionOver {
-        // The screen says so: see [ended].
+        // The screen says so: see [signedOut].
       } on WalletProblem catch (problem) {
         _problem = problem;
       } finally {
@@ -203,8 +265,9 @@ class WalletModel extends ChangeNotifier {
 
   void _forget() {
     _token = null;
+    _idle = null;
     _wallet = null;
-    _movements = const [];
+    _movements = null;
     _next = null;
     _fresh = null;
     _tries.clear();

@@ -1,5 +1,8 @@
+import 'dart:convert';
+
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:wallet_app/main.dart';
 
@@ -35,7 +38,17 @@ Future<void> tap(WidgetTester tester, String label) async {
   await tester.pumpAndSettle();
 }
 
-Future<void> open(WidgetTester tester) => tap(tester, 'Open a test wallet');
+/// Maya signs in, without going through the pages for it.
+Future<void> open(WidgetTester tester) async {
+  await gateway.letMayaIn();
+  await tester.pumpAndSettle();
+}
+
+/// Types into the field that is called this.
+Future<void> type(WidgetTester tester, String label, String text) async {
+  await tester.enterText(find.widgetWithText(TextField, label), text);
+  await tester.pumpAndSettle();
+}
 
 /// Enters an amount in the sheet that is open and presses the key for done.
 Future<void> enter(WidgetTester tester, String amount) async {
@@ -61,3 +74,6 @@ bool usable(WidgetTester tester, String label) =>
 
 /// What a screen reader says without being asked, when it comes up. The tester has to ensure semantics first.
 List<String> readOut() => [for (final node in find.semantics.byFlag(SemanticsFlag.isLiveRegion).evaluate()) node.label];
+
+/// What was sent with a request.
+Map<String, Object?> jsonOf(http.Request request) => jsonDecode(request.body) as Map<String, Object?>;

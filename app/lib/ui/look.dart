@@ -147,7 +147,9 @@ ThemeData walletTheme(Brightness brightness) {
       labelStyle: text.bodyLarge?.copyWith(color: look.muted),
       helperStyle: text.bodyMedium?.copyWith(color: look.muted),
       errorStyle: text.bodyMedium?.copyWith(color: colors.error),
-      errorMaxLines: 4,
+      floatingLabelBehavior: FloatingLabelBehavior.always, // inside, it is cut when letters are large
+      helperMaxLines: 10,
+      errorMaxLines: 10,
     ),
     bottomSheetTheme: BottomSheetThemeData(
       backgroundColor: raised,
@@ -156,6 +158,8 @@ ThemeData walletTheme(Brightness brightness) {
     ),
     dialogTheme: DialogThemeData(
       backgroundColor: raised,
+      titleTextStyle: text.titleLarge,
+      contentTextStyle: text.bodyLarge,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(16))),
     ),
     snackBarTheme: SnackBarThemeData(

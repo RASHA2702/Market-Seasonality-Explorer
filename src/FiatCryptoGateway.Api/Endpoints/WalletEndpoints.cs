@@ -10,7 +10,7 @@ namespace FiatCryptoGateway.Api.Endpoints;
 
 /// <summary>
 /// What a person's wallet app calls: signing up and signing in, sending a passport and a visa, freezing the wallet, the wallet itself and its
-/// statement, and, in the sandbox only, a wallet for a made-up person, money that is not real and shops that do not exist.
+/// statement, and, in the sandbox only, money that is not real and shops that do not exist.
 /// </summary>
 public static class WalletEndpoints
 {
@@ -26,12 +26,11 @@ public static class WalletEndpoints
         anyone.MapPost("/sign-in", SignIn).AddEndpointFilter(PublicPasswordChecks.TakeTurnsAsync);
         anyone.MapPost("/session", EnterCode);
         anyone.MapPost("/emergency-freeze", FreezeWithoutSigningIn).AddEndpointFilter(PublicPasswordChecks.TakeTurnsAsync);
-        all.MapPost("/sandbox/wallets", Open).AllowAnonymous().RequireRateLimiting(SignInLimits.Wallet);
 
         var holder = all.MapGroup(string.Empty).RequireAuthorization(ApiPolicies.WalletHolder);
         holder.MapGet("/wallet", Get);
         holder.MapGet("/wallet/movements", ListMovements);
-        holder.MapDelete("/wallet/session", EndSession);
+        holder.MapDelete("/wallet/session", SignOut);
         holder.MapPost("/wallet/papers", SendPapers);
         holder.MapPost("/wallet/freeze", Freeze);
         holder.MapPost("/wallet/unfreeze", async (ClaimsPrincipal user, WalletPeople people, TimeProvider time, CancellationToken ct) =>
@@ -83,9 +82,6 @@ public static class WalletEndpoints
             WalletSignedInResponse.From(signIn, options.Value.SessionIdleMinutes, wallet, time.GetUtcNow()), statusCode: StatusCodes.Status201Created);
     }
 
-    private static async Task<IResult> Open(WalletService wallets, CancellationToken cancellationToken) =>
-        Results.Json(OpenedWalletResponse.From(await wallets.OpenAsync(cancellationToken)), statusCode: StatusCodes.Status201Created);
-
     private static async Task<WalletResponse> Get(
         ClaimsPrincipal user, WalletService wallets, TimeProvider time, CancellationToken cancellationToken) =>
         WalletResponse.From(await wallets.GetAsync(user.GetWallet().WalletId, cancellationToken), time.GetUtcNow());
@@ -109,13 +105,9 @@ public static class WalletEndpoints
         ClaimsPrincipal user, WalletService wallets, int? before, int? limit, CancellationToken cancellationToken) =>
         WalletMovementsResponse.From(await wallets.ListMovementsAsync(user.GetWallet().WalletId, before, limit, cancellationToken));
 
-    private static async Task<IResult> EndSession(
-        HttpContext http, WalletAccessService access, WalletService wallets, CancellationToken cancellationToken)
+    private static async Task<IResult> SignOut(ClaimsPrincipal user, WalletAccessService access, CancellationToken cancellationToken)
     {
-        var wallet = http.User.GetWallet();
-        await (WalletAccessService.IsSessionToken(GatewayAuthentication.BearerToken(http.Request))
-            ? access.SignOutAsync(wallet, cancellationToken)
-            : wallets.EndSessionAsync(wallet, cancellationToken));
+        await access.SignOutAsync(user.GetWallet(), cancellationToken);
         return Results.NoContent();
     }
 

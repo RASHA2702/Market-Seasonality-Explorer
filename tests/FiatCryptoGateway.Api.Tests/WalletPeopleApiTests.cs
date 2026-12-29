@@ -127,7 +127,7 @@ public sealed class WalletPeopleApiTests(GatewayOfWallets gateway) : IClassFixtu
             (HttpStatusCode.UnprocessableEntity, "no-store", code),
             (response.StatusCode, response.Headers.CacheControl!.ToString(), await DisputeFlows.CodeAsync(response)));
         Assert.DoesNotContain("8000", await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
-        Assert.Equal("NoPapers", (await WalletAsync(app)).Person!.Status);
+        Assert.Equal("NoPapers", (await WalletAsync(app)).Person.Status);
     }
 
     [Fact]
@@ -157,7 +157,7 @@ public sealed class WalletPeopleApiTests(GatewayOfWallets gateway) : IClassFixtu
 
         var again = await gateway.Host.SignInToTheWalletAsync(email);
         using var app = gateway.Host.ClientWith(again.Token);
-        Assert.Equal(("Approved", Now, null), (again.Wallet.Person!.Status, again.Wallet.Person.FrozenByYouAt, again.Wallet.Person.FrozenByUsAt));
+        Assert.Equal(("Approved", Now, null), (again.Wallet.Person.Status, again.Wallet.Person.FrozenByYouAt, again.Wallet.Person.FrozenByUsAt));
         Assert.Equal([new AmountResponse("INR", "90.00")], again.Wallet.Balances); // the money stays
         await AssertNoMoneyMovesAsync(app, "WALLET_FROZEN");
 
@@ -183,12 +183,12 @@ public sealed class WalletPeopleApiTests(GatewayOfWallets gateway) : IClassFixtu
             Assert.Equal((HttpStatusCode.Unauthorized, said), (refused.StatusCode, await refused.Content.ReadAsStringAsync()));
         }
 
-        Assert.Null((await WalletAsync(phone)).Person!.FrozenByYouAt);
+        Assert.Null((await WalletAsync(phone)).Person.FrozenByYouAt);
 
         using var freezing = await browser.PostAsJsonAsync(At(EmergencyFreeze), new { email, password = Password });
         Assert.Equal((HttpStatusCode.NoContent, "no-store"), (freezing.StatusCode, freezing.Headers.CacheControl!.ToString()));
         Assert.Equal(HttpStatusCode.Unauthorized, (await phone.GetAsync(At(Wallet))).StatusCode);
-        Assert.Equal(Now, (await gateway.Host.SignInToTheWalletAsync(email)).Wallet.Person!.FrozenByYouAt);
+        Assert.Equal(Now, (await gateway.Host.SignInToTheWalletAsync(email)).Wallet.Person.FrozenByYouAt);
     }
 
     [Fact]
@@ -207,7 +207,7 @@ public sealed class WalletPeopleApiTests(GatewayOfWallets gateway) : IClassFixtu
         Assert.Equal(HttpStatusCode.Unauthorized, (await phone.GetAsync(At(Wallet))).StatusCode);
         var again = await gateway.Host.SignInToTheWalletAsync(email);
         using var app = gateway.Host.ClientWith(again.Token);
-        Assert.Equal((Now, null), (again.Wallet.Person!.FrozenByUsAt, again.Wallet.Person.FrozenByYouAt));
+        Assert.Equal((Now, null), (again.Wallet.Person.FrozenByUsAt, again.Wallet.Person.FrozenByYouAt));
         using var trying = await app.PostAsync(At(Unfreeze), content: null);
         Assert.Equal(Now, (await trying.Content.ReadFromJsonAsync<WalletPersonResponse>())!.FrozenByUsAt);
         await AssertNoMoneyMovesAsync(app, "WALLET_FROZEN");
@@ -386,25 +386,6 @@ public sealed class WalletPeopleApiTests(GatewayOfWallets gateway) : IClassFixtu
                 Assert.True(status == response.StatusCode, $"{method} {path} answers {response.StatusCode} instead of {status}.");
             }
         }
-    }
-
-    [Fact]
-    public async Task ATestWalletOpenedWithOnePress_IsNobodys_SoThereIsNothingToSendOrToFreeze()
-    {
-        using var browser = gateway.Host.CreateClient();
-        using var opening = await browser.PostAsync(At("/v1/sandbox/wallets"), content: null);
-        var opened = (await opening.Content.ReadFromJsonAsync<OpenedWalletResponse>())!;
-        using var app = gateway.Host.ClientWith(opened.Token);
-        using var staff = await gateway.Host.SignInReviewerAsync();
-
-        Assert.Null(opened.Wallet.Person);
-        Assert.Null((await WalletAsync(app)).Person);
-        await AssertMoneyMovesAsync(app);
-        using var papers = await app.PostAsJsonAsync(At(Papers), new { passportNumber = NewPassport(), visaNumber = "VISA00030" });
-        using var freezing = await app.PostAsync(At(Freeze), content: null);
-        using var lifting = await app.PostAsync(At(Unfreeze), content: null);
-        using var looking = await staff.GetAsync(At(Person(opened.Wallet.WalletId)));
-        Assert.All(new[] { papers, freezing, lifting, looking }, response => Assert.Equal(HttpStatusCode.NotFound, response.StatusCode));
     }
 
     private static async Task<WalletResponse> WalletAsync(HttpClient app) => (await app.GetFromJsonAsync<WalletResponse>(At(Wallet)))!;

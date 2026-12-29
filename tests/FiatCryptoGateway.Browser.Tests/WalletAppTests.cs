@@ -5,6 +5,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using FiatCryptoGateway.Api.Contracts;
+using FiatCryptoGateway.Api.Tests;
 using Microsoft.Playwright;
 using static Microsoft.Playwright.Assertions;
 
@@ -19,9 +20,19 @@ public sealed class WalletAppTests(GatewayInChrome chrome) : IClassFixture<Gatew
     [Theory]
     [InlineData(true)]
     [InlineData(false)] // as on a phone that is a few years old: the app is then made of other files
-    public Task AVisitor_AddsTestMoney_AndPaysAShop(bool webAssembly) => VisitAsync(webAssembly, async it =>
+    public Task AVisitor_SignsUp_ShowsTheirPapersToStaff_AddsTestMoney_AndPaysAShop(bool webAssembly) => VisitAsync(webAssembly, async it =>
     {
-        await it.PressAsync("Open a test wallet");
+        var email = WalletFlows.NewEmail();
+        await it.PressAsync("Sign up");
+        await it.EnterAsync(email);
+        await it.PressAsync("Open my wallet");
+        await it.PressAsync("Enter passport and visa");
+        await it.PressAsync("Make both up for me");
+        await it.PressAsync("Send both numbers");
+        await it.ReadsAsync("Show both to our staff when you arrive in India.");
+        await chrome.Host.DecideAsync((await it.WalletAsync()).WalletId, "approve");
+        await it.PressAsync("Check again");
+
         await it.PressAsync("Add test money");
         await it.TypeAsync("Amount", "1,50,000");
         await it.PressAsync("Add ₹1,50,000.00");
@@ -29,6 +40,7 @@ public sealed class WalletAppTests(GatewayInChrome chrome) : IClassFixture<Gatew
         await it.PressAsync("Pay ₹20.00");
 
         await it.ReadsAsync("₹1,49,980.00");
+        await it.ReadsAsync($"You are signed in as {email}.");
         await it.HasAsync("149980.00", "20.00", "150000.00");
         Assert.Equal(webAssembly, it.Files.Contains("/wallet/main.dart.wasm"));
         Assert.Equal(!webAssembly, it.Files.Contains("/wallet/main.dart.js"));
@@ -37,7 +49,7 @@ public sealed class WalletAppTests(GatewayInChrome chrome) : IClassFixture<Gatew
     [Fact]
     public Task APaymentWhoseAnswerGotLost_IsMadeOnce() => VisitAsync(webAssembly: true, async it =>
     {
-        await it.PressAsync("Open a test wallet");
+        await it.SignInAsync(await ApprovedAsync());
         await it.PressAsync("Add test money");
         await it.TypeAsync("Amount", "500");
         await it.PressAsync("Add ₹500.00");
@@ -53,25 +65,65 @@ public sealed class WalletAppTests(GatewayInChrome chrome) : IClassFixture<Gatew
     });
 
     [Fact]
-    public Task AWalletThatIsClosed_OpensNoMore() => VisitAsync(webAssembly: true, async it =>
+    public Task WhoeverSignsOut_IsSignedOutAtTheGatewayToo() => VisitAsync(webAssembly: true, async it =>
     {
-        await it.PressAsync("Open a test wallet");
-        await it.PressAsync("Add test money");
-        await it.TypeAsync("Amount", "500");
-        await it.PressAsync("Add ₹500.00");
-        await it.ReadsAsync("₹500.00");
-        await it.HasAsync("500.00", "500.00");
-        await it.PressAsync("Close this test wallet");
-        await it.PressAsync("Close wallet");
+        await it.SignInAsync(await ApprovedAsync());
+        await it.HasAsync("0.00");
 
-        await it.ShowsAsync("Open a test wallet");
+        await it.PressAsync("Sign out");
+
+        await it.ShowsAsync("Sign up");
         await it.HasNothingAsync();
+    });
+
+    [Fact]
+    public Task AFrozenWallet_SignsEverybodyOut_AndOnlyWhoeverSignsInAgainUnfreezesIt() => VisitAsync(webAssembly: true, async it =>
+    {
+        var email = await ApprovedAsync();
+        await it.SignInAsync(email);
+        await it.PressAsync("Freeze this wallet");
+        await it.PressAsync("Freeze it");
+        await it.ReadsAsync("Your wallet is frozen");
+        await it.HasNothingAsync();
+
+        await it.SignInAsync(email);
+        await it.ReadsAsync("You froze this wallet today. No money can go in or out.");
+        Assert.NotNull((await it.WalletAsync()).Person.FrozenByYouAt);
+        await it.PressAsync("Unfreeze it");
+        await it.ShowsAsync("Add test money");
+        Assert.Null((await it.WalletAsync()).Person.FrozenByYouAt);
+
+        // The phone is gone now, and this is somebody else's.
+        await it.PressAsync("Sign out");
+        await it.PressAsync("Freeze my wallet");
+        await it.TypeAsync("Email address", email);
+        await it.TypeAsync("Password", WalletFlows.Password);
+        await it.PressAsync("Freeze my wallet");
+        await it.ReadsAsync("Your wallet is frozen");
+        Assert.NotNull((await chrome.Host.SignInToTheWalletAsync(email)).Wallet.Person.FrozenByYouAt);
+    });
+
+    [Fact]
+    public Task WhoeverHasThePageReadOut_ComesAcrossNothingButTheApp() => VisitAsync(webAssembly: true, async it =>
+    {
+        await it.PressAsync("Sign in");
+        await it.TypeAsync("Email address", "maya@example.com");
+        await it.TypeAsync("Password", WalletFlows.Password);
+
+        // The browser is told about each field once, by its name. Flutter has more of them on the page, for password managers.
+        var readOut = await it.Page.Locator("body").AriaSnapshotAsync();
+        Assert.Equal(["Email address", "Password"], Regex.Matches(readOut, "- textbox(?: \"([^\"]*)\")?").Select(field => field.Groups[1].Value));
+        Assert.DoesNotContain("Submit", readOut, StringComparison.Ordinal);
+        Assert.DoesNotContain("Opening the app", readOut, StringComparison.Ordinal);
+        var ways = await it.Page.EvaluateAsync<string[]>(
+            "() => [...document.querySelectorAll('input')].filter((field) => field.tabIndex >= 0).map((field) => field.getAttribute('aria-label'))");
+        Assert.Equal(["Email address", "Password"], ways);
     });
 
     [Fact]
     public Task TheApp_CanBePutOnTheHomeScreen() => VisitAsync(webAssembly: true, async it =>
     {
-        await it.ShowsAsync("Open a test wallet");
+        await it.ShowsAsync("Sign up");
         var browser = await it.Page.Context.NewCDPSessionAsync(it.Page);
 
         // A browser reads there what the app is called and what its sign looks like. One without a window does so only when it is asked.
@@ -92,7 +144,7 @@ public sealed class WalletAppTests(GatewayInChrome chrome) : IClassFixture<Gatew
     [Fact]
     public Task Staff_ReadThatTheWalletsAddUp_AndNothingThereLooksLikeAWarning() => VisitAsync(webAssembly: true, async it =>
     {
-        await it.PressAsync("Open a test wallet");
+        await it.SignInAsync(await ApprovedAsync());
         await it.PressAsync("Add test money");
         await it.TypeAsync("Amount", "500");
         await it.PressAsync("Add ₹500.00");
@@ -112,6 +164,14 @@ public sealed class WalletAppTests(GatewayInChrome chrome) : IClassFixture<Gatew
             Assert.Equal(colours[1], colours[0]);
         });
     });
+
+    /// <summary>The address of somebody new, whose passport and visa were approved.</summary>
+    private async Task<string> ApprovedAsync()
+    {
+        var email = WalletFlows.NewEmail();
+        await chrome.Host.SignUpAndBeApprovedAsync(email);
+        return email;
+    }
 
     private async Task VisitAsync(bool webAssembly, Func<Visit, Task> look)
     {
@@ -154,20 +214,57 @@ public sealed class WalletAppTests(GatewayInChrome chrome) : IClassFixture<Gatew
         /// <summary>Everything the browser has asked for so far.</summary>
         public IReadOnlyCollection<string> Files => [.. _files];
 
+        /// <summary>Signs in with the code from the mail that the app shows.</summary>
+        public async Task SignInAsync(string email)
+        {
+            await PressAsync("Sign in");
+            await EnterAsync(email);
+            await PressAsync("Sign in");
+            await ReadsAsync($"You are signed in as {email}.");
+        }
+
+        /// <summary>Asks for a code with this address, and types the one that is in the mail.</summary>
+        public async Task EnterAsync(string email)
+        {
+            await TypeAsync("Email address", email);
+            await TypeAsync("Password", WalletFlows.Password);
+            await PressAsync("Send me a code");
+            await ReadsAsync($"We sent a mail to {email}.");
+            var mail = await Page.GetByText(new Regex("Your code is [0-9]{6}")).First.InnerTextAsync();
+            await TypeAsync("Code", Regex.Match(mail, "[0-9]{6}").Value);
+        }
+
         public Task PressAsync(string button) => Page.GetByRole(AriaRole.Button, new() { Name = button, Exact = true }).ClickAsync();
 
-        public Task TypeAsync(string field, string text) => Page.GetByRole(AriaRole.Textbox, new() { Name = field }).FillAsync(text);
+        /// <summary>
+        /// Presses a field and types into it. A few milliseconds after the press the app takes the field over, and gives it its own letters.
+        /// What is typed before that is lost. Nobody is that fast, but a test is.
+        /// </summary>
+        public async Task TypeAsync(string field, string text)
+        {
+            var box = Page.GetByRole(AriaRole.Textbox, new() { Name = field });
+            await box.ClickAsync();
+            await Expect(box).ToHaveAttributeAsync("style", new Regex("font:"));
+            await box.FillAsync(text);
+        }
 
         public new Task ShowsAsync(string button) => Expect(Page.GetByRole(AriaRole.Button, new() { Name = button, Exact = true })).ToBeVisibleAsync();
 
         /// <summary>Waits until this can be read somewhere.</summary>
         public Task ReadsAsync(string words) => Expect(Page.GetByText(words).First).ToBeVisibleAsync();
 
+        /// <summary>The wallet as the gateway has it.</summary>
+        public async Task<WalletResponse> WalletAsync()
+        {
+            using var gateway = Client();
+            return (await gateway.GetFromJsonAsync<WalletResponse>("/v1/wallet"))!;
+        }
+
         /// <summary>The gateway has this much in the wallet, after movements of these amounts, the latest first.</summary>
         public async Task HasAsync(string balance, params string[] movements)
         {
             using var gateway = Client();
-            Assert.Equal(balance, (await gateway.GetFromJsonAsync<WalletResponse>("/v1/wallet"))!.Balances.Single().Amount);
+            Assert.Equal(balance, (await WalletAsync()).Balances.Single().Amount);
             Assert.Equal(movements, (await gateway.GetFromJsonAsync<WalletMovementsResponse>("/v1/wallet/movements"))!.Movements.Select(movement => movement.Amount));
         }
 

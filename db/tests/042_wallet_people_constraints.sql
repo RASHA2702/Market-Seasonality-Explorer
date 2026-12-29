@@ -41,7 +41,7 @@ CREATE FUNCTION pg_temp.id(n INTEGER) RETURNS UUID LANGUAGE sql IMMUTABLE AS $$ 
 
 -- Somebody with a wallet, who signed up on 1 March 2026 at noon in India.
 CREATE FUNCTION pg_temp.sign_up(n INTEGER) RETURNS VOID LANGUAGE sql AS $$
-    INSERT INTO wallet.wallet (wallet_id, holder_name, opened_at) VALUES (pg_temp.id(n), NULL, '2026-03-01T06:30:00Z');
+    INSERT INTO wallet.wallet (wallet_id, opened_at) VALUES (pg_temp.id(n), '2026-03-01T06:30:00Z');
     INSERT INTO wallet.balance (wallet_id, asset_key, issuer, amount, movement_count, row_version)
     VALUES (pg_temp.id(n), 'INR', 'sandbox-wallet-issuer', 0, 0, 1);
     INSERT INTO wallet.holder (wallet_id, address, password_hash, signed_up_at)
@@ -369,11 +369,6 @@ BEGIN
         PERFORM pg_temp.must_accept('SELECT pg_temp.add_a_rupee(3)');
     END LOOP;
     RAISE NOTICE 'ok: no money moves while a wallet is frozen, whoever froze it';
-
-    INSERT INTO wallet.wallet (wallet_id, holder_name, opened_at) VALUES (pg_temp.id(6), 'Test visitor 0006', '2026-03-01T06:30:00Z');
-    INSERT INTO wallet.balance (wallet_id, asset_key, issuer, amount, movement_count, row_version) VALUES (pg_temp.id(6), 'INR', 'sandbox-wallet-issuer', 0, 0, 1);
-    PERFORM pg_temp.must_accept('SELECT pg_temp.add_a_rupee(6)');
-    RAISE NOTICE 'ok: a test wallet that was opened with one press has nobody to ask';
 END $$;
 
 -- The history -----------------------------------------------------------------------------------
@@ -382,6 +377,7 @@ DO $$
 DECLARE
     bad TEXT;
 BEGIN
+    PERFORM pg_temp.sign_up(6);
     PERFORM pg_temp.must_refuse('the history of no wallet', $q$SELECT pg_temp.act(1, 9, 'SIGNED_UP')$q$, 'holder_action_wallet_id_fkey');
     PERFORM pg_temp.must_refuse('an entry before the first', $q$SELECT pg_temp.act(0, 6, 'SIGNED_UP')$q$, 'holder_action_sequence_check');
     PERFORM pg_temp.must_accept($q$SELECT pg_temp.act(1, 6, 'SIGNED_UP')$q$);

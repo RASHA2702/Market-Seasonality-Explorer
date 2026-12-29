@@ -1,5 +1,31 @@
 # Change log
 
+## 2026-12-29 — People's wallets, second step: signing up, a check by staff, and freezing
+
+Every wallet now belongs to a person ([docs/wallet.md](docs/wallet.md)). Made-up people only: the sandbox takes no real address, passport or visa, and
+sends no mail. The app shows what would have been mailed.
+
+- **Signing up and signing in.** With an email address and a password, and then a code that is mailed. A code works once, for 10 minutes. Strangers cannot find
+  out who has a wallet, and cannot lock anybody out of one with wrong passwords. Whoever does nothing for 30 minutes is signed out.
+- **A passport and a visa before any money moves.** The person sends both numbers, a verification company (simulated) says whose they are, and staff who see the
+  person and both papers approve or reject them, with a reason. Money goes in and out from then until the visa ends. Each person has one approved wallet. Nobody
+  under 18, on a sanctions list or with a passport that was reported lost can have one.
+- **Freezing.** In the app, or from any other device with only the address and the password when the phone is gone. No money moves, and everybody who was signed in is
+  signed out. Staff can freeze a wallet too. Only whoever froze it lifts it.
+- **The gateway keeps little about a person:** never the whole number of a passport or a visa, nor how old somebody is. What it keeps is apart from the wallet's books.
+- **The app** has screens for all of this, on Linux and in a browser: signing up and in, the code, the passport and the visa, waiting, refused, frozen, and a visa that has ended.
+- **The reviewer console** has a section "People with wallets", with whoever waits longest first, and finds a person by their address. An alert email names a wallet
+  whose papers have waited 18 hours if something was found about them, and never says who or that.
+- **The one-press test wallets are gone,** and with them `POST /v1/sandbox/wallets`. The ones there are stay in the books, but nobody can open them any more.
+- **Migrations 041 to 043.** The database holds to the same rules: no movement is saved while papers are not approved, a visa is over or a wallet is frozen, also
+  when a freeze comes at the same moment as a payment, and no wallet is opened for nobody.
+- **CI signs somebody up on every push** on the container stack, through the HTTPS proxy, up to their first payment (`deploy/wallet-test.py`), and has them sign in again on a
+  gateway that runs on the restored backup.
+- **Fixed: what a screen reader found in the app in a browser.** Flutter keeps a second, hidden set of the fields for password managers, which were read out without a name.
+  The words "Opening the app" stayed on the page after it had opened.
+- **Known limits:** there is no way back in without the password, nobody is told by mail about a decision or a freeze, closing the app signs out, and nothing known about a
+  person can be erased yet. The full list is in [docs/wallet.md](docs/wallet.md#known-limits).
+
 ## 2026-12-29 — People's wallets, first step: the app's first screen
 
 - **An app for people, for Linux and browsers, from one code** (`app/`, made with Flutter). It opens a test wallet, shows what is in it and the

@@ -16,8 +16,13 @@ public sealed class InMemoryWalletStoreTests
     private static readonly DateTimeOffset At = Fixtures.Start;
     private readonly InMemoryLedgerStore _ledger = new();
     private readonly InMemoryWalletStore _store;
+    private readonly InMemoryWalletHolderStore _holders;
 
-    public InMemoryWalletStoreTests() => _store = new InMemoryWalletStore(_ledger);
+    public InMemoryWalletStoreTests()
+    {
+        _store = new InMemoryWalletStore(_ledger);
+        _holders = new InMemoryWalletHolderStore(_store);
+    }
 
     [Fact]
     public async Task AWallet_IsKeptWithItsBalances_InTheOrderOfTheirCodes()
@@ -38,10 +43,10 @@ public sealed class InMemoryWalletStoreTests
     [Fact]
     public async Task ABalanceThatWasSaved_CanBeUsedOn_WithoutChangingWhatIsKept()
     {
-        var wallet = new PersonalWallet(Guid.NewGuid(), "Test visitor 0001", At);
+        var maya = TestPeople.Maya(At);
+        var wallet = new PersonalWallet(maya.WalletId, At);
         var balance = WalletBalance.Open(wallet.WalletId, "test-issuer", Fixtures.Inr);
-        await _store.AddAsync(
-            wallet, [balance], new WalletSession(Guid.NewGuid(), TokenOf(wallet), wallet.WalletId, At, At.AddDays(30), EndedAt: null), None);
+        Assert.True(await _holders.AddAsync(maya, wallet, [balance], None));
 
         balance.Add(Inr(5m), Inr(10m), "Test money", "request-1", At); // not saved
 
@@ -133,26 +138,10 @@ public sealed class InMemoryWalletStoreTests
     }
 
     [Fact]
-    public async Task ASession_IsFoundByTheHashOfItsToken_AndEndsOnce()
-    {
-        var wallet = await OpenAsync(Fixtures.Inr);
-        var another = await OpenAsync(Fixtures.Inr);
-        var session = (await _store.FindSessionAsync(TokenOf(wallet), None))!;
-        Assert.Equal(new WalletSession(session.SessionId, TokenOf(wallet), wallet.WalletId, At, At.AddDays(30), null), session);
-        Assert.Null(await _store.FindSessionAsync(new string('0', 64), None));
-
-        await _store.EndSessionAsync(session.SessionId, At.AddDays(1), None);
-        await _store.EndSessionAsync(session.SessionId, At.AddDays(2), None);
-
-        Assert.Equal(session with { EndedAt = At.AddDays(1) }, await _store.FindSessionAsync(TokenOf(wallet), None));
-        Assert.Null((await _store.FindSessionAsync(TokenOf(another), None))!.EndedAt);
-    }
-
-    [Fact]
     public async Task TheBooks_AreReadNextToEveryBalance_AndWhatBelongsToNoWalletIsShown()
     {
-        var later = await OpenAsync(At.AddMinutes(1), Fixtures.Inr);
-        var wallet = await OpenAsync(At, Fixtures.Inr, Fixtures.Usd);
+        var later = await _holders.OpenApprovedAsync(At.AddMinutes(1), Fixtures.Inr);
+        var wallet = await OpenAsync(Fixtures.Inr, Fixtures.Usd);
         var balance = await BalanceAsync(wallet);
         await AddAsync(balance, 100m, "request-1");
         var paid = balance.Pay(Inr(40m), "Asha's Tea", "request-2", At);
@@ -195,20 +184,7 @@ public sealed class InMemoryWalletStoreTests
 
     private static Money Inr(decimal amount) => new(amount, Fixtures.Inr);
 
-    private static string TokenOf(PersonalWallet wallet) => wallet.WalletId.ToString("N") + new string('a', 32);
-
-    private Task<PersonalWallet> OpenAsync(params Asset[] currencies) => OpenAsync(At, currencies);
-
-    private async Task<PersonalWallet> OpenAsync(DateTimeOffset at, params Asset[] currencies)
-    {
-        var wallet = new PersonalWallet(Guid.NewGuid(), "Test visitor 0001", at);
-        await _store.AddAsync(
-            wallet,
-            [.. currencies.Select(currency => WalletBalance.Open(wallet.WalletId, "test-issuer", currency))],
-            new WalletSession(Guid.NewGuid(), TokenOf(wallet), wallet.WalletId, at, at.AddDays(30), EndedAt: null),
-            None);
-        return wallet;
-    }
+    private Task<PersonalWallet> OpenAsync(params Asset[] currencies) => _holders.OpenApprovedAsync(At, currencies);
 
     /// <summary>The wallet's first balance, as it is kept.</summary>
     private async Task<WalletBalance> BalanceAsync(PersonalWallet wallet) => (await _store.ListBalancesAsync(wallet.WalletId, None))[0];

@@ -14,109 +14,19 @@ CI runs it on every push, in three steps. FILE keeps the throwaway sign-ins from
 It needs Python 3 and Docker, and the stack running with a local certificate (GATEWAY_TLS=internal, the default). It leaves a merchant
 behind, and the gateway never deletes one: use it on a stack that is thrown away afterwards.
 """
-import base64
-import hmac
-import http.client
-import json
-import os
-import pathlib
 import re
 import secrets
-import socket
-import ssl
 import subprocess
 import sys
-import tempfile
 import time
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlsplit
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-DOMAIN = os.environ.get("GATEWAY_DOMAIN", "localhost")
-PORT = int(os.environ.get("GATEWAY_HTTPS_PORT", "443"))
-COMPOSE = ["docker", "compose", "--profile", "gateway"]
+sys.dont_write_bytecode = True  # leaves nothing behind in the project
+from stack import (  # noqa: E402
+    COMPOSE, DOMAIN, ROOT, Authenticator, Gateway, check, check_logs, command, load, passed, public_gateway, run, save, sign_in_staff)
+
 WALLET = "0x2222222222222222222222222222222222222222"
 NAME = "Acme Books"
-
-
-def failed(why):
-    sys.exit(f"FAILED: {why}")
-
-
-def passed(what):
-    print(f"ok: {what}", flush=True)
-
-
-def check(holds, why):
-    if not holds:
-        failed(why)
-
-
-def command(*words):
-    done = subprocess.run(words, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", check=False)
-    check(done.returncode == 0, f"{' '.join(words)}: {done.stderr.strip()[-600:]}")
-    return done.stdout + done.stderr
-
-
-class Authenticator:
-    """An authenticator app. The gateway takes each code once, so the next one is waited for when the last was only just used."""
-
-    def __init__(self, key, last_step=0):
-        self.key, self.last_step = key, last_step
-
-    def code(self):
-        while int(time.time()) // 30 <= self.last_step:
-            time.sleep(1)
-        self.last_step = int(time.time()) // 30
-        key = base64.b32decode(self.key + "=" * (-len(self.key) % 8))
-        digest = hmac.new(key, self.last_step.to_bytes(8, "big"), "sha1").digest()
-        start = digest[-1] & 15
-        return f"{(int.from_bytes(digest[start:start + 4], 'big') & 0x7FFFFFFF) % 1_000_000:06}"
-
-
-class Gateway:
-    """Asks a gateway on this machine, whatever name it goes by. Over HTTPS it trusts only the certificate authority it is given."""
-
-    def __init__(self, address, authority=None):
-        self.address = urlsplit(address)
-        self.port = self.address.port or (443 if authority else 80)
-        self.tls = ssl.create_default_context(cafile=authority) if authority else None
-
-    def ask(self, method, path, body=None, token=None, form=None):
-        """Returns the status, the address it sends a browser on to, and the text of the answer."""
-        headers = {"Accept": "application/json"} | ({"Authorization": f"Bearer {token}"} if token else {})
-        data = None
-        if body is not None:
-            data, headers["Content-Type"] = json.dumps(body), "application/json"
-        elif form is not None:
-            data, headers["Content-Type"] = urlencode(form), "application/x-www-form-urlencoded"
-        if method == "POST" and path == "/v1/orders":
-            headers["Idempotency-Key"] = secrets.token_hex(16)
-        connection = http.client.HTTPConnection(self.address.hostname, self.port, timeout=60)
-        connection.sock = socket.create_connection(("127.0.0.1", self.port), timeout=60)
-        if self.tls:
-            connection.sock = self.tls.wrap_socket(connection.sock, server_hostname=self.address.hostname)
-        try:
-            connection.request(method, path, data, headers)
-            answer = connection.getresponse()
-            return answer.status, answer.headers.get("Location"), answer.read().decode()
-        finally:
-            connection.close()
-
-    def api(self, method, path, body=None, token=None):
-        status, _, text = self.ask(method, path, body, token)
-        check(200 <= status < 300, f"{method} {path} answered {status}: {text[:300]}")
-        return json.loads(text) if text else None
-
-    def refusal(self, method, path, body=None, token=None):
-        status, _, text = self.ask(method, path, body, token)
-        check(400 <= status < 500, f"{method} {path} should have been refused, and answered {status}")
-        return json.loads(text)["error"]["code"]
-
-
-def save(file, kept):
-    file.parent.mkdir(parents=True, exist_ok=True)
-    with os.fdopen(os.open(file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as out:
-        json.dump(kept, out)
 
 
 def make_reviewer(file):
@@ -142,21 +52,14 @@ def make_reviewer(file):
 
 
 def take_on(file):
-    kept = json.loads(file.read_text(encoding="utf-8"))
-    with tempfile.TemporaryDirectory() as folder:
-        command(*COMPOSE, "cp", "proxy:/data/caddy/pki/authorities/local/root.crt", f"{folder}/root.crt")
-        gateway = Gateway(f"https://{DOMAIN}:{PORT}", f"{folder}/root.crt")
+    kept = load(file)
+    gateway = public_gateway()
     container = command(*COMPOSE, "ps", "--quiet", "api").strip()
     started = command("docker", "inspect", "--format", "{{.State.StartedAt}}", container)
     why = {"reason": "Onboarding test."}
 
     # Staff open the account, and make the link for the merchant.
-    reviewer = kept["reviewer"]
-    phone = Authenticator(reviewer["key"], reviewer.get("lastStep", 0))
-    staff = gateway.api("POST", "/v1/review/sign-in", {
-        "username": reviewer["username"], "password": reviewer["password"], "code": phone.code()})["token"]
-    reviewer["lastStep"] = phone.last_step
-    save(file, kept)
+    staff = sign_in_staff(gateway, file, kept)
     merchant_id = f"acme-books-{secrets.token_hex(3)}"
     account = f"/v1/review/merchants/{merchant_id}"
     opened = gateway.api("POST", "/v1/review/merchants", {"clientId": merchant_id, "name": NAME} | why, staff)
@@ -223,13 +126,10 @@ def take_on(file):
     check(history == ["Opened", "Invited", "SignInSet", "KeyCreated", "BusinessSent", "Activated"], f"the account's history is {history}")
     check(started == command("docker", "inspect", "--format", "{{.State.StartedAt}}", container), "the API was restarted in the meantime")
     passed("the merchant sees the payment, staff see who did what, and the gateway ran all the time")
-    logs = command(*COMPOSE, "logs", "--no-color")
-    for name, secret in {
+    check_logs({
         "link": invitation, "password": password, "authenticator key": app.key, "API key": key, "session": merchant, "customer's payment link": path.rsplit("/", 1)[1],
-        "reviewer's password": reviewer["password"], "reviewer's session": staff,
-    }.items():
-        check(secret not in logs, f"the containers wrote the {name} to their logs")
-    check("/v1/account/invitation/accept" in logs and "/checkout/[hidden]/pay" in logs, "the containers' logs do not show what was asked for")
+        "reviewer's password": kept["reviewer"]["password"], "reviewer's session": staff,
+    }, ["/v1/account/invitation/accept", "/checkout/[hidden]/pay"])
     passed("no password, key, link or session is in the containers' logs")
     save(file, kept)
 
@@ -242,7 +142,7 @@ def see_payment(gateway, token, merchant):
 
 
 def still_there(file, address):
-    merchant = json.loads(file.read_text(encoding="utf-8"))["merchant"]
+    merchant = load(file)["merchant"]
     gateway = Gateway(address)
     signed_in = gateway.api("POST", "/v1/account/sign-in", {
         "clientId": merchant["clientId"], "password": merchant["password"],
@@ -254,12 +154,4 @@ def still_there(file, address):
     passed(f"{merchant['clientId']} signs in there with the same password and authenticator app, sees its payment, and its API key works")
 
 
-def main(action="", file="", *more):
-    actions = {("make-reviewer", 0): make_reviewer, ("take-on", 0): take_on, ("still-there", 1): still_there}
-    chosen = actions.get((action, len(more)))
-    if not chosen or not file:
-        sys.exit(__doc__)
-    chosen(pathlib.Path(file).resolve(), *more)
-
-
-main(*sys.argv[1:])
+run(__doc__, {("make-reviewer", 0): make_reviewer, ("take-on", 0): take_on, ("still-there", 1): still_there})

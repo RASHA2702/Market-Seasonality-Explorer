@@ -59,13 +59,24 @@ BEGIN
     END IF;
 END $$;
 
--- The ID of the wallet or session n, and of movement m of wallet n.
+-- The ID of the wallet n, and of movement m of wallet n.
 CREATE FUNCTION pg_temp.id(n INTEGER) RETURNS UUID LANGUAGE sql IMMUTABLE AS $$ SELECT ('e0400000-0000-0000-0000-' || lpad(n::TEXT, 12, '0'))::UUID $$;
 CREATE FUNCTION pg_temp.movement_id(n INTEGER, m INTEGER) RETURNS UUID LANGUAGE sql IMMUTABLE AS $$
     SELECT ('e0400000-0000-0000-' || lpad(n::TEXT, 4, '0') || '-' || lpad(m::TEXT, 12, '0'))::UUID $$;
 
-CREATE FUNCTION pg_temp.open_wallet(n INTEGER, p_name TEXT DEFAULT 'Test visitor 0001') RETURNS VOID LANGUAGE sql AS $$
-    INSERT INTO wallet.wallet (wallet_id, holder_name, opened_at) VALUES (pg_temp.id(n), p_name, '2026-12-28T10:00:00Z');
+-- The wallet of somebody who signed up for it, and whose passport and visa were approved: without them no money moves in it, which came with
+-- 041 to 043.
+CREATE FUNCTION pg_temp.open_wallet(n INTEGER) RETURNS VOID LANGUAGE sql AS $$
+    INSERT INTO wallet.wallet (wallet_id, opened_at) VALUES (pg_temp.id(n), '2026-12-28T10:00:00Z');
+    INSERT INTO wallet.holder (wallet_id, address, password_hash, signed_up_at)
+    VALUES (pg_temp.id(n), 'visitor-' || n || '@example.com', 'pbkdf2-sha256:600000:' || repeat('s', 22) || ':' || repeat('h', 43), '2026-12-28T10:00:00Z');
+    INSERT INTO wallet.person_check (
+        check_id, wallet_id, status, passport, visa, provider, reference, person_reference, person_name, nationality, visa_until, findings, sent_at, since)
+    VALUES (pg_temp.id(n), pg_temp.id(n), 'UNDER_REVIEW', 'XXXX0001', 'XXXX0030', 'a-company', 'check-' || n, 'person-' || n, 'Maya Testperson', 'UTO',
+            '2027-01-27', '{}', '2026-12-28T10:00:00Z', '2026-12-28T10:00:00Z');
+    UPDATE wallet.person_check SET status = 'APPROVED' WHERE check_id = pg_temp.id(n);
+    INSERT INTO wallet.holder_action (wallet_id, sequence, action, reviewer, reason, check_id, occurred_at)
+    VALUES (pg_temp.id(n), 1, 'PAPERS_APPROVED', 'asha', 'Saw both papers', pg_temp.id(n), '2026-12-28T10:00:00Z');
 $$;
 
 CREATE FUNCTION pg_temp.open_balance(
@@ -133,13 +144,10 @@ DO $$
 DECLARE
     refused_name TEXT;
 BEGIN
-    FOREACH refused_name IN ARRAY ARRAY['', ' ', ' Test visitor', 'Test visitor ', E'Test\nvisitor', E'Test\u0007visitor', repeat('x', 101)] LOOP
-        PERFORM pg_temp.must_refuse('a wallet with the name [' || refused_name || ']', format('SELECT pg_temp.open_wallet(1, %L)', refused_name), 'wallet_holder_name_check');
-    END LOOP;
-    PERFORM pg_temp.open_wallet(1, repeat('x', 100));
+    PERFORM pg_temp.open_wallet(1);
     PERFORM pg_temp.open_wallet(2);
     PERFORM pg_temp.must_refuse('a wallet opened twice', 'SELECT pg_temp.open_wallet(2)', 'wallet_pkey');
-    RAISE NOTICE 'ok: a wallet has a name of 1 to 100 printable characters, and an ID of its own';
+    RAISE NOTICE 'ok: a wallet has an ID of its own';
 
     PERFORM pg_temp.must_refuse('a balance that starts with money', 'SELECT pg_temp.open_balance(1, p_amount => 1)', 'WA001 the balance of wallet');
     PERFORM pg_temp.must_refuse('a balance that starts with movements', 'SELECT pg_temp.open_balance(1, p_count => 1)', 'WA001 the balance of wallet');
@@ -263,52 +271,22 @@ BEGIN
     RAISE NOTICE 'ok: an entry may belong to a movement of a wallet, one that is not about wallets needs none, and one that belongs to something unknown is still refused';
 END $$;
 
--- The sessions of the app -----------------------------------------------------------------------
-
-DO $$
-DECLARE
-    opened TEXT := 'INSERT INTO wallet.session (session_id, token_sha256, wallet_id, opened_at, expires_at, ended_at) VALUES (pg_temp.id(%s), decode(%L, ''hex''), pg_temp.id(%s), ''2026-12-28T10:00:00Z'', %L, %L)';
-    kept TEXT;
-BEGIN
-    PERFORM pg_temp.must_refuse('a session with half a hash', format(opened, 1, repeat('0', 32), 1, '2027-01-27T10:00:00Z', NULL), 'session_token_sha256_check');
-    PERFORM pg_temp.must_refuse('a session of no wallet', format(opened, 1, repeat('1', 64), 9, '2027-01-27T10:00:00Z', NULL), 'session_wallet_id_fkey');
-    PERFORM pg_temp.must_refuse('a session that never works', format(opened, 1, repeat('1', 64), 1, '2026-12-28T10:00:00Z', NULL), 'ck_session_times');
-    PERFORM pg_temp.must_refuse('a session that ended before it began', format(opened, 1, repeat('1', 64), 1, '2027-01-27T10:00:00Z', '2026-12-28T09:59:59Z'), 'ck_session_times');
-    EXECUTE format(opened, 1, repeat('1', 64), 1, '2027-01-27T10:00:00Z', NULL);
-    EXECUTE format(opened, 2, repeat('2', 64), 1, '2027-01-27T10:00:00Z', NULL);
-    PERFORM pg_temp.must_refuse('a token used for two sessions', format(opened, 3, repeat('1', 64), 2, '2027-01-27T10:00:00Z', NULL), 'session_token_sha256_key');
-    RAISE NOTICE 'ok: a session belongs to one wallet, for a time, and is found by the hash of a token of its own';
-
-    FOREACH kept IN ARRAY ARRAY[
-        'session_id = pg_temp.id(3)', $q$token_sha256 = decode(repeat('3', 64), 'hex')$q$, 'wallet_id = pg_temp.id(2)',
-        $q$opened_at = '2026-12-28T09:00:00Z'$q$, $q$expires_at = '2027-12-28T10:00:00Z'$q$] LOOP
-        PERFORM pg_temp.must_refuse('a session changed: ' || kept, 'UPDATE wallet.session SET ' || kept || ' WHERE session_id = pg_temp.id(1)', 'WA005 a session of a wallet');
-    END LOOP;
-    UPDATE wallet.session SET ended_at = '2026-12-28T11:00:00Z' WHERE session_id = pg_temp.id(1);
-    PERFORM pg_temp.must_refuse('a session ended again', $q$UPDATE wallet.session SET ended_at = '2026-12-28T12:00:00Z' WHERE session_id = pg_temp.id(1)$q$, 'WA005 a session of a wallet');
-    PERFORM pg_temp.must_refuse('a session begun again', 'UPDATE wallet.session SET ended_at = NULL WHERE session_id = pg_temp.id(1)', 'WA005 a session of a wallet');
-    RAISE NOTICE 'ok: a session can only be ended, once';
-END $$;
-
 -- Nothing is lost -------------------------------------------------------------------------------
 
 DO $$
 BEGIN
-    PERFORM pg_temp.must_refuse('a wallet given another name', $q$UPDATE wallet.wallet SET holder_name = 'Somebody else'$q$, 'LG003 wallet.wallet is');
+    PERFORM pg_temp.must_refuse('a wallet opened another day', $q$UPDATE wallet.wallet SET opened_at = opened_at - INTERVAL '1 day'$q$, 'LG003 wallet.wallet is');
     PERFORM pg_temp.must_refuse('a wallet deleted', 'DELETE FROM wallet.wallet WHERE wallet_id = pg_temp.id(2)', 'LG003 wallet.wallet is');
     PERFORM pg_temp.must_refuse('a balance deleted', 'DELETE FROM wallet.balance WHERE wallet_id = pg_temp.id(2)', 'LG003 wallet.balance is');
     PERFORM pg_temp.must_refuse('a movement changed', $q$UPDATE wallet.movement SET description = 'Something else' WHERE wallet_id = pg_temp.id(1)$q$, 'LG003 wallet.movement is');
     PERFORM pg_temp.must_refuse('a movement deleted', 'DELETE FROM wallet.movement WHERE wallet_id = pg_temp.id(1)', 'LG003 wallet.movement is');
-    PERFORM pg_temp.must_refuse('a session deleted', 'DELETE FROM wallet.session WHERE wallet_id = pg_temp.id(1)', 'LG003 wallet.session is');
-    RAISE NOTICE 'ok: wallets, balances, movements and sessions are kept, and neither a wallet nor a movement is changed';
+    RAISE NOTICE 'ok: wallets, balances and movements are kept, and neither a wallet nor a movement is changed';
 
     -- Each table by itself: with CASCADE, the refusal of another table would hide that this one has none.
     PERFORM pg_temp.must_refuse('the movements truncated', 'TRUNCATE wallet.movement', 'LG003 wallet.movement is');
-    PERFORM pg_temp.must_refuse('the sessions truncated', 'TRUNCATE wallet.session', 'LG003 wallet.session is');
     ALTER TABLE wallet.movement DROP CONSTRAINT fk_movement_balance;
     PERFORM pg_temp.must_refuse('the balances truncated', 'TRUNCATE wallet.balance', 'LG003 wallet.balance is');
     ALTER TABLE wallet.balance DROP CONSTRAINT balance_wallet_id_fkey;
-    ALTER TABLE wallet.session DROP CONSTRAINT session_wallet_id_fkey;
     ALTER TABLE wallet.holder DROP CONSTRAINT holder_wallet_id_fkey; -- which came with 041
     ALTER TABLE wallet.holder_action DROP CONSTRAINT holder_action_wallet_id_fkey; -- with 042
     PERFORM pg_temp.must_refuse('the wallets truncated', 'TRUNCATE wallet.wallet', 'LG003 wallet.wallet is');

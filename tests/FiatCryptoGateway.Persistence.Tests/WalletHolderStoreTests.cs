@@ -544,7 +544,7 @@ public sealed partial class WalletHolderStoreTests(PostgresFixture fixture)
         var wallet = (await here.FindWalletAsync(signIn.Token, None))!;
         Assert.Equal(new WalletIdentity(walletId, signIn.Identity.SessionId), wallet);
         var view = await first.GetRequiredService<WalletService>().GetAsync(walletId, None);
-        Assert.Equal(new PersonalWallet(walletId, HolderName: null, At), view.Wallet);
+        Assert.Equal(new PersonalWallet(walletId, At), view.Wallet);
 
         // Five wrong codes on one pause the sign-in on the other.
         time.Advance(TimeSpan.FromMinutes(1));
@@ -636,7 +636,7 @@ public sealed partial class WalletHolderStoreTests(PostgresFixture fixture)
         var walletId = Guid.NewGuid();
         return (
             WalletHolder.SignUp(walletId, address ?? NewAddress(), AHash, at ?? At),
-            new PersonalWallet(walletId, HolderName: null, At),
+            new PersonalWallet(walletId, At),
             [WalletBalance.Open(walletId, "test-issuer", Rupee)]);
     }
 

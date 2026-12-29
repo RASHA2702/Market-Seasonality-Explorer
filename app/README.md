@@ -1,7 +1,7 @@
 # The wallet's app
 
 The app with which a person keeps money in one country and spends it in another. [docs/wallet.md](../docs/wallet.md) says what it is for,
-what works today and what comes next. **Test money only:** it opens a test wallet of the gateway's sandbox, and says so on every screen.
+what works today and what comes next. **Test money and made-up people only:** it opens a wallet in the gateway's sandbox, and says so on every screen.
 
 It is one app, made with [Flutter](https://flutter.dev), for Linux and the web today and for Android, iPhone, Windows and Mac later.
 
@@ -65,9 +65,9 @@ stand-in for the gateway that keeps its rules (`test/pretend_gateway.dart`). The
 
 | Folder | What is in it |
 |---|---|
-| `lib/data/` | What the app knows: amounts, the wallet, and how to ask the gateway. Nothing here draws anything. |
-| `lib/ui/` | What a person sees: the page, the sheet that adds money or pays, the list, and the look. |
-| `web/`, `linux/` | What a browser and Linux need around the app. |
+| `lib/data/` | What the app knows: amounts, the wallet and whose it is, and how to ask the gateway. Nothing here draws anything. |
+| `lib/ui/` | What a person sees: signing up and in, the wallet, the page for a passport and a visa, the sheet that adds money or pays, the list, and the look. |
+| `web/`, `linux/` | What a browser and Linux need around the app. `web/page.js` hides from screen readers and the keyboard what Flutter keeps on the page for password managers. |
 | `fonts/` | [Anek Latin](https://github.com/EkType/Anek) by Ek Type, Mumbai, under the SIL Open Font License (`fonts/OFL.txt`), unchanged. |
 
 - **The gateway decides.** The app never works out a balance. After every movement it reads the wallet and the list again.
@@ -75,7 +75,10 @@ stand-in for the gateway that keeps its rules (`test/pretend_gateway.dart`). The
 - **It never guesses.** If no answer comes to a payment, the app says that it does not know, and lets a person only try the same payment again.
   That has the same `Idempotency-Key`, so it is made once. Whoever closes the sheet instead can pay again only after the app has read the wallet
   and so shows what became of the first payment.
-- **The wallet's token stays in memory.** It is gone when the app is closed, and no file or browser storage holds it.
+- **What opens the wallet stays in memory.** It is gone when the app is closed, and no file or browser storage holds it. After 30 minutes in which nobody
+  touched or typed anything the app signs out by itself, and forgets what was in the wallet.
+- **Only made-up people can use it.** An address that could be somebody's, and a passport or a visa that is not a test one, are refused in the app before they are
+  sent anywhere (`lib/data/test_people.dart`). The gateway's sandbox refuses them too.
 - **It asks nobody but the gateway.** The font is part of the app, and nothing is loaded from or reported to anybody else.
 - **Everybody can use it:** with a keyboard, with a screen reader, with letters twice as large, on a phone 320 points wide, and without movement
   if the device asks for that.

@@ -143,6 +143,8 @@ jobs:
         run: docker compose --profile gateway up --detach --build --wait
       - name: Take on a new merchant, from its invitation to its first payment
         run: ./deploy/onboarding-test.py take-on secrets/onboarding.json
+      - name: Sign up for a wallet, have the papers approved, and pay a shop
+        run: ./deploy/wallet-test.py sign-up secrets/onboarding.json
       - name: Check everything through the HTTPS proxy
         run: ./deploy/smoke-test.sh
       - name: Back up, then restore the encrypted copy and compare

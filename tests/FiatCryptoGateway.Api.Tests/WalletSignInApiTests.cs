@@ -35,7 +35,7 @@ public sealed class WalletSignInApiTests(GatewayOfWallets gateway) : IClassFixtu
         var signedIn = (await entering.Content.ReadFromJsonAsync<WalletSignedInResponse>())!;
         Assert.StartsWith("whs_", signedIn.Token, StringComparison.Ordinal);
         Assert.Equal((now.AddHours(12), 30), (signedIn.ExpiresAt, signedIn.IdleMinutes));
-        Assert.Equal((null, now), (signedIn.Wallet.HolderName, signedIn.Wallet.OpenedAt));
+        Assert.Equal((email, now), (signedIn.Wallet.Person.Email, signedIn.Wallet.OpenedAt));
         Assert.Equal([new AmountResponse("INR", "0.00")], signedIn.Wallet.Balances);
 
         using var app = Client(signedIn.Token);
@@ -183,8 +183,6 @@ public sealed class WalletSignInApiTests(GatewayOfWallets gateway) : IClassFixtu
                 (oneMore.StatusCode, oneMore.Headers.GetValues("Retry-After").Single(), error.Code, error.Message));
         }
 
-        using var opening = await browser.PostAsync(At("/v1/sandbox/wallets"), content: null); // counted by itself
-        Assert.Equal(HttpStatusCode.Created, opening.StatusCode);
         using var reviewer = await host.SignInReviewerAsync();
         Assert.Equal(HttpStatusCode.OK, (await reviewer.GetAsync(At("/v1/review/queue"))).StatusCode);
     }

@@ -7,6 +7,7 @@ import '../data/money.dart';
 import '../data/test_shops.dart';
 import '../data/wallet_api.dart';
 import '../data/wallet_model.dart';
+import 'form_parts.dart';
 import 'heading.dart';
 import 'look.dart';
 import 'words.dart';
@@ -114,7 +115,7 @@ class _MoneySheetState extends State<MoneySheet> {
     } on NoAnswer {
       unsure = request;
     } on SessionOver {
-      // The page behind says that the wallet is closed.
+      // The page behind says so, and closes this.
     }
 
     if (!mounted) {
@@ -125,8 +126,8 @@ class _MoneySheetState extends State<MoneySheet> {
       _unsure = unsure;
       _wrong = wrong;
     });
-    if (done != null || _wallet == null) {
-      Navigator.pop(context, done);
+    if (done != null || _wallet?.person.hurdle != null) {
+      leave(context, done); // if no money can go in or out any more, the page behind says why
     }
   }
 
@@ -185,7 +186,6 @@ class _MoneySheetState extends State<MoneySheet> {
                       prefixText: wallet.balance.asset == Money.rupee ? '₹ ' : '${wallet.balance.asset} ',
                       errorText: _wrong,
                       helperText: widget.paying ? 'You have ${wallet.balance}.' : sayRoom(wallet),
-                      helperMaxLines: 3,
                     ),
                     onChanged: (_) => setState(() => _wrong = null),
                     onSubmitted: (_) => _send(),
@@ -215,7 +215,7 @@ class _MoneySheetState extends State<MoneySheet> {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close')),
+                  TextButton(onPressed: () => leave(context), child: const Text('Close')),
                 ],
               ),
             ),

@@ -29,6 +29,8 @@
 | `ICustodyProvider` | Format-checks addresses, fakes broadcasts | Custodian or self-custody wallet service |
 | `ICustomerDirectory` | Five seeded test customers | KYC vendor |
 | `IBusinessVerifier` | Eight published test businesses | KYB vendor, which holds the papers |
+| `IPersonVerifier` | Made-up people, by a published rule for the numbers of their passports and visas | Verification company, which holds the papers |
+| `IWalletMailer` | Sends nothing: gives the mail back for the app to show, and takes only made-up addresses | Mail service |
 | `IWalletScreening` | Three special addresses | Blockchain-analytics vendor |
 | Stores | In memory | PostgreSQL (`db/migrations`) |
 
@@ -525,8 +527,21 @@ its own beside the merchants' gateway and shares the ledger, the clock and the w
   read (a version check) and once for a request (`Idempotency-Key`). Whoever comes second looks again.
 - **Checked against the ledger.** `liabilities:wallet_balances` is what people are owed. The database lets nothing but a movement touch it and
   refuses a movement whose entry says something else; `CheckBooksAsync` still compares every wallet with the ledger, for the reviewers' console.
+- **A person is kept apart from their wallet.** `WalletHolder` is who signed up, their papers, the freezes and the history; `WalletBalance` and the
+  movements know only the wallet's ID. What is known about a person has to go one day, and the books have to stay, so there is no name, address or
+  number in either the movements or the history. A person's changes run one at a time (`WalletPeople`, under the wallet's lock) and are saved over the version that was read.
+- **One question before money moves.** `WalletStanding.WhyMoneyStands` answers it from the visa staff approved and the two freezes, on every movement and
+  against the clock at that moment. The database asks it again when the movement is saved, and locks the person's row while it does, so a freeze that comes at the
+  same moment is either seen or waits its turn.
+- **Signing in** is the same code as the reviewers' (`AccessService`: the pause, the sessions, the log), over tables of its own. What differs: the name
+  is an e-mail address, and the second factor is a code that is mailed (`WalletCodes`), because a visitor has no authenticator app and no phone number that
+  works in both countries. A code belongs to a ticket that only the asking app holds. The gateway keeps the SHA-256 of the ticket, and of the ticket with the code, so
+  whoever reads the database cannot try the million codes there are. Anybody on the internet can come here, so hashing passwords takes turns (`PublicPasswordChecks`) and a
+  stranger learns nowhere whether an address has a wallet. A freeze raises a number that every session was opened with, which ends them all at once.
 - **A session of its own.** The app's token gives the role `WalletHolder` and one wallet. No other endpoint accepts that role, and
   the wallet's endpoints accept no other.
+- **The numbers of a passport and a visa** are a type of their own (`PapersNumber`) whose text is the mask, so a log line or a message cannot have a whole one
+  in it. They go to `IPersonVerifier` and are not kept. The database takes only the masked form.
 - **One app, and it only shows and asks** ([app/README.md](../app/README.md)). It is made with Flutter, from one code for Linux and browsers now and
   for phones later. It has no rule about money that counts: it says early what the gateway would refuse, and the gateway still decides.
 - **Browsers get the app from the gateway** (`WalletApp`, at `/wallet/`), so the app and what it asks for have one address, and no other
@@ -678,6 +693,10 @@ The schema enforces in the database what the domain enforces in code:
 - a person's wallet (migration 040): a balance starts empty, never goes below nothing, and when a transaction ends is what its last movement
   left; movements continue one from another without a gap, are made once for a request and never change; each is in the ledger with
   exactly its amount, and nothing else touches what is owed to people;
+- whoever signed up for a wallet (migrations 041 to 043): a wallet comes with its person in the same transaction, and stays theirs. Of a password, a code, a
+  ticket and a session token only hashes fit in the columns, and of a passport and a visa only the masked form. A code works once and a session ends once.
+  Papers move forward only, and ones with a lost passport or somebody on a sanctions list in them can never be approved. The same person has one approved wallet.
+  Money moves only while the papers are approved, the visa runs in India's time, and nobody froze the wallet. The history is append-only;
 - a journal entry belongs to an order, a crypto payment, a bank credit or a movement of a wallet: the foreign key to orders was replaced by a
   check at commit that the entry's subject exists in one of these tables, so an entry for none is refused (and its payment's change with it).
 
@@ -711,6 +730,9 @@ The schema enforces in the database what the domain enforces in code:
   gateway recorded it): urgently while it is not yet matched or held, or pays a payment not yet completed, for
   `StuckPaymentAfterMinutes`; as a warning while it waits to go back for `RefundPendingAfterMinutes`. The text names the merchant
   and short IDs only, never the sender or the amount.
+- **People's papers.** `WalletPapersAlertChecks` reports the passport and visa of somebody with a wallet when the verification company found something and staff have
+  not decided for 18 hours. Papers with nothing found wait until the person comes, however long that takes, and are not reported. The text has the wallet's short ID and the
+  time, never who it is or what was found.
 - **When to email.** `AlertService` compares the problems with the last email in `ops.alert_log`: new keys mean an
   email; open problems are emailed again after `RemindAfterHours`; an empty list after problems means one "all
   clear". A failed send records nothing, so the next check tries again. The check holds a lock (the order lock, on an
@@ -763,14 +785,17 @@ The container setup (`Dockerfile`, `docker-compose.yml`, `deploy/`) puts the API
 - **Checks.** On every push CI builds the images, starts the whole stack with throwaway settings and uses it from outside.
   `onboarding-test.py` makes a reviewer with the setup command and takes on a merchant through the proxy, up to its first payment,
   while the API keeps running, and then looks for every password, key, link and session of it in the containers' logs.
+  `wallet-test.py` signs a made-up person up for a wallet, has staff approve their papers, adds test money and pays a test shop, and looks for their address, password,
+  passport number, ticket and session in the logs in the same way.
   `smoke-test.sh` checks the proxy: certificates, headers, who may reach what, and what it logs. `test-backup.sh` pays with every
   method, backs up, restores and compares, and starts a second gateway on the restored copy with the same settings, where that
-  merchant must be able to sign in, see its payment and use its key. All that a recovery needs beside the backup is
+  merchant must be able to sign in, see its payment and use its key, and that person to sign in and find their money. All that a recovery needs beside the backup is
   `Gateway:Secrets:Key`: with another one the merchant cannot sign in.
 
 ## Deliberately not built yet
 
-- For people's wallets: signing up, adding money by card, paying by a shop's code, and everything else in [wallet.md](wallet.md#what-comes-next).
+- For people's wallets: adding money by card, sending back what is left, paying by a shop's code, a PIN, a way back in without the password, erasing what is
+  known about a person, and everything else in [wallet.md](wallet.md#what-comes-next).
 - Any real provider adapter, real KYC, real prices.
 - Keeping who made a refund, answered a dispute or changed a wallet: a person on the merchant's page or its server. The merchant's account
   keeps who made and revoked its keys and changed its webhook and return address; payments, disputes and wallets do not.

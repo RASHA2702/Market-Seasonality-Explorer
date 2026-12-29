@@ -164,9 +164,9 @@ public sealed class WalletAppTests(GatewayWithWalletApp gateway) : IClassFixture
         using var browser = factory.CreateClient();
 
         using var app = await browser.GetAsync(At("/wallet/"));
-        using var opened = await browser.PostAsync(At("/v1/sandbox/wallets"), content: null);
+        using var wallet = await browser.GetAsync(At("/v1/wallet"));
 
-        Assert.Equal((HttpStatusCode.NotFound, HttpStatusCode.Created), (app.StatusCode, opened.StatusCode));
+        Assert.Equal((HttpStatusCode.NotFound, HttpStatusCode.Unauthorized), (app.StatusCode, wallet.StatusCode)); // which asks who it is for
     }
 
     [Fact]

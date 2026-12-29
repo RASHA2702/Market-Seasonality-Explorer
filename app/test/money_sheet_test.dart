@@ -168,7 +168,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(gateway.asksFor('POST', '/v1/sandbox/wallet/payments'), hasLength(1));
-    expect(gateway.balance.toGateway(), '80.00');
+    expect(gateway.maya.balance.toGateway(), '80.00');
   });
 
   testWidgets('While it is sent nothing can be changed, and the page behind stays as it is', (tester) async {
@@ -197,7 +197,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(TextField), findsNothing);
     }
-    expect(gateway.balance.toGateway(), '580.00');
+    expect(gateway.maya.balance.toGateway(), '580.00');
   });
 
   testWidgets('A full wallet says so', (tester) async {
@@ -221,7 +221,7 @@ void main() {
 
     expect(find.text('You have ₹5.00. Enter that or less.'), findsOneWidget);
     expect(usable(tester, 'Pay ₹20.00'), isTrue, reason: 'it was refused, so another amount can be tried');
-    expect(gateway.balance.toGateway(), '5.00');
+    expect(gateway.maya.balance.toGateway(), '5.00');
   });
 
   testWidgets('If the answer to a payment is lost, it can only be tried again, and is made once', (tester) async {
@@ -242,7 +242,7 @@ void main() {
     expect(find.text('Paid ₹20.00 to Asha’s Tea Stall.'), findsOneWidget);
     expect(find.text('₹80.00'), findsOneWidget);
     expect(find.text('−₹20.00'), findsOneWidget);
-    expect(gateway.balance.toGateway(), '80.00');
+    expect(gateway.maya.balance.toGateway(), '80.00');
   });
 
   for (final (code, status, said) in const [
@@ -269,7 +269,7 @@ void main() {
       held.complete();
       await tester.pumpAndSettle();
       expect(find.text('Paid ₹20.00 to Asha’s Tea Stall.'), findsOneWidget);
-      expect(gateway.balance.toGateway(), '80.00', reason: 'it was paid once');
+      expect(gateway.maya.balance.toGateway(), '80.00', reason: 'it was paid once');
     });
   }
 
@@ -293,7 +293,43 @@ void main() {
     await tap(tester, 'Pay ₹3.00');
 
     expect(find.text('Paid ₹3.00 to Asha’s Tea Stall.'), findsOneWidget);
-    expect(gateway.balance.toGateway(), '2.00');
+    expect(gateway.maya.balance.toGateway(), '2.00');
+  });
+
+  for (final (what, stop, said) in <(String, void Function(KeptWallet), String)>[
+    ('staff froze the wallet', (maya) => maya.frozenByUsAt = DateTime(2026, 12, 28, 21), 'We froze this wallet today.'),
+    ('the visa ended', (maya) => maya.status = 'VisaOver', 'Your visa has ended, so no money can go in or out.'),
+    ('staff no longer accept the papers', (maya) => maya.status = 'NotAccepted', 'We could not accept your passport ending in 0001'),
+  ]) {
+    testWidgets('If $what meanwhile, the sheet closes and the page says so', (tester) async {
+      await show(tester);
+      await open(tester);
+      await add(tester, '100');
+      await tester.pumpAndSettle(const Duration(seconds: 5)); // the message at the foot is gone
+      await tap(tester, 'Pay a test shop');
+      stop(gateway.maya);
+      await tap(tester, 'Pay ₹20.00');
+
+      expect(find.byType(TextField), findsNothing);
+      expect(find.textContaining(said), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing, reason: 'nothing was paid');
+      expect(find.text('₹100.00'), findsOneWidget);
+    });
+  }
+
+  testWidgets('If the wallet was frozen after a payment that got no answer, the page shows both', (tester) async {
+    await show(tester);
+    await open(tester);
+    await add(tester, '100');
+    await tap(tester, 'Pay a test shop');
+    gateway.loseNextAnswer = true;
+    await tap(tester, 'Pay ₹20.00');
+    gateway.maya.frozenByUsAt = DateTime(2026, 12, 28, 21);
+    await tap(tester, 'Close');
+
+    expect(find.textContaining('We froze this wallet today.'), findsOneWidget);
+    expect(find.text('₹80.00'), findsOneWidget);
+    expect(find.text('−₹20.00'), findsOneWidget);
   });
 
   testWidgets('Whoever closes the sheet instead sees what became of it', (tester) async {

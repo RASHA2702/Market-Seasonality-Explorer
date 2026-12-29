@@ -7,29 +7,19 @@ using Microsoft.Extensions.Options;
 namespace FiatCryptoGateway.Api.Auth;
 
 /// <summary>
-/// <c>Authorization: Bearer whs_…</c>: a person who signed in to their wallet; <c>Bearer wls_…</c>: an app that opened a test wallet with one
-/// press. The session is checked on every request, so signing out ends it at once. It has no client ID and a role of its own, so nothing that
-/// is a merchant's or a reviewer's opens with it, nor a wallet with theirs.
+/// <c>Authorization: Bearer whs_…</c>: a person who signed in to their wallet. The session is checked on every request, so signing out ends it
+/// at once. It has no client ID and a role of its own, so nothing that is a merchant's or a reviewer's opens with it, nor a wallet with theirs.
 /// </summary>
 public sealed class WalletSessionAuthenticationHandler(
-    IOptionsMonitor<AuthenticationSchemeOptions> options,
-    ILoggerFactory logger,
-    UrlEncoder encoder,
-    WalletAccessService access,
-    WalletService wallets)
+    IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder, WalletAccessService access)
     : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
 {
     public const string SchemeName = "WalletSession";
     public const string WalletClaim = "wallet";
 
-    public static bool IsSessionToken(string? token) => WalletAccessService.IsSessionToken(token) || WalletService.IsSessionToken(token);
-
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
     {
-        var token = GatewayAuthentication.BearerToken(Request);
-        if (await (WalletAccessService.IsSessionToken(token)
-                ? access.FindWalletAsync(token, Context.RequestAborted)
-                : wallets.AuthenticateAsync(token, Context.RequestAborted)) is not { } holder)
+        if (await access.FindWalletAsync(GatewayAuthentication.BearerToken(Request), Context.RequestAborted) is not { } holder)
         {
             return AuthenticateResult.Fail("The session has ended.");
         }

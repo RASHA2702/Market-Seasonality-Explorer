@@ -1,5 +1,6 @@
 using FiatCryptoGateway.Application.Wallets;
 using FiatCryptoGateway.Domain;
+using FiatCryptoGateway.Domain.Assets;
 using FiatCryptoGateway.Domain.Wallets;
 
 namespace FiatCryptoGateway.Tests;
@@ -23,9 +24,24 @@ internal static class TestPeople
     public static async Task<Guid> SignUpAsync(this IWalletHolderStore store, string address, DateTimeOffset at)
     {
         var holder = WalletHolder.SignUp(Guid.NewGuid(), address, "a password, hashed", at);
-        var wallet = new PersonalWallet(holder.WalletId, HolderName: null, at);
+        var wallet = new PersonalWallet(holder.WalletId, at);
         Assert.True(await store.AddAsync(holder, wallet, [WalletBalance.Open(holder.WalletId, "test-issuer", Fixtures.Inr)], CancellationToken.None));
         return holder.WalletId;
+    }
+
+    /// <summary>
+    /// Keeps somebody who signs up now, with a wallet that holds nothing in these currencies, and has staff approve them for 30 days. It is
+    /// another person each time.
+    /// </summary>
+    public static async Task<PersonalWallet> OpenApprovedAsync(this IWalletHolderStore store, DateTimeOffset at, params Asset[] currencies)
+    {
+        var holder = WalletHolder.SignUp(Guid.NewGuid(), $"visitor-{Guid.NewGuid():N}@example.com", "a password, hashed", at);
+        var wallet = new PersonalWallet(holder.WalletId, at);
+        Assert.True(await store.AddAsync(
+            holder, wallet, [.. currencies.Select(currency => WalletBalance.Open(wallet.WalletId, "test-issuer", currency))], CancellationToken.None));
+        holder.Approve(at, Report($"person-{holder.WalletId}") with { VisaUntil = DaysInIndia.Of(at).AddDays(30) });
+        Assert.Null(await store.SaveAsync(holder, CancellationToken.None));
+        return wallet;
     }
 
     /// <summary>What the company says: Maya, whose visa ends in 30 days, unless told otherwise.</summary>

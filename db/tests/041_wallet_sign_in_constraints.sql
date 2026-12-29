@@ -34,8 +34,8 @@ CREATE FUNCTION pg_temp.sha(n INTEGER, bytes INTEGER DEFAULT 32) RETURNS BYTEA L
 CREATE FUNCTION pg_temp.a_hash(iterations TEXT DEFAULT '600000') RETURNS TEXT LANGUAGE sql AS $$
     SELECT 'pbkdf2-sha256:' || iterations || ':' || repeat('s', 22) || ':' || repeat('h', 43) $$;
 
-CREATE FUNCTION pg_temp.open_wallet(n INTEGER, p_name TEXT DEFAULT NULL) RETURNS VOID LANGUAGE sql AS $$
-    INSERT INTO wallet.wallet (wallet_id, holder_name, opened_at) VALUES (pg_temp.id(n), p_name, '2026-12-29T10:00:00Z');
+CREATE FUNCTION pg_temp.open_wallet(n INTEGER) RETURNS VOID LANGUAGE sql AS $$
+    INSERT INTO wallet.wallet (wallet_id, opened_at) VALUES (pg_temp.id(n), '2026-12-29T10:00:00Z');
     INSERT INTO wallet.balance (wallet_id, asset_key, issuer, amount, movement_count, row_version)
     VALUES (pg_temp.id(n), 'INR', 'sandbox-wallet-issuer', 0, 0, 1);
 $$;
@@ -97,10 +97,7 @@ DECLARE
 BEGIN
     PERFORM pg_temp.open_wallet(1);
     PERFORM pg_temp.open_wallet(2);
-    PERFORM pg_temp.open_wallet(3, 'Test visitor 0001');
-    PERFORM pg_temp.must_refuse('a wallet with an empty name', $q$SELECT pg_temp.open_wallet(9, '')$q$, 'wallet_holder_name_check');
-    RAISE NOTICE 'ok: a wallet needs no name, and one that it has says something';
-
+    PERFORM pg_temp.open_wallet(3);
     PERFORM pg_temp.must_refuse('somebody without a wallet', 'SELECT pg_temp.new_holder(9)', 'holder_wallet_id_fkey');
     PERFORM pg_temp.new_holder(1, 'maya@example.com');
     PERFORM pg_temp.must_refuse('a second person for a wallet', 'SELECT pg_temp.new_holder(1)', 'holder_pkey');

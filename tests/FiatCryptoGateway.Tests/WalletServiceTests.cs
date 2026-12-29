@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
 using FiatCryptoGateway.Application;
 using FiatCryptoGateway.Application.Wallets;
 using FiatCryptoGateway.Domain;
@@ -11,7 +9,7 @@ using Microsoft.Extensions.Options;
 
 namespace FiatCryptoGateway.Tests;
 
-/// <summary>Opening a wallet, finding it by its token, moving money once for each request, and the statement.</summary>
+/// <summary>Showing a wallet, moving money once for each request and only while it may move, the statement, and what staff check.</summary>
 public sealed class WalletServiceTests
 {
     private static readonly CancellationToken None = CancellationToken.None;
@@ -31,67 +29,36 @@ public sealed class WalletServiceTests
     }
 
     [Fact]
-    public async Task ANewWallet_IsEmpty_AndBelongsToSomebodyMadeUp()
+    public async Task AWallet_IsShownWithWhatIsInIt_WhatItMayHold_AndWhoseItIs()
     {
-        var opened = await _wallets.OpenAsync(None);
+        var maya = await SignUpAsync();
+        await OpenAsync();
 
-        var (wallet, balances, most, holder) = opened.View;
-        Assert.Matches("^Test visitor [0-9A-F]{4}$", wallet.HolderName);
-        Assert.Equal(_time.GetUtcNow(), wallet.OpenedAt);
+        var (wallet, balances, most, holder) = await _wallets.GetAsync(maya.WalletId, None);
+
+        Assert.Equal(new PersonalWallet(maya.WalletId, Fixtures.Start), wallet);
         var balance = Assert.Single(balances);
-        Assert.Equal((wallet.WalletId, "sandbox-wallet-issuer", Inr(0), 0), (balance.WalletId, balance.Issuer, balance.Amount, balance.MovementCount));
+        Assert.Equal((maya.WalletId, "test-issuer", Inr(0), 0), (balance.WalletId, balance.Issuer, balance.Amount, balance.MovementCount));
         Assert.Equal(Inr(200_000m), most);
-        Assert.Null(holder);
-
-        var shown = await _wallets.GetAsync(wallet.WalletId, None);
-        Assert.Equal((wallet, most, null), (shown.Wallet, shown.MostItMayHold, shown.Holder));
-        Assert.Equal(Inr(0), Assert.Single(shown.Balances).Amount);
-        Assert.NotEqual(wallet.WalletId, (await _wallets.OpenAsync(None)).View.Wallet.WalletId);
+        Assert.Equal((maya.WalletId, maya.SignIn), (holder.WalletId, holder.SignIn));
         Assert.Equal("NOT_FOUND", (await Assert.ThrowsAsync<ResourceNotFoundException>(() => _wallets.GetAsync(Guid.NewGuid(), None))).Code);
     }
 
     [Fact]
-    public async Task TheToken_OpensItsWalletUntilItExpires_AndIsKeptOnlyAsAHash()
+    public async Task AWalletFromBeforePeopleSignedUp_OpensForNobody_ButStaffStillCountIt()
     {
-        _options.SessionDays = 7;
-        var opened = await _wallets.OpenAsync(None);
-        var other = await _wallets.OpenAsync(None);
+        var wallet = await OpenAsync();
+        await _wallets.AddMoneyAsync(wallet, 100m, "Test money", "request-1", None);
+        var nobody = new InMemoryWalletHolderStore(new InMemoryWalletStore(_ledger));
+        var wallets = new WalletService(_store, nobody, Fixtures.Catalog, Options.Create(_options), _time);
 
-        Assert.Matches("^wls_[A-Za-z0-9_-]{43}$", opened.Token);
-        Assert.NotEqual(opened.Token, other.Token);
-        Assert.Equal(_time.GetUtcNow().AddDays(7), opened.ExpiresAt);
-        var kept = (await _store.FindSessionAsync(Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(opened.Token))), None))!;
-        Assert.DoesNotContain(opened.Token, kept.ToString(), StringComparison.Ordinal);
+        await Assert.ThrowsAsync<ResourceNotFoundException>(() => wallets.GetAsync(wallet, None));
+        await Assert.ThrowsAsync<ResourceNotFoundException>(() => wallets.AddMoneyAsync(wallet, 1m, "Test money", "request-2", None));
+        await Assert.ThrowsAsync<ResourceNotFoundException>(() => wallets.PayAsync(wallet, 1m, "Asha's Tea", "request-3", None));
 
-        Assert.Equal(new WalletIdentity(opened.View.Wallet.WalletId, kept.SessionId), await _wallets.AuthenticateAsync(opened.Token, None));
-        Assert.Equal(other.View.Wallet.WalletId, (await _wallets.AuthenticateAsync(other.Token, None))!.WalletId);
-        foreach (var wrong in new[] { null, "", "wls_", opened.Token + "x", opened.Token[..^1], "WLS_" + opened.Token[4..], "mcs_" + opened.Token[4..], "wls_" + new string('x', 5000) })
-        {
-            Assert.Null(await _wallets.AuthenticateAsync(wrong, None));
-        }
-
-        Assert.Equal(
-            [true, true, false, false, false],
-            new[] { opened.Token, "wls_", "WLS_" + opened.Token[4..], "mcs_" + opened.Token[4..], null }.Select(WalletService.IsSessionToken));
-
-        _time.Advance(TimeSpan.FromDays(7) - TimeSpan.FromTicks(10));
-        Assert.NotNull(await _wallets.AuthenticateAsync(opened.Token, None));
-        _time.Advance(TimeSpan.FromTicks(10));
-        Assert.Null(await _wallets.AuthenticateAsync(opened.Token, None));
-    }
-
-    [Fact]
-    public async Task WhoeverDisconnectsTheApp_KeepsTheWallet()
-    {
-        var opened = await _wallets.OpenAsync(None);
-        var other = await _wallets.OpenAsync(None);
-        await _wallets.AddMoneyAsync(opened.View.Wallet.WalletId, 100m, "Test money", "request-1", None);
-
-        await _wallets.EndSessionAsync((await _wallets.AuthenticateAsync(opened.Token, None))!, None);
-
-        Assert.Null(await _wallets.AuthenticateAsync(opened.Token, None));
-        Assert.NotNull(await _wallets.AuthenticateAsync(other.Token, None));
-        Assert.Equal(Inr(100m), Assert.Single((await _wallets.GetAsync(opened.View.Wallet.WalletId, None)).Balances).Amount);
+        var check = await wallets.CheckBooksAsync(None);
+        Assert.Equal((1, true), (check.Wallets, check.AddUp));
+        Assert.Equal([Inr(100m)], check.Held);
     }
 
     [Fact]
@@ -111,7 +78,7 @@ public sealed class WalletServiceTests
             (paid.MadeBefore, paid.Movement.Number, paid.Movement.Kind, paid.Movement.Amount, paid.Movement.BalanceAfter, paid.Movement.Description, paid.Movement.RequestId, paid.Movement.At));
         Assert.Equal(Inr(14_519.50m), await BalanceAsync(wallet));
         Assert.Equal(
-            [("assets:wallet_funds:sandbox-wallet-issuer", 14_519.50m), ("liabilities:wallet_balances", -14_519.50m)],
+            [("assets:wallet_funds:test-issuer", 14_519.50m), ("liabilities:wallet_balances", -14_519.50m)],
             LedgerBalances.Compute(await _ledger.ListAsync(null, None)).Select(account => (account.Account, account.DebitMinusCredit)));
     }
 
@@ -211,7 +178,6 @@ public sealed class WalletServiceTests
 
         Assert.Equal(Inr(50m), await BalanceAsync(maya.WalletId));
         Assert.True((await _wallets.CheckBooksAsync(None)).AddUp);
-        await _wallets.AddMoneyAsync(await OpenAsync(), 1m, "Test money", "request-1", None); // nobody signed up for this one
     }
 
     [Fact]
@@ -318,23 +284,21 @@ public sealed class WalletServiceTests
     }
 
     [Theory]
-    [InlineData("INR", 200_000, 30, 30, null)]
-    [InlineData("SGD", 5_000, 1, 1, null)]
-    [InlineData("INR", 0.01, 365, 1000, null)]
-    [InlineData("", 200_000, 30, 30, "Currency must be a currency")]
-    [InlineData("inr", 200_000, 30, 30, "Currency must be a currency")]
-    [InlineData("XXX", 200_000, 30, 30, "Currency must be a currency")]
-    [InlineData("USDC", 200_000, 30, 30, "Currency must be a currency")]
-    [InlineData("INR", 0, 30, 30, "MostItMayHold must be more than 0")]
-    [InlineData("INR", -1, 30, 30, "MostItMayHold must be more than 0")]
-    [InlineData("INR", 0.001, 30, 30, "MostItMayHold must be more than 0")]
-    [InlineData("INR", 200_000, 0, 30, "SessionDays must be from 1 to 365")]
-    [InlineData("INR", 200_000, 366, 30, "SessionDays must be from 1 to 365")]
-    [InlineData("INR", 200_000, 30, 0, "SandboxRequestsPerMinute must be from 1 to 1000")]
-    [InlineData("INR", 200_000, 30, 1001, "SandboxRequestsPerMinute must be from 1 to 1000")]
-    public void Settings_AreCheckedWhenTheGatewayStarts(string currency, double most, int days, int requests, string? problem)
+    [InlineData("INR", 200_000, 30, null)]
+    [InlineData("SGD", 5_000, 1, null)]
+    [InlineData("INR", 0.01, 1000, null)]
+    [InlineData("", 200_000, 30, "Currency must be a currency")]
+    [InlineData("inr", 200_000, 30, "Currency must be a currency")]
+    [InlineData("XXX", 200_000, 30, "Currency must be a currency")]
+    [InlineData("USDC", 200_000, 30, "Currency must be a currency")]
+    [InlineData("INR", 0, 30, "MostItMayHold must be more than 0")]
+    [InlineData("INR", -1, 30, "MostItMayHold must be more than 0")]
+    [InlineData("INR", 0.001, 30, "MostItMayHold must be more than 0")]
+    [InlineData("INR", 200_000, 0, "SandboxRequestsPerMinute must be from 1 to 1000")]
+    [InlineData("INR", 200_000, 1001, "SandboxRequestsPerMinute must be from 1 to 1000")]
+    public void Settings_AreCheckedWhenTheGatewayStarts(string currency, double most, int requests, string? problem)
     {
-        var options = new WalletOptions { Currency = currency, MostItMayHold = (decimal)most, SessionDays = days, SandboxRequestsPerMinute = requests };
+        var options = new WalletOptions { Currency = currency, MostItMayHold = (decimal)most, SandboxRequestsPerMinute = requests };
 
         var result = new WalletOptionsValidator(Fixtures.Catalog).Validate(null, options);
 
@@ -350,7 +314,7 @@ public sealed class WalletServiceTests
     {
         var usual = new WalletOptions();
 
-        Assert.Equal(("INR", 200_000m, 30, 30), (usual.Currency, usual.MostItMayHold, usual.SessionDays, usual.SandboxRequestsPerMinute));
+        Assert.Equal(("INR", 200_000m, 30), (usual.Currency, usual.MostItMayHold, usual.SandboxRequestsPerMinute));
         Assert.True(new WalletOptionsValidator(Fixtures.Catalog).Validate(null, usual).Succeeded);
     }
 
@@ -362,12 +326,13 @@ public sealed class WalletServiceTests
     private PersonReport ReportFor(int days) =>
         TestPeople.Report() with { VisaUntil = DaysInIndia.Of(_time.GetUtcNow()).AddDays(days) };
 
-    private async Task<Guid> OpenAsync() => (await _wallets.OpenAsync(None)).View.Wallet.WalletId;
+    /// <summary>The wallet of somebody whose papers are approved, another person each time.</summary>
+    private async Task<Guid> OpenAsync() => (await _holders.OpenApprovedAsync(_time.GetUtcNow(), Fixtures.Inr)).WalletId;
 
     private async Task<WalletHolder> SignUpAsync()
     {
         var maya = TestPeople.Maya(_time.GetUtcNow());
-        var wallet = new PersonalWallet(maya.WalletId, HolderName: null, _time.GetUtcNow());
+        var wallet = new PersonalWallet(maya.WalletId, _time.GetUtcNow());
         Assert.True(await _holders.AddAsync(maya, wallet, [WalletBalance.Open(maya.WalletId, "test-issuer", Fixtures.Inr)], None));
         return maya;
     }
@@ -412,9 +377,6 @@ public sealed class WalletServiceTests
             await store.SaveMovementAsync(balance, movement, entry, cancellationToken);
         }
 
-        public Task AddAsync(PersonalWallet wallet, IReadOnlyList<WalletBalance> balances, WalletSession session, CancellationToken cancellationToken) =>
-            store.AddAsync(wallet, balances, session, cancellationToken);
-
         public Task<PersonalWallet?> FindAsync(Guid walletId, CancellationToken cancellationToken) => store.FindAsync(walletId, cancellationToken);
 
         public Task<IReadOnlyList<WalletBalance>> ListBalancesAsync(Guid walletId, CancellationToken cancellationToken) =>
@@ -426,12 +388,6 @@ public sealed class WalletServiceTests
         public Task<IReadOnlyList<WalletMovement>> ListMovementsAsync(
             Guid walletId, AssetId currency, int? before, int limit, CancellationToken cancellationToken) =>
             store.ListMovementsAsync(walletId, currency, before, limit, cancellationToken);
-
-        public Task<WalletSession?> FindSessionAsync(string tokenSha256, CancellationToken cancellationToken) =>
-            store.FindSessionAsync(tokenSha256, cancellationToken);
-
-        public Task EndSessionAsync(Guid sessionId, DateTimeOffset at, CancellationToken cancellationToken) =>
-            store.EndSessionAsync(sessionId, at, cancellationToken);
 
         public Task<IReadOnlyList<WalletBooksLine>> ReadBooksAsync(CancellationToken cancellationToken) => store.ReadBooksAsync(cancellationToken);
     }

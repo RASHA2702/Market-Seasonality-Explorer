@@ -70,12 +70,12 @@ public sealed partial class WalletAccessTests
         Assert.Equal(new WalletIdentity(walletId, signIn.Identity.SessionId), await _access.FindWalletAsync(signIn.Token, None));
 
         var (wallet, balances, _, holderShown) = await _wallets.GetAsync(walletId, None);
-        Assert.Equal(new PersonalWallet(walletId, HolderName: null, _time.GetUtcNow()), wallet);
+        Assert.Equal(new PersonalWallet(walletId, _time.GetUtcNow()), wallet);
         var balance = Assert.Single(balances);
         Assert.Equal((Money.Zero(Fixtures.Inr), "sandbox-wallet-issuer"), (balance.Amount, balance.Issuer));
         var holder = (await _holders.FindAsync(walletId, None))!;
         Assert.Equal((walletId, Maya, _time.GetUtcNow()), (holder.WalletId, holder.SignIn.Address, holder.SignedUpAt));
-        Assert.Equal((holder.SignIn, holder.SignedUpAt), (holderShown!.SignIn, holderShown.SignedUpAt));
+        Assert.Equal((holder.SignIn, holder.SignedUpAt), (holderShown.SignIn, holderShown.SignedUpAt));
         Assert.True(PasswordHashing.Verify(Password, holder.SignIn.PasswordHash));
     }
 

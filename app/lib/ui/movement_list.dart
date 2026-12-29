@@ -24,7 +24,7 @@ class MovementList extends StatelessWidget {
         children: [
           Heading('Nothing in it yet', style: text.titleLarge),
           const SizedBox(height: 8),
-          Text('Add test money, then pay a shop with it. Each movement is listed here.', style: text.bodyLarge),
+          Text('Each movement of your money will be listed here.', style: text.bodyLarge),
         ],
       );
     }

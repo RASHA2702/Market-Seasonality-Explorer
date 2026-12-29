@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'data/wallet_api.dart';
 import 'data/wallet_model.dart';
 import 'data/wallet_server.dart';
+import 'ui/away.dart';
 import 'ui/keyboard_focus.dart';
 import 'ui/look.dart';
 import 'ui/wallet_page.dart';
@@ -35,7 +36,11 @@ class WalletApp extends StatelessWidget {
     debugShowCheckedModeBanner: false,
     theme: walletTheme(Brightness.light),
     darkTheme: walletTheme(Brightness.dark),
-    builder: (context, app) => KeyboardFocus(child: app!),
+    builder: (context, app) => ListenableBuilder(
+      listenable: model,
+      builder: (context, app) => Away(after: model.idle, onAway: () => model.signOut(away: true), child: app!),
+      child: KeyboardFocus(child: app!),
+    ),
     home: WalletPage(model: model, now: now),
   );
 }
