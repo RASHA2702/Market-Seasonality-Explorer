@@ -67,7 +67,7 @@ public abstract class InMemoryAccessStore : IAccessStore
         }
     }
 
-    public Task<bool> OpenSessionAsync(AccessSession session, long totpStep, CancellationToken cancellationToken)
+    public Task<bool> OpenSessionAsync(AccessSession session, long? totpStep, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(session);
         lock (_gate)
@@ -78,7 +78,7 @@ public abstract class InMemoryAccessStore : IAccessStore
                 return Task.FromResult(false);
             }
 
-            _guards[session.Account] = AccessGuard.Fresh with { LastTotpStep = totpStep };
+            _guards[session.Account] = AccessGuard.Fresh with { LastTotpStep = totpStep ?? guard.LastTotpStep };
             _sessions.Add(session.SessionId, session);
             _sessionsByToken.Add(Convert.ToHexString(session.TokenSha256), session.SessionId);
             _events.Add(new AccessEvent(session.Account, AccessEventKind.SignedIn, session.CreatedAt, session.SessionId));

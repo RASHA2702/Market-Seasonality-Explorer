@@ -36,7 +36,7 @@ public sealed record InvitedMerchant(
     string ClientId, string Name, DateTimeOffset ExpiresAt, bool ReplacesSignIn, string AuthenticatorKey, string AuthenticatorLink);
 
 /// <summary>
-/// The merchants' own sign-in (see <see cref="AccessService"/>): the merchant's ID, a password and a code from an authenticator app. It
+/// The merchants' own sign-in (see <see cref="AuthenticatorAccessService"/>): the merchant's ID, a password and a code from an authenticator app. It
 /// starts with an invitation, a link that staff make and pass on. Whoever opens the link first sets the password and the
 /// authenticator, so staff never know either, and must send it where only the merchant reads it. Each merchant has one sign-in.
 /// <para>
@@ -53,7 +53,7 @@ public sealed partial class MerchantAccessService(
     IOptions<CheckoutOptions> pages,
     TimeProvider time,
     ILogger<MerchantAccessService> logger)
-    : AccessService("Merchant", TokenPrefix, access, time, logger)
+    : AuthenticatorAccessService("Merchant", TokenPrefix, access, time, logger)
 {
     public const string TokenPrefix = "mcs_";
     public const string InvitationPrefix = "mci_";
@@ -131,7 +131,7 @@ public sealed partial class MerchantAccessService(
         }
 
         var key = Base32.Encode(secret);
-        var account = new AccessAccount(merchant.ClientId, merchant.Details.Name, PasswordHashing.Hash(password!), key);
+        var account = new AuthenticatorAccount(merchant.ClientId, merchant.Details.Name, PasswordHashing.Hash(password!), key);
         await registry.SetSignInAsync(
             account.Name, MerchantApiKeys.Hash(token!), account.PasswordHash, secrets.Protect(key, MerchantSecrets.Authenticator(account.Name)), cancellationToken);
         await Store.StartAfreshAsync(account.Name, cancellationToken);
@@ -139,7 +139,7 @@ public sealed partial class MerchantAccessService(
             ?? throw new GatewayRuleException("SIGN_IN_AGAIN", "Your sign-in is set. Sign in with it, using the next code from your authenticator app.");
     }
 
-    protected override async Task<AccessAccount?> FindAccountAsync(string name, CancellationToken cancellationToken)
+    protected override async Task<AuthenticatorAccount?> FindAuthenticatorAccountAsync(string name, CancellationToken cancellationToken)
     {
         if (!MerchantIds.IsValid(name) || await merchants.FindSignInAsync(name, cancellationToken) is not { } found)
         {
@@ -149,7 +149,7 @@ public sealed partial class MerchantAccessService(
         try
         {
             var key = secrets.Reveal(found.SignIn.AuthenticatorKey, MerchantSecrets.Authenticator(name));
-            return new AccessAccount(name, found.Name, found.SignIn.PasswordHash, key);
+            return new AuthenticatorAccount(name, found.Name, found.SignIn.PasswordHash, key);
         }
         catch (SecretUnreadableException exception)
         {

@@ -40,9 +40,10 @@ public abstract class PostgresAccessStore(NpgsqlDataSource dataSource, string ta
     private readonly string _useStep =
         $"""
         INSERT INTO {tables}_guard AS guard ({account}, failed_attempts, locked_until, last_totp_step)
-        VALUES (@account, 0, NULL, @step)
-        ON CONFLICT ({account}) DO UPDATE SET failed_attempts = 0, locked_until = NULL, last_totp_step = @step, wrong_passwords = 0
-            WHERE guard.last_totp_step < @step AND (guard.locked_until IS NULL OR guard.locked_until <= @now)
+        VALUES (@account, 0, NULL, coalesce(@step::bigint, 0))
+        ON CONFLICT ({account}) DO UPDATE SET
+            failed_attempts = 0, locked_until = NULL, last_totp_step = coalesce(@step::bigint, guard.last_totp_step), wrong_passwords = 0
+            WHERE (@step::bigint IS NULL OR guard.last_totp_step < @step::bigint) AND (guard.locked_until IS NULL OR guard.locked_until <= @now)
         RETURNING 1
         """;
 
@@ -138,7 +139,7 @@ public abstract class PostgresAccessStore(NpgsqlDataSource dataSource, string ta
         await command.With("account", account).ExecuteNonQueryAsync(cancellationToken);
     }
 
-    public async Task<bool> OpenSessionAsync(AccessSession session, long totpStep, CancellationToken cancellationToken)
+    public async Task<bool> OpenSessionAsync(AccessSession session, long? totpStep, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(session);
         await using var connection = await DataSource.OpenConnectionAsync(cancellationToken);

@@ -7,13 +7,13 @@ namespace FiatCryptoGateway.Application.Reviewers;
 /// <summary>The reviewers' sign-in state, sessions and sign-in log.</summary>
 public interface IReviewerAccessStore : IAccessStore;
 
-/// <summary>Signs reviewers in (see <see cref="AccessService"/>). Their accounts are settings: <see cref="ReviewerAccessOptions"/>.</summary>
+/// <summary>Signs reviewers in (see <see cref="AuthenticatorAccessService"/>). Their accounts are settings: <see cref="ReviewerAccessOptions"/>.</summary>
 public sealed class ReviewerAccessService(
     IReviewerAccessStore store,
     IOptions<ReviewerAccessOptions> options,
     TimeProvider time,
     ILogger<ReviewerAccessService> logger)
-    : AccessService("Reviewer", TokenPrefix, store, time, logger)
+    : AuthenticatorAccessService("Reviewer", TokenPrefix, store, time, logger)
 {
     public const string TokenPrefix = "rvs_";
 
@@ -21,9 +21,9 @@ public sealed class ReviewerAccessService(
 
     public static bool IsSessionToken(string? token) => HasPrefix(token, TokenPrefix);
 
-    protected override Task<AccessAccount?> FindAccountAsync(string name, CancellationToken cancellationToken) =>
+    protected override Task<AuthenticatorAccount?> FindAuthenticatorAccountAsync(string name, CancellationToken cancellationToken) =>
         Task.FromResult(
             options.Value.Find(name) is { } reviewer
-                ? new AccessAccount(reviewer.Username, ReviewerNames.DisplayNameOf(reviewer), reviewer.PasswordHash, reviewer.TotpSecret)
+                ? new AuthenticatorAccount(reviewer.Username, ReviewerNames.DisplayNameOf(reviewer), reviewer.PasswordHash, reviewer.TotpSecret)
                 : null);
 }
