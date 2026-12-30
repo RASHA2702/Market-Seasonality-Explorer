@@ -64,7 +64,7 @@ public sealed class OnboardingTests(GatewayInChrome chrome) : IClassFixture<Gate
             await merchant.CountsAsync("#to-do-list li:has-text('Done')", 3);
 
             // Staff are told that it is ready, and activate it.
-            await staff.At("#refresh").ClickAsync();
+            await staff.RefreshAsync();
             await staff.SaysAsync("#hint-merchants", "1 ready to activate");
             await staff.SaysAsync("#merchant-account", "Signs in Since ");
             await staff.DecideAsync("Activate", "Everything is there.");
@@ -91,7 +91,7 @@ public sealed class OnboardingTests(GatewayInChrome chrome) : IClassFixture<Gate
             await merchant.ArrivedAsync("payment");
             await merchant.ReadsAsync("#payment-view h1", "₹10,000.00 Paid out");
             await merchant.SaysAsync("#payment-facts", $"Your wallet {ItsWallet}");
-            await staff.At("#refresh").ClickAsync();
+            await staff.RefreshAsync();
             await staff.At("#merchant-account summary", "History").ClickAsync();
             Assert.Equal(
                 ["Account opened", "Sign-in link made", "Sign-in set up", "Business sent", "API key made", "Activated"],
