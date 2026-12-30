@@ -119,13 +119,17 @@ public static class SandboxTestInstruments
     }
 }
 
-/// <summary>The sandbox's simulated card network, with the bank's side kept in memory (lost on restart).</summary>
-public sealed class SandboxCardRail(TimeProvider time) : IPaymentRail
+/// <summary>
+/// The sandbox's simulated card network, with the bank's side kept in memory (lost on restart). A real network forgets nothing, so for a
+/// payment it approved before the API started again this one takes the gateway's word: it takes the money, or gives it back, as it is asked.
+/// </summary>
+public sealed partial class SandboxCardRail(TimeProvider time) : IPaymentRail
 {
     /// <summary>How long the simulated network gives a merchant to answer a dispute (a working assumption, as is the sandbox).</summary>
     public static readonly TimeSpan DisputeResponseTime = TimeSpan.FromDays(7);
 
     private readonly ConcurrentDictionary<string, CardTransaction> _transactions = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, SandboxMoneyMoved> _fromBefore = new(StringComparer.Ordinal);
 
     public string Name => "sandbox-card-network";
 
@@ -176,7 +180,7 @@ public sealed class SandboxCardRail(TimeProvider time) : IPaymentRail
             return Task.FromResult(RailResponse.Declined(DeclineCodes.DoNotHonor));
         }
 
-        var reference = $"card_{request.AttemptId:N}";
+        var reference = $"card_{request.AttemptId:N}"; // as OwnReference says
         var scenario = testCard.Scenario;
         switch (scenario)
         {
@@ -217,10 +221,10 @@ public sealed class SandboxCardRail(TimeProvider time) : IPaymentRail
     }
 
     public Task<DateTimeOffset> CaptureAsync(string railReference, Money amount, CancellationToken cancellationToken) =>
-        Task.FromResult(Transaction(railReference).Money.Capture(amount, time.GetUtcNow()));
+        Task.FromResult(MoneyOf(railReference).Capture(amount, time.GetUtcNow()));
 
     public Task<DateTimeOffset> RefundAsync(string railReference, Money amount, string idempotencyKey, CancellationToken cancellationToken) =>
-        Task.FromResult(Transaction(railReference).Money.Refund(idempotencyKey, amount, time.GetUtcNow()));
+        Task.FromResult(MoneyOf(railReference).Refund(idempotencyKey, amount, time.GetUtcNow()));
 
     /// <summary>
     /// Sandbox only: the customer's bank disputes a card payment. The network takes the disputed amount back from the
@@ -238,8 +242,19 @@ public sealed class SandboxCardRail(TimeProvider time) : IPaymentRail
     public Task<CardDisputeRuling> DecideDisputeAsync(string railReference, CardDisputeOutcome outcome, CancellationToken cancellationToken) =>
         Task.FromResult(Transaction(railReference).Money.Decide(outcome, time.GetUtcNow()));
 
-    /// <summary>Sandbox only: whether the simulated network still knows the payment. It forgets its payments when the API restarts.</summary>
+    /// <summary>
+    /// Sandbox only: whether the simulated network still knows the payment, as it must to dispute it. It forgets its payments when the API
+    /// restarts.
+    /// </summary>
     public bool Knows(string railReference) => _transactions.ContainsKey(railReference);
+
+    [GeneratedRegex("^card_[0-9a-f]{32}$", RegexOptions.CultureInvariant)]
+    private static partial Regex OwnReference();
+
+    private SandboxMoneyMoved MoneyOf(string railReference) =>
+        !Knows(railReference) && OwnReference().IsMatch(railReference)
+            ? _fromBefore.GetOrAdd(railReference, _ => new SandboxMoneyMoved(isFromBefore: true))
+            : Transaction(railReference).Money;
 
     private CardTransaction Transaction(string railReference) =>
         _transactions.TryGetValue(railReference, out var transaction)
@@ -353,7 +368,10 @@ public sealed partial class SandboxUpiRail(TimeProvider time) : IPaymentRail
 /// the dispute once, and, like a real network, never returns more in all than it took. A payment it took nothing for cannot
 /// be refunded or disputed. A dispute the network rules for the merchant on is no longer money given back to the customer.
 /// </summary>
-internal sealed class SandboxMoneyMoved
+/// <param name="isFromBefore">
+/// Whether the payment was approved before the API started again. The network then does not know what it took, and gives back what it is asked to.
+/// </param>
+internal sealed class SandboxMoneyMoved(bool isFromBefore = false)
 {
     private readonly Lock _gate = new();
     private readonly Dictionary<string, (DateTimeOffset At, decimal Amount)> _refunds = new(StringComparer.Ordinal);
@@ -382,12 +400,13 @@ internal sealed class SandboxMoneyMoved
                 return earlier.At;
             }
 
-            if (_captured is not { } captured)
+            if (_captured is null && !isFromBefore)
             {
                 throw new InvalidOperationException("The sandbox network took nothing for that payment, so there is nothing to refund.");
             }
 
-            if (amount.Asset.Id != captured.Amount.Asset.Id || !amount.IsPositive || GivenBack() + amount.Amount > captured.Amount.Amount)
+            if (!amount.IsPositive
+                || (_captured is { Amount: { } taken } && (amount.Asset.Id != taken.Asset.Id || GivenBack() + amount.Amount > taken.Amount)))
             {
                 throw new InvalidOperationException(
                     "The sandbox network refuses the refund: with what it already gave back, refunds and a dispute, it would come to more than was taken for the payment.");

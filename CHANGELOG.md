@@ -8,6 +8,8 @@
 - **Money is never lost on the way.** It is taken from the card only if it may go into the wallet at that moment. If that changes just then, all of it goes back to the card.
   What stops halfway is finished by a sweep, and the books name the money that is neither here nor there.
 - **Migration 044.** The database holds the same rules: one at a time for each wallet, what was agreed to never changes, and nothing counts as added without its movement and its books.
+- **A restart no longer leaves card money stuck in the sandbox.** The simulated card network keeps its payments in memory only. For one from before the API started again it now takes the
+  gateway's word, so a refund to a card goes through, and money that was half way into a wallet gets there or goes back.
 
 ## 2026-12-29 — People's wallets, second step: signing up, a check by staff, and freezing
 

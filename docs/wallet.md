@@ -267,7 +267,8 @@ used here also as the most one may hold; the lawyer and the issuer decide the re
   the margin is not in our books.
 - The name on the card is not asked for, so nobody notices when somebody uses another person's card.
 - A bank that agreed to a payment the gateway then did not take is not told so. It lets go of the money by itself after some days.
-- When the gateway starts again, the simulated card network has forgotten what it approved. A payment that was half done at that moment then stays stuck. A real network forgets nothing.
+- When the gateway starts again, the simulated card network has forgotten what it approved, and takes the gateway's word for it. Only somebody who was just asked for their
+  bank's code has to begin again. A real network forgets nothing.
 - Nothing can be sent back yet, neither by a shop nor to the card. So what is left in a wallet when its visa ends stays there.
 - The test wallets of step 1, which were opened with one press for nobody, stay in the books. Nobody can open them any more, and no money moves in them.
 

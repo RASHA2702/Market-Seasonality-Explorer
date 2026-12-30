@@ -189,6 +189,42 @@ public sealed class SandboxPaymentRailTests
     }
 
     [Fact]
+    public async Task APaymentFromBeforeARestart_IsTakenAndGivenBack_AsTheGatewaySays()
+    {
+        var before = Card();
+        var taken = await CapturedCardAsync(before);
+        var approved = (await before.StartAsync(Request(Guid.NewGuid(), Typed("4111111111111111", "123")), None)).RailReference!;
+        var rail = Card(); // the API started again
+        _time.Advance(TimeSpan.FromMinutes(5));
+
+        // It has forgotten what it took, so it gives back what it is asked to: once for each identifier.
+        var refunded = await rail.RefundAsync(taken, new Money(4_000m, Fixtures.Inr), "refund-1", None);
+        _time.Advance(TimeSpan.FromMinutes(5));
+        Assert.Equal(Fixtures.Start.AddMinutes(5), refunded);
+        Assert.Equal(refunded, await rail.RefundAsync(taken, new Money(4_000m, Fixtures.Inr), "refund-1", None));
+        Assert.Equal(Fixtures.Start.AddMinutes(10), await rail.RefundAsync(taken, new Money(6_000m, Fixtures.Inr), "refund-2", None));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => rail.RefundAsync(taken, new Money(0m, Fixtures.Inr), "nothing", None));
+
+        // What it takes now it knows about from then on.
+        Assert.Equal(Fixtures.Start.AddMinutes(10), await rail.CaptureAsync(approved, new Money(10_000m, Fixtures.Inr), None));
+        _time.Advance(TimeSpan.FromMinutes(5));
+        Assert.Equal(Fixtures.Start.AddMinutes(10), await rail.CaptureAsync(approved, new Money(10_000m, Fixtures.Inr), None));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => rail.RefundAsync(approved, new Money(10_000.01m, Fixtures.Inr), "too-much", None));
+        Assert.Equal(Fixtures.Start.AddMinutes(15), await rail.RefundAsync(approved, new Money(10_000m, Fixtures.Inr), "all", None));
+
+        // It vouches for nobody else's payments, and neither a dispute nor a code can be about one it has forgotten.
+        foreach (var unknown in new[] { "card_unknown", $"upi_{Guid.NewGuid():N}", taken.ToUpperInvariant(), $"{taken}0", $"x{taken}" })
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => rail.CaptureAsync(unknown, new Money(1m, Fixtures.Inr), None));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => rail.RefundAsync(unknown, new Money(1m, Fixtures.Inr), "refund-1", None));
+        }
+
+        Assert.False(rail.Knows(taken));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => rail.OpenDisputeAsync(approved, null, CardDisputeReason.Fraud, None));
+        Assert.Equal(RailOutcome.Failed, (await rail.CompleteAuthenticationAsync(approved, new OtpResponse(SandboxTestInstruments.Otp), None)).Outcome);
+    }
+
+    [Fact]
     public async Task Refunds_NeverGiveBackMoreThanWasTaken_InPartsOrInAnotherCurrency()
     {
         var card = Card();

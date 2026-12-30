@@ -255,8 +255,8 @@ likes; `GET` lists an order's refunds.
   refunded any part of is never also given back in full by the gateway.
 - **Known limits in the sandbox:** what a merchant owes only grows until M4 takes it out of settlements, so the ₹50,000 works
   as a limit for all time; and the simulated networks forget payments when the API restarts, so a refund of a payment taken
-  before a restart stays pending and is tried again on every sweep. A console view and an alert for refunds that stay
-  pending fit with 3c's alerts.
+  before a restart stays pending and is tried again on every sweep (since 2026-12-30 no longer one to a card: for those the
+  simulated network takes the gateway's word). A console view and an alert for refunds that stay pending fit with 3c's alerts.
 
 **Built (second part, 3b, 2026-12-08): card disputes arrive.** When a customer's bank disputes a card payment, the card network
 takes the disputed amount back from the processor at once and tells the gateway: its case reference, the payment's reference,
