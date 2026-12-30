@@ -35,7 +35,7 @@ public sealed record PricingResponse(
             policy.SpreadBasisPoints);
     }
 
-    private static string Percent(int basisPoints) => (basisPoints / 100m).ToString("F2", CultureInfo.InvariantCulture);
+    internal static string Percent(int basisPoints) => (basisPoints / 100m).ToString("F2", CultureInfo.InvariantCulture);
 
     private static string Rupees(decimal amount) => amount.ToString("F2", CultureInfo.InvariantCulture);
 }

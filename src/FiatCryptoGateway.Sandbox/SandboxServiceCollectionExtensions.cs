@@ -102,6 +102,7 @@ public static class SandboxServiceCollectionExtensions
         services.AddSingleton<Application.Payments.IBankCreditStore, InMemoryBankCreditStore>();
         services.AddSingleton<InMemoryWalletStore>();
         services.AddSingleton<Application.Wallets.IWalletStore>(provider => provider.GetRequiredService<InMemoryWalletStore>());
+        services.AddSingleton<Application.Wallets.ITopUpStore, InMemoryTopUpStore>();
         services.AddSingleton<Application.Wallets.IWalletHolderStore, InMemoryWalletHolderStore>();
         services.AddSingleton<Application.Wallets.IWalletCodeStore, InMemoryWalletCodeStore>();
         services.AddSingleton<Application.Wallets.IWalletAccessStore, InMemoryWalletAccessStore>();

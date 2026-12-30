@@ -98,6 +98,22 @@ public sealed record LedgerAccount(string Code, AssetId Asset)
 
     /// <summary>What people have in their wallets: a liability, never revenue. Each line belongs to a movement of one wallet.</summary>
     public static LedgerAccount WalletBalances(AssetId asset) => new(AccountCodes.WalletBalances, asset);
+
+    /// <summary>What was taken from people's cards and is on its way (see <see cref="AccountCodes.WalletCardMoney"/>).</summary>
+    public static LedgerAccount WalletCardMoney(AssetId asset) => new(AccountCodes.WalletCardMoney, asset);
+
+    /// <summary>
+    /// What the licensed company that issued the wallets owes the gateway: the fee and the tax on it that people paid with the money they added,
+    /// which all went to that company.
+    /// </summary>
+    public static LedgerAccount ReceivableFromWalletIssuer(string issuer, AssetId asset) =>
+        new($"assets:receivable_from_wallet_issuer:{issuer}", asset);
+
+    /// <summary>What people pay the gateway for adding money.</summary>
+    public static LedgerAccount WalletFees(AssetId asset) => new("revenue:wallet_fees", asset);
+
+    /// <summary>The GST on it, held for the tax office and never revenue (see <see cref="AccountCodes.WalletGstPayable"/>).</summary>
+    public static LedgerAccount WalletGstPayable(AssetId asset) => new(AccountCodes.WalletGstPayable, asset);
 }
 
 public sealed record JournalLine(LedgerAccount Account, EntrySide Side, Money Amount);
@@ -160,6 +176,12 @@ public static class EntryKinds
 
     /// <summary>A person paid a shop out of their wallet.</summary>
     public const string WalletPayment = "WALLET_PAYMENT";
+
+    /// <summary>Money was taken from a person's card to be added to their wallet.</summary>
+    public const string WalletCardCharged = "WALLET_CARD_CHARGED";
+
+    /// <summary>Money that was taken from a person's card could not be added to their wallet, and went back to the card.</summary>
+    public const string WalletCardReturned = "WALLET_CARD_RETURNED";
 }
 
 /// <summary>

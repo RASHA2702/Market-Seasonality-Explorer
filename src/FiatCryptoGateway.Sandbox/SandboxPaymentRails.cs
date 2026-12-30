@@ -12,6 +12,7 @@ public enum CardScenario
 {
     Approved,
     OtpThenApproved,
+    OtpThenInsufficientFunds,
     OtpAlwaysRejected,
     DoNotHonor,
     InsufficientFunds,
@@ -73,6 +74,20 @@ public static class SandboxTestInstruments
         new("4000008400000001", "Visa", CardScenario.Approved, "Issued in the United States: refused while only cards issued in India are accepted", "US"),
     ];
 
+    /// <summary>
+    /// The cards that add money to a visitor's wallet: cards from abroad, and one from India to see that it does not. The merchants' checkout
+    /// shows <see cref="Cards"/> instead. The network knows both lists; which countries' cards may pay is each side's own rule.
+    /// </summary>
+    public static IReadOnlyList<TestCard> WalletCards { get; } =
+    [
+        new("4000008260000000", "Visa", CardScenario.Approved, "From the United Kingdom: approved at once", "GB"),
+        new("4000008400000001", "Visa", CardScenario.Approved, "From the United States: approved at once", "US"),
+        new("4000000360000006", "Visa", CardScenario.Approved, "From Australia: approved at once", "AU"),
+        new("4000002760003184", "Visa", CardScenario.OtpThenApproved, "From Germany: the bank asks for a code, then approves", "DE"),
+        new("4000008260003178", "Visa", CardScenario.OtpThenInsufficientFunds, "From the United Kingdom: the bank asks for a code, then finds too little money", "GB"),
+        new("4111111111111111", "Visa", CardScenario.Approved, "From India: not accepted, because a visitor's wallet takes money from abroad only"),
+    ];
+
     public static IReadOnlyList<TestUpiAddress> UpiAddresses { get; } =
     [
         new(SuccessfulUpiAddress, "You approve the request, and it is paid"),
@@ -93,7 +108,7 @@ public static class SandboxTestInstruments
 
     public static bool TryGetCard(string digits, out TestCard card)
     {
-        card = Cards.FirstOrDefault(candidate => string.Equals(candidate.Number, digits, StringComparison.Ordinal))!;
+        card = Cards.Concat(WalletCards).FirstOrDefault(candidate => string.Equals(candidate.Number, digits, StringComparison.Ordinal))!;
         return card is not null;
     }
 
@@ -178,7 +193,7 @@ public sealed class SandboxCardRail(TimeProvider time) : IPaymentRail
         }
 
         _transactions[reference] = new CardTransaction(scenario);
-        return Task.FromResult(scenario is CardScenario.OtpThenApproved or CardScenario.OtpAlwaysRejected
+        return Task.FromResult(scenario is CardScenario.OtpThenApproved or CardScenario.OtpThenInsufficientFunds or CardScenario.OtpAlwaysRejected
             ? RailResponse.ChallengeRequired(reference, ChallengeKind.Otp)
             : RailResponse.Approved(reference));
     }
@@ -191,8 +206,13 @@ public sealed class SandboxCardRail(TimeProvider time) : IPaymentRail
             return Task.FromResult(RailResponse.Failed(DeclineCodes.RailUnavailable));
         }
 
-        return Task.FromResult(transaction.Scenario == CardScenario.OtpThenApproved && string.Equals(otp.Code, SandboxTestInstruments.Otp, StringComparison.Ordinal)
-            ? RailResponse.Approved(railReference)
+        return Task.FromResult(string.Equals(otp.Code, SandboxTestInstruments.Otp, StringComparison.Ordinal)
+            ? transaction.Scenario switch
+            {
+                CardScenario.OtpThenApproved => RailResponse.Approved(railReference),
+                CardScenario.OtpThenInsufficientFunds => RailResponse.Declined(DeclineCodes.InsufficientFunds),
+                _ => RailResponse.Rejected(),
+            }
             : RailResponse.Rejected());
     }
 

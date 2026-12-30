@@ -71,6 +71,13 @@ public static class OrderLockKeys
     public static Guid Account(string clientId) =>
         new(SHA256.HashData(Encoding.UTF8.GetBytes($"account\n{clientId}")).AsSpan(0, 16));
 
+    /// <summary>
+    /// One thing at a time with the cards that add money to one wallet, on every instance. Held while the card network is asked. Freezing the
+    /// wallet never waits for it: what stops the money then is looked at again before it is taken and before it goes into the wallet.
+    /// </summary>
+    public static Guid WalletCards(Guid walletId) =>
+        new(SHA256.HashData(Encoding.UTF8.GetBytes($"wallet cards\n{walletId:N}")).AsSpan(0, 16));
+
     /// <summary>One reconciliation of a provider's day at a time, on every instance.</summary>
     public static Guid Reconciliation(string provider, DateOnly day) =>
         new(SHA256.HashData(Encoding.UTF8.GetBytes($"reconciliation\n{provider}\n{day:yyyy-MM-dd}")).AsSpan(0, 16));

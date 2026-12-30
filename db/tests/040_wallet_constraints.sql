@@ -283,11 +283,13 @@ BEGIN
     RAISE NOTICE 'ok: wallets, balances and movements are kept, and neither a wallet nor a movement is changed';
 
     -- Each table by itself: with CASCADE, the refusal of another table would hide that this one has none.
+    ALTER TABLE wallet.top_up DROP CONSTRAINT top_up_movement_id_fkey; -- which came with 044
     PERFORM pg_temp.must_refuse('the movements truncated', 'TRUNCATE wallet.movement', 'LG003 wallet.movement is');
     ALTER TABLE wallet.movement DROP CONSTRAINT fk_movement_balance;
+    ALTER TABLE wallet.top_up DROP CONSTRAINT fk_top_up_balance; -- with 044 too
     PERFORM pg_temp.must_refuse('the balances truncated', 'TRUNCATE wallet.balance', 'LG003 wallet.balance is');
     ALTER TABLE wallet.balance DROP CONSTRAINT balance_wallet_id_fkey;
-    ALTER TABLE wallet.holder DROP CONSTRAINT holder_wallet_id_fkey; -- which came with 041
+    ALTER TABLE wallet.holder DROP CONSTRAINT holder_wallet_id_fkey; -- with 041
     ALTER TABLE wallet.holder_action DROP CONSTRAINT holder_action_wallet_id_fkey; -- with 042
     PERFORM pg_temp.must_refuse('the wallets truncated', 'TRUNCATE wallet.wallet', 'LG003 wallet.wallet is');
     RAISE NOTICE 'ok: no table of the wallets can be emptied';

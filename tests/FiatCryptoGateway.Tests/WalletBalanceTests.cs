@@ -59,6 +59,17 @@ public sealed class WalletBalanceTests
         AssertRefused("WALLET_FULL", () => _balance.Add(Inr(0.01m), Inr(100m), "Test money", "request-6", At));
     }
 
+    [Fact]
+    public void WhetherMoneyFits_CanBeAskedFirst()
+    {
+        _balance.Add(Inr(199_000m), MostItMayHold, "Test money", "request-1", At);
+
+        Assert.Null(_balance.WhyItDoesNotFit(Inr(1_000m), MostItMayHold));
+        Assert.Equal("WALLET_FULL", _balance.WhyItDoesNotFit(Inr(1_000.01m), MostItMayHold)!.Code);
+        AssertRefused("INVALID_AMOUNT", () => _balance.WhyItDoesNotFit(Inr(0), MostItMayHold)!);
+        Assert.Equal((Inr(199_000m), 1), (_balance.Amount, _balance.MovementCount)); // nothing moved
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(-1)]

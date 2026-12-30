@@ -146,7 +146,7 @@ public static class WalletEndpoints
         return Results.Json(WalletMovementResponse.From(made.Movement), statusCode: StatusCodes.Status201Created);
     }
 
-    private static decimal AmountOf(decimal? amount) =>
+    internal static decimal AmountOf(decimal? amount) =>
         amount ?? throw new GatewayRuleException("INVALID_REQUEST", "amount is required, for example 500.00.");
 
     private static string ShopOf(string? shop)

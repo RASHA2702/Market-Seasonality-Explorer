@@ -1,5 +1,14 @@
 # Change log
 
+## Not finished — People's wallets, third step: adding money with a foreign card
+
+- **The gateway can add money by card** ([docs/wallet.md](docs/wallet.md)), with foreign test cards only. A person asks what it costs and sees the exchange rate, the fee, the
+  tax on it and what the card will be charged, which holds for ten minutes. Then they give the card, and the bank's code if it wants one. Cards from India are refused, as is
+  more than ₹2,00,000 in a month. The app gets its screens for this next.
+- **Money is never lost on the way.** It is taken from the card only if it may go into the wallet at that moment. If that changes just then, all of it goes back to the card.
+  What stops halfway is finished by a sweep, and the books name the money that is neither here nor there.
+- **Migration 044.** The database holds the same rules: one at a time for each wallet, what was agreed to never changes, and nothing counts as added without its movement and its books.
+
 ## 2026-12-29 — People's wallets, second step: signing up, a check by staff, and freezing
 
 Every wallet now belongs to a person ([docs/wallet.md](docs/wallet.md)). Made-up people only: the sandbox takes no real address, passport or visa, and

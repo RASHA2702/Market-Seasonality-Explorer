@@ -286,7 +286,7 @@ public sealed class WalletServiceTests
     [Theory]
     [InlineData("INR", 200_000, 30, null)]
     [InlineData("SGD", 5_000, 1, null)]
-    [InlineData("INR", 0.01, 1000, null)]
+    [InlineData("INR", 500, 1000, null)]
     [InlineData("", 200_000, 30, "Currency must be a currency")]
     [InlineData("inr", 200_000, 30, "Currency must be a currency")]
     [InlineData("XXX", 200_000, 30, "Currency must be a currency")]
@@ -310,15 +310,66 @@ public sealed class WalletServiceTests
     }
 
     [Fact]
+    public void TheSettingsForAddingMoneyByCard_AreCheckedToo()
+    {
+        AssertProblem(null, options => options.CardCurrencies = " JPY , USD ");
+        AssertProblem(null, options => (options.LeastAddedAtOnce, options.MostAddedInAMonth, options.MostItMayHold) = (500.50m, 500.50m, 500.50m));
+        AssertProblem(null, options => options.RefusedCardCountries = string.Empty);
+        AssertProblem(null, options => (options.FeeBasisPoints, options.ExchangeMarginBasisPoints, options.OfferMinutes, options.MostCardTriesInADay) = (0, 0, 1, 1));
+        AssertProblem(null, options => (options.FeeBasisPoints, options.ExchangeMarginBasisPoints, options.OfferMinutes, options.MostCardTriesInADay) = (2_000, 2_000, 60, 100));
+
+        foreach (var currencies in new[] { "", " , ", "usd", "USD,XXX", "USD,USDC", "USD;GBP" })
+        {
+            AssertProblem("CardCurrencies must be currencies the gateway supports", options => options.CardCurrencies = currencies);
+        }
+
+        foreach (var countries in new[] { "in", "IND", "IN,I", "I1" })
+        {
+            AssertProblem("RefusedCardCountries must be ISO 3166 two-letter codes", options => options.RefusedCardCountries = countries);
+        }
+
+        foreach (var least in new[] { 0m, -1m, 0.001m, 200_000.01m })
+        {
+            AssertProblem("LeastAddedAtOnce must be more than 0 and no more than", options => options.LeastAddedAtOnce = least);
+        }
+
+        AssertProblem("LeastAddedAtOnce must be more than 0 and no more than", options => options.MostItMayHold = 499.99m);
+        AssertProblem("LeastAddedAtOnce must be more than 0 and no more than", options => options.MostAddedInAMonth = 499.99m);
+        AssertProblem("LeastAddedAtOnce must be more than 0 and no more than", options => options.MostAddedInAMonth = 600.001m);
+        AssertProblem("FeeBasisPoints must be from 0 to 2000", options => options.FeeBasisPoints = -1);
+        AssertProblem("FeeBasisPoints must be from 0 to 2000", options => options.FeeBasisPoints = 2_001);
+        AssertProblem("ExchangeMarginBasisPoints must be from 0 to 2000", options => options.ExchangeMarginBasisPoints = -1);
+        AssertProblem("ExchangeMarginBasisPoints must be from 0 to 2000", options => options.ExchangeMarginBasisPoints = 2_001);
+        AssertProblem("OfferMinutes must be from 1 to 60", options => options.OfferMinutes = 0);
+        AssertProblem("OfferMinutes must be from 1 to 60", options => options.OfferMinutes = 61);
+        AssertProblem("MostCardTriesInADay must be from 1 to 100", options => options.MostCardTriesInADay = 0);
+        AssertProblem("MostCardTriesInADay must be from 1 to 100", options => options.MostCardTriesInADay = 101);
+    }
+
+    [Fact]
     public void TheUsualSettings_AreTheOnesTheDocumentsName()
     {
         var usual = new WalletOptions();
 
         Assert.Equal(("INR", 200_000m, 30), (usual.Currency, usual.MostItMayHold, usual.SandboxRequestsPerMinute));
+        Assert.Equal(("USD,GBP,EUR,AUD,CAD", "IN", 100, 200), (usual.CardCurrencies, usual.RefusedCardCountries, usual.ExchangeMarginBasisPoints, usual.FeeBasisPoints));
+        Assert.Equal((500m, 200_000m, 10, 10), (usual.LeastAddedAtOnce, usual.MostAddedInAMonth, usual.OfferMinutes, usual.MostCardTriesInADay));
         Assert.True(new WalletOptionsValidator(Fixtures.Catalog).Validate(null, usual).Succeeded);
     }
 
     private static Money Inr(decimal amount) => new(amount, Fixtures.Inr);
+
+    private static void AssertProblem(string? problem, Action<WalletOptions> change)
+    {
+        var options = new WalletOptions();
+        change(options);
+        var result = new WalletOptionsValidator(Fixtures.Catalog).Validate(null, options);
+        Assert.Equal(problem is null, result.Succeeded);
+        if (problem is not null)
+        {
+            Assert.StartsWith($"Gateway:Wallet:{problem}", Assert.Single(result.Failures!), StringComparison.Ordinal);
+        }
+    }
 
     private static async Task AssertRefusedAsync(string code, Func<Task> attempt) =>
         Assert.Equal(code, (await Assert.ThrowsAsync<GatewayRuleException>(attempt)).Code);

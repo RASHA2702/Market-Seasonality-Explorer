@@ -11,7 +11,7 @@ namespace FiatCryptoGateway.Api.Auth;
 
 /// <summary>
 /// What keeps guessing slow, keeps the checking of passwords from loading the server, and keeps one address from filling the sandbox with
-/// movements of test money.
+/// movements of test money or trying out cards.
 /// </summary>
 public static class SignInLimits
 {
@@ -21,8 +21,8 @@ public static class SignInLimits
     public const string WalletSignIn = "wallet-sign-in";
 
     /// <summary>
-    /// Limits requests per network address: sign-ins before any password is checked, and movements of test money. Behind a proxy that is not
-    /// trusted to say who is asking, every request shares the proxy's address; limit at the proxy too.
+    /// Limits requests per network address: sign-ins before any password is checked, and movements of money in wallets with the steps to add some
+    /// by card. Behind a proxy that is not trusted to say who is asking, every request shares the proxy's address; limit at the proxy too.
     /// </summary>
     public static IServiceCollection AddSignInLimits(this IServiceCollection services)
     {

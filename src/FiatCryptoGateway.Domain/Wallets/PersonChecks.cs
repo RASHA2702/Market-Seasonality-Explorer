@@ -3,12 +3,19 @@ using FiatCryptoGateway.Domain.Merchants;
 
 namespace FiatCryptoGateway.Domain.Wallets;
 
-/// <summary>Days as they are in India, where a visa ends. India has one time zone and no summer time.</summary>
+/// <summary>Days and months as they are in India, where a visa ends and limits are counted. India has one time zone and no summer time.</summary>
 public static class DaysInIndia
 {
     private static readonly TimeSpan AheadOfUtc = new(5, 30, 0);
 
     public static DateOnly Of(DateTimeOffset at) => DateOnly.FromDateTime(at.ToOffset(AheadOfUtc).DateTime);
+
+    /// <summary>When the month began that this moment is in.</summary>
+    public static DateTimeOffset StartOfMonth(DateTimeOffset at)
+    {
+        var day = Of(at);
+        return new DateTimeOffset(day.Year, day.Month, 1, 0, 0, 0, AheadOfUtc).ToUniversalTime();
+    }
 }
 
 /// <summary>

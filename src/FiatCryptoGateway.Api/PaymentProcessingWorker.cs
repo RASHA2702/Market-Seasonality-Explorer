@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using FiatCryptoGateway.Application;
 using FiatCryptoGateway.Application.Payments;
+using FiatCryptoGateway.Application.Wallets;
 using Microsoft.Extensions.Options;
 
 namespace FiatCryptoGateway.Api;
@@ -8,15 +9,17 @@ namespace FiatCryptoGateway.Api;
 /// <summary>
 /// Periodically finishes what a crash or an outage left half done in the payment processor: ends attempts that ran out
 /// of time, captures payments the network approved, records captured payments on their orders, sends merchants'
-/// refunds the network could not take at first, and closes the card disputes whose deadline passed without an answer (the
-/// card network counts those as lost). Every step it calls is safe to repeat, so overlapping with a customer's or a
-/// merchant's own request, or with another instance, is harmless. Each step stands alone: one that fails is logged and
-/// the others still run, so a stuck refund can never keep a dispute from being closed on time.
+/// refunds the network could not take at first, closes the card disputes whose deadline passed without an answer (the
+/// card network counts those as lost), and brings to an end what people began to add to their wallets with a card. Every
+/// step it calls is safe to repeat, so overlapping with a customer's or a merchant's own request, or with another
+/// instance, is harmless. Each step stands alone: one that fails is logged and the others still run, so a stuck refund can
+/// never keep a dispute from being closed on time.
 /// </summary>
 public sealed partial class PaymentProcessingWorker(
     PaymentProcessor processor,
     MerchantRefundService refunds,
     CardDisputeService disputes,
+    TopUpService topUps,
     IOptions<ProcessingOptions> options,
     IOptions<ProcessorOptions> processorOptions,
     TimeProvider time,
@@ -37,8 +40,9 @@ public sealed partial class PaymentProcessingWorker(
     }
 
     /// <summary>
-    /// One pass of every sweep: the payments, then the merchants' refunds, then the disputes past their deadline. It does not
-    /// throw when a sweep fails (the failure is logged and the next pass tries again), only when it is cancelled.
+    /// One pass of every sweep: the payments, then the merchants' refunds, then the disputes past their deadline, then the money
+    /// for wallets. It does not throw when a sweep fails (the failure is logged and the next pass tries again), only when it is
+    /// cancelled.
     /// </summary>
     public async Task RunCycleAsync(CancellationToken cancellationToken)
     {
@@ -65,6 +69,15 @@ public sealed partial class PaymentProcessingWorker(
             "dispute deadline sweep",
             () => disputes.CloseExpiredAsync(processorOptions.Value.SweepBatchSize, cancellationToken),
             cancellationToken);
+
+        await RunStepAsync("top-up sweep", async () =>
+        {
+            var finished = await topUps.SweepAsync(cancellationToken);
+            if (finished.Total > 0)
+            {
+                LogTopUpsSwept(logger, finished.Added, finished.Ended, finished.Returned, finished.Failed);
+            }
+        }, cancellationToken);
     }
 
     [SuppressMessage(
@@ -88,6 +101,9 @@ public sealed partial class PaymentProcessingWorker(
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Refund sweep: {Refunded} refunds returned to customers, {StillPending} still waiting for the payment network.")]
     private static partial void LogRefundsSwept(ILogger logger, int refunded, int stillPending);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Top-up sweep: {Added} put into wallets, {Ended} ended with nothing taken, {Returned} given back to cards, {Failed} to try again.")]
+    private static partial void LogTopUpsSwept(ILogger logger, int added, int ended, int returned, int failed);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "The {Step} failed; retrying on the next tick.")]
     private static partial void LogStepFailed(ILogger logger, string step, Exception exception);

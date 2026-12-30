@@ -56,6 +56,13 @@ public sealed class WalletService(
         return new WalletView(wallet, await store.ListBalancesAsync(walletId, cancellationToken), MostItMayHold, holder);
     }
 
+    /// <summary>What the wallet holds in <see cref="Currency"/>.</summary>
+    public WalletBalance BalanceOf(WalletView wallet)
+    {
+        ArgumentNullException.ThrowIfNull(wallet);
+        return BalanceIn(wallet.Balances);
+    }
+
     /// <summary>
     /// The statement, the latest movement first: <paramref name="limit"/> movements (20 unless asked, 1 to 100), from the one before number
     /// <paramref name="before"/> on when that is given.
@@ -118,6 +125,9 @@ public sealed class WalletService(
 
     private static ResourceNotFoundException NotFound() => new("The wallet was not found.");
 
+    private WalletBalance BalanceIn(IReadOnlyList<WalletBalance> balances) =>
+        balances.FirstOrDefault(held => held.Amount.Asset == Currency) ?? throw NotFound();
+
     private async Task<WalletMovementMade> MoveAsync(
         Guid walletId,
         WalletMovementKind kind,
@@ -132,8 +142,7 @@ public sealed class WalletService(
         {
             // The balance is read before the request is looked up. If the same request is being answered at this very moment, then either its
             // movement is found, or the balance read here is no longer the latest and nothing is saved.
-            var balances = await store.ListBalancesAsync(walletId, cancellationToken);
-            var balance = balances.FirstOrDefault(held => held.Amount.Asset == Currency) ?? throw NotFound();
+            var balance = BalanceIn(await store.ListBalancesAsync(walletId, cancellationToken));
             if (await store.FindMovementAsync(walletId, requestId, cancellationToken) is { } made)
             {
                 return made.IsWhatWasAsked(kind, money, description)

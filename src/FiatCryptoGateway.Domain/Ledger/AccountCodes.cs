@@ -30,4 +30,16 @@ public static class AccountCodes
 
     /// <summary>What people have in their wallets, which only a movement of a wallet changes (it belongs to no merchant).</summary>
     public const string WalletBalances = "liabilities:wallet_balances";
+
+    /// <summary>
+    /// What was taken from people's cards and is neither in a wallet nor back on the card, in the currency of the card. It is theirs. Usually it
+    /// is there for a moment only.
+    /// </summary>
+    public const string WalletCardMoney = "liabilities:wallet_card_money";
+
+    /// <summary>
+    /// The GST on what people pay for their wallet. It is kept apart from <see cref="GstPayable"/>, whose lines all belong to a merchant's
+    /// payment (<see cref="MerchantBooks"/>).
+    /// </summary>
+    public const string WalletGstPayable = "liabilities:wallet_gst_payable";
 }

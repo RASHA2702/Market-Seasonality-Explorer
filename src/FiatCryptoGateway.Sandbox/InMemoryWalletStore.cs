@@ -61,6 +61,12 @@ public sealed class InMemoryWalletStore(InMemoryLedgerStore ledger) : IWalletSto
 
     public Task SaveMovementAsync(WalletBalance balance, WalletMovement movement, JournalEntry entry, CancellationToken cancellationToken)
     {
+        SaveMovement(balance, movement, entry);
+        return Task.CompletedTask;
+    }
+
+    internal void SaveMovement(WalletBalance balance, WalletMovement movement, JournalEntry entry)
+    {
         ArgumentNullException.ThrowIfNull(balance);
         ArgumentNullException.ThrowIfNull(movement);
         ArgumentNullException.ThrowIfNull(entry);
@@ -79,8 +85,6 @@ public sealed class InMemoryWalletStore(InMemoryLedgerStore ledger) : IWalletSto
             _movements.Add(movement);
             ledger.AppendAll([entry]);
         }
-
-        return Task.CompletedTask;
     }
 
     public Task<WalletMovement?> FindMovementAsync(Guid walletId, string requestId, CancellationToken cancellationToken)

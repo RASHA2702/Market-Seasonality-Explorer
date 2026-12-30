@@ -527,6 +527,11 @@ its own beside the merchants' gateway and shares the ledger, the clock and the w
   read (a version check) and once for a request (`Idempotency-Key`). Whoever comes second looks again.
 - **Checked against the ledger.** `liabilities:wallet_balances` is what people are owed. The database lets nothing but a movement touch it and
   refuses a movement whose entry says something else; `CheckBooksAsync` still compares every wallet with the ledger, for the reviewers' console.
+- **Money from a card is a payment of its own** (`TopUp`, `TopUpService`), not one of a merchant's orders: it has no merchant, no crypto and no settlement. It uses the same
+  card network port (`IPaymentRail`) and the same fresh prices. Each step is saved before the network is asked for the next one, and the network is asked with the top-up's own
+  ID as the key, so a step can be repeated after a crash: `SweepAsync`, in the payment worker, finishes whatever is halfway. One thing at a time happens with cards in a wallet
+  (`OrderLockKeys.WalletCards`), and the movement that puts the money in is saved with the top-up and both journal entries in one transaction. A phone that loses its connection
+  does not stop what its owner agreed to.
 - **A person is kept apart from their wallet.** `WalletHolder` is who signed up, their papers, the freezes and the history; `WalletBalance` and the
   movements know only the wallet's ID. What is known about a person has to go one day, and the books have to stay, so there is no name, address or
   number in either the movements or the history. A person's changes run one at a time (`WalletPeople`, under the wallet's lock) and are saved over the version that was read.

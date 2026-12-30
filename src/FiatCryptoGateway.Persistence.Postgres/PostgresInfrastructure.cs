@@ -270,6 +270,7 @@ public static class PostgresServiceCollectionExtensions
         services.AddSingleton<Application.Payments.ICardDisputeStore, PostgresCardDisputeStore>();
         services.AddSingleton<Application.Payments.IBankCreditStore, PostgresBankCreditStore>();
         services.AddSingleton<Application.Wallets.IWalletStore, PostgresWalletStore>();
+        services.AddSingleton<Application.Wallets.ITopUpStore, PostgresTopUpStore>();
         services.AddSingleton<Application.Wallets.IWalletHolderStore, PostgresWalletHolderStore>();
         services.AddSingleton<Application.Wallets.IWalletCodeStore, PostgresWalletCodeStore>();
         services.AddSingleton<Application.Wallets.IWalletAccessStore, PostgresWalletAccessStore>();

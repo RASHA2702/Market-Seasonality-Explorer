@@ -102,6 +102,17 @@ public sealed class WalletBalance
 
     public WalletBalance Copy() => new(WalletId, Issuer, Amount, MovementCount, Version);
 
+    /// <summary>Why this much more cannot be put in; null when it can.</summary>
+    public GatewayRuleException? WhyItDoesNotFit(Money amount, Money mostItMayHold)
+    {
+        ArgumentNullException.ThrowIfNull(mostItMayHold);
+        RequirePositive(amount);
+        var room = mostItMayHold.Subtract(Amount);
+        return room.IsNegative || amount.Subtract(room).IsPositive
+            ? new GatewayRuleException("WALLET_FULL", $"The wallet has {Amount} in it and may hold no more than {mostItMayHold}.")
+            : null;
+    }
+
     /// <summary>Adds money.</summary>
     /// <param name="amount">How much.</param>
     /// <param name="mostItMayHold">The most this balance may hold afterwards.</param>
@@ -110,13 +121,9 @@ public sealed class WalletBalance
     /// <param name="at">When.</param>
     public WalletMovement Add(Money amount, Money mostItMayHold, string description, string requestId, DateTimeOffset at)
     {
-        ArgumentNullException.ThrowIfNull(mostItMayHold);
-        RequirePositive(amount);
-        var room = mostItMayHold.Subtract(Amount);
-        if (room.IsNegative || amount.Subtract(room).IsPositive)
+        if (WhyItDoesNotFit(amount, mostItMayHold) is { } refusal)
         {
-            throw new GatewayRuleException(
-                "WALLET_FULL", $"The wallet has {Amount} in it and may hold no more than {mostItMayHold}.");
+            throw refusal;
         }
 
         return Move(WalletMovementKind.MoneyAdded, amount, Amount.Add(amount), description, requestId, at);
@@ -139,7 +146,7 @@ public sealed class WalletBalance
         return Move(WalletMovementKind.Payment, amount, after, shop, requestId, at);
     }
 
-    private static void RequirePositive(Money amount)
+    internal static void RequirePositive(Money amount)
     {
         ArgumentNullException.ThrowIfNull(amount);
         if (!amount.IsPositive)

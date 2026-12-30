@@ -15,13 +15,16 @@ public sealed class SandboxPaymentRailTests
 
     public static TheoryData<string> TestCardNumbers => [.. SandboxTestInstruments.Cards.Select(card => card.Number)];
 
-    [Fact]
-    public void TheCatalogue_HoldsUniqueChecksumValidNumbers_AndEveryOneIsAccepted()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TheCatalogue_HoldsUniqueChecksumValidNumbers_AndEveryOneIsAccepted(bool forWallets)
     {
         var rail = Card();
+        var cards = forWallets ? SandboxTestInstruments.WalletCards : SandboxTestInstruments.Cards;
 
-        Assert.Equal(SandboxTestInstruments.Cards.Count, SandboxTestInstruments.Cards.Select(card => card.Number).Distinct().Count());
-        foreach (var card in SandboxTestInstruments.Cards)
+        Assert.Equal(cards.Count, cards.Select(card => card.Number).Distinct().Count());
+        foreach (var card in cards)
         {
             Assert.True(CardNumbers.PassesLuhn(card.Number), card.Number);
             var check = rail.Check(Typed(card.Display, new string('1', card.SecurityCodeLength)), Now);
@@ -30,6 +33,18 @@ public sealed class SandboxPaymentRailTests
             var instrument = check.Instrument!;
             Assert.Equal((PaymentMethod.Card, card.Brand, card.Number[^4..], $"{card.Brand} ····{card.Number[^4..]}"), (instrument.Method, instrument.Brand, instrument.Last4, instrument.Label));
             Assert.DoesNotContain(card.Number, instrument.Label, StringComparison.Ordinal);
+            Assert.Equal(card.IssuerCountry, instrument.IssuerCountry);
+        }
+    }
+
+    [Fact]
+    public void TheCardsForWallets_AreFromAbroad_ButForOne_AndDoTheSameInBothLists()
+    {
+        Assert.Equal(["GB", "US", "AU", "DE", "GB", "IN"], SandboxTestInstruments.WalletCards.Select(card => card.IssuerCountry));
+        foreach (var card in SandboxTestInstruments.WalletCards)
+        {
+            var checkout = SandboxTestInstruments.Cards.SingleOrDefault(other => other.Number == card.Number);
+            Assert.Equal(checkout ?? card, card with { Meaning = (checkout ?? card).Meaning });
         }
     }
 
@@ -131,11 +146,14 @@ public sealed class SandboxPaymentRailTests
         var accepted = (await rail.StartAsync(Request(Guid.NewGuid(), Typed("4242424242424242", "123")), None)).RailReference!;
         var wrongThenRight = (await rail.StartAsync(Request(Guid.NewGuid(), Typed("5555555555554444", "123")), None)).RailReference!;
         var neverAccepted = (await rail.StartAsync(Request(Guid.NewGuid(), Typed("4000000000003220", "123")), None)).RailReference!;
+        var empty = (await rail.StartAsync(Request(Guid.NewGuid(), Typed("4000008260003178", "123")), None)).RailReference!;
 
         Assert.Equal(RailOutcome.Approved, (await rail.CompleteAuthenticationAsync(accepted, new OtpResponse(SandboxTestInstruments.Otp), None)).Outcome);
         Assert.Equal(RailOutcome.AuthenticationRejected, (await rail.CompleteAuthenticationAsync(wrongThenRight, new OtpResponse("000000"), None)).Outcome);
         Assert.Equal(RailOutcome.Approved, (await rail.CompleteAuthenticationAsync(wrongThenRight, new OtpResponse(SandboxTestInstruments.Otp), None)).Outcome);
         Assert.Equal(RailOutcome.AuthenticationRejected, (await rail.CompleteAuthenticationAsync(neverAccepted, new OtpResponse(SandboxTestInstruments.Otp), None)).Outcome);
+        Assert.Equal(RailOutcome.AuthenticationRejected, (await rail.CompleteAuthenticationAsync(empty, new OtpResponse("000000"), None)).Outcome);
+        Assert.Equal(RailResponse.Declined(DeclineCodes.InsufficientFunds), await rail.CompleteAuthenticationAsync(empty, new OtpResponse(SandboxTestInstruments.Otp), None));
     }
 
     [Fact]
