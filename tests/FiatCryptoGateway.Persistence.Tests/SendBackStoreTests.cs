@@ -267,6 +267,17 @@ public sealed class SendBackStoreTests(PostgresFixture fixture)
 
         Assert.Equal([second[0], arrived], await stores.SendBacks.ListLatestAsync(maya, 10, None));
         Assert.Equal([second[0]], await stores.SendBacks.ListLatestAsync(maya, 1, None));
+
+        // What goes back for several payments at once stays in the order it was offered in.
+        for (var payment = 0; payment < 5; payment++)
+        {
+            await AddAsync(stores, maya, At.AddMinutes(10 + payment), 1_000m);
+        }
+
+        var together = await TakeOutAsync(stores, await OfferAsync(stores, maya, at: At.AddMinutes(20)));
+        Assert.Equal(6, together.Count);
+        Assert.Equal([.. together, second[0], arrived], await stores.SendBacks.ListLatestAsync(maya, 10, None));
+        Assert.Equal(together.Take(3), await stores.SendBacks.ListLatestAsync(maya, 3, None));
     }
 
     [Fact]

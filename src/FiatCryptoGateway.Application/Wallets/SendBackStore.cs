@@ -43,8 +43,8 @@ public interface ISendBackStore
     Task<IReadOnlyList<SendBack>> ListUnfinishedAsync(DateTimeOffset stuckSince, int limit, CancellationToken cancellationToken);
 
     /// <summary>
-    /// What went back to cards from this wallet, or is on its way there, the last first, at most <paramref name="limit"/>. An offer that nobody
-    /// agreed to is not among it.
+    /// What went back to cards from this wallet, or is on its way there, the last first, at most <paramref name="limit"/>. What was agreed to
+    /// together stays in the order it was offered in. An offer that nobody agreed to is not among it.
     /// </summary>
     Task<IReadOnlyList<SendBack>> ListLatestAsync(Guid walletId, int limit, CancellationToken cancellationToken);
 }

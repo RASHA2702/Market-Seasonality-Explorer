@@ -23,7 +23,7 @@ public sealed class PostgresSendBackStore(NpgsqlDataSource dataSource, AssetCata
         """;
 
     /// <summary>The one that paid last first. Offers are read in the order in which they were made from the charges.</summary>
-    private const string LastPaidFirst = "ORDER BY paid.since DESC, paid.top_up_id";
+    private const string LastPaidFirst = "paid.since DESC, paid.top_up_id";
 
     private readonly RecordMapper _mapper = new(catalog);
 
@@ -40,7 +40,7 @@ public sealed class PostgresSendBackStore(NpgsqlDataSource dataSource, AssetCata
                    WHERE top_up_id = paid.top_up_id AND status <> 'OFFERED') AS sent ON TRUE
              WHERE paid.wallet_id = @wallet AND paid.status = 'ADDED'
                AND paid.amount > coalesce(sent.amount, 0) AND paid.charged > coalesce(sent.returned, 0)
-             {LastPaidFirst}
+             ORDER BY {LastPaidFirst}
             """);
         await using var reader = await command.With("wallet", walletId).ExecuteReaderAsync(cancellationToken);
         var charges = new List<CardCharge>();
@@ -79,7 +79,7 @@ public sealed class PostgresSendBackStore(NpgsqlDataSource dataSource, AssetCata
 
     public async Task<IReadOnlyList<SendBack>> ListAsync(Guid offerId, CancellationToken cancellationToken)
     {
-        await using var command = dataSource.CreateCommand($"{Select} WHERE back.offer_id = @offer {LastPaidFirst}");
+        await using var command = dataSource.CreateCommand($"{Select} WHERE back.offer_id = @offer ORDER BY {LastPaidFirst}");
         return await ListAsync(command.With("offer", offerId), cancellationToken);
     }
 
@@ -132,7 +132,7 @@ public sealed class PostgresSendBackStore(NpgsqlDataSource dataSource, AssetCata
             $"""
             {Select}
              WHERE back.wallet_id = @wallet AND back.status <> 'OFFERED'
-             ORDER BY back.offered_at DESC, back.send_back_id
+             ORDER BY back.offered_at DESC, {LastPaidFirst}
              LIMIT @limit
             """);
         return await ListAsync(command.With("wallet", walletId).With("limit", limit), cancellationToken);

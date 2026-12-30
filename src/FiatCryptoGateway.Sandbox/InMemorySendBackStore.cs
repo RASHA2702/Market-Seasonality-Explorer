@@ -99,8 +99,7 @@ public sealed class InMemorySendBackStore(InMemoryWalletStore wallets, InMemoryT
             return Task.FromResult<IReadOnlyList<SendBack>>(
                 [.. _sendBacks
                     .Where(sendBack => sendBack.WalletId == walletId && sendBack.Status != SendBackStatus.Offered)
-                    .OrderByDescending(sendBack => sendBack.OfferedAt)
-                    .ThenBy(sendBack => sendBack.SendBackId)
+                    .OrderByDescending(sendBack => sendBack.OfferedAt) // those with the same time stay in the order they are kept in
                     .Take(limit)]);
         }
     }

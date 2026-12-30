@@ -45,10 +45,10 @@ public sealed record WalletCodeRequest(string? Ticket, string? Code);
 /// </summary>
 public sealed record WalletSignedInResponse(string Token, DateTimeOffset ExpiresAt, int IdleMinutes, WalletResponse Wallet)
 {
-    public static WalletSignedInResponse From(AccessSignIn signIn, int idleMinutes, WalletView wallet, DateTimeOffset now)
+    public static WalletSignedInResponse From(AccessSignIn signIn, int idleMinutes, WalletResponse wallet)
     {
         ArgumentNullException.ThrowIfNull(signIn);
-        return new WalletSignedInResponse(signIn.Token, signIn.Identity.ExpiresAt, idleMinutes, WalletResponse.From(wallet, now));
+        return new WalletSignedInResponse(signIn.Token, signIn.Identity.ExpiresAt, idleMinutes, wallet);
     }
 }
 
@@ -103,11 +103,19 @@ public sealed record WalletPersonResponse(
     };
 }
 
-/// <summary>What is in the wallet, the most it may hold, and whose it is. <c>Person</c> is whoever signed up for it.</summary>
+/// <summary>
+/// What is in the wallet, the most it may hold, and whose it is. <c>Person</c> is whoever signed up for it. <c>CardMoney</c> is what is not in
+/// the wallet, or on its card, although they sent it there.
+/// </summary>
 public sealed record WalletResponse(
-    Guid WalletId, DateTimeOffset OpenedAt, IReadOnlyList<AmountResponse> Balances, AmountResponse MostItMayHold, WalletPersonResponse Person)
+    Guid WalletId,
+    DateTimeOffset OpenedAt,
+    IReadOnlyList<AmountResponse> Balances,
+    AmountResponse MostItMayHold,
+    WalletPersonResponse Person,
+    WalletCardMoneyResponse CardMoney)
 {
-    public static WalletResponse From(WalletView view, DateTimeOffset now)
+    public static WalletResponse From(WalletView view, CardMoneyToTell cardMoney, DateTimeOffset now)
     {
         ArgumentNullException.ThrowIfNull(view);
         return new WalletResponse(
@@ -115,7 +123,23 @@ public sealed record WalletResponse(
             view.Wallet.OpenedAt,
             [.. view.Balances.Select(balance => AmountResponse.From(balance.Amount))],
             AmountResponse.From(view.MostItMayHold),
-            WalletPersonResponse.From(view.Holder, now));
+            WalletPersonResponse.From(view.Holder, now),
+            WalletCardMoneyResponse.From(cardMoney));
+    }
+}
+
+/// <summary>
+/// Money between the wallet and cards that its owner has to be told about. Usually there is none. <c>TopUps</c> are payments by card that have not
+/// ended yet, and the last one also for a day after it ended with nothing in the wallet, unless another card was used since. <c>SendBacks</c> is
+/// what has left the wallet and is not on its card yet.
+/// </summary>
+public sealed record WalletCardMoneyResponse(IReadOnlyList<WalletTopUpResponse> TopUps, IReadOnlyList<WalletSendBackPartResponse> SendBacks)
+{
+    public static WalletCardMoneyResponse From(CardMoneyToTell cardMoney)
+    {
+        ArgumentNullException.ThrowIfNull(cardMoney);
+        return new WalletCardMoneyResponse(
+            [.. cardMoney.TopUps.Select(WalletTopUpResponse.From)], [.. cardMoney.SendBacks.Select(WalletSendBackPartResponse.From)]);
     }
 }
 

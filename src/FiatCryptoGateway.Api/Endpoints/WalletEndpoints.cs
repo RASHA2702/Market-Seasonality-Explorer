@@ -71,20 +71,29 @@ public static class WalletEndpoints
         HttpContext http,
         WalletAccessService access,
         WalletService wallets,
+        WalletCardMoney cards,
         IOptions<WalletAccessOptions> options,
         TimeProvider time,
         CancellationToken cancellationToken)
     {
         var request = await JsonBody.ReadAsync<WalletCodeRequest>(http, cancellationToken);
         var signIn = await access.EnterCodeAsync(request.Ticket, request.Code, cancellationToken);
-        var wallet = await wallets.GetAsync(Guid.Parse(signIn.Identity.Account), cancellationToken);
+        var wallet = await ReadAsync(Guid.Parse(signIn.Identity.Account), wallets, cards, time, cancellationToken);
         return Results.Json(
-            WalletSignedInResponse.From(signIn, options.Value.SessionIdleMinutes, wallet, time.GetUtcNow()), statusCode: StatusCodes.Status201Created);
+            WalletSignedInResponse.From(signIn, options.Value.SessionIdleMinutes, wallet), statusCode: StatusCodes.Status201Created);
     }
 
-    private static async Task<WalletResponse> Get(
-        ClaimsPrincipal user, WalletService wallets, TimeProvider time, CancellationToken cancellationToken) =>
-        WalletResponse.From(await wallets.GetAsync(user.GetWallet().WalletId, cancellationToken), time.GetUtcNow());
+    private static Task<WalletResponse> Get(
+        ClaimsPrincipal user, WalletService wallets, WalletCardMoney cards, TimeProvider time, CancellationToken cancellationToken) =>
+        ReadAsync(user.GetWallet().WalletId, wallets, cards, time, cancellationToken);
+
+    private static async Task<WalletResponse> ReadAsync(
+        Guid walletId, WalletService wallets, WalletCardMoney cards, TimeProvider time, CancellationToken cancellationToken)
+    {
+        // In this order: money that gets into the wallet at this very moment may then be in both, but never in neither.
+        var cardMoney = await cards.ReadAsync(walletId, cancellationToken);
+        return WalletResponse.From(await wallets.GetAsync(walletId, cancellationToken), cardMoney, time.GetUtcNow());
+    }
 
     private static async Task<WalletPersonResponse> SendPapers(
         HttpContext http, WalletPeople people, TimeProvider time, CancellationToken cancellationToken)
