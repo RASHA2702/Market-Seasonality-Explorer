@@ -20,6 +20,8 @@ public sealed partial class WalletPeople(
     /// <summary>How many of the last people who signed up staff see.</summary>
     public const int LatestShown = 50;
 
+    private readonly OneAtATime<Guid> _checks = new();
+
     public async Task<WalletHolder> GetAsync(Guid walletId, CancellationToken cancellationToken) =>
         await store.FindAsync(walletId, cancellationToken) ?? throw new ResourceNotFoundException("Nobody signed up for this wallet.");
 
@@ -36,11 +38,20 @@ public sealed partial class WalletPeople(
     /// The person sends the numbers of their passport and visa. Papers that nobody can be approved with, because they are unknown, the visa
     /// has ended or the person is a child, are refused at once and nothing about them is kept. All others wait for staff.
     /// </summary>
-    public async Task<WalletHolder> SendPapersAsync(
-        Guid walletId, string? passportNumber, string? visaNumber, CancellationToken cancellationToken)
+    public Task<WalletHolder> SendPapersAsync(Guid walletId, string? passportNumber, string? visaNumber, CancellationToken cancellationToken)
     {
         var passport = PapersNumber.ReadPassport(passportNumber);
         var visa = PapersNumber.ReadVisa(visaNumber);
+        return _checks.DoAsync(
+            walletId,
+            "WALLET_BUSY",
+            "A passport and a visa are being checked for this wallet already. Wait a moment, then try again.",
+            () => CheckPapersAsync(walletId, passport, visa, cancellationToken));
+    }
+
+    private async Task<WalletHolder> CheckPapersAsync(
+        Guid walletId, PapersNumber passport, PapersNumber visa, CancellationToken cancellationToken)
+    {
         var asking = await GetAsync(walletId, cancellationToken);
         asking.EnsureCanSendPapers(time.GetUtcNow());
 

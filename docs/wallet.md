@@ -179,6 +179,8 @@ used here as the most one may hold; the lawyer and the issuer decide the real li
 - **What is known about a person** is kept apart from the wallet and its movements: it has to go one day, and they have to stay. It is the address, the name, the nationality
   and the visa's last day, what was found, the last four characters of both numbers, and the verification company's reference. The whole numbers go to the company and are
   written down nowhere. Of the age the gateway learns only that somebody is 18 or older. The person never learns what was found, nor why staff decided as they did.
+- **Asking the verification company.** It is asked before anything is locked, so freezing a wallet never waits for its answer. Each question costs money, so it gets
+  only one at a time about each person, and at most five in 24 hours, not counting those it did not answer.
 - **Staff always decide.** Only somebody who sees the papers and whoever holds them knows that they belong together. Every decision and every freeze by staff needs a reason,
   and is kept with who made it and when. Somebody on a sanctions list, or with a passport that was reported lost, cannot be approved by anybody.
 - **The database holds the same rules** (migrations 040 to 043, in a schema of its own, `wallet`). A balance starts empty and is, when a transaction
@@ -202,6 +204,8 @@ used here as the most one may hold; the lawyer and the issuer decide the real li
 - Nobody is told by mail when staff decide or freeze a wallet: the person sees it in the app.
 - Whoever knows somebody's password can freeze their wallet, and can pause their signing in with wrong codes. A stranger who signs up with somebody's address over and over can
   use up the six codes an hour that address gets for signing up.
+- How often the verification company is asked is limited for each person, not for everybody together, and signing up again is easy. Before a real company is connected, which
+  charges for every question, there has to be a limit for all as well.
 - A visa that was extended can be sent only after the old one has ended. If a visa ends while its papers still wait, staff have to reject them before the person can send newer ones.
   The visa's last day is taken as the end of the stay.
 - Nothing that is known about a person can be erased yet. That needs the lawyer's answer on how long it has to be kept.

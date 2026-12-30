@@ -23,6 +23,8 @@ sends no mail. The app shows what would have been mailed.
   gateway that runs on the restored backup.
 - **Fixed: what a screen reader found in the app in a browser.** Flutter keeps a second, hidden set of the fields for password managers, which were read out without a name.
   The words "Opening the app" stayed on the page after it had opened.
+- **Fixed: checks sent at the same moment.** The verification company gets only one question at a time about each person and about each merchant's business. Requests sent all at once
+  could each reach it before the first counted as a try, whatever the limit for a day.
 - **Known limits:** there is no way back in without the password, nobody is told by mail about a decision or a freeze, closing the app signs out, and nothing known about a
   person can be erased yet. The full list is in [docs/wallet.md](docs/wallet.md#known-limits).
 

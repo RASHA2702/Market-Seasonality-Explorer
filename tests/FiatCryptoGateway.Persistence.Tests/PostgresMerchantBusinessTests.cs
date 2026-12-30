@@ -119,18 +119,24 @@ public sealed class PostgresMerchantBusinessTests(PostgresFixture fixture)
         Assert.Equal(["APPROVED"], await StatusesAsync(id));
     }
 
+    /// <summary>
+    /// An instance asks about one business of a merchant at a time, so each is sent to an instance of its own. The company answers nobody
+    /// before all have asked, so they all come to the database at once.
+    /// </summary>
     [Fact]
-    public async Task OfManySentAtOnceOnTwoInstances_OneIsKept()
+    public async Task OfManySentAtOnceOnSixInstances_OneIsKept()
     {
-        await using var one = fixture.BuildServices(new ManualTimeProvider(Start));
-        await using var two = fixture.BuildServices(new ManualTimeProvider(Start));
-        var id = await OpenMerchantAsync(one);
+        await using var services = fixture.BuildServices(new ManualTimeProvider(Start));
+        var id = await OpenMerchantAsync(services);
+        var company = new CompanyThatWaitsForAll(6);
 
-        var outcomes = await Task.WhenAll(Enumerable.Range(0, 6).Select(number => Task.Run(async () =>
+        var outcomes = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => Task.Run(async () =>
         {
+            await using var instance = fixture.BuildServices(
+                new ManualTimeProvider(Start), configure: services => services.AddSingleton<IBusinessVerifier>(company));
             try
             {
-                return (await Verification(number % 2 == 0 ? one : two).SendAsync(id, SandboxBusinesses.DifferentName, None)).Reference;
+                return (await Verification(instance).SendAsync(id, "AB1234", None)).Reference;
             }
             catch (GatewayRuleException refusal)
             {
@@ -138,7 +144,7 @@ public sealed class PostgresMerchantBusinessTests(PostgresFixture fixture)
             }
         })));
 
-        var kept = await StoredAsync(two, id);
+        var kept = await StoredAsync(services, id);
         Assert.Equal(kept.Business!.Reference, Assert.Single(outcomes, outcome => outcome != "BUSINESS_UNDER_REVIEW"));
         Assert.Equal((2, 2), (kept.Version, kept.History.Count));
         Assert.Equal(["UNDER_REVIEW"], await StatusesAsync(id));
@@ -308,5 +314,23 @@ public sealed class PostgresMerchantBusinessTests(PostgresFixture fixture)
     {
         public Task<BusinessReport?> CheckAsync(BusinessNumber number, string merchantName, CancellationToken cancellationToken) =>
             Task.FromResult<BusinessReport?>(report);
+    }
+
+    private sealed class CompanyThatWaitsForAll(int all) : IBusinessVerifier
+    {
+        private readonly TaskCompletionSource _allAsked = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _asked;
+
+        public async Task<BusinessReport?> CheckAsync(BusinessNumber number, string merchantName, CancellationToken cancellationToken)
+        {
+            var asked = Interlocked.Increment(ref _asked);
+            if (asked == all)
+            {
+                _allAsked.SetResult();
+            }
+
+            await _allAsked.Task.WaitAsync(TimeSpan.FromSeconds(30), cancellationToken);
+            return new BusinessReport("a-company", $"chk_{asked}", "Somebody Else", []);
+        }
     }
 }

@@ -27,13 +27,24 @@ public static class BusinessCheckView
 /// </summary>
 public sealed partial class BusinessVerification(MerchantRegistry registry, IBusinessVerifier verifier, TimeProvider time, ILogger<BusinessVerification> logger)
 {
+    private readonly OneAtATime<string> _checks = new();
+
     /// <summary>
     /// The merchant sends its business. One in the merchant's own name about which nothing is found is verified at once; any other waits
     /// for a reviewer. One the company does not know is refused, and the merchant can send another.
     /// </summary>
-    public async Task<BusinessCheck> SendAsync(string clientId, string? registrationNumber, CancellationToken cancellationToken)
+    public Task<BusinessCheck> SendAsync(string clientId, string? registrationNumber, CancellationToken cancellationToken)
     {
         var number = BusinessNumber.Read(registrationNumber);
+        return _checks.DoAsync(
+            clientId,
+            "BUSINESS_CHECK_UNAVAILABLE",
+            "Your business is being checked already. Wait a moment, then try again.",
+            () => CheckAsync(clientId, number, cancellationToken));
+    }
+
+    private async Task<BusinessCheck> CheckAsync(string clientId, BusinessNumber number, CancellationToken cancellationToken)
+    {
         var asking = await registry.GetAsync(clientId, cancellationToken);
         asking.EnsureCanSendBusiness(time.GetUtcNow());
 

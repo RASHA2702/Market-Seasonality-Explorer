@@ -3,7 +3,9 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using FiatCryptoGateway.Api.Contracts;
+using FiatCryptoGateway.Application.Wallets;
 using FiatCryptoGateway.Domain.Wallets;
+using Microsoft.Extensions.DependencyInjection;
 using static FiatCryptoGateway.Api.Tests.WalletFlows;
 
 namespace FiatCryptoGateway.Api.Tests;
@@ -140,6 +142,28 @@ public sealed class WalletPeopleApiTests(GatewayOfWallets gateway) : IClassFixtu
         Assert.Equal(
             (HttpStatusCode.ServiceUnavailable, "30", "PAPERS_CHECK_UNAVAILABLE"),
             (response.StatusCode, response.Headers.GetValues("Retry-After").Single(), await DisputeFlows.CodeAsync(response)));
+    }
+
+    /// <summary>Or a hundred requests at the same moment would be a hundred questions, whatever the limit for a day.</summary>
+    [Fact]
+    public async Task WhileTheVerificationCompanyLooks_ItIsNotAskedAgainAboutTheSamePerson()
+    {
+        var company = new SlowCompany();
+        using var host = gateway.With(services: services => services.AddSingleton<IPersonVerifier>(company));
+        using var app = host.ClientWith((await host.SignUpForAWalletAsync(NewEmail())).Token);
+        var papers = new { passportNumber = NewPassport(), visaNumber = "VISA00030" };
+        var first = app.PostAsJsonAsync(At(Papers), papers);
+        await company.WasAskedAsync();
+
+        using var second = await app.PostAsJsonAsync(At(Papers), papers);
+        Assert.Equal(
+            (HttpStatusCode.ServiceUnavailable, "1", "WALLET_BUSY"),
+            (second.StatusCode, second.Headers.GetValues("Retry-After").Single(), await DisputeFlows.CodeAsync(second)));
+
+        company.Answer();
+        using var answered = await first;
+        Assert.Equal("PAPERS_NOT_FOUND", await DisputeFlows.CodeAsync(answered));
+        Assert.Equal(1, company.Asked);
     }
 
     [Fact]

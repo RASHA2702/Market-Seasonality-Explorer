@@ -102,6 +102,11 @@ What the gateway does with a partner's failure (built):
 - **A customer who is paying** is told that a charge could not be confirmed. For this, a payment rail answers
   `RailOutcome.Failed` when a payment is started or authenticated, instead of throwing.
 
+**How often it asks.** A partner may charge for each check of a person, a business or an account. The gateway asks about one
+merchant's business at most 10 times in 24 hours, and about one person's passport and visa at most 5 times. It has only one
+question open at a time about each of them. A question that gets no answer is not counted. There is no such limit yet for payout accounts, nor one for
+everybody together. Both are needed before a real partner is connected.
+
 What the adapter has to take care of:
 
 - **No answer does not mean that nothing happened.** The partner may have taken the money, and only its answer was lost.
@@ -131,7 +136,7 @@ What the adapter has to take care of:
 7. Wallet screening and Travel Rule on its transfers; data kept in India (question 9).
 8. Webhooks: events, signature scheme, retries; and a daily settlement report: format, timing, the time zone of
    its day, and whether each line carries the same IDs as the webhooks (reconciliation matches on them).
-9. Fees and minimum or maximum amounts per method.
+9. Fees and minimum or maximum amounts per method, and what each check of a person, a business or an account costs.
 10. A test environment: base URL, test API keys, test webhooks, test networks.
 11. Idempotency keys: for how long one is remembered (a payout can wait days for a person), and what the answer is when it comes
     again with other details, such as another account.

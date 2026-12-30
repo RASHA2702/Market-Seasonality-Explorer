@@ -18,13 +18,14 @@ public sealed class WalletPeopleTests
     private readonly ManualTimeProvider _time = new(TestPeople.At);
     private readonly LogSink _log = new();
     private readonly CountingHolders _store = new(new InMemoryWalletHolderStore(new InMemoryWalletStore(new InMemoryLedgerStore())));
+    private readonly InMemoryOrderLocks _locks = new();
     private readonly WatchedCompany _company;
     private readonly WalletPeople _people;
 
     public WalletPeopleTests()
     {
         _company = new WatchedCompany(new SandboxPersonVerifier(_time));
-        _people = new WalletPeople(_store, _company, new InMemoryOrderLocks(), _time, new CapturingLogger<WalletPeople>(_log));
+        _people = new WalletPeople(_store, _company, _locks, _time, new CapturingLogger<WalletPeople>(_log));
     }
 
     [Fact]
@@ -130,16 +131,42 @@ public sealed class WalletPeopleTests
     }
 
     [Fact]
-    public async Task PapersSentTwiceAtOnce_AreSentOnce()
+    public async Task WhileTheCompanyLooks_ItIsAskedNothingElseAboutThisPerson_AndNobodyWaitsForIt()
     {
         var maya = await SignUpAsync("maya@example.com");
+        var ravi = await SignUpAsync("ravi@example.com");
+        var answer = new TaskCompletionSource();
+        _company.WhileAsked = () => answer.Task;
+        var first = _people.SendPapersAsync(maya, "TEST12340", Visa, None);
+
+        for (var time = 1; time <= 20; time++)
+        {
+            await AssertRefusedAsync("WALLET_BUSY", () => _people.SendPapersAsync(maya, Passport, Visa, None).WaitAsync(TimeSpan.FromSeconds(10)));
+        }
+
+        Assert.Single(_company.Asked);
+        await _people.FreezeAsync(maya, None).WaitAsync(TimeSpan.FromSeconds(10));
+        _company.WhileAsked = null;
+        await _people.SendPapersAsync(ravi, "TEST12342", Visa, None);
+
+        answer.SetResult();
+        await AssertRefusedAsync("PAPERS_NOT_FOUND", () => first);
+        Assert.Equal("XXXX2341", (await _people.SendPapersAsync(maya, Passport, Visa, None)).LatestPapers!.Passport);
+        Assert.Equal(3, _company.Asked.Count);
+    }
+
+    [Fact]
+    public async Task PapersSentTwiceAtOnce_ToTwoCopiesOfTheGateway_AreSentOnce()
+    {
+        var maya = await SignUpAsync("maya@example.com");
+        var elsewhere = new WalletPeople(_store, _company, _locks, _time, new CapturingLogger<WalletPeople>(_log));
         var first = true;
         _company.WhileAsked = async () =>
         {
             if (first)
             {
                 first = false;
-                await _people.SendPapersAsync(maya, "TEST12342", Visa, None);
+                await elsewhere.SendPapersAsync(maya, "TEST12342", Visa, None);
             }
         };
 

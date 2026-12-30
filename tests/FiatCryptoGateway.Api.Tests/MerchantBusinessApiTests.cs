@@ -1,7 +1,10 @@
 using System.Net;
 using System.Net.Http.Json;
 using FiatCryptoGateway.Api.Contracts;
+using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Sandbox;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace FiatCryptoGateway.Api.Tests;
 
@@ -195,6 +198,28 @@ public sealed class MerchantBusinessApiTests(GatewayApiFactory factory) : IClass
         Assert.Null((await merchant.GetFromJsonAsync<OwnMerchantResponse>(Account))!.Business);
         var history = (await KeptMerchants.Registry(factory).GetAsync(kept.Id, CancellationToken.None)).History;
         Assert.Equal(["Opened", "KeyCreated", "Invited", "SignInSet", "BusinessNotFound"], history.Select(action => action.Kind.ToString()));
+    }
+
+    /// <summary>Or a hundred requests at the same moment would be a hundred questions, whatever the limit for a day.</summary>
+    [Fact]
+    public async Task WhileTheVerificationCompanyLooks_ItIsNotAskedAgainAboutTheSameMerchant()
+    {
+        var company = new SlowCompany();
+        using var host = factory.WithWebHostBuilder(
+            builder => builder.ConfigureTestServices(services => services.AddSingleton<IBusinessVerifier>(company)));
+        using var merchant = await KeptMerchantSignIns.SignedInAsync(host, await KeptMerchants.OpenAsync(host));
+        var first = SendAsync(merchant, SandboxBusinesses.Clean);
+        await company.WasAskedAsync();
+
+        using var second = await SendAsync(merchant, SandboxBusinesses.Clean);
+        Assert.Equal(
+            (HttpStatusCode.ServiceUnavailable, "BUSINESS_CHECK_UNAVAILABLE", "30"),
+            (second.StatusCode, await DisputeFlows.CodeAsync(second), second.Headers.RetryAfter!.ToString()));
+
+        company.Answer();
+        using var answered = await first;
+        Assert.Equal("BUSINESS_NOT_FOUND", await DisputeFlows.CodeAsync(answered));
+        Assert.Equal(1, company.Asked);
     }
 
     /// <summary>Nothing the merchant can read has any of this in it.</summary>

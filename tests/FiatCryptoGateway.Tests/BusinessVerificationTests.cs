@@ -173,17 +173,46 @@ public sealed class BusinessVerificationTests
     }
 
     [Fact]
-    public async Task OfTwoSentAtOnce_OneIsKept()
+    public async Task WhileTheCompanyLooks_ItIsAskedNothingElseAboutThisMerchant()
+    {
+        using var answer = new ManualResetEventSlim();
+        var company = new Company((number, _) =>
+        {
+            Assert.True(number.Value != "AB1111" || answer.Wait(TimeSpan.FromSeconds(30)));
+            return null;
+        });
+        var verification = await OpenAcmeAsync(company);
+        await Registry().OpenAsync("globex-tea", "Globex Tea", MerchantFeeTerms.None, MerchantScheduleTerms.None, "asha", Why, None);
+        var first = verification.SendAsync(Acme, "AB1111", None);
+
+        for (var time = 1; time <= 20; time++)
+        {
+            Assert.Equal("BUSINESS_CHECK_UNAVAILABLE", await RefusedAsync(() => verification.SendAsync(Acme, "AB2222", None)));
+        }
+
+        Assert.Equal("BUSINESS_NOT_FOUND", await RefusedAsync(() => verification.SendAsync("globex-tea", "AB3333", None)));
+        Assert.Equal(2, company.Asked);
+        answer.Set();
+        Assert.Equal("BUSINESS_NOT_FOUND", await RefusedAsync(() => first));
+        Assert.Equal("BUSINESS_NOT_FOUND", await RefusedAsync(() => verification.SendAsync(Acme, "AB2222", None)));
+        Assert.Equal(3, company.Asked);
+        Assert.Empty(_log.Lines);
+    }
+
+    [Fact]
+    public async Task OfTwoSentAtOnce_ToTwoCopiesOfTheGateway_OneIsKept()
     {
         using var bothAsked = new Barrier(2);
-        var verification = await OpenAcmeAsync(new Company((number, _) =>
+        var company = new Company((number, _) =>
         {
             Assert.True(bothAsked.SignalAndWait(TimeSpan.FromSeconds(30)));
             return new BusinessReport("a-company", number.Value, "Globex Tea", []);
-        }));
+        });
+        var (here, elsewhere) = (await OpenAcmeAsync(company), Verification(company));
 
-        var outcomes = await Task.WhenAll(new[] { "AB1111", "AB2222" }.Select(number => Task.Run(async () =>
+        var outcomes = await Task.WhenAll(new[] { (here, "AB1111"), (elsewhere, "AB2222") }.Select(sent => Task.Run(async () =>
         {
+            var (verification, number) = sent;
             try
             {
                 return (await verification.SendAsync(Acme, number, None)).Reference;
@@ -244,10 +273,12 @@ public sealed class BusinessVerificationTests
 
     private async Task<BusinessVerification> OpenAcmeAsync(IBusinessVerifier? company = null)
     {
-        var registry = Registry();
-        await registry.OpenAsync(Acme, "Acme Books", MerchantFeeTerms.None, MerchantScheduleTerms.None, "asha", Why, None);
-        return new BusinessVerification(registry, company ?? new SandboxBusinessVerifier(), _time, new CapturingLogger<BusinessVerification>(_log));
+        await Registry().OpenAsync(Acme, "Acme Books", MerchantFeeTerms.None, MerchantScheduleTerms.None, "asha", Why, None);
+        return Verification(company ?? new SandboxBusinessVerifier());
     }
+
+    private BusinessVerification Verification(IBusinessVerifier company) =>
+        new(Registry(), company, _time, new CapturingLogger<BusinessVerification>(_log));
 
     private readonly InMemoryOrderLocks _locks = new();
 

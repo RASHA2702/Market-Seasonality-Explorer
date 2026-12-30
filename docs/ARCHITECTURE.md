@@ -630,7 +630,9 @@ and keeps what comes of it on the merchant.
   after the page was loaded.
 - **Asking comes first, then the lock.** The company is asked before the merchant is locked, so that a slow answer holds nobody up. The
   rules (none waiting, none verified, 10 tries in 24 hours) are checked before asking, so that it is not asked for nothing, and again when
-  the answer is saved. No answer means that nothing is kept, and a 503.
+  the answer is saved. No answer means that nothing is kept, and a 503. Each copy of the gateway asks about one number at a time for each
+  merchant (`OneAtATime`): numbers sent all at the same moment would otherwise all be asked about before the first counts as a try. A
+  second one gets the same 503. The passports and visas of people with wallets are asked about in the same way.
 - **The gate.** `Merchant.Activate`, `Resume` and a higher tier need an approved business; an approval can be taken back only when the
   merchant is not active and on the standard tier. The database has both rules (migrations 037 and 038). Taking an approval back reads the
   merchant's row under a shared lock, and a change of the merchant locks that row, so of two such changes at once the later one waits,
