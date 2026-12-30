@@ -15,7 +15,7 @@ class Welcome extends StatelessWidget {
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final (heading, explained) = switch (model.signedOut) {
-      null => ('Rupees for your trip to India', 'Sign up as somebody you make up, add test money and pay test shops with it.'),
+      null => ('Rupees for your trip to India', 'Sign up as somebody you make up, add money with a test card and pay test shops with it.'),
       SignedOut.over => (
         'You were signed out',
         'That happens when nobody has used the app for a while, and when a wallet is frozen. What is in your wallet is still there.',
@@ -52,7 +52,7 @@ class BeforeSigningIn extends StatelessWidget {
   const BeforeSigningIn({required this.model, super.key});
 
   static const _facts = [
-    'The money is made up, and so are the shops.',
+    'The money is made up, and so are the cards and the shops.',
     'Make up the address and the passport too. Real ones are not taken.',
     'Closing the app signs you out. Your wallet stays, and you can sign in to it again.',
   ];

@@ -12,6 +12,12 @@ final class Money implements Comparable<Money> {
     return Money(asset, int.parse('${parts.group(1)}$fraction'), decimals: fraction.length);
   }
 
+  /// Reads an amount as it stands in an answer of the gateway: `{"asset": "INR", "amount": "4519.50"}`.
+  factory Money.read(Object? answer) {
+    final fields = answer! as Map<String, dynamic>;
+    return Money.fromGateway(fields['asset'] as String, fields['amount'] as String);
+  }
+
   /// Reads what a person typed: `1500`, `₹1,500.5` or `1,50,000`. Null for anything that could be meant in two ways, such as `12,50`.
   static Money? tryRead(String text, {required Money like}) {
     final typed = text.trim().replaceFirst(RegExp(r'^₹\s*'), '');

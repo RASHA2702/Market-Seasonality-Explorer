@@ -135,21 +135,18 @@ void main() {
     );
   });
 
-  test('Adding and paying send the amount as text, so that nothing rounds it, with the key and the token', () async {
+  test('A payment sends the amount as text, so that nothing rounds it, with the key and the token', () async {
     final token = await gateway.tokenForMaya();
+    gateway.moveElsewhere(10000010);
 
-    final added = await gateway.api.addMoney(token, const Money(Money.rupee, 10000010), key: 'one');
-    final paid = await gateway.api.pay(token, 'Asha’s Tea Stall', const Money(Money.rupee, 2050), key: 'two');
+    final paid = await gateway.api.pay(token, 'Asha’s Tea Stall', const Money(Money.rupee, 2050), key: 'one');
 
-    final [adding, paying] = gateway.asked;
-    expect(adding.body, '{"amount":"100000.10"}');
+    final paying = gateway.asked.single;
+    expect('${paying.method} ${paying.url.path}', 'POST /v1/sandbox/wallet/payments');
     expect(jsonDecode(paying.body), {'shop': 'Asha’s Tea Stall', 'amount': '20.50'});
-    for (final (request, key) in [(adding, 'one'), (paying, 'two')]) {
-      expect(request.headers['Authorization'], 'Bearer token 1');
-      expect(request.headers['Idempotency-Key'], key);
-      expect(request.headers['Content-Type'], startsWith('application/json'));
-    }
-    expect((added.number, added.kind, '${added.amount}', added.description), (1, MovementKind.added, '₹1,00,000.10', 'Test money'));
+    expect(paying.headers['Authorization'], 'Bearer token 1');
+    expect(paying.headers['Idempotency-Key'], 'one');
+    expect(paying.headers['Content-Type'], startsWith('application/json'));
     expect((paid.number, paid.kind, '${paid.amount}', paid.description), (2, MovementKind.paid, '₹20.50', 'Asha’s Tea Stall'));
     expect(paid.at, DateTime.utc(2026, 12, 28, 9, 2));
     expect('${(await gateway.api.wallet(token)).balance}', '₹99,979.60');
@@ -202,34 +199,44 @@ void main() {
     );
     gateway.answerOnceWith = PretendGateway.refusal('WALLET_BUSY', 503);
     await expectLater(
-      gateway.api.addMoney(token, five, key: 'two'),
+      gateway.api.pay(token, 'Asha’s Tea Stall', five, key: 'two'),
       throwsA(isA<Refused>().having((refused) => refused.code, 'code', 'WALLET_BUSY')),
     );
   });
 
-  test('Only a refusal by the wallet’s own rules says that an earlier try was not done either', () {
-    const rules = {'NOT_ENOUGH_MONEY', 'WALLET_FULL', 'WALLET_FROZEN', 'PAPERS_NOT_APPROVED', 'VISA_OVER'};
-    final settle = {
-      for (final code in [...rules, 'WALLET_BUSY', 'TOO_MANY_REQUESTS', 'INVALID_AMOUNT', ''])
-        if (Refused(code).settlesEarlierTries) code,
+  test('What a refusal means for an earlier try, for the offer, and for trying the same again', () {
+    const rules = {'NOT_ENOUGH_MONEY', 'WALLET_FULL', 'MONTHLY_LIMIT', 'WALLET_FROZEN', 'PAPERS_NOT_APPROVED', 'VISA_OVER'};
+    const aboutTheCard = {'INVALID_CARD_NUMBER', 'INVALID_EXPIRY', 'INVALID_SECURITY_CODE', 'TEST_CARDS_ONLY', 'CARD_COUNTRY_NOT_ACCEPTED'};
+    const aboutOtherCards = {'TOP_UP_IN_PROGRESS', 'TOO_MANY_CARD_TRIES'};
+    const aboutTheOffer = {'OFFER_OVER', 'NOT_FOUND'};
+    const passing = {'WALLET_BUSY', 'TOO_MANY_REQUESTS', 'PRICE_STALE'};
+    final all = [...rules, ...aboutTheCard, ...aboutOtherCards, ...aboutTheOffer, ...passing, 'INVALID_AMOUNT', ''].map(Refused.new);
+    Set<String> those(bool Function(Refused) which) => {
+      for (final refused in all)
+        if (which(refused)) refused.code,
     };
-    expect(settle, rules);
+
+    expect(those((refused) => refused.settlesEarlierTries), {...rules, ...aboutTheCard, ...aboutOtherCards, ...aboutTheOffer});
+    expect(those((refused) => refused.isAboutTheOffer), aboutTheOffer);
+    expect(those((refused) => refused.mayPass), passing);
+    expect([const NoAnswer().mayPass, const SessionOver().mayPass], [true, false]);
   });
 
   test('Without an answer that can be understood, the app does not claim to know what happened', () async {
     final token = await gateway.tokenForMaya();
-    const added = {
+    Future<Movement> pay() => gateway.api.pay(token, 'Asha’s Tea Stall', five, key: 'one');
+    const paid = {
       'movementId': 'a',
       'number': 1,
-      'kind': 'MoneyAdded',
+      'kind': 'Payment',
       'asset': 'INR',
       'amount': '5.00',
       'balanceAfter': '5.00',
-      'description': 'Test money',
+      'description': 'Asha’s Tea Stall',
       'at': '2026-12-28T09:02:00Z',
     };
-    gateway.answerOnceWith = PretendGateway.json(added, 201);
-    expect((await gateway.api.addMoney(token, five, key: 'one')).amount, five, reason: 'this one can be understood');
+    gateway.answerOnceWith = PretendGateway.json(paid, 201);
+    expect((await pay()).amount, five, reason: 'this one can be understood');
     final noAnswers = [
       http.Response('<html>502 Bad Gateway</html>', 502),
       http.Response('<html>403 Forbidden</html>', 403),
@@ -242,27 +249,25 @@ void main() {
       http.Response('[]', 200),
       http.Response('', 200),
       http.Response('{"number":1}', 201),
-      PretendGateway.json(added, 302),
-      PretendGateway.json({...added, 'kind': 'Gift'}, 201),
-      PretendGateway.json({...added, 'amount': '5,00'}, 201),
+      PretendGateway.json(paid, 302),
+      PretendGateway.json({...paid, 'kind': 'Gift'}, 201),
+      PretendGateway.json({...paid, 'amount': '5,00'}, 201),
     ];
     for (final answer in noAnswers) {
       gateway.answerOnceWith = answer;
-      await expectLater(
-        gateway.api.addMoney(token, five, key: 'one'),
-        throwsA(isA<NoAnswer>()),
-        reason: '${answer.statusCode} ${answer.body}',
-      );
+      await expectLater(pay(), throwsA(isA<NoAnswer>()), reason: '${answer.statusCode} ${answer.body}');
     }
 
     const person = {'email': 'maya@example.com', 'status': 'Approved'};
     const balances = [
       {'asset': 'INR', 'amount': '5.00'},
     ];
-    http.Response wallet({Object? balances = balances, Object? person = person}) => PretendGateway.json({
+    const cardMoney = {'topUps': <Object>[], 'sendBacks': <Object>[]};
+    http.Response wallet({Object? balances = balances, Object? person = person, Object? cardMoney = cardMoney}) => PretendGateway.json({
       'balances': balances,
       'mostItMayHold': {'asset': 'INR', 'amount': '200000.00'},
       'person': person,
+      'cardMoney': cardMoney,
     });
     gateway.answerOnceWith = wallet();
     expect((await gateway.api.wallet(token)).balance, five, reason: 'this one can be understood');
@@ -275,6 +280,14 @@ void main() {
       wallet(person: {...person, 'email': null}),
       wallet(person: {...person, 'status': 'Resting'}), // a gateway that is newer than the app
       wallet(person: {...person, 'visaUntil': 'soon'}),
+      wallet(cardMoney: null), // nobody would hear of money that is on its way
+      wallet(cardMoney: {...cardMoney, 'topUps': null}),
+      wallet(
+        cardMoney: {
+          ...cardMoney,
+          'sendBacks': [<String, Object?>{}],
+        },
+      ),
     ]) {
       gateway.answerOnceWith = answer;
       await expectLater(gateway.api.wallet(token), throwsA(isA<NoAnswer>()), reason: answer.body);
@@ -294,18 +307,5 @@ void main() {
       await expectLater(silent.wallet('token 1'), throwsA(isA<NoAnswer>()));
     }
     expect(WalletApi(Uri.parse('https://gateway.example/'), http.Client()).patience, const Duration(seconds: 20));
-  });
-
-  test('What still fits in is never less than nothing, even if the limit was lowered', () {
-    const most = Money(Money.rupee, 1000);
-    Wallet holding(int units) => Wallet(
-      person: const Person(email: 'maya@example.com'),
-      balance: Money(Money.rupee, units),
-      mostItMayHold: most,
-    );
-
-    expect(holding(400).room, const Money(Money.rupee, 600));
-    expect(holding(1000).room, const Money(Money.rupee, 0));
-    expect(holding(1500).room, const Money(Money.rupee, 0));
   });
 }

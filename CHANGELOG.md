@@ -4,12 +4,15 @@
 
 - **The gateway can add money by card** ([docs/wallet.md](docs/wallet.md)), with foreign test cards only. A person asks what it costs and sees the exchange rate, the fee, the
   tax on it and what the card will be charged, which holds for ten minutes. Then they give the card, and the bank's code if it wants one. Cards from India are refused, as is
-  more than ₹2,00,000 in a month. The app gets its screens for this next.
+  more than ₹2,00,000 in a month.
 - **Money is never lost on the way.** It is taken from the card only if it may go into the wallet at that moment. If that changes just then, all of it goes back to the card.
   What stops halfway is finished by a sweep, and the books name the money that is neither here nor there.
 - **What is left can go back to the cards it came from,** also after the visa has ended. A person asks what each card gets and at which rate, and agrees to all of it or to nothing.
   It leaves the wallet at once and is then given to the cards; what a network does not take at first is tried again until it does. No card gets more than it paid. There is no fee
-  for this, but the one for adding the money is not given back, and the rate has a margin both ways: adding ₹5,000 and sending it straight back costs about 4%. Only in the API so far.
+  for this, but the one for adding the money is not given back, and the rate has a margin both ways: adding ₹5,000 and sending it straight back costs about 4%.
+- **The app has pages for both.** "Add money" shows what the card pays, the fee, the tax and the rate before it asks for a card, and lets another card pay when a bank says no.
+  "Send back what is left" shows what each card gets. The wallet's page says what is still on its way, also when the app was closed in between: `GET /v1/wallet` has it as `cardMoney`.
+  When no answer comes, the app says that it does not know, and asks about the same payment again, never for a second one. The button that added test money is gone.
 - **Staff see card money, and are told when it is stuck.** The reviewer console shows what a person did with cards: the rate, the fee, where it stands, and what the app told them. A
   new list has the money that has left one side and not arrived at the other. An email reports what has waited 30 minutes to go in, or 60 to go back, and the page marks it.
 - **Migrations 044 and 045.** The database holds the same rules: one top-up at a time for each wallet, what was agreed to never changes, nothing counts as added or sent back without

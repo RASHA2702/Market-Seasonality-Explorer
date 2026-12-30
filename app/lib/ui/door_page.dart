@@ -103,59 +103,65 @@ class _DoorPageState extends State<DoorPage> {
   @override
   Widget build(BuildContext context) => Frame(
     field: _What(widget.door),
-    page: FormBox(
-      children: [
-        TextField(
-          controller: _address,
-          enabled: !_sending,
-          autofocus: Frame.isWide(context) && widget.address.isEmpty,
-          keyboardType: TextInputType.emailAddress,
-          textInputAction: TextInputAction.next,
-          autocorrect: false,
-          enableSuggestions: false,
-          autofillHints: const [AutofillHints.email],
-          inputFormatters: [LengthLimitingTextInputFormatter(254)],
-          decoration: InputDecoration(
-            labelText: 'Email address',
-            helperText: _isNew ? 'Make one up that ends in @example.com.' : null,
-            errorText: _wrongAddress,
-          ),
-          onChanged: (_) => setState(() => _wrongAddress = null),
-        ),
-        const SizedBox(height: 20),
-        TextField(
-          controller: _password,
-          enabled: !_sending,
-          obscureText: !_passwordIsShown,
-          textInputAction: TextInputAction.done,
-          autocorrect: false,
-          enableSuggestions: false,
-          autofillHints: [_isNew ? AutofillHints.newPassword : AutofillHints.password],
-          inputFormatters: [LengthLimitingTextInputFormatter(128)],
-          decoration: InputDecoration(
-            labelText: 'Password',
-            helperText: _isNew ? '12 characters or more, and not one you use anywhere else.' : null,
-            errorText: _wrongPassword,
-            suffixIcon: TextButton(
-              onPressed: () => setState(() => _passwordIsShown = !_passwordIsShown),
-              child: Text(_passwordIsShown ? 'Hide' : 'Show', semanticsLabel: _passwordIsShown ? 'Hide the password' : 'Show the password'),
+    // So that a browser or a phone keeps address and password together, and can offer them.
+    page: AutofillGroup(
+      child: FormBox(
+        children: [
+          TextField(
+            controller: _address,
+            enabled: !_sending,
+            autofocus: Frame.isWide(context) && widget.address.isEmpty,
+            keyboardType: TextInputType.emailAddress,
+            textInputAction: TextInputAction.next,
+            autocorrect: false,
+            enableSuggestions: false,
+            autofillHints: const [AutofillHints.email],
+            inputFormatters: [LengthLimitingTextInputFormatter(254)],
+            decoration: InputDecoration(
+              labelText: 'Email address',
+              helperText: _isNew ? 'Make one up that ends in @example.com.' : null,
+              errorText: _wrongAddress,
             ),
+            onChanged: (_) => setState(() => _wrongAddress = null),
           ),
-          onChanged: (_) => setState(() => _wrongPassword = null),
-          onSubmitted: (_) => _send(),
-        ),
-        const SizedBox(height: 24),
-        if (_wrong case final wrong?) ...[Wrong(wrong), const SizedBox(height: 16)],
-        FilledButton(
-          onPressed: _sending ? null : _send,
-          child: Text(switch (widget.door) {
-            Door.freeze => _sending ? 'Freezing…' : 'Freeze my wallet',
-            _ => _sending ? 'Sending…' : 'Send me a code',
-          }, textAlign: TextAlign.center),
-        ),
-        const SizedBox(height: 8),
-        TextButton(onPressed: () => leave(context), child: const Text('Back')),
-      ],
+          const SizedBox(height: 20),
+          TextField(
+            controller: _password,
+            enabled: !_sending,
+            obscureText: !_passwordIsShown,
+            textInputAction: TextInputAction.done,
+            autocorrect: false,
+            enableSuggestions: false,
+            autofillHints: [_isNew ? AutofillHints.newPassword : AutofillHints.password],
+            inputFormatters: [LengthLimitingTextInputFormatter(128)],
+            decoration: InputDecoration(
+              labelText: 'Password',
+              helperText: _isNew ? '12 characters or more, and not one you use anywhere else.' : null,
+              errorText: _wrongPassword,
+              suffixIcon: TextButton(
+                onPressed: () => setState(() => _passwordIsShown = !_passwordIsShown),
+                child: Text(
+                  _passwordIsShown ? 'Hide' : 'Show',
+                  semanticsLabel: _passwordIsShown ? 'Hide the password' : 'Show the password',
+                ),
+              ),
+            ),
+            onChanged: (_) => setState(() => _wrongPassword = null),
+            onSubmitted: (_) => _send(),
+          ),
+          const SizedBox(height: 24),
+          if (_wrong case final wrong?) ...[Wrong(wrong), const SizedBox(height: 16)],
+          FilledButton(
+            onPressed: _sending ? null : _send,
+            child: Text(switch (widget.door) {
+              Door.freeze => _sending ? 'Freezing…' : 'Freeze my wallet',
+              _ => _sending ? 'Sending…' : 'Send me a code',
+            }, textAlign: TextAlign.center),
+          ),
+          const SizedBox(height: 8),
+          TextButton(onPressed: () => leave(context), child: const Text('Back')),
+        ],
+      ),
     ),
   );
 }
@@ -167,7 +173,6 @@ class _What extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
     final (heading, explained) = switch (door) {
       Door.signUp => ('Sign up', 'We mail a code to your address. Your wallet opens with it, so nobody else can open one in your name.'),
       Door.signIn => ('Sign in', 'After this we mail a code to your address, so nobody gets in who only knows your password.'),
@@ -176,13 +181,6 @@ class _What extends StatelessWidget {
         'No money goes in or out from then on, and everybody who is signed in is signed out. You can unfreeze it once you sign in again.',
       ),
     };
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Heading(heading, style: text.headlineMedium),
-        const SizedBox(height: 12),
-        Text(explained, style: text.bodyLarge),
-      ],
-    );
+    return PageHead(heading, explained);
   }
 }

@@ -65,8 +65,8 @@ stand-in for the gateway that keeps its rules (`test/pretend_gateway.dart`). The
 
 | Folder | What is in it |
 |---|---|
-| `lib/data/` | What the app knows: amounts, the wallet and whose it is, and how to ask the gateway. Nothing here draws anything. |
-| `lib/ui/` | What a person sees: signing up and in, the wallet, the page for a passport and a visa, the sheet that adds money or pays, the list, and the look. |
+| `lib/data/` | What the app knows: amounts, the wallet and whose it is, payments by card, and how to ask the gateway. Nothing here draws anything. |
+| `lib/ui/` | What a person sees: signing up and in, the wallet, the pages for a passport and a visa, for adding money with a card and for sending it back, the sheet that pays a shop, the list, and the look. |
 | `web/`, `linux/` | What a browser and Linux need around the app. `web/page.js` hides from screen readers and the keyboard what Flutter keeps on the page for password managers. |
 | `fonts/` | [Anek Latin](https://github.com/EkType/Anek) by Ek Type, Mumbai, under the SIL Open Font License (`fonts/OFL.txt`), unchanged. |
 
@@ -74,11 +74,14 @@ stand-in for the gateway that keeps its rules (`test/pretend_gateway.dart`). The
 - **Amounts are whole numbers of the smallest unit** (paise), and go to the gateway as text. No amount is ever a floating-point number.
 - **It never guesses.** If no answer comes to a payment, the app says that it does not know, and lets a person only try the same payment again.
   That has the same `Idempotency-Key`, so it is made once. Whoever closes the sheet instead can pay again only after the app has read the wallet
-  and so shows what became of the first payment.
+  and so shows what became of the first payment. Adding money with a card and sending it back are offers first, and the gateway knows each by its ID. So
+  asking once more is always about the same one, and no other card can be entered before it is known what became of the first.
 - **What opens the wallet stays in memory.** It is gone when the app is closed, and no file or browser storage holds it. After 30 minutes in which nobody
   touched or typed anything the app signs out by itself, and forgets what was in the wallet.
-- **Only made-up people can use it.** An address that could be somebody's, and a passport or a visa that is not a test one, are refused in the app before they are
-  sent anywhere (`lib/data/test_people.dart`). The gateway's sandbox refuses them too.
+- **Only made-up people can use it.** An address that could be somebody's, a passport or a visa that is not a test one, and a card that is not on the list of test cards
+  are refused in the app before they are sent anywhere (`lib/data/test_people.dart`, `lib/data/card_details.dart`). The gateway's sandbox refuses them too.
+- **What is typed about a card** goes to the gateway and nowhere else, and is gone with the page that asked for it. The fields tell the browser neither to keep it nor to
+  offer a real card, and so do those for an amount, a passport and a visa.
 - **It asks nobody but the gateway.** The font is part of the app, and nothing is loaded from or reported to anybody else.
 - **Everybody can use it:** with a keyboard, with a screen reader, with letters twice as large, on a phone 320 points wide, and without movement
   if the device asks for that.

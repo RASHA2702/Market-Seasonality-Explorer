@@ -110,7 +110,11 @@ class _CodePageState extends State<CodePage> {
 
   @override
   Widget build(BuildContext context) => Frame(
-    field: _WhereItWent(_sent, isAnother: _isAnother),
+    field: PageHead(
+      'Enter the code',
+      'We sent ${_isAnother ? 'another mail' : 'a mail'} to ${_sent.sentTo}. The code in it works until ${sayTime(context, _sent.worksUntil)}.',
+      isNews: _isAnother, // the first one is read with the page
+    ),
     page: FormBox(
       children: [
         if (_sent.testMail case final mail?) ...[_TestMail(subject: mail.subject, text: mail.text), const SizedBox(height: 24)],
@@ -143,37 +147,6 @@ class _CodePageState extends State<CodePage> {
       ],
     ),
   );
-}
-
-class _WhereItWent extends StatelessWidget {
-  const _WhereItWent(this.sent, {required this.isAnother});
-
-  final CodeSent sent;
-  final bool isAnother;
-
-  @override
-  Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
-    final until = MaterialLocalizations.of(context).formatTimeOfDay(
-      TimeOfDay.fromDateTime(sent.worksUntil.toLocal()),
-      alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
-    );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Heading('Enter the code', style: text.headlineMedium),
-        const SizedBox(height: 12),
-        Semantics(
-          container: true,
-          liveRegion: isAnother, // the first one is read with the page
-          child: Text(
-            'We sent ${isAnother ? 'another mail' : 'a mail'} to ${sent.sentTo}. The code in it works until $until.',
-            style: text.bodyLarge,
-          ),
-        ),
-      ],
-    );
-  }
 }
 
 /// What would have been mailed. The sandbox sends no mail, so it is shown here.

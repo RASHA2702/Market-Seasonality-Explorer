@@ -17,10 +17,15 @@ namespace FiatCryptoGateway.Browser.Tests;
 /// </summary>
 public sealed class WalletAppTests(GatewayInChrome chrome) : IClassFixture<GatewayInChrome>
 {
+    // Cards to try, as SandboxTestInstruments has them.
+    private const string FromTheUnitedStates = "4000008400000001";
+    private const string FromGermanyWithACode = "4000002760003184";
+    private const string FromTheUnitedKingdomWithTooLittleMoney = "4000008260003178";
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)] // as on a phone that is a few years old: the app is then made of other files
-    public Task AVisitor_SignsUp_ShowsTheirPapersToStaff_AddsTestMoney_AndPaysAShop(bool webAssembly) => VisitAsync(webAssembly, async it =>
+    public Task AVisitor_SignsUp_IsApproved_AddsMoneyWithACard_PaysAShop_AndSendsBackWhatIsLeft(bool webAssembly) => VisitAsync(webAssembly, async it =>
     {
         var email = WalletFlows.NewEmail();
         await it.PressAsync("Sign up");
@@ -33,35 +38,85 @@ public sealed class WalletAppTests(GatewayInChrome chrome) : IClassFixture<Gatew
         await chrome.Host.DecideAsync((await it.WalletAsync()).WalletId, "approve");
         await it.PressAsync("Check again");
 
-        await it.PressAsync("Add test money");
-        await it.TypeAsync("Amount", "1,50,000");
-        await it.PressAsync("Add ₹1,50,000.00");
+        await it.SeeWhatItCostsAsync("5000");
+        await it.ReadsAsync("That is all we charge.");
+        await it.PayByCardAsync(FromGermanyWithACode, "USD 61.01");
+        await it.TypeAtTheCursorAsync("Code from your bank", "123456");
+        await it.PressAsync("Confirm");
         await it.PressAsync("Pay a test shop");
+        await Expect(it.At("form")).ToHaveCountAsync(0); // the browser keeps the code no longer than it is needed
         await it.PressAsync("Pay ₹20.00");
-
-        await it.ReadsAsync("₹1,49,980.00");
+        await it.ReadsAsync("₹4,980.00");
         await it.ReadsAsync($"You are signed in as {email}.");
-        await it.HasAsync("149980.00", "20.00", "150000.00");
+        await it.HasAsync("4980.00", "20.00", "5000.00");
+
+        await it.PressAsync("Send back what is left");
+        await it.ReadsAsync("USD 58.18");
+        await it.PressAsync("Send ₹4,980.00 back");
+        await it.ReadsAsync("Back to Visa ending in 3184");
+        await it.HasAsync("0.00", "4980.00", "20.00", "5000.00");
         Assert.Equal(webAssembly, it.Files.Contains("/wallet/main.dart.wasm"));
         Assert.Equal(!webAssembly, it.Files.Contains("/wallet/main.dart.js"));
     });
 
     [Fact]
-    public Task APaymentWhoseAnswerGotLost_IsMadeOnce() => VisitAsync(webAssembly: true, async it =>
+    public Task WhenAnswersGetLost_TheSameIsAskedAgain_AndMoneyMovesOnce() => VisitAsync(webAssembly: true, async it =>
     {
         await it.SignInAsync(await ApprovedAsync());
-        await it.PressAsync("Add test money");
-        await it.TypeAsync("Amount", "500");
-        await it.PressAsync("Add ₹500.00");
+        await it.SeeWhatItCostsAsync("5000");
+        await it.LoseNextAnswerAsync("/v1/wallet/top-ups/");
+        await it.PayByCardAsync(FromTheUnitedStates, "USD 61.01");
+        await it.ReadsAsync("it cannot be charged twice");
+        await it.PressAsync("Try again");
         await it.PressAsync("Pay a test shop");
         await it.LoseNextAnswerAsync("/v1/sandbox/wallet/payments");
         await it.PressAsync("Pay ₹20.00");
-
         await it.PressAsync("Try again");
+        await it.ReadsAsync("₹4,980.00");
+        await it.PressAsync("Send back what is left");
+        await it.LoseNextAnswerAsync("/v1/wallet/send-backs/");
+        await it.PressAsync("Send ₹4,980.00 back");
+        await it.ReadsAsync("it cannot be sent twice");
+        await it.PressAsync("Try again");
+        await it.ReadsAsync("Back to Visa ending in 0001");
 
-        await it.ReadsAsync("₹480.00");
-        await it.HasAsync("480.00", "20.00", "500.00");
-        Assert.Equal(2, it.Asked.Count(asked => asked == "POST /v1/sandbox/wallet/payments"));
+        await it.HasAsync("0.00", "4980.00", "20.00", "5000.00");
+        Assert.Equal(
+            [2, 2, 2],
+            new[] { "/card", "/payments", "/confirm" }.Select(end => it.Asked.Count(asked => asked.EndsWith(end, StringComparison.Ordinal))));
+    });
+
+    [Fact]
+    public Task WhenTheBankSaysNo_TheAppSaysWhy_AndAnotherCardPays() => VisitAsync(webAssembly: true, async it =>
+    {
+        await it.SignInAsync(await ApprovedAsync());
+        await it.SeeWhatItCostsAsync("5000", "British pounds");
+        await it.PayByCardAsync(FromTheUnitedKingdomWithTooLittleMoney, "GBP 48.04");
+        await it.TypeAsync("Code from your bank", "123456");
+        await it.PressAsync("Confirm");
+        await it.ReadsAsync("There is not enough money on this card. Nothing was taken from your card.");
+
+        await it.PressAsync("Try another card");
+        await it.PayByCardAsync(FromTheUnitedStates, "GBP 48.04");
+
+        await it.ReadsAsync("Visa ending in 0001");
+        await it.HasAsync("5000.00", "5000.00");
+    });
+
+    /// <summary>A browser remembers what is typed into a field, and offers it again, unless the field says that it should not.</summary>
+    [Fact]
+    public Task WhereACardIsEntered_NoBrowserOffersARealOne() => VisitAsync(webAssembly: true, async it =>
+    {
+        await it.SignInAsync(await ApprovedAsync());
+        await it.SeeWhatItCostsAsync("5000");
+        foreach (var field in new[] { "Card number", "Expiry date", "Security code" })
+        {
+            await it.TypeAsync(field, "1");
+        }
+
+        var offers = await it.Page.EvaluateAsync<string[]>("() => [...document.querySelectorAll('input')].map((field) => field.autocomplete)");
+        Assert.NotEmpty(offers);
+        Assert.All(offers, offer => Assert.Equal("off", offer));
     });
 
     [Fact]
@@ -90,7 +145,7 @@ public sealed class WalletAppTests(GatewayInChrome chrome) : IClassFixture<Gatew
         await it.ReadsAsync("You froze this wallet today. No money can go in or out.");
         Assert.NotNull((await it.WalletAsync()).Person.FrozenByYouAt);
         await it.PressAsync("Unfreeze it");
-        await it.ShowsAsync("Add test money");
+        await it.ShowsAsync("Add money");
         Assert.Null((await it.WalletAsync()).Person.FrozenByYouAt);
 
         // The phone is gone now, and this is somebody else's.
@@ -145,10 +200,9 @@ public sealed class WalletAppTests(GatewayInChrome chrome) : IClassFixture<Gatew
     public Task Staff_ReadThatTheWalletsAddUp_AndNothingThereLooksLikeAWarning() => VisitAsync(webAssembly: true, async it =>
     {
         await it.SignInAsync(await ApprovedAsync());
-        await it.PressAsync("Add test money");
-        await it.TypeAsync("Amount", "500");
-        await it.PressAsync("Add ₹500.00");
-        await it.ReadsAsync("₹500.00");
+        await it.SeeWhatItCostsAsync("5000");
+        await it.PayByCardAsync(FromTheUnitedStates, "USD 61.01");
+        await it.ReadsAsync("Visa ending in 0001");
 
         await using var desk = await chrome.BrowserAsync(desk: true);
         var staff = new ReviewerVisit(chrome, await desk.NewPageAsync());
@@ -234,6 +288,24 @@ public sealed class WalletAppTests(GatewayInChrome chrome) : IClassFixture<Gatew
             await TypeAsync("Code", Regex.Match(mail, "[0-9]{6}").Value);
         }
 
+        /// <summary>Asks what it costs to add this with a card.</summary>
+        public async Task SeeWhatItCostsAsync(string amount, string currency = "US dollars")
+        {
+            await PressAsync("Add money");
+            await TypeAsync("Amount", amount);
+            await Page.GetByRole(AriaRole.Radio, new() { Name = currency }).ClickAsync();
+            await PressAsync("See what it costs");
+        }
+
+        /// <summary>Agrees to a price with this card.</summary>
+        public async Task PayByCardAsync(string number, string price)
+        {
+            await TypeAsync("Card number", number);
+            await TypeAsync("Expiry date", "1229");
+            await TypeAsync("Security code", "123");
+            await PressAsync($"Pay {price}");
+        }
+
         public Task PressAsync(string button) => Page.GetByRole(AriaRole.Button, new() { Name = button, Exact = true }).ClickAsync();
 
         /// <summary>
@@ -246,6 +318,19 @@ public sealed class WalletAppTests(GatewayInChrome chrome) : IClassFixture<Gatew
             await box.ClickAsync();
             await Expect(box).ToHaveAttributeAsync("style", new Regex("font:"));
             await box.FillAsync(text);
+        }
+
+        /// <summary>
+        /// Types into the field that the app has put the cursor into. It has to stay there, also once the page before is gone for good, which
+        /// is after a moment. Otherwise a phone puts its keyboard away again, and what is typed goes nowhere.
+        /// </summary>
+        public async Task TypeAtTheCursorAsync(string field, string text)
+        {
+            var box = Page.GetByRole(AriaRole.Textbox, new() { Name = field });
+            await box.WaitForAsync();
+            await WaitAsync(600);
+            await Expect(box).ToBeFocusedAsync();
+            await Page.Keyboard.TypeAsync(text);
         }
 
         public new Task ShowsAsync(string button) => Expect(Page.GetByRole(AriaRole.Button, new() { Name = button, Exact = true })).ToBeVisibleAsync();

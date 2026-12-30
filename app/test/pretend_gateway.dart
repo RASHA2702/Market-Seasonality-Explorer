@@ -7,6 +7,8 @@ import 'package:wallet_app/data/money.dart';
 import 'package:wallet_app/data/wallet_api.dart';
 import 'package:wallet_app/data/wallet_model.dart';
 
+import 'pretend_cards.dart';
+
 /// Somebody who is new to the gateway.
 const noor = 'noor@example.com';
 const noorsPassword = 'two mangoes before noon';
@@ -21,6 +23,7 @@ class PretendGateway {
 
   final int pageSize;
   final List<http.Request> asked = [];
+  late final PretendCards cards = PretendCards(this);
   final KeptWallet maya = KeptWallet('maya@example.com', 'a long walk in Goa')
     ..status = 'Approved'
     ..passport = 'XXXX0001'
@@ -82,7 +85,7 @@ class PretendGateway {
   }
 
   /// As when Maya's money is spent, added or sent back from somewhere else.
-  void moveElsewhere(int units, {String description = 'Test money', String? kind}) => maya.move(units, description, now, kind: kind);
+  void moveElsewhere(int units, {String description = 'Visa ····0000', String? kind}) => maya.move(units, description, now, kind: kind);
 
   /// As when nobody has used the wallet for a while, or staff froze it.
   void signEverybodyOut() => _signedIn.clear();
@@ -145,6 +148,10 @@ class PretendGateway {
       return http.Response('', 401);
     }
 
+    if (cards.answer(request, kept, sent) case final answer?) {
+      return answer;
+    }
+
     switch (what) {
       case 'GET /v1/wallet':
         return json(_wallet(kept));
@@ -163,8 +170,8 @@ class PretendGateway {
         return json(_person(kept));
       case 'POST /v1/wallet/papers':
         return _papers(kept, passport: sent['passportNumber']! as String, visa: sent['visaNumber']! as String);
-      case 'POST /v1/sandbox/wallet/money' || 'POST /v1/sandbox/wallet/payments':
-        return _move(kept, request.headers['Idempotency-Key'], amount: sent['amount']! as String, shop: sent['shop'] as String?);
+      case 'POST /v1/sandbox/wallet/payments':
+        return _pay(kept, request.headers['Idempotency-Key'], shop: sent['shop']! as String, amount: sent['amount']! as String);
       default:
         return http.Response('', 404);
     }
@@ -242,27 +249,21 @@ class PretendGateway {
     return json(_person(kept));
   }
 
-  http.Response _move(KeptWallet kept, String? key, {required String amount, required String? shop}) {
+  http.Response _pay(KeptWallet kept, String? key, {required String shop, required String amount}) {
     if (key == null) {
       return refusal('IDEMPOTENCY_KEY_REQUIRED');
     }
     if (kept.byKey[key] case final made?) {
       return json(made, 201);
     }
-    if (kept.frozenByUsAt != null || kept.frozenByYouAt != null) {
-      return refusal('WALLET_FROZEN');
-    }
-    if (kept.status != 'Approved') {
-      return refusal(kept.status == 'VisaOver' ? 'VISA_OVER' : 'PAPERS_NOT_APPROVED');
+    if (kept.whyMoneyStands case final why?) {
+      return refusal(why);
     }
     final money = Money.fromGateway(Money.rupee, amount);
-    if (shop != null && money > kept.balance) {
+    if (money > kept.balance) {
       return refusal('NOT_ENOUGH_MONEY');
     }
-    if (shop == null && kept.balance + money > most) {
-      return refusal('WALLET_FULL');
-    }
-    return json(kept.byKey[key] = kept.move(shop == null ? money.units : -money.units, shop ?? 'Test money', now), 201);
+    return json(kept.byKey[key] = kept.move(-money.units, shop, now), 201);
   }
 
   Map<String, Object?> _wallet(KeptWallet kept) => {
@@ -273,6 +274,7 @@ class PretendGateway {
     ],
     'mostItMayHold': {'asset': most.asset, 'amount': most.toGateway()},
     'person': _person(kept),
+    'cardMoney': cards.news(kept),
   };
 
   static Map<String, Object?> _person(KeptWallet kept) => {
@@ -303,6 +305,9 @@ class KeptWallet {
   final String password;
   final List<Map<String, Object?>> movements = [];
   final Map<String, Map<String, Object?>> byKey = {};
+  final List<KeptTopUp> topUps = [];
+  final List<Map<String, Object?>> sentBack = [];
+  KeptOfferBack? offeredBack;
   Money balance = const Money(Money.rupee, 0);
   String status = 'NoPapers';
   String? passport;
@@ -312,6 +317,24 @@ class KeptWallet {
   String? visaUntil;
   DateTime? frozenByYouAt;
   DateTime? frozenByUsAt;
+
+  bool get _isFrozen => frozenByUsAt != null || frozenByYouAt != null;
+
+  /// Why nobody can add money or pay with it now; null if they can.
+  String? get whyMoneyStands => _isFrozen
+      ? 'WALLET_FROZEN'
+      : status == 'Approved'
+      ? null
+      : status == 'VisaOver'
+      ? 'VISA_OVER'
+      : 'PAPERS_NOT_APPROVED';
+
+  /// Why nothing can go back to a card now; null if it can.
+  String? get whyNothingGoesBack => _isFrozen
+      ? 'WALLET_FROZEN'
+      : status == 'NotAccepted'
+      ? 'PAPERS_NOT_APPROVED'
+      : null;
 
   Map<String, Object?> move(int units, String description, DateTime at, {String? kind}) {
     balance = Money(balance.asset, balance.units + units);

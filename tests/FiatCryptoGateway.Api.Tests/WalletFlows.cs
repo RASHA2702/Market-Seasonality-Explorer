@@ -24,8 +24,11 @@ internal static partial class WalletFlows
 
     public static string NewEmail() => $"visitor-{Guid.NewGuid():N}@example.com";
 
-    /// <summary>A passport that nobody else has. What the last digit says about the person is in <c>SandboxPeople</c>; 1 is nothing.</summary>
-    public static string NewPassport(char lastDigit = '1') => $"TEST{Interlocked.Increment(ref _people):D4}{lastDigit}";
+    /// <summary>
+    /// A passport that nobody else has. What the last digit says about the person is in <c>SandboxPeople</c>: 2 is nothing, and so is the 1 at
+    /// the end of those that the app makes up. Nobody here is somebody from there that way.
+    /// </summary>
+    public static string NewPassport(char lastDigit = '2') => $"TEST{Interlocked.Increment(ref _people):D4}{lastDigit}";
 
     public static string CodeIn(WalletCodeSentResponse sent)
     {
@@ -74,7 +77,7 @@ internal static partial class WalletFlows
         using var staff = await host.SignInReviewerAsync();
         var person = (await staff.GetFromJsonAsync<ReviewWalletPersonResponse>(At(Person(walletId))))!;
         using var response = await staff.PostAsJsonAsync(At($"{Person(walletId)}/papers/{person.Papers[^1].CheckId}/{decision}"), new { reason });
-        response.EnsureSuccessStatusCode();
+        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
         return (await response.Content.ReadFromJsonAsync<ReviewWalletPersonResponse>())!;
     }
 

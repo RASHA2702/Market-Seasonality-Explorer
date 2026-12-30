@@ -1,19 +1,20 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../data/wallet_api.dart';
+import 'form_parts.dart';
 import 'heading.dart';
 import 'look.dart';
 import 'words.dart';
 
 /// Where the money came from and went to, the latest first, under the day it happened on.
 class MovementList extends StatelessWidget {
-  const MovementList({required this.movements, required this.now, this.fresh, super.key});
+  const MovementList({required this.movements, required this.now, this.fresh = const {}, super.key});
 
   final List<Movement> movements;
   final DateTime now;
 
-  /// The number of the movement that was just made here, if any.
-  final int? fresh;
+  /// The numbers of the movements that were just made here.
+  final Set<int> fresh;
 
   @override
   Widget build(BuildContext context) {
@@ -39,7 +40,7 @@ class MovementList extends StatelessWidget {
               padding: EdgeInsets.only(top: day == null ? 0 : 24, bottom: 4),
               child: Heading(day = said, style: text.titleLarge),
             ),
-          _MovementRow(movement, key: ValueKey(movement.number), fresh: movement.number == fresh),
+          _MovementRow(movement, key: ValueKey(movement.number), fresh: fresh.contains(movement.number)),
         ],
       ],
     );
@@ -57,8 +58,6 @@ class _MovementRow extends StatelessWidget {
     final look = Look.of(context);
     final text = Theme.of(context).textTheme;
     final added = movement.kind == MovementKind.added;
-    final time = MaterialLocalizations.of(context)
-        .formatTimeOfDay(TimeOfDay.fromDateTime(movement.at.toLocal()), alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context));
     final row = MergeSemantics(
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 10),
@@ -71,7 +70,7 @@ class _MovementRow extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(sayMovement(movement), style: text.titleMedium),
-                Text(time, style: text.bodyMedium?.copyWith(color: look.muted)),
+                Text(sayTime(context, movement.at), style: text.bodyMedium?.copyWith(color: look.muted)),
               ],
             ),
             Text(

@@ -12,60 +12,45 @@ import 'heading.dart';
 import 'look.dart';
 import 'words.dart';
 
-/// Asks how much test money to add, or which test shop to pay and how much, and does it. Says so at the foot of the page when it is done.
-Future<void> showMoneySheet(BuildContext context, WalletModel model, {required bool paying}) async {
+/// Asks which test shop to pay and how much, and pays it. Says so at the foot of the page when it is done.
+Future<void> showPaySheet(BuildContext context, WalletModel model) async {
   final messages = ScaffoldMessenger.of(context);
-  final sheet = MoneySheet(model: model, paying: paying);
-  final small = MediaQuery.sizeOf(context).width < 720;
-  final MoneyRequest? done;
-  if (small) {
-    done = await showModalBottomSheet<MoneyRequest>(context: context, isScrollControlled: true, useSafeArea: true, builder: (_) => sheet);
+  final sheet = PaySheet(model: model);
+  final Payment? done;
+  if (MediaQuery.sizeOf(context).width < 720) {
+    done = await showModalBottomSheet<Payment>(context: context, isScrollControlled: true, useSafeArea: true, builder: (_) => sheet);
   } else {
-    done = await showDialog<MoneyRequest>(
+    done = await showDialog<Payment>(
       context: context,
       builder: (_) => Dialog(child: SizedBox(width: 460, child: sheet)),
     );
   }
   if (done != null) {
-    final said = done.shop == null ? 'Added ${done.amount}.' : 'Paid ${done.amount} to ${done.shop}.';
-    messages
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(said), width: small ? null : 460));
+    sayDone(messages, 'Paid ${done.amount} to ${done.shop}.');
   }
 }
 
-class MoneySheet extends StatefulWidget {
-  const MoneySheet({required this.model, required this.paying, super.key});
+class PaySheet extends StatefulWidget {
+  const PaySheet({required this.model, super.key});
 
   final WalletModel model;
 
-  /// Whether a shop is paid. Otherwise money is added.
-  final bool paying;
-
   @override
-  State<MoneySheet> createState() => _MoneySheetState();
+  State<PaySheet> createState() => _PaySheetState();
 }
 
-class _MoneySheetState extends State<MoneySheet> {
+class _PaySheetState extends State<PaySheet> {
   static const _sides = EdgeInsets.symmetric(horizontal: 20);
 
-  final _typed = TextEditingController();
   TestShop _shop = testShops.first;
+  late final _typed = TextEditingController(text: '${_shop.price}');
   String? _wrong;
   bool _sending = false;
 
   /// What was sent and got no answer. It may have been done, so nothing else can be asked for here until that is known.
-  MoneyRequest? _unsure;
+  Payment? _unsure;
 
   Wallet? get _wallet => widget.model.wallet;
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.paying) {
-      _typed.text = '${_shop.price}';
-    }
-  }
 
   @override
   void dispose() {
@@ -73,8 +58,9 @@ class _MoneySheetState extends State<MoneySheet> {
     super.dispose();
   }
 
-  void _enter(int amount) => setState(() {
-    _typed.text = '$amount';
+  void _choose(TestShop shop) => setState(() {
+    _shop = shop;
+    _typed.text = '${shop.price}';
     _wrong = null;
   });
 
@@ -84,27 +70,27 @@ class _MoneySheetState extends State<MoneySheet> {
       return;
     }
 
-    var request = _unsure;
-    if (request == null) {
+    var payment = _unsure;
+    if (payment == null) {
       final amount = Money.tryRead(_typed.text, like: wallet.balance);
-      final wrong = sayAmount(amount, wallet, paying: widget.paying);
+      final wrong = sayAmount(amount, wallet);
       if (amount == null || wrong != null) {
         setState(() => _wrong = wrong);
         return;
       }
-      request = widget.paying ? MoneyRequest.pay(_shop.name, amount) : MoneyRequest.add(amount);
+      payment = Payment(_shop.name, amount);
     }
 
     setState(() {
       _sending = true;
       _wrong = null;
     });
-    MoneyRequest? done;
-    MoneyRequest? unsure;
+    Payment? done;
+    Payment? unsure;
     String? wrong;
     try {
-      await widget.model.move(request);
-      done = request;
+      await widget.model.pay(payment);
+      done = payment;
     } on Refused catch (refused) {
       if (refused.settlesEarlierTries) {
         await widget.model.refresh(); // the gateway knows of money that moved since the wallet was read
@@ -113,7 +99,7 @@ class _MoneySheetState extends State<MoneySheet> {
       }
       wrong = sayRefusal(refused, _wallet ?? wallet);
     } on NoAnswer {
-      unsure = request;
+      unsure = payment;
     } on SessionOver {
       // The page behind says so, and closes this.
     }
@@ -127,7 +113,7 @@ class _MoneySheetState extends State<MoneySheet> {
       _wrong = wrong;
     });
     if (done != null || _wallet?.person.hurdle != null) {
-      leave(context, done); // if no money can go in or out any more, the page behind says why
+      leave(context, done); // if nobody can be paid any more, the page behind says why
     }
   }
 
@@ -141,7 +127,6 @@ class _MoneySheetState extends State<MoneySheet> {
     final text = Theme.of(context).textTheme;
     final open = !_sending && _unsure == null;
     final amount = Money.tryRead(_typed.text, like: wallet.balance);
-    final verb = widget.paying ? 'Pay' : 'Add';
     return PopScope(
       onPopInvokedWithResult: (popped, result) {
         // Nobody is here any more to try again, so the page has to show what became of it.
@@ -157,16 +142,10 @@ class _MoneySheetState extends State<MoneySheet> {
           children: [
             Padding(
               padding: _sides,
-              child: Heading(widget.paying ? 'Pay a test shop' : 'Add test money', style: text.titleLarge),
+              child: Heading('Pay a test shop', style: text.titleLarge),
             ),
             const SizedBox(height: 12),
-            if (widget.paying)
-              _shops(context, enabled: open)
-            else
-              Padding(
-                padding: _sides,
-                child: _amounts(wallet, enabled: open),
-              ),
+            _shops(context, enabled: open),
             const SizedBox(height: 16),
             Padding(
               padding: _sides,
@@ -176,41 +155,35 @@ class _MoneySheetState extends State<MoneySheet> {
                   TextField(
                     controller: _typed,
                     enabled: open,
-                    autofocus: !widget.paying,
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
                     textInputAction: TextInputAction.done,
+                    autofillHints: null, // nobody wants to be offered an amount from before
                     inputFormatters: [LengthLimitingTextInputFormatter(20)],
                     style: text.titleLarge?.copyWith(fontFeatures: evenDigits),
                     decoration: InputDecoration(
                       labelText: 'Amount',
                       prefixText: wallet.balance.asset == Money.rupee ? '₹ ' : '${wallet.balance.asset} ',
                       errorText: _wrong,
-                      helperText: widget.paying ? 'You have ${wallet.balance}.' : sayRoom(wallet),
+                      helperText: 'You have ${wallet.balance}.',
                     ),
                     onChanged: (_) => setState(() => _wrong = null),
                     onSubmitted: (_) => _send(),
                   ),
                   if (_unsure != null) ...[
                     const SizedBox(height: 16),
-                    Semantics(
-                      liveRegion: true,
-                      child: Text(
-                        'No answer came, so it is not clear yet whether this was done. Try again: it cannot be done twice.',
-                        style: text.bodyLarge,
-                      ),
-                    ),
+                    const Notice('No answer came, so it is not clear yet whether this was done. Try again: it cannot be done twice.'),
                   ],
                   const SizedBox(height: 20),
                   FilledButton(
                     onPressed: _sending ? null : _send,
                     child: Text(
                       _sending
-                          ? (widget.paying ? 'Paying…' : 'Adding…')
+                          ? 'Paying…'
                           : _unsure != null
                           ? 'Try again'
                           : amount == null || amount.isZero
-                          ? verb
-                          : '$verb $amount',
+                          ? 'Pay'
+                          : 'Pay $amount',
                       textAlign: TextAlign.center,
                     ),
                   ),
@@ -225,15 +198,6 @@ class _MoneySheetState extends State<MoneySheet> {
     );
   }
 
-  Widget _amounts(Wallet wallet, {required bool enabled}) => Wrap(
-    spacing: 10,
-    runSpacing: 10,
-    children: [
-      for (final amount in const [500, 2000, 5000])
-        OutlinedButton(onPressed: enabled ? () => _enter(amount) : null, child: Text(wallet.balance.whole(amount).short)),
-    ],
-  );
-
   /// The shops, in rows that reach from edge to edge.
   Widget _shops(BuildContext context, {required bool enabled}) {
     final text = Theme.of(context).textTheme;
@@ -241,8 +205,7 @@ class _MoneySheetState extends State<MoneySheet> {
       groupValue: _shop,
       onChanged: (shop) {
         if (enabled && shop != null) {
-          _shop = shop;
-          _enter(shop.price);
+          _choose(shop);
         }
       },
       child: Column(

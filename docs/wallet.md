@@ -20,7 +20,7 @@ Sandbox only:** the wallets hold made-up money of made-up people, and nothing he
   adding money and seeing the balance.
 - **Not in it:** crypto, sending money to people, taking out cash, credit, and paying abroad for people who live in India.
 
-## What works today (steps 1 and 2, and the gateway's part of step 3)
+## What works today (steps 1 to 3)
 
 | Part | What it does |
 |---|---|
@@ -31,9 +31,10 @@ Sandbox only:** the wallets hold made-up money of made-up people, and nothing he
 | Freezing | In the app, or from any other device with only the address and the password. No money goes in or out, and everybody who was signed in is signed out. Only the person lifts it, after signing in. Staff can freeze a wallet as well, and lift only what they froze. |
 | The balance | In rupees. It starts empty, changes only by a movement, and never goes below nothing. At most ₹2,00,000 fits in a wallet (a setting). |
 | Movements | Money added, shops paid and money sent back, numbered 1, 2, 3 without a gap. They are never changed or deleted. |
-| Adding money by card | With a foreign test card. The person first sees the exchange rate, the fee, the tax on it and what the card will be charged, and then gives the card, and the bank's code if it wants one. Only in the API so far: the app gets its screens for it next. |
-| Sending back what is left | To the cards it came from, also after the visa has ended. The person first sees what each card gets and at which rate, and agrees to all of it or to nothing. No card gets more than it paid, and what no card paid stays in the wallet. Only in the API so far as well. |
-| Test money and a test shop | Until the app has those screens, its button still adds money by asking for it. A test shop is paid the same way. Shop codes and a PIN come in later steps. |
+| Adding money by card | With a foreign test card. The person first sees the exchange rate, the fee, the tax on it and what the card will be charged, and then gives the card, and the bank's code if it wants one. If the bank says no, the app says why, and another card can pay. |
+| Sending back what is left | To the cards it came from, also after the visa has ended. The person first sees what each card gets and at which rate, and agrees to all of it or to nothing. No card gets more than it paid, and what no card paid stays in the wallet. |
+| Money on its way | The wallet's page says what has left a card or the wallet and has not arrived yet, also when the app was closed in between, and why a card was not charged after all. |
+| Test shops | Paid by asking for it. Shop codes and a PIN come in later steps. |
 | The books | Each movement is in the gateway's ledger with exactly its amount: what the issuer holds for people, and what is owed to them. |
 | What staff do | On the [reviewer console](../README.md#reviewer-console) they see whose papers wait, find a person by their address, decide, and freeze. They see what somebody did with cards, and which card money has not arrived yet. It compares every wallet with the books. An email tells them of papers with something found that wait too long, and of card money that is stuck. |
 
@@ -46,7 +47,8 @@ Sandbox only:** the wallets hold made-up money of made-up people, and nothing he
    sends no mail either, so the app shows you the mail with the code.
 2. Press "Enter passport and visa", then "Make both up for me", and send both numbers.
 3. Now be the staff. Open <https://localhost/review>, go to "People with wallets", show the person, and approve the papers with a reason.
-4. Back in the app, press "Check again". Add test money, and pay a test shop.
+4. Back in the app, press "Check again" and then "Add money". Say how much, see what it costs, pick one of the cards to try, and pay.
+5. Pay a test shop, and then send back what is left.
 
 **Without the app,** by asking for what its buttons ask for: start the gateway as in [Run it locally](../README.md#run-it-locally), and sign
 up. The answer has a `ticket`, and as `testMail` the mail with the code:
@@ -89,7 +91,7 @@ curl -s -X POST http://127.0.0.1:5080/v1/wallet/top-ups/<the topUpId>/card -H "A
   -d '{"number": "4000008260000000", "expiryMonth": 12, "expiryYear": 2030, "securityCode": "123"}'
 ```
 
-Or add test money the way the app's button does, and pay a test shop. Each needs an `Idempotency-Key`, a text of your own that stands for this one
+Or add test money from nowhere, which only the API does, and pay a test shop. Each needs an `Idempotency-Key`, a text of your own that stands for this one
 request: asked again with the same key, nothing happens twice, and the answer is the movement that was made the first time.
 
 ```bash
@@ -157,7 +159,7 @@ The same passport number is always the same person, who can have only one approv
 
 ### Test cards
 
-Any expiry date that is not over, and any three digits as the security code. Real cards are refused. `GET /v1/wallet/top-ups/terms` gives this list as well.
+Any expiry date that is not over, and any three digits as the security code. Real cards are refused. The app shows this list where it asks for a card, and `GET /v1/wallet/top-ups/terms` gives it as well.
 
 | Test card | What comes of it |
 |---|---|
@@ -269,8 +271,8 @@ used here also as the most one may hold; the lawyer and the issuer decide the re
   the visa. Money that was taken from a card is in the wallet, on its way back or in the books as owed, and what was agreed to never changes. No card gets more than it paid,
   whatever is asked for at the same moment, and what was offered together goes back together.
 - **The app decides nothing.** It shows what the gateway says and reads the wallet again after every movement. If no answer comes to a payment, it
-  says that it does not know, and lets a person only try the same one again, with the same key. It keeps the token in memory only, and the password no longer
-  than signing in takes, and asks nobody but the gateway: no font, no script and no report goes anywhere else. More is in [app/README.md](../app/README.md).
+  says that it does not know, and lets a person only try the same one again, with the same key. It keeps the token in memory only, the password no longer
+  than signing in takes and a card's details no longer than paying takes, and asks nobody but the gateway: no font, no script and no report goes anywhere else. More is in [app/README.md](../app/README.md).
 - **A browser gets the app from the gateway,** at `/wallet/`, and so from the same address as everything the app asks for. The gateway gives out the app's own files
   and nothing else in their folder. It tells the browser that the page may run only the gateway's scripts, talk only to the gateway, and never be shown inside another
   site's page. The proxy sends the app compressed, about 3 MB the first time; after that the browser only asks whether it is still the same.
@@ -292,7 +294,7 @@ used here also as the most one may hold; the lawyer and the issuer decide the re
 - Nothing that is known about a person can be erased yet. That needs the lawyer's answer on how long it has to be kept.
 - The app is there for Linux and for browsers. It has no name of its own yet and speaks only English. Every push is tried in Chrome; Safari and Firefox have not
   been tried yet.
-- Money comes from test cards, and from nowhere when it is added with the app's button. It goes to no real shop.
+- Money comes from test cards, and from nowhere when the API is asked for test money. It goes to no real shop.
 - The wallet has one currency. The exchange rate is made up in the sandbox, and nothing is exchanged. Who exchanges the money, and who keeps the margin, is for the issuer to say;
   the margin is not in our books.
 - The name on the card is not asked for, so nobody notices when somebody uses another person's card.
@@ -313,8 +315,8 @@ used here also as the most one may hold; the lawyer and the issuer decide the re
 
 1. **Done:** the balance and its books, and the app's first screen on Linux and the web.
 2. **Done:** signing up, the passport and visa, a check by staff, signing in, and freezing the wallet.
-3. Adding money with a foreign test card, with the rate and the fee shown first, and sending back what is left. **The gateway does both, and staff see it; the app's screens
-   are next.**
+3. **Nearly done:** adding money with a foreign test card, with the rate and the fee shown first, and sending back what is left. What is missing: that no money comes from
+   nowhere any more, and one last check of all of it together.
 4. Paying a shop by its code, with a PIN, a receipt and refunds by the shop. The app for Android comes here.
 5. Limits by the month, holds for review, disputes, alerts and the daily check; then iPhone, Windows and Mac.
 

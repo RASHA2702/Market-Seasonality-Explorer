@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:wallet_app/data/card_money.dart';
 import 'package:wallet_app/data/money.dart';
 import 'package:wallet_app/data/wallet_api.dart';
 import 'package:wallet_app/ui/words.dart';
@@ -6,40 +7,97 @@ import 'package:wallet_app/ui/words.dart';
 Money rupees(int amount) => Money(Money.rupee, amount * 100);
 
 const maya = Person(email: 'maya@example.com', passport: '0001', visa: '0030');
-final wallet = Wallet(person: maya, balance: rupees(1500), mostItMayHold: rupees(200000));
+Wallet holding(int amount) => Wallet(person: maya, balance: rupees(amount), mostItMayHold: rupees(200000));
+final wallet = holding(1500);
+
+/// What the gateway says before money is added: this much fits now, and this much was added this month.
+TopUpTerms terms({required int mostNow, int addedThisMonth = 0}) => TopUpTerms(
+  currencies: const ['USD'],
+  leastAtOnce: rupees(500),
+  mostNow: rupees(mostNow),
+  mostInAMonth: rupees(200000),
+  addedThisMonth: rupees(addedThisMonth),
+  feePercent: '2',
+  taxPercent: '18',
+  testCards: const [(number: '4000008260000000', meaning: 'approved')],
+  testBankCode: '123456',
+);
 
 void main() {
-  test('An amount is checked before it is sent', () {
-    String? paying(Money? amount) => sayAmount(amount, wallet, paying: true);
-    String? adding(Money? amount) => sayAmount(amount, wallet, paying: false);
-
-    expect(paying(null), 'Enter an amount like ₹1,500.00.');
-    expect(paying(rupees(0)), 'Enter more than ₹0.');
-    expect(paying(rupees(1500)), isNull);
-    expect(paying(const Money(Money.rupee, 150001)), 'You have ₹1,500.00. Enter that or less.');
-    expect(adding(rupees(198500)), isNull);
-    expect(adding(const Money(Money.rupee, 19850001)), 'This wallet may hold ₹2,00,000.00. Enter ₹1,98,500.00 or less.');
+  test('An amount for a shop is checked before it is sent', () {
+    expect(sayAmount(null, wallet), 'Enter an amount like ₹1,500.00.');
+    expect(sayAmount(rupees(0), wallet), 'Enter more than ₹0.');
+    expect(sayAmount(rupees(1500), wallet), isNull);
+    expect(sayAmount(const Money(Money.rupee, 150001), wallet), 'You have ₹1,500.00. Enter that or less.');
   });
 
-  test('How much can be added is said, and that a wallet is full', () {
-    final full = Wallet(person: maya, balance: rupees(200000), mostItMayHold: rupees(200000));
+  test('An amount to add is checked before it is sent, and what limits it is said', () {
+    final room = terms(mostNow: 198500);
+    String? say(Money? amount) => sayAmountToAdd(amount, room, wallet);
 
-    expect(sayRoom(wallet), 'You can add ₹1,98,500.00 or less.');
-    expect(sayRoom(full), 'This wallet is full. It may hold ₹2,00,000.00.');
-    expect(sayAmount(rupees(1), full, paying: false), 'This wallet is full. It may hold ₹2,00,000.00.');
+    expect(say(null), 'Enter an amount like ₹1,500.00.');
+    expect(say(const Money(Money.rupee, 49999)), 'Enter ₹500.00 or more.');
+    expect([say(rupees(500)), say(rupees(198500))], [null, null]);
+    expect(say(const Money(Money.rupee, 19850001)), 'This wallet may hold ₹2,00,000.00. Enter ₹1,98,500.00 or less.');
+    expect(
+      sayAmountToAdd(rupees(40000), terms(mostNow: 30000, addedThisMonth: 170000), wallet),
+      'You can add ₹2,00,000.00 in one month. Enter ₹30,000.00 or less.',
+    );
   });
 
-  test('A refusal is said in words', () {
+  test('How much can be added at once is said, with other groups of digits explained', () {
+    expect(sayRange(terms(mostNow: 99999)), 'From ₹500 to ₹99,999.');
+    expect(sayRange(terms(mostNow: 198500)), 'From ₹500 to ₹1,98,500. 1,98,500 is how India writes 198,500.');
+  });
+
+  test('That nothing can be added now is said, and whether the wallet or the month is full', () {
+    expect(sayWhyNothingFits(terms(mostNow: 500), holding(199500)), isNull);
+    expect(sayWhyNothingFits(terms(mostNow: 0), holding(200000)), 'This wallet is full. It may hold ₹2,00,000.00.');
+    expect(
+      sayWhyNothingFits(terms(mostNow: 499), holding(199501)),
+      'There is room for only ₹499.00, and the least you can add at once is ₹500.00.',
+    );
+    expect(
+      sayWhyNothingFits(terms(mostNow: 0, addedThisMonth: 200000), wallet),
+      'You have added ₹2,00,000.00 this month, and that is the most. You can add money again next month.',
+    );
+    expect(
+      sayWhyNothingFits(terms(mostNow: 100, addedThisMonth: 199900), wallet),
+      'You can add only ₹100.00 more this month, and the least at once is ₹500.00. You can add money again next month.',
+    );
+  });
+
+  test('Why a shop could not be paid is said in words', () {
     String say(String code) => sayRefusal(Refused(code), wallet);
 
     expect(say('NOT_ENOUGH_MONEY'), 'You have ₹1,500.00. Enter that or less.');
-    expect(say('WALLET_FULL'), 'This wallet may hold ₹2,00,000.00. Enter ₹1,98,500.00 or less.');
     expect(say('TOO_MANY_REQUESTS'), 'That was a lot in a short time. Wait a minute, then try again.');
     expect(say('WALLET_BUSY'), 'The wallet is busy. Try again in a moment.');
     for (final code in ['WALLET_FROZEN', 'PAPERS_NOT_APPROVED', 'VISA_OVER']) {
-      expect(say(code), 'No money can go in or out of this wallet just now.', reason: code);
+      expect(say(code), 'This wallet cannot pay just now.', reason: code);
     }
     expect(say('INVALID_SHOP'), 'This was not accepted (INVALID_SHOP).');
+  });
+
+  test('Why money could not go from a card to the wallet, or back, is said in words', () {
+    const testCardsOnly = 'Enter the number of one of the cards to try. Real cards are not taken.';
+    for (final (code, said) in const [
+      ('TEST_CARDS_ONLY', testCardsOnly),
+      ('INVALID_CARD_NUMBER', testCardsOnly),
+      ('INVALID_EXPIRY', 'The card cannot be used with this date. Check the month and the year.'),
+      ('INVALID_SECURITY_CODE', 'Enter the 3 digits.'),
+      ('CARD_COUNTRY_NOT_ACCEPTED', 'This card is from India. Use one from another country. Nothing was charged.'),
+      ('TOO_MANY_CARD_TRIES', 'That was a lot of tries for one day. Nothing was charged. Try again tomorrow.'),
+      ('TOP_UP_IN_PROGRESS', 'What you added last is still on its way. Try again in a few minutes.'),
+      ('WALLET_FULL', 'That is more than you can add now. Nothing was charged. Start again with less.'),
+      ('MONTHLY_LIMIT', 'That is more than you can add now. Nothing was charged. Start again with less.'),
+      ('PRICE_STALE', 'There is no exchange rate just now. Try again in a few minutes.'),
+      ('NOTHING_TO_SEND_BACK', 'What is in your wallet did not come from a card, so it cannot go back to one.'),
+      ('PAPERS_NOT_APPROVED', 'Your passport and visa are not approved, so nothing can go in or out. Speak to our staff about it.'),
+      ('WALLET_FROZEN', 'This wallet is frozen, so nothing can go in or out.'),
+    ]) {
+      expect(sayProblem(Refused(code)), said, reason: code);
+    }
   });
 
   test('Why somebody cannot get in, or their papers were not taken, is said in words', () {
@@ -83,10 +141,82 @@ void main() {
     expect(sayVisa('TEST00001'), 'Enter VISA and 5 digits, such as VISA00030. Real visas are not taken.');
   });
 
+  test('What somebody enters from a card is checked before it is sent', () {
+    final cards = terms(mostNow: 500).testCards;
+    expect(sayCardNumber('4000 0082 6000 0000', cards), isNull);
+    for (final typed in ['', '4000 0082 6000', '4000 0082 6000 0001']) {
+      expect(sayCardNumber(typed, cards), 'Enter the number of one of the cards to try. Real cards are not taken.', reason: typed);
+    }
+    expect([sayExpiry('04/29'), sayExpiry('13/29')], [null, 'Enter the month and the year, such as 04/29.']);
+    expect(saySecurityCode('123'), isNull);
+    for (final typed in ['', '12', '1234', '12a']) {
+      expect(saySecurityCode(typed), 'Enter the 3 digits.', reason: typed);
+    }
+    expect([sayBankCode('123456'), sayBankCode('1'), sayBankCode(' ')], [null, null, 'Enter the code.'], reason: 'banks differ');
+  });
+
+  test('What a card pays in is said by its name', () {
+    expect(
+      [
+        for (final code in const ['USD', 'GBP', 'EUR', 'AUD', 'CAD', 'JPY']) sayCurrency(code),
+      ],
+      ['US dollars', 'British pounds', 'Euros', 'Australian dollars', 'Canadian dollars', 'JPY'],
+    );
+  });
+
+  test('Where money came from or went to is said without the dots of a card', () {
+    String say(MovementKind kind, String description) =>
+        sayMovement(Movement(number: 1, kind: kind, amount: rupees(5), description: description, at: DateTime(2026)));
+
+    expect(sayCard('Visa ····0000'), 'Visa ending in 0000');
+    expect(say(MovementKind.added, 'Visa ····0000'), 'Visa ending in 0000');
+    expect(say(MovementKind.sentBack, 'Visa ····0000'), 'Back to Visa ending in 0000');
+    expect(say(MovementKind.paid, 'Asha’s ····Tea Stall'), 'Asha’s ····Tea Stall', reason: 'a shop is called what it is called');
+    expect(say(MovementKind.added, 'Test money'), 'Test money', reason: 'an old wallet may have some');
+  });
+
+  test('Where a payment by card stands is said, and what comes next', () {
+    TopUp topUp(TopUpStatus status) => TopUp(
+      id: 'a',
+      status: status,
+      amount: rupees(5000),
+      fee: rupees(100),
+      tax: rupees(18),
+      total: rupees(5118),
+      rate: const Money(Money.rupee, 838983, decimals: 4),
+      charged: const Money('USD', 6101),
+      heldUntil: DateTime(2026),
+      card: 'Visa ····3184',
+      why: 'There is not enough money on this card.',
+    );
+
+    expect(sayTopUp(topUp(TopUpStatus.awaitingCode), until: '21:20'), (
+      line: 'Your bank wants a code',
+      more: 'After that, your Visa ending in 3184 can pay USD 61.01 for ₹5,000.00. The bank waits until 21:20.',
+    ));
+    expect(sayTopUp(topUp(TopUpStatus.underWay), until: ''), (
+      line: '₹5,000.00 is on its way',
+      more: 'Your Visa ending in 3184 pays USD 61.01 for it. That can take a few minutes.',
+    ));
+    for (final status in [TopUpStatus.notTaken, TopUpStatus.returning, TopUpStatus.returned]) {
+      expect(sayTopUp(topUp(status), until: ''), (
+        line: '₹5,000.00 was not added',
+        more: 'There is not enough money on this card.',
+      ), reason: status.name);
+    }
+  });
+
   test('Why no money can go in or out is said, and since when a wallet is frozen', () {
     final now = DateTime(2026, 12, 28, 21, 20);
-    Person frozen(DateTime? at) => Person(email: maya.email, passport: '0001', visa: '0030', frozenAt: at);
-    String say(Hurdle hurdle, [DateTime? at]) => sayHurdle(hurdle, frozen(at), now: now);
+    String say(Hurdle hurdle, [DateTime? at, int left = 0]) => sayHurdle(
+      hurdle,
+      Wallet(
+        person: Person(email: maya.email, passport: '0001', visa: '0030', frozenAt: at),
+        balance: rupees(left),
+        mostItMayHold: rupees(200000),
+      ),
+      now: now,
+    );
 
     expect(say(Hurdle.frozen, DateTime(2026, 12, 28).toUtc()), 'You froze this wallet today. No money can go in or out.');
     expect(say(Hurdle.frozen, DateTime(2026, 12, 27, 23, 59).toUtc()), 'You froze this wallet yesterday. No money can go in or out.');
@@ -105,7 +235,11 @@ void main() {
       say(Hurdle.notAccepted),
       'We could not accept your passport ending in 0001 and your visa ending in 0030. Enter them again, or speak to our staff.',
     );
-    expect(say(Hurdle.visaOver), 'Your visa has ended, so no money can go in or out. Enter your new one to go on.');
+    expect(say(Hurdle.visaOver), 'Your visa has ended. Enter your new one to go on.');
+    expect(
+      say(Hurdle.visaOver, null, 5),
+      'Your visa has ended, so you can neither add money nor pay. Send back what is left, or enter your new visa to go on.',
+    );
   });
 
   test('Days are said as a person would', () {

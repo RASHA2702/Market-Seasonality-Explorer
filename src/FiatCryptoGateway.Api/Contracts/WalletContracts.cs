@@ -144,8 +144,8 @@ public sealed record WalletCardMoneyResponse(IReadOnlyList<WalletTopUpResponse> 
 }
 
 /// <summary>
-/// One movement of the balance. <c>Kind</c> is <c>MoneyAdded</c> or <c>Payment</c>; <c>Description</c> says where the money came from or
-/// which shop it went to. <c>Number</c> counts the movements of the balance from 1.
+/// One movement of the balance. <c>Kind</c> is <c>MoneyAdded</c>, <c>Payment</c> or <c>SentBack</c>; <c>Description</c> says where the money
+/// came from, which shop it went to, or which card it went back to. <c>Number</c> counts the movements of the balance from 1.
 /// </summary>
 public sealed record WalletMovementResponse(
     Guid MovementId, int Number, string Kind, string Asset, string Amount, string BalanceAfter, string Description, DateTimeOffset At)

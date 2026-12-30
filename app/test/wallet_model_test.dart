@@ -1,13 +1,19 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:wallet_app/data/card_details.dart';
+import 'package:wallet_app/data/card_money.dart';
 import 'package:wallet_app/data/money.dart';
 import 'package:wallet_app/data/wallet_api.dart';
 import 'package:wallet_app/data/wallet_model.dart';
 
+import 'pretend_cards.dart';
 import 'pretend_gateway.dart';
 
 Money rupees(int amount) => Money(Money.rupee, amount * 100);
+
+/// A cup of tea at a test shop.
+Payment tea() => Payment('Asha’s Tea Stall', rupees(20));
 
 void main() {
   late PretendGateway gateway;
@@ -18,18 +24,33 @@ void main() {
   });
 
   /// All that the model says, in one line: the balance, what stands in its way, the numbers of the movements, and what else there is to say.
-  String state() => [
-    model.wallet == null ? 'no wallet' : '${model.wallet!.balance}',
-    if (model.wallet?.person.hurdle case final hurdle?) hurdle.name,
-    if (model.wallet != null && model.movements == null) 'movements unknown',
-    for (final movement in model.movements ?? const <Movement>[]) '#${movement.number}',
-    if (model.hasEarlier) 'and earlier',
-    if (model.fresh case final fresh?) 'new #$fresh',
-    if (model.signedOut case final why?) 'signed out: ${why.name}',
-    if (model.busy) 'busy',
-    if (model.behind) 'behind',
-    if (model.problem case final problem?) '${problem.runtimeType}',
-  ].join(' ');
+  String state() {
+    expect(model.terms == null, model.movements == null, reason: 'they are read together');
+    return [
+      model.wallet == null ? 'no wallet' : '${model.wallet!.balance}',
+      if (model.wallet?.person.hurdle case final hurdle?) hurdle.name,
+      if (model.wallet != null && model.movements == null) 'movements unknown',
+      for (final movement in model.movements ?? const <Movement>[]) '#${movement.number}',
+      if (model.hasEarlier) 'and earlier',
+      if (model.fresh.isNotEmpty) 'new ${[for (final number in model.fresh) '#$number'].join(' ')}',
+      for (final topUp in model.topUps) '${topUp.amount} ${topUp.status.name}',
+      for (final part in model.wallet?.sentBack ?? const <SentBack>[]) '${part.returned} on its way back',
+      if (model.signedOut case final why?) 'signed out: ${why.name}',
+      if (model.busy) 'busy',
+      if (model.behind) 'behind',
+      if (model.problem case final problem?) '${problem.runtimeType}',
+    ].join(' ');
+  }
+
+  /// Maya has signed in, and has this many rupees that came in another way than here.
+  Future<void> mayaHas(int amount) async {
+    gateway.moveElsewhere(amount * 100);
+    await gateway.letMayaIn();
+  }
+
+  /// Has a card of whoever is signed in pay for this many rupees, as far as it can without a code.
+  Future<TopUp> addWith(String number, {int rupees = 1000}) async =>
+      model.payByCard(await model.offerTopUp(Money(Money.rupee, rupees * 100), 'USD'), _card(number));
 
   test('The code from the mail opens a new wallet, and the wallet is read', () async {
     final sent = await model.signUp(noor, noorsPassword);
@@ -71,43 +92,44 @@ void main() {
     expect(state(), '₹500.00 #1');
   });
 
-  test('After money moved, the balance and the list are read again', () async {
-    await gateway.letMayaIn();
+  test('After a payment, the balance and the list are read again, and it is pointed out until something else is done', () async {
+    await mayaHas(500);
+    expect(state(), '₹500.00 #1', reason: 'nothing was done from here');
 
-    await model.move(MoneyRequest.add(rupees(500)));
-    expect(state(), '₹500.00 #1 new #1');
-
-    await model.move(MoneyRequest.pay('Asha’s Tea Stall', rupees(20)));
+    await model.pay(tea());
     expect(state(), '₹480.00 #2 #1 new #2');
     expect(model.movements!.first.description, 'Asha’s Tea Stall');
+
+    await model.refresh();
+    expect(state(), '₹480.00 #2 #1 new #2');
+    await model.pay(tea());
+    expect(state(), '₹460.00 #3 #2 #1 new #3');
   });
 
   test('A refusal goes to who asked, and changes nothing', () async {
-    await gateway.letMayaIn();
-    await model.move(MoneyRequest.add(rupees(10)));
+    await mayaHas(10);
 
-    await expectLater(model.move(MoneyRequest.pay('Asha’s Tea Stall', rupees(20))), throwsA(isA<Refused>()));
+    await expectLater(model.pay(tea()), throwsA(isA<Refused>()));
 
-    expect(state(), '₹10.00 #1 new #1');
+    expect(state(), '₹10.00 #1');
   });
 
   test('Asked again after its answer was lost, a payment is made once', () async {
-    await gateway.letMayaIn();
-    await model.move(MoneyRequest.add(rupees(500)));
-    final payment = MoneyRequest.pay('Asha’s Tea Stall', rupees(20));
+    await mayaHas(500);
+    final payment = tea();
 
     gateway.loseNextAnswer = true;
-    await expectLater(model.move(payment), throwsA(isA<NoAnswer>()));
-    expect(state(), '₹500.00 #1 new #1 behind', reason: 'the app does not know yet');
-    await model.move(payment);
+    await expectLater(model.pay(payment), throwsA(isA<NoAnswer>()));
+    expect(state(), '₹500.00 #1 behind', reason: 'the app does not know yet');
+    await model.pay(payment);
 
     expect(state(), '₹480.00 #2 #1 new #2');
     final sent = gateway.asksFor('POST', '/v1/sandbox/wallet/payments').map((request) => request.headers['Idempotency-Key']).toSet();
     expect(sent, {payment.key});
   });
 
-  test('Every request has a key of its own that nobody can guess', () {
-    final keys = {for (var i = 0; i < 200; i++) MoneyRequest.add(rupees(1)).key};
+  test('Every payment has a key of its own that nobody can guess', () {
+    final keys = {for (var i = 0; i < 200; i++) tea().key};
     expect(keys, hasLength(200));
     expect(keys.every(RegExp(r'^[0-9a-f]{32}$').hasMatch), isTrue);
     final bytes = {for (final key in keys) ...RegExp('..').allMatches(key).map((byte) => byte[0])};
@@ -115,93 +137,192 @@ void main() {
   });
 
   test('If the wallet cannot be read after money moved, the app says that what it shows may be old', () async {
-    await gateway.letMayaIn();
-    await model.move(MoneyRequest.add(rupees(500)));
+    await mayaHas(500);
 
     gateway.answersLeft = 1;
-    await model.move(MoneyRequest.add(rupees(100)));
-    expect(state(), '₹500.00 #1 new #2 behind NoAnswer');
+    await model.pay(tea());
+    expect(state(), '₹500.00 #1 behind NoAnswer');
 
     gateway
       ..answersLeft = null
       ..offline = false;
     await model.refresh();
-    expect(state(), '₹600.00 #2 #1 new #2');
+    expect(state(), '₹480.00 #2 #1 new #2');
   });
 
   test('A payment is always in what is read after it, even while the wallet was being read', () async {
-    await gateway.letMayaIn();
-    await model.move(MoneyRequest.add(rupees(500)));
+    await mayaHas(500);
 
     final reading = model.refresh();
-    final paying = model.move(MoneyRequest.pay('Asha’s Tea Stall', rupees(20)));
+    final paying = model.pay(tea());
     await Future.wait([reading, paying]);
 
     expect(state(), '₹480.00 #2 #1 new #2');
   });
 
   test('From when money is sent until the wallet was read after it, the wallet may lack it', () async {
-    await gateway.letMayaIn();
+    await mayaHas(500);
     final held = gateway.holdNextAnswer = Completer<void>();
 
-    final adding = model.move(MoneyRequest.add(rupees(500)));
-    expect(state(), '₹0.00 behind');
+    final paying = model.pay(tea());
+    expect(state(), '₹500.00 #1 behind');
     final reading = model.refresh();
     await pumpEventQueue();
-    expect(state(), '₹0.00 busy behind', reason: 'what is asked for after it waits for it');
+    expect(state(), '₹500.00 #1 busy behind', reason: 'what is asked for after it waits for it');
     held.complete();
-    await Future.wait([adding, reading]);
+    await Future.wait([paying, reading]);
 
-    expect(state(), '₹500.00 #1 new #1');
+    expect(state(), '₹480.00 #2 #1 new #2');
   });
 
   test('Reading the wallet does not settle what is still being sent', () async {
-    await gateway.letMayaIn();
+    await mayaHas(500);
     final slow = gateway.holdNextAnswer = Completer<void>();
     final readings = [model.refresh(), model.refresh()];
     await pumpEventQueue();
     final held = gateway.holdNextAnswer = Completer<void>();
-    final adding = model.move(MoneyRequest.add(rupees(500)));
+    final paying = model.pay(tea());
     await pumpEventQueue();
 
     slow.complete();
     await Future.wait(readings);
-    expect(state(), '₹500.00 #1 behind', reason: 'the second reading began while the money was being sent');
+    expect(state(), '₹480.00 #2 #1 behind', reason: 'the second reading began while the money was being sent');
 
     held.complete();
-    await adding;
-    expect(state(), '₹500.00 #1 new #1');
+    await paying;
+    expect(state(), '₹480.00 #2 #1 new #2', reason: 'it was read before, and it is new all the same');
   });
 
   test('What was read before the money was sent does not settle it', () async {
-    await gateway.letMayaIn();
+    await mayaHas(500);
     final slow = gateway.holdNextAnswer = Completer<void>();
     final reading = model.refresh();
     await pumpEventQueue();
     gateway.loseNextAnswer = true;
-    await expectLater(model.move(MoneyRequest.add(rupees(500))), throwsA(isA<NoAnswer>()));
+    await expectLater(model.pay(tea()), throwsA(isA<NoAnswer>()));
 
     slow.complete();
     await reading;
-    expect(state(), '₹0.00 behind', reason: 'the wallet was read before');
+    expect(state(), '₹500.00 #1 behind', reason: 'the wallet was read before');
 
     await model.refresh();
-    expect(state(), '₹500.00 #1');
+    expect(state(), '₹480.00 #2 #1');
   });
 
   test('A refusal says nothing about an earlier try without an answer', () async {
-    await gateway.letMayaIn();
-    await model.move(MoneyRequest.add(rupees(500)));
-    final payment = MoneyRequest.pay('Asha’s Tea Stall', rupees(20));
+    await mayaHas(500);
+    final payment = tea();
     gateway.loseNextAnswer = true;
-    await expectLater(model.move(payment), throwsA(isA<NoAnswer>()));
+    await expectLater(model.pay(payment), throwsA(isA<NoAnswer>()));
 
     gateway.answerOnceWith = PretendGateway.refusal('TOO_MANY_REQUESTS', 429);
-    await expectLater(model.move(payment), throwsA(isA<Refused>()));
+    await expectLater(model.pay(payment), throwsA(isA<Refused>()));
 
-    expect(state(), '₹500.00 #1 new #1 behind');
+    expect(state(), '₹500.00 #1 behind');
     await model.refresh();
-    expect(state(), '₹480.00 #2 #1 new #1');
+    expect(state(), '₹480.00 #2 #1');
+  });
+
+  test('What a card would pay is only asked for, so nothing has moved and nothing is said about it', () async {
+    await gateway.letMayaIn();
+
+    final offer = await model.offerTopUp(rupees(1000), 'USD');
+
+    expect((offer.status, '${offer.charged}'), (TopUpStatus.offered, 'USD 12.21'));
+    expect(state(), '₹0.00');
+    await model.refresh();
+    expect(state(), '₹0.00');
+  });
+
+  test('A card pays, and the money is in the wallet and pointed out', () async {
+    await gateway.letMayaIn();
+
+    final paid = await addWith(american);
+
+    expect(paid.status, TopUpStatus.added);
+    expect(state(), '₹1,000.00 #1 new #1');
+    expect('${model.terms!.addedThisMonth}', '₹1,000.00');
+  });
+
+  test('While the bank waits for its code the wallet says so, and with the right one the money is in it', () async {
+    await gateway.letMayaIn();
+
+    final waiting = await addWith(german);
+    expect(state(), '₹0.00 ₹1,000.00 awaitingCode');
+    await model.enterBankCode(waiting, '111111');
+    expect(state(), '₹0.00 ₹1,000.00 awaitingCode');
+    expect(model.topUps.single.triesLeft, 2);
+    await model.enterBankCode(waiting, PretendCards.bankCode);
+
+    expect(state(), '₹1,000.00 #1 new #1');
+  });
+
+  test('What came to nothing is said until somebody has read it here', () async {
+    await gateway.letMayaIn();
+    final waiting = await addWith(poor);
+    model.hasRead(waiting);
+    expect(state(), '₹0.00 ₹1,000.00 awaitingCode', reason: 'something is still to be done about it');
+
+    final ended = await model.enterBankCode(waiting, PretendCards.bankCode);
+    expect(state(), '₹0.00 ₹1,000.00 notTaken');
+    model.hasRead(ended);
+    expect(state(), '₹0.00');
+    await model.refresh();
+    expect(state(), '₹0.00', reason: 'the gateway still tells it');
+    await model.enterBankCode(await addWith(poor, rupees: 2000), PretendCards.bankCode);
+    expect(state(), '₹0.00 ₹2,000.00 notTaken', reason: 'this is another one');
+  });
+
+  test('Money that is on its way can be looked for, until it is there', () async {
+    gateway.cards.slow = true;
+    await gateway.letMayaIn();
+    final sent = await addWith(british);
+    expect(state(), '₹0.00 ₹1,000.00 underWay');
+
+    expect((await model.lookAgain(sent)).status, TopUpStatus.underWay);
+    gateway.cards.arrive(gateway.maya);
+    expect((await model.lookAgain(sent)).status, TopUpStatus.added);
+
+    expect(state(), '₹1,000.00 #1 new #1');
+  });
+
+  test('A card whose answer was lost is sent again, and pays once', () async {
+    await gateway.letMayaIn();
+    final offer = await model.offerTopUp(rupees(1000), 'USD');
+
+    gateway.loseNextAnswer = true;
+    await expectLater(model.payByCard(offer, _card(american)), throwsA(isA<NoAnswer>()));
+    expect(state(), '₹0.00 behind');
+    expect((await model.payByCard(offer, _card(american))).status, TopUpStatus.added);
+
+    expect(state(), '₹1,000.00 #1 new #1');
+  });
+
+  test('What is left goes back to the cards, and each part of it is pointed out', () async {
+    await gateway.letMayaIn();
+    await addWith(american);
+    await addWith(british, rupees: 2000);
+
+    final offer = await model.offerSendBack();
+    expect(state(), '₹3,000.00 #2 #1 new #2', reason: 'nobody has agreed to it');
+    final sent = await model.sendBack(offer);
+
+    expect((sent.isDone, '${sent.total}'), (true, '₹3,000.00'));
+    expect(state(), '₹0.00 #4 #3 #2 #1 new #4 #3');
+  });
+
+  test('What a card has not got back yet is said', () async {
+    await gateway.letMayaIn();
+    await addWith(american);
+    gateway.cards.slow = true;
+
+    final sent = await model.sendBack(await model.offerSendBack());
+
+    expect(sent.isDone, isFalse);
+    expect(state(), '₹0.00 #2 #1 new #2 USD 11.68 on its way back');
+    gateway.cards.arrive(gateway.maya);
+    await model.refresh();
+    expect(state(), '₹0.00 #2 #1 new #2');
   });
 
   test('Earlier movements come below the later ones, until there are no more', () async {
@@ -248,10 +369,9 @@ void main() {
   test('Whoever the gateway no longer lets in is signed out here too, and nothing of their wallet stays', () async {
     gateway = PretendGateway(pageSize: 1);
     model = gateway.model;
-    await gateway.letMayaIn();
-    await model.move(MoneyRequest.add(rupees(500)));
-    await model.move(MoneyRequest.add(rupees(500)));
-    expect(state(), '₹1,000.00 #2 and earlier new #2');
+    await mayaHas(500);
+    await model.pay(tea());
+    expect(state(), '₹480.00 #2 and earlier new #2');
     gateway.signEverybodyOut();
 
     await model.refresh();
@@ -259,28 +379,47 @@ void main() {
     expect(state(), 'no wallet signed out: over');
     expect(model.idle, isNull);
     await gateway.letMayaIn();
-    expect(state(), '₹1,000.00 #2 and earlier');
+    expect(state(), '₹480.00 #2 and earlier');
   });
 
-  test('That they are signed out also shows when money is moved', () async {
-    await gateway.letMayaIn();
-    gateway.signEverybodyOut();
+  test('That they are signed out also shows, at once, when they ask for something', () async {
+    for (final ask in [() => model.pay(tea()), () => model.offerTopUp(rupees(1000), 'USD'), model.offerSendBack]) {
+      await gateway.letMayaIn();
+      gateway.signEverybodyOut();
+      final heard = <String>[];
+      void hear() => heard.add(state());
+      model.addListener(hear);
 
-    await expectLater(model.move(MoneyRequest.add(rupees(500))), throwsA(isA<SessionOver>()));
+      await expectLater(ask(), throwsA(isA<SessionOver>()));
 
-    expect(state(), 'no wallet signed out: over');
+      model.removeListener(hear);
+      expect(heard.last, 'no wallet signed out: over', reason: 'whatever is on the screen has to hear of it');
+      expect(state(), 'no wallet signed out: over');
+    }
   });
 
   test('Whoever signed out here is not told that they were signed out', () async {
     await gateway.letMayaIn();
     gateway.signEverybodyOut();
     final held = gateway.holdNextAnswer = Completer<void>();
-    final adding = model.move(MoneyRequest.add(rupees(500)));
+    final paying = model.pay(tea());
     await pumpEventQueue();
     await model.signOut();
 
     held.complete();
-    await expectLater(adding, throwsA(isA<SessionOver>()));
+    await expectLater(paying, throwsA(isA<SessionOver>()));
+    expect(state(), 'no wallet');
+  });
+
+  test('Whoever signs out while something is worked out for them hears no more of it', () async {
+    await gateway.letMayaIn();
+    final held = gateway.holdNextAnswer = Completer<void>();
+    final asking = model.offerTopUp(rupees(1000), 'USD');
+    await pumpEventQueue();
+    await model.signOut();
+
+    held.complete();
+    await expectLater(asking, throwsA(isA<SessionOver>()));
     expect(state(), 'no wallet');
   });
 
@@ -301,10 +440,12 @@ void main() {
     await model.signOut();
     await model.refresh();
     await model.showEarlier();
-    await model.move(MoneyRequest.add(rupees(500)));
     await model.sendPapers(passport: 'TEST00001', visa: 'VISA00030');
     await model.freeze();
     await model.unfreeze();
+    for (final ask in [() => model.pay(tea()), () => model.offerTopUp(rupees(1000), 'USD'), model.offerSendBack]) {
+      await expectLater(ask(), throwsA(isA<SessionOver>()));
+    }
     expect(gateway.asked, hasLength(asked), reason: 'there is nothing to ask about');
     expect(state(), 'no wallet');
   });
@@ -325,8 +466,9 @@ void main() {
 
   test('Whoever signs in sees nothing of whoever was signed in before', () async {
     await gateway.letMayaIn();
-    await model.move(MoneyRequest.add(rupees(500)));
-    expect(state(), '₹500.00 #1 new #1');
+    await addWith(american);
+    await addWith(german);
+    expect(state(), '₹1,000.00 #1 ₹1,000.00 awaitingCode');
 
     final next = await model.signUp(noor, noorsPassword);
     gateway.answersLeft = 1; // the code is taken, and then nobody answers any more
@@ -347,9 +489,9 @@ void main() {
   });
 
   test('Money that was still being sent at signing out does not trouble whoever signs in next', () async {
-    await gateway.letMayaIn();
+    await mayaHas(500);
     final held = gateway.holdNextAnswer = Completer<void>();
-    final adding = model.move(MoneyRequest.add(rupees(500)));
+    final paying = model.pay(tea());
     await pumpEventQueue();
     await model.signOut();
     expect(state(), 'no wallet');
@@ -357,7 +499,7 @@ void main() {
     final next = await model.signUp(noor, noorsPassword);
     final entering = model.enterCode(next, gateway.code);
     held.complete();
-    await Future.wait([adding, entering]);
+    await Future.wait([expectLater(paying, throwsA(isA<SessionOver>())), entering]);
 
     expect(state(), '₹0.00 noPapers');
   });
@@ -484,34 +626,28 @@ void main() {
     }
 
     model.addListener(() => heard.add(state()));
+    gateway.moveElsewhere(3000);
     final sent = await model.signIn(gateway.maya.email, gateway.maya.password);
-    await hears(() => model.enterCode(sent, gateway.code), ['₹0.00 movements unknown busy', '₹0.00']);
-    await hears(() => model.move(MoneyRequest.add(rupees(10))), [
-      '₹0.00 behind',
-      '₹0.00 behind',
-      '₹0.00 new #1 busy behind',
-      '₹10.00 #1 new #1',
-    ]);
-    await hears(() => expectLater(model.move(MoneyRequest.pay('Asha’s Tea Stall', rupees(20))), throwsA(isA<Refused>())), [
-      '₹10.00 #1 new #1 behind',
-      '₹10.00 #1 new #1',
-    ]);
+    await hears(() => model.enterCode(sent, gateway.code), ['₹30.00 movements unknown busy', '₹30.00 #1']);
+    await hears(() => model.pay(tea()), ['₹30.00 #1 behind', '₹30.00 #1 busy behind', '₹10.00 #2 #1 new #2']);
+    await hears(() => expectLater(model.pay(tea()), throwsA(isA<Refused>())), ['₹10.00 #2 #1 new #2 behind', '₹10.00 #2 #1 new #2']);
+    await hears(() => model.offerTopUp(rupees(1000), 'USD'), []);
+    final waiting = await addWith(poor);
+    await hears(() async => model.hasRead(waiting), []);
+    final ended = await model.enterBankCode(waiting, PretendCards.bankCode);
+    await hears(() async => model.hasRead(ended), ['₹10.00 #2 #1']);
     gateway.signEverybodyOut();
-    await hears(() => expectLater(model.move(MoneyRequest.add(rupees(10))), throwsA(isA<SessionOver>())), [
-      '₹10.00 #1 new #1 behind',
-      'no wallet signed out: over',
-    ]);
+    await hears(() => expectLater(model.pay(tea()), throwsA(isA<SessionOver>())), ['₹10.00 #2 #1 behind', 'no wallet signed out: over']);
 
     await hears(model.signOut, []);
-    await hears(gateway.letMayaIn, ['₹10.00 movements unknown busy', '₹10.00 #1']);
+    await hears(gateway.letMayaIn, ['₹10.00 movements unknown busy', '₹10.00 #2 #1']);
     await hears(() => expectLater(model.sendPapers(passport: 'TEST00001', visa: 'VISA00030'), throwsA(isA<Refused>())), [
-      '₹10.00 #1',
-      '₹10.00 #1 busy',
-      '₹10.00 #1',
+      '₹10.00 #2 #1 busy',
+      '₹10.00 #2 #1',
     ]);
-    await hears(model.unfreeze, ['₹10.00 #1 busy', '₹10.00 #1']);
+    await hears(model.unfreeze, ['₹10.00 #2 #1 busy', '₹10.00 #2 #1']);
     await hears(model.freeze, ['no wallet signed out: frozen']);
-    await hears(gateway.letMayaIn, ['₹10.00 frozen movements unknown busy', '₹10.00 frozen #1']);
+    await hears(gateway.letMayaIn, ['₹10.00 frozen movements unknown busy', '₹10.00 frozen #2 #1']);
     await hears(model.signOut, ['no wallet']);
 
     final freezing = model.freezeWithoutSigningIn(gateway.maya.email, gateway.maya.password);
@@ -519,3 +655,5 @@ void main() {
     await freezing;
   });
 }
+
+CardDetails _card(String number) => CardDetails(number: number, month: 12, year: 2029, securityCode: '123');

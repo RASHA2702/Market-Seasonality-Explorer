@@ -3,9 +3,11 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import 'card_details.dart';
+import 'card_money.dart';
 import 'money.dart';
 
-/// What has to happen before money can go in or out of a wallet.
+/// What has to happen before somebody can add money or pay with it.
 enum Hurdle {
   /// The gateway's staff froze it, and only they release it.
   frozenByStaff,
@@ -22,11 +24,14 @@ enum Hurdle {
   /// Staff did not accept them, so there have to be others.
   notAccepted,
 
-  /// The visa has ended.
+  /// The visa has ended. What is left can still go back to the cards it came from.
   visaOver;
 
   /// Whether the next step is to enter a passport and a visa.
   bool get needsPapers => this == noPapers || this == notAccepted || this == visaOver;
+
+  /// Whether the money stands still altogether. With any other hurdle, what is there may still go back to the cards it came from.
+  bool get isFrozen => this == frozenByStaff || this == frozen;
 }
 
 /// Whoever a wallet belongs to.
@@ -35,7 +40,7 @@ final class Person {
 
   final String email;
 
-  /// Null when money can go in and out.
+  /// Null when they can add money and pay with it.
   final Hurdle? hurdle;
 
   /// The last characters of the numbers that were entered last. There is no more of them.
@@ -54,14 +59,23 @@ final class Person {
 
 /// What is in a wallet, whose it is, and the most it may hold.
 final class Wallet {
-  const Wallet({required this.person, required this.balance, required this.mostItMayHold});
+  const Wallet({
+    required this.person,
+    required this.balance,
+    required this.mostItMayHold,
+    this.topUps = const [],
+    this.sentBack = const [],
+  });
 
   final Person person;
   final Money balance;
   final Money mostItMayHold;
 
-  /// What still fits in.
-  Money get room => balance > mostItMayHold ? balance.whole(0) : mostItMayHold - balance;
+  /// Payments by card that have not ended yet, and the last one if it came to nothing not long ago.
+  final List<TopUp> topUps;
+
+  /// What has left the wallet and is not on its card yet.
+  final List<SentBack> sentBack;
 }
 
 /// What changed a balance: money was added, a shop was paid, or what was left went back to the card it came from.
@@ -102,6 +116,9 @@ typedef MovementPage = ({List<Movement> movements, int? next});
 /// Why something could not be done.
 sealed class WalletProblem implements Exception {
   const WalletProblem();
+
+  /// Whether the same can work a little later, without anybody doing anything about it.
+  bool get mayPass => false;
 }
 
 /// The gateway said no, and why. This try did nothing.
@@ -110,10 +127,31 @@ final class Refused extends WalletProblem {
 
   final String code;
 
-  /// Whether the wallet's own rules said no. They come after a look for the same request, so then an earlier try of it that got no answer
+  /// Whether one of the rules for money said no. They come after a look for the same request, so then an earlier try of it that got no answer
   /// was not done either. Any other no, such as for asking too often, says nothing about that.
-  bool get settlesEarlierTries =>
-      const {'NOT_ENOUGH_MONEY', 'WALLET_FULL', 'WALLET_FROZEN', 'PAPERS_NOT_APPROVED', 'VISA_OVER'}.contains(code);
+  bool get settlesEarlierTries => const {
+    'WALLET_FROZEN',
+    'PAPERS_NOT_APPROVED',
+    'VISA_OVER',
+    'NOT_ENOUGH_MONEY',
+    'WALLET_FULL',
+    'MONTHLY_LIMIT',
+    'OFFER_OVER',
+    'NOT_FOUND',
+    'INVALID_CARD_NUMBER',
+    'INVALID_EXPIRY',
+    'INVALID_SECURITY_CODE',
+    'TEST_CARDS_ONLY',
+    'CARD_COUNTRY_NOT_ACCEPTED',
+    'TOP_UP_IN_PROGRESS',
+    'TOO_MANY_CARD_TRIES',
+  }.contains(code);
+
+  /// Whether what somebody agreed to does not hold any more: its time is up, or something else was offered since.
+  bool get isAboutTheOffer => code == 'OFFER_OVER' || code == 'NOT_FOUND';
+
+  @override
+  bool get mayPass => const {'PRICE_STALE', 'TOO_MANY_REQUESTS', 'WALLET_BUSY'}.contains(code);
 
   @override
   String toString() => 'Refused: $code';
@@ -122,6 +160,9 @@ final class Refused extends WalletProblem {
 /// No answer came, or none that can be understood. Whether anything happened is not known.
 final class NoAnswer extends WalletProblem {
   const NoAnswer();
+
+  @override
+  bool get mayPass => true;
 }
 
 /// The gateway does not know this app any more, so the wallet cannot be used from here.
@@ -185,11 +226,35 @@ class WalletApi {
   /// Lifts the freeze that was the person's own.
   Future<void> unfreeze(String token) => _send('POST', 'v1/wallet/unfreeze', token: token);
 
-  /// Adds test money. Asked again with the same [key], nothing happens twice.
-  Future<Movement> addMoney(String token, Money amount, {required String key}) async {
-    final answer = await _send('POST', 'v1/sandbox/wallet/money', token: token, key: key, body: {'amount': amount.toGateway()});
-    return _read(() => _movement(answer));
+  /// What somebody has to know before they add money.
+  Future<TopUpTerms> topUpTerms(String token) async {
+    final answer = await _send('GET', '$_topUps/terms', token: token);
+    return _read(() => TopUpTerms.read(answer));
   }
+
+  /// Asks what it costs to add this with a card in this currency. Nobody has agreed to anything then.
+  Future<TopUp> offerTopUp(String token, Money amount, String currency) =>
+      _topUp('POST', _topUps, token, {'amount': amount.toGateway(), 'currency': currency});
+
+  /// Looks how far a payment by card has got.
+  Future<TopUp> topUp(String token, String id) => _topUp('GET', '$_topUps/$id', token);
+
+  /// Has a card pay for what was offered. Asked again, this says how far it has got, and nothing is charged twice.
+  Future<TopUp> payByCard(String token, String id, CardDetails card) => _topUp('POST', '$_topUps/$id/card', token, {
+    'number': card.number,
+    'expiryMonth': card.month,
+    'expiryYear': card.year,
+    'securityCode': card.securityCode,
+  });
+
+  /// Sends the code that the bank wants. If it is wrong and can be tried again, the bank still waits for it afterwards.
+  Future<TopUp> enterBankCode(String token, String id, String code) => _topUp('POST', '$_topUps/$id/code', token, {'code': code});
+
+  /// Asks what each card gets when all that is left goes back. Nobody has agreed to anything then.
+  Future<SendBack> offerSendBack(String token) => _sendBack(_sendBacks, token);
+
+  /// Sends back what was offered. Asked again, this says how far it has got, and nothing is sent twice.
+  Future<SendBack> sendBack(String token, String id) => _sendBack('$_sendBacks/$id/confirm', token);
 
   /// Pays a test shop. Asked again with the same [key], nothing happens twice.
   Future<Movement> pay(String token, String shop, Money amount, {required String key}) async {
@@ -216,7 +281,20 @@ class WalletApi {
     );
   }
 
-  Future<Map<String, dynamic>> _send(String method, String path, {String? token, String? key, Map<String, String>? body}) async {
+  static const _topUps = 'v1/wallet/top-ups';
+  static const _sendBacks = 'v1/wallet/send-backs';
+
+  Future<TopUp> _topUp(String method, String path, String token, [Map<String, Object>? body]) async {
+    final answer = await _send(method, path, token: token, body: body);
+    return _read(() => TopUp.read(answer));
+  }
+
+  Future<SendBack> _sendBack(String path, String token) async {
+    final answer = await _send('POST', path, token: token);
+    return _read(() => SendBack.read(answer));
+  }
+
+  Future<Map<String, dynamic>> _send(String method, String path, {String? token, String? key, Map<String, Object>? body}) async {
     final request = http.Request(method, _server.resolve(path));
     if (token != null) {
       request.headers['Authorization'] = 'Bearer $token';
@@ -264,14 +342,19 @@ class WalletApi {
     }
   }
 
-  static Wallet _wallet(Map<String, dynamic> fields) => Wallet(
-    person: _person(fields['person'] as Map<String, dynamic>),
-    balance: switch (fields['balances']) {
-      [final Map<String, dynamic> only] => _amount(only),
-      final other => throw FormatException('Not one balance', other),
-    },
-    mostItMayHold: _amount(fields['mostItMayHold'] as Map<String, dynamic>),
-  );
+  static Wallet _wallet(Map<String, dynamic> fields) {
+    final cards = fields['cardMoney'] as Map<String, dynamic>;
+    return Wallet(
+      person: _person(fields['person'] as Map<String, dynamic>),
+      balance: switch (fields['balances']) {
+        [final only] => Money.read(only),
+        final other => throw FormatException('Not one balance', other),
+      },
+      mostItMayHold: Money.read(fields['mostItMayHold']),
+      topUps: [for (final topUp in cards['topUps'] as List<dynamic>) TopUp.read(topUp as Map<String, dynamic>)],
+      sentBack: [for (final part in cards['sendBacks'] as List<dynamic>) SentBack.read(part as Map<String, dynamic>)],
+    );
+  }
 
   static Person _person(Map<String, dynamic> fields) {
     DateTime? at(String field) => fields[field] == null ? null : DateTime.parse(fields[field] as String);
@@ -302,8 +385,6 @@ class WalletApi {
   /// The gateway writes the number of a passport or a visa as `XXXX0001`: it keeps only how it ends.
   static String? _ending(String? masked) => masked?.replaceFirst('XXXX', '');
 
-  static Money _amount(Map<String, dynamic> fields) => Money.fromGateway(fields['asset'] as String, fields['amount'] as String);
-
   static Movement _movement(Map<String, dynamic> fields) => Movement(
     number: fields['number'] as int,
     kind: switch (fields['kind']) {
@@ -312,7 +393,7 @@ class WalletApi {
       'SentBack' => MovementKind.sentBack,
       final kind => throw FormatException('Unknown movement', kind),
     },
-    amount: _amount(fields),
+    amount: Money.read(fields),
     description: fields['description'] as String,
     at: DateTime.parse(fields['at'] as String),
   );

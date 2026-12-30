@@ -15,8 +15,6 @@ void main() {
       ..maya.visaUntil = null,
   );
 
-  String typed(WidgetTester tester, String label) => tester.widget<TextField>(find.widgetWithText(TextField, label)).controller!.text;
-
   Future<void> goThere(WidgetTester tester, {Size size = phone}) async {
     await show(tester, size: size);
     await open(tester);
@@ -56,6 +54,7 @@ void main() {
       final field = tester.widget<TextField>(find.widgetWithText(TextField, label));
       expect(field.textCapitalization, TextCapitalization.characters);
       expect([field.autocorrect, field.enableSuggestions], [false, false], reason: 'no keyboard learns the number of a passport');
+      expect(field.autofillHints, isNull, reason: 'no browser keeps it to offer it again');
     }
   });
 

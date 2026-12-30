@@ -85,7 +85,10 @@ class _PapersPageState extends State<PapersPage> {
 
   @override
   Widget build(BuildContext context) => Frame(
-    field: const _Why(),
+    field: const PageHead(
+      'Your passport and visa',
+      'We check both numbers now. When you arrive in India, show the papers to our staff, and money can go in and out.',
+    ),
     page: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -125,32 +128,13 @@ class _PapersPageState extends State<PapersPage> {
     textInputAction: isLast ? TextInputAction.done : TextInputAction.next,
     autocorrect: false,
     enableSuggestions: false,
+    autofillHints: null, // no browser keeps the number of a passport to offer it again
     inputFormatters: [LengthLimitingTextInputFormatter(30)],
     style: Theme.of(context).textTheme.titleLarge?.copyWith(fontFeatures: evenDigits),
     decoration: InputDecoration(labelText: label, helperText: helper, errorText: wrong),
     onChanged: (_) => setState(() => isLast ? _wrongVisa = null : _wrongPassport = null),
     onSubmitted: isLast ? (_) => _send() : null,
   );
-}
-
-class _Why extends StatelessWidget {
-  const _Why();
-
-  @override
-  Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Heading('Your passport and visa', style: text.headlineMedium),
-        const SizedBox(height: 12),
-        Text(
-          'We check both numbers now. When you arrive in India, show the papers to our staff, and money can go in and out.',
-          style: text.bodyLarge,
-        ),
-      ],
-    );
-  }
 }
 
 /// For whoever tries the wallet out: which numbers lead where.

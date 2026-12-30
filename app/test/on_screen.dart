@@ -50,6 +50,9 @@ Future<void> type(WidgetTester tester, String label, String text) async {
   await tester.pumpAndSettle();
 }
 
+/// What stands in the field that is called this.
+String typed(WidgetTester tester, String label) => tester.widget<TextField>(find.widgetWithText(TextField, label)).controller!.text;
+
 /// Presses Enter in the field that somebody types in. What that does is up to the field.
 Future<void> pressEnter(WidgetTester tester) async {
   final does = tester.testTextInput.setClientArgs!['inputAction'];
@@ -57,16 +60,32 @@ Future<void> pressEnter(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
-/// Enters an amount in the sheet that is open and presses the key for done.
+/// Enters an amount where one is asked for, and presses the key for done.
 Future<void> enter(WidgetTester tester, String amount) async {
   await tester.enterText(find.byType(TextField), amount);
   await tester.testTextInput.receiveAction(TextInputAction.done);
   await tester.pumpAndSettle();
 }
 
-Future<void> add(WidgetTester tester, String amount) async {
-  await tap(tester, 'Add test money');
-  await enter(tester, amount);
+/// Maya gets this many rupees in another way than here, and looks at the app again.
+Future<void> add(WidgetTester tester, int rupees) async {
+  gateway.moveElsewhere(rupees * 100);
+  await comeBack(tester);
+}
+
+/// Goes from the wallet to where the card is asked for that pays this amount.
+Future<void> askWhatItCosts(WidgetTester tester, String amount, {String currency = 'US dollars'}) async {
+  await tap(tester, 'Add money');
+  await type(tester, 'Amount', amount);
+  await tap(tester, currency);
+  await tap(tester, 'See what it costs');
+}
+
+/// Fills a card in by hand.
+Future<void> enterCard(WidgetTester tester, String number, {String expiry = '1229', String securityCode = '123'}) async {
+  await type(tester, 'Card number', number);
+  await type(tester, 'Expiry date', expiry);
+  await type(tester, 'Security code', securityCode);
 }
 
 /// As when somebody looks at something else and then at the app again.

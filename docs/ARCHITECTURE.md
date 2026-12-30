@@ -554,7 +554,8 @@ its own beside the merchants' gateway and shares the ledger, the clock and the w
 - **The numbers of a passport and a visa** are a type of their own (`PapersNumber`) whose text is the mask, so a log line or a message cannot have a whole one
   in it. They go to `IPersonVerifier` and are not kept. The database takes only the masked form.
 - **One app, and it only shows and asks** ([app/README.md](../app/README.md)). It is made with Flutter, from one code for Linux and browsers now and
-  for phones later. It has no rule about money that counts: it says early what the gateway would refuse, and the gateway still decides.
+  for phones later. It has no rule about money that counts: it says early what the gateway would refuse, and the gateway still decides. What is on its way between a
+  card and the wallet is a part of the gateway's answer about the wallet (`cardMoney`), so the app has nothing to remember, and shows it after it was closed as well.
 - **Browsers get the app from the gateway** (`WalletApp`, at `/wallet/`), so the app and what it asks for have one address, and no other
   site needs leave to use the wallet's API. The API gives out the files of one folder by a list of the kinds of file the app is made of,
   with a content security policy of their own: the app draws itself with WebAssembly, or with JavaScript in an older browser. The files keep
@@ -811,8 +812,8 @@ The container setup (`Dockerfile`, `docker-compose.yml`, `deploy/`) puts the API
 
 ## Deliberately not built yet
 
-- For people's wallets: the app's screens for adding money by card and for sending back what is left, paying by a shop's code, a PIN, a way back in without the
-  password, erasing what is known about a person, and everything else in [wallet.md](wallet.md#what-comes-next).
+- For people's wallets: paying by a shop's code, a PIN, a way back in without the password, erasing what is known about a person, and everything else in
+  [wallet.md](wallet.md#what-comes-next).
 - Any real provider adapter, real KYC, real prices.
 - Keeping who made a refund, answered a dispute or changed a wallet: a person on the merchant's page or its server. The merchant's account
   keeps who made and revoked its keys and changed its webhook and return address; payments, disputes and wallets do not.

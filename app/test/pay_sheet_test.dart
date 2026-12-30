@@ -6,34 +6,14 @@ import 'package:material_ui/material_ui.dart';
 import 'on_screen.dart';
 import 'pretend_gateway.dart';
 
-/// The sheet in which test money is added, or a test shop paid.
+/// The sheet in which a test shop is paid.
 void main() {
   setUp(() => gateway = PretendGateway());
-
-  testWidgets('Test money is added with a few taps, and then listed', (tester) async {
-    await show(tester);
-    await open(tester);
-
-    await tap(tester, 'Add test money');
-    expect(find.text('You can add ₹2,00,000.00 or less.'), findsOneWidget);
-    expect(find.text('Add'), findsOneWidget, reason: 'there is no amount yet');
-    await tap(tester, '₹2,000');
-    await tap(tester, 'Add ₹2,000.00');
-
-    expect(find.byType(TextField), findsNothing);
-    expect(find.text('₹2,000.00'), findsOneWidget);
-    expect(find.text('Today'), findsOneWidget);
-    expect(find.text('Test money'), findsOneWidget);
-    expect(find.text('21:15'), findsOneWidget);
-    expect(find.text('+₹2,000.00'), findsOneWidget);
-    expect(find.text('Added ₹2,000.00.'), findsOneWidget);
-    expect(find.text('Pay a test shop'), findsOneWidget);
-  });
 
   testWidgets('A shop is paid what it costs there, or what is typed', (tester) async {
     await show(tester);
     await open(tester);
-    await add(tester, '1,000');
+    await add(tester, 1000);
 
     await tap(tester, 'Pay a test shop');
     expect(find.text('Pay ₹20.00'), findsOneWidget);
@@ -59,7 +39,7 @@ void main() {
   testWidgets('What cannot be is said beside the amount, and nothing is asked of the gateway', (tester) async {
     await show(tester);
     await open(tester);
-    await add(tester, '100');
+    await add(tester, 100);
     final asked = gateway.asked.length;
 
     await tap(tester, 'Pay a test shop');
@@ -77,49 +57,50 @@ void main() {
       expect(find.text(said), findsOneWidget, reason: typed);
     }
     expect(find.text('Pay'), findsOneWidget, reason: 'the button names no amount when it is nothing');
-    await tap(tester, 'Close');
-    await tap(tester, 'Add test money');
-    await enter(tester, '1,99,900.01');
-
-    expect(find.text('This wallet may hold ₹2,00,000.00. Enter ₹1,99,900.00 or less.'), findsOneWidget);
     expect(gateway.asked, hasLength(asked));
   });
 
-  testWidgets('An amount that is chosen instead takes the fault of the typed one away', (tester) async {
+  testWidgets('A shop that is chosen instead takes the fault of the typed amount away', (tester) async {
     await show(tester);
     await open(tester);
-    await add(tester, '12,50');
+    await add(tester, 1000);
+    await tap(tester, 'Pay a test shop');
+    await enter(tester, '12,50');
     expect(find.text('Enter an amount like ₹1,500.00.'), findsOneWidget);
 
-    await tap(tester, '₹500');
+    await tap(tester, 'Meera’s Thali House');
 
     expect(find.text('Enter an amount like ₹1,500.00.'), findsNothing);
-    expect(find.text('Add ₹500.00'), findsOneWidget);
+    expect(find.text('Pay ₹250.00'), findsOneWidget);
   });
 
-  testWidgets('The keyboard for numbers comes up at once, unless there are shops to choose from first', (tester) async {
+  testWidgets('There are shops to choose from first, so the keyboard for the amount comes up when it is asked for', (tester) async {
     await show(tester);
     await open(tester);
-
-    await tap(tester, 'Add test money');
-    expect(tester.testTextInput.isVisible, isTrue);
-    expect(tester.testTextInput.setClientArgs!['inputType'], containsPair('name', 'TextInputType.number'));
-    expect(tester.testTextInput.setClientArgs!['inputType'], containsPair('decimal', true));
-    expect(find.text('₹ '), findsOneWidget, reason: 'nobody has to type the currency');
-    await enter(tester, '1000');
+    await add(tester, 1000);
 
     await tap(tester, 'Pay a test shop');
     expect(tester.testTextInput.isVisible, isFalse);
+    expect(find.text('₹ '), findsOneWidget, reason: 'nobody has to type the currency');
+    await tester.tap(find.byType(TextField));
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isTrue);
+    expect(tester.testTextInput.setClientArgs!['inputType'], containsPair('name', 'TextInputType.number'));
+    expect(tester.testTextInput.setClientArgs!['inputType'], containsPair('decimal', true));
+    expect(tester.testTextInput.setClientArgs!, isNot(contains('autofill')), reason: 'no browser offers an amount from before');
     await tester.enterText(find.byType(TextField), '1' * 30);
     expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, '1' * 20);
   });
 
-  testWidgets('The keyboard of a phone covers nothing of the sheet', (tester) async {
+  testWidgets('The keyboard of a phone covers nothing of the sheet that cannot be reached', (tester) async {
     await show(tester);
     await open(tester);
+    await add(tester, 1000);
     tester.view.viewInsets = const FakeViewPadding(bottom: 336);
 
-    await tap(tester, 'Add test money');
+    await tap(tester, 'Pay a test shop');
+    await tester.ensureVisible(find.text('Close'));
+    await tester.pumpAndSettle();
 
     expect(tester.getRect(find.widgetWithText(TextButton, 'Close')).bottom, lessThanOrEqualTo(phone.height - 336));
   });
@@ -127,12 +108,13 @@ void main() {
   testWidgets('It comes from below on a phone, and in the middle of a computer’s screen', (tester) async {
     await show(tester);
     await open(tester);
-    await tap(tester, 'Add test money');
+    await add(tester, 1000);
+    await tap(tester, 'Pay a test shop');
     expect([find.byType(BottomSheet).evaluate().length, find.byType(Dialog).evaluate().length], [1, 0]);
     await tap(tester, 'Close');
 
     await show(tester, size: computer);
-    await tap(tester, 'Add test money');
+    await tap(tester, 'Pay a test shop');
     expect([find.byType(BottomSheet).evaluate().length, find.byType(Dialog).evaluate().length], [0, 1]);
   });
 
@@ -145,22 +127,23 @@ void main() {
 
     await show(tester);
     await open(tester);
+    await add(tester, 1000);
     for (final amount in ['100', '200']) {
-      await tester.tap(find.text('Add test money'));
+      await tester.tap(find.text('Pay a test shop'));
       await aMoment();
       await tester.enterText(find.byType(TextField), amount);
       await tester.testTextInput.receiveAction(TextInputAction.done);
       await aMoment();
-      expect(find.text('Added ₹$amount.00.'), findsOneWidget);
+      expect(find.text('Paid ₹$amount.00 to Asha’s Tea Stall.'), findsOneWidget);
     }
 
-    expect(find.text('Added ₹100.00.'), findsNothing);
+    expect(find.text('Paid ₹100.00 to Asha’s Tea Stall.'), findsNothing);
   });
 
   testWidgets('Two quick presses are one payment', (tester) async {
     await show(tester);
     await open(tester);
-    await add(tester, '100');
+    await add(tester, 100);
     await tap(tester, 'Pay a test shop');
 
     await tester.tap(find.text('Pay ₹20.00'));
@@ -174,46 +157,27 @@ void main() {
   testWidgets('While it is sent nothing can be changed, and the page behind stays as it is', (tester) async {
     await show(tester, size: computer);
     await open(tester);
-    await add(tester, '100');
-    for (final (what, behind, send, sending, other) in const [
-      ('Add test money', 'Pay a test shop', 'Add ₹500.00', 'Adding…', '₹5,000'),
-      ('Pay a test shop', 'Add test money', 'Pay ₹20.00', 'Paying…', 'Meera’s Thali House'),
-    ]) {
-      await tap(tester, what);
-      if (find.text('₹500').evaluate().isNotEmpty) {
-        await tap(tester, '₹500');
-      }
-      final amount = tester.widget<TextField>(find.byType(TextField)).controller!.text;
-      final held = gateway.holdNextAnswer = Completer<void>();
-      await tap(tester, send);
+    await add(tester, 100);
+    await tap(tester, 'Pay a test shop');
+    final held = gateway.holdNextAnswer = Completer<void>();
+    await tap(tester, 'Pay ₹20.00');
 
-      expect(usable(tester, sending), isFalse);
-      expect(tester.widget<TextField>(find.byType(TextField)).enabled, isFalse);
-      await tester.tap(find.text(other), warnIfMissed: false);
-      await tester.pumpAndSettle();
-      expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, amount);
-      expect(usable(tester, behind), isTrue, reason: 'it would flicker otherwise');
-      held.complete();
-      await tester.pumpAndSettle();
-      expect(find.byType(TextField), findsNothing);
-    }
-    expect(gateway.maya.balance.toGateway(), '580.00');
-  });
-
-  testWidgets('A full wallet says so', (tester) async {
-    await show(tester);
-    await open(tester);
-    await add(tester, '2,00,000');
-
-    await tap(tester, 'Add test money');
-
-    expect(find.text('This wallet is full. It may hold ₹2,00,000.00.'), findsOneWidget);
+    expect(usable(tester, 'Paying…'), isFalse);
+    expect(tester.widget<TextField>(find.byType(TextField)).enabled, isFalse);
+    await tester.tap(find.text('Meera’s Thali House'), warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, '20');
+    expect(usable(tester, 'Add money'), isTrue, reason: 'it would flicker otherwise');
+    held.complete();
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsNothing);
+    expect(gateway.maya.balance.toGateway(), '80.00');
   });
 
   testWidgets('What only the gateway can know is said just the same', (tester) async {
     await show(tester);
     await open(tester);
-    await add(tester, '100');
+    await add(tester, 100);
     gateway.moveElsewhere(-9500, description: 'Somewhere else');
 
     await tap(tester, 'Pay a test shop');
@@ -227,7 +191,7 @@ void main() {
   testWidgets('If the answer to a payment is lost, it can only be tried again, and is made once', (tester) async {
     await show(tester);
     await open(tester);
-    await add(tester, '100');
+    await add(tester, 100);
     await tap(tester, 'Pay a test shop');
     gateway.loseNextAnswer = true;
     await tap(tester, 'Pay ₹20.00');
@@ -252,7 +216,7 @@ void main() {
     testWidgets('A second try that is refused with $code leaves the first one open', (tester) async {
       await show(tester);
       await open(tester);
-      await add(tester, '100');
+      await add(tester, 100);
       await tap(tester, 'Pay a test shop');
       gateway.loseNextAnswer = true;
       await tap(tester, 'Pay ₹20.00');
@@ -276,7 +240,7 @@ void main() {
   testWidgets('If the first try did not arrive and there is too little money now, another amount can be paid', (tester) async {
     await show(tester);
     await open(tester);
-    await add(tester, '100');
+    await add(tester, 100);
     await tap(tester, 'Pay a test shop');
     gateway.offline = true;
     await tap(tester, 'Pay ₹20.00');
@@ -298,14 +262,13 @@ void main() {
 
   for (final (what, stop, said) in <(String, void Function(KeptWallet), String)>[
     ('staff froze the wallet', (maya) => maya.frozenByUsAt = DateTime(2026, 12, 28, 21), 'We froze this wallet today.'),
-    ('the visa ended', (maya) => maya.status = 'VisaOver', 'Your visa has ended, so no money can go in or out.'),
+    ('the visa ended', (maya) => maya.status = 'VisaOver', 'Your visa has ended, so you can neither add money nor pay.'),
     ('staff no longer accept the papers', (maya) => maya.status = 'NotAccepted', 'We could not accept your passport ending in 0001'),
   ]) {
     testWidgets('If $what meanwhile, the sheet closes and the page says so', (tester) async {
       await show(tester);
       await open(tester);
-      await add(tester, '100');
-      await tester.pumpAndSettle(const Duration(seconds: 5)); // the message at the foot is gone
+      await add(tester, 100);
       await tap(tester, 'Pay a test shop');
       stop(gateway.maya);
       await tap(tester, 'Pay ₹20.00');
@@ -320,7 +283,7 @@ void main() {
   testWidgets('If the wallet was frozen after a payment that got no answer, the page shows both', (tester) async {
     await show(tester);
     await open(tester);
-    await add(tester, '100');
+    await add(tester, 100);
     await tap(tester, 'Pay a test shop');
     gateway.loseNextAnswer = true;
     await tap(tester, 'Pay ₹20.00');
@@ -335,7 +298,7 @@ void main() {
   testWidgets('Whoever closes the sheet instead sees what became of it', (tester) async {
     await show(tester);
     await open(tester);
-    await add(tester, '100');
+    await add(tester, 100);
     await tap(tester, 'Pay a test shop');
     gateway.loseNextAnswer = true;
     await tap(tester, 'Pay ₹20.00');
@@ -348,7 +311,7 @@ void main() {
   testWidgets('If that cannot be seen either, nobody can pay again before it can', (tester) async {
     await show(tester);
     await open(tester);
-    await add(tester, '100');
+    await add(tester, 100);
     await tap(tester, 'Pay a test shop');
     gateway
       ..loseNextAnswer = true
@@ -358,20 +321,20 @@ void main() {
 
     expect(find.text('No answer came. Check your connection, then try again.'), findsOneWidget);
     expect(find.text('₹100.00'), findsOneWidget, reason: 'the payment is made and not seen yet');
-    expect([usable(tester, 'Pay a test shop'), usable(tester, 'Add test money')], [false, false]);
+    expect([usable(tester, 'Pay a test shop'), usable(tester, 'Add money')], [false, false]);
 
     gateway
       ..answersLeft = null
       ..offline = false;
     await tap(tester, 'Try again');
     expect(find.text('₹80.00'), findsOneWidget);
-    expect([usable(tester, 'Pay a test shop'), usable(tester, 'Add test money')], [true, true]);
+    expect([usable(tester, 'Pay a test shop'), usable(tester, 'Add money')], [true, true]);
   });
 
   testWidgets('A sheet closed before the answer came leaves the payment to be looked for', (tester) async {
     await show(tester);
     await open(tester);
-    await add(tester, '100');
+    await add(tester, 100);
     await tap(tester, 'Pay a test shop');
     final held = gateway.holdNextAnswer = Completer<void>();
     await tap(tester, 'Pay ₹20.00');
@@ -379,19 +342,18 @@ void main() {
     await tap(tester, 'Close');
 
     expect(find.byType(TextField), findsNothing);
-    expect([usable(tester, 'Checking your wallet…'), usable(tester, 'Add test money')], [false, false]);
+    expect([usable(tester, 'Checking your wallet…'), usable(tester, 'Add money')], [false, false]);
     held.complete();
     await tester.pumpAndSettle();
     expect(find.text('₹80.00'), findsOneWidget);
-    expect([usable(tester, 'Pay a test shop'), usable(tester, 'Add test money')], [true, true]);
+    expect([usable(tester, 'Pay a test shop'), usable(tester, 'Add money')], [true, true]);
   });
 
   testWidgets('A screen reader says it by itself when it is not clear whether it was done', (tester) async {
     final handle = tester.ensureSemantics();
     await show(tester);
     await open(tester);
-    await add(tester, '100');
-    await tester.pumpAndSettle(const Duration(seconds: 5)); // the message at the foot is gone
+    await add(tester, 100);
     await tap(tester, 'Pay a test shop');
     expect(readOut(), isEmpty);
     gateway.loseNextAnswer = true;

@@ -2,15 +2,18 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/wallet_api.dart';
 import '../data/wallet_model.dart';
+import 'add_money_page.dart';
+import 'card_news.dart';
 import 'field_button.dart';
 import 'form_parts.dart';
 import 'frame.dart';
 import 'freeze_dialog.dart';
 import 'heading.dart';
 import 'look.dart';
-import 'money_sheet.dart';
 import 'movement_list.dart';
 import 'papers_page.dart';
+import 'pay_sheet.dart';
+import 'send_back_page.dart';
 import 'welcome.dart';
 import 'words.dart';
 
@@ -29,8 +32,8 @@ class _WalletPageState extends State<WalletPage> {
   late final AppLifecycleListener _lifecycle;
   bool _signedIn = false;
 
-  /// Whether the sheet is open in which money is added or paid.
-  bool _asking = false;
+  /// Whether something lies over this page in which money can be moved.
+  bool _covered = false;
 
   @override
   void initState() {
@@ -55,11 +58,11 @@ class _WalletPageState extends State<WalletPage> {
     }
   }
 
-  Future<void> _ask({required bool paying}) async {
-    setState(() => _asking = true);
-    await showMoneySheet(context, widget.model, paying: paying);
+  Future<void> _open(Future<void> Function(BuildContext context, WalletModel model) open) async {
+    setState(() => _covered = true);
+    await open(context, widget.model);
     if (mounted) {
-      setState(() => _asking = false);
+      setState(() => _covered = false);
     }
   }
 
@@ -75,7 +78,7 @@ class _WalletPageState extends State<WalletPage> {
               page: BeforeSigningIn(model: model),
             )
           : Frame(
-              field: _InTheWallet(model: model, wallet: wallet, now: widget.now(), asking: _asking, onAsk: _ask),
+              field: _InTheWallet(model: model, wallet: wallet, now: widget.now(), covered: _covered, onOpen: _open),
               page: _WhereItWent(model: model, wallet: wallet, now: widget.now()),
               onRefresh: model.refresh,
             );
@@ -85,13 +88,16 @@ class _WalletPageState extends State<WalletPage> {
 
 /// What there is, and what can be done with it.
 class _InTheWallet extends StatelessWidget {
-  const _InTheWallet({required this.model, required this.wallet, required this.now, required this.asking, required this.onAsk});
+  const _InTheWallet({required this.model, required this.wallet, required this.now, required this.covered, required this.onOpen});
 
   final WalletModel model;
   final Wallet wallet;
   final DateTime now;
-  final bool asking;
-  final void Function({required bool paying}) onAsk;
+  final bool covered;
+  final void Function(Future<void> Function(BuildContext context, WalletModel model) open) onOpen;
+
+  /// What was asked for last may be missing here. Whoever sees no trace of a payment would make it again, so first it is looked for.
+  bool get _unsure => model.behind && !covered;
 
   @override
   Widget build(BuildContext context) {
@@ -119,9 +125,9 @@ class _InTheWallet extends StatelessWidget {
         ),
         if (hurdle != null) ...[
           const SizedBox(height: 16),
-          Text(sayHurdle(hurdle, wallet.person, now: now), style: text.bodyLarge),
+          Text(sayHurdle(hurdle, wallet, now: now), style: text.bodyLarge),
           const SizedBox(height: 20),
-          _over(context, hurdle),
+          ..._over(context, hurdle),
         ] else ...[
           const SizedBox(height: 24),
           ..._money(),
@@ -133,6 +139,8 @@ class _InTheWallet extends StatelessWidget {
           child: Wrap(
             spacing: 8,
             children: [
+              if (!wallet.balance.isZero && hurdle != Hurdle.visaOver && !(hurdle?.isFrozen ?? false))
+                TextButton(onPressed: _unsure ? null : () => onOpen(SendBackPage.open), child: const Text(_sendBack)),
               if (hurdle != Hurdle.frozen)
                 TextButton(onPressed: () => askToFreeze(context, model), child: const Text('Freeze this wallet')),
               TextButton(onPressed: model.signOut, child: const Text('Sign out')),
@@ -143,35 +151,44 @@ class _InTheWallet extends StatelessWidget {
     );
   }
 
-  /// The button that takes whoever it is over the hurdle. Where only our staff can do that, it looks whether they have.
-  Widget _over(BuildContext context, Hurdle hurdle) {
+  static const _sendBack = 'Send back what is left';
+
+  /// The button that takes whoever it is over the hurdle. Where only our staff can do that, it looks whether they have. Whoever has left India for
+  /// good has no new visa to enter, and wants back what is left.
+  List<Widget> _over(BuildContext context, Hurdle hurdle) {
+    final leaves = hurdle == Hurdle.visaOver && !wallet.balance.isZero;
     if (hurdle.needsPapers) {
-      return FieldButton(label: 'Enter passport and visa', onPressed: () => PapersPage.open(context, model));
+      return [
+        if (leaves) ...[_button(_sendBack, SendBackPage.open), const SizedBox(height: 12)],
+        FieldButton(label: 'Enter passport and visa', onPressed: () => PapersPage.open(context, model), second: leaves),
+      ];
     }
-    return hurdle == Hurdle.frozen
-        ? FieldButton(label: model.busy ? 'One moment…' : 'Unfreeze it', onPressed: model.busy ? null : model.unfreeze)
-        : FieldButton(label: model.busy ? 'Checking…' : 'Check again', onPressed: model.busy ? null : model.refresh, second: true);
+    return [
+      hurdle == Hurdle.frozen
+          ? FieldButton(label: model.busy ? 'One moment…' : 'Unfreeze it', onPressed: model.busy ? null : model.unfreeze)
+          : FieldButton(label: model.busy ? 'Checking…' : 'Check again', onPressed: model.busy ? null : model.refresh, second: true),
+    ];
   }
 
   List<Widget> _money() {
-    // What was asked for last may be missing here. Whoever sees no trace of a payment would make it again, so first it is looked for.
-    final unsure = model.behind && !asking;
-    Widget button(String label, {required bool paying, bool second = false}) => FieldButton(
-      label: unsure && model.busy && !second ? 'Checking your wallet…' : label,
-      second: second,
-      onPressed: unsure ? null : () => onAsk(paying: paying),
-    );
+    final add = model.terms == null ? null : AddMoneyPage.open;
     return [
       // With nothing in it there is only one thing to do.
       if (wallet.balance.isZero)
-        button('Add test money', paying: false)
+        _button('Add money', add)
       else ...[
-        button('Pay a test shop', paying: true),
+        _button('Pay a test shop', showPaySheet),
         const SizedBox(height: 12),
-        button('Add test money', paying: false, second: true),
+        _button('Add money', add, second: true),
       ],
     ];
   }
+
+  Widget _button(String label, Future<void> Function(BuildContext context, WalletModel model)? open, {bool second = false}) => FieldButton(
+    label: _unsure && model.busy && !second ? 'Checking your wallet…' : label,
+    second: second,
+    onPressed: _unsure || open == null ? null : () => onOpen(open),
+  );
 }
 
 /// The movements, and below them whose wallet this is.
@@ -200,6 +217,7 @@ class _WhereItWent extends StatelessWidget {
           ),
           const SizedBox(height: 32),
         ],
+        CardNews(model: model),
         if (model.movements case final movements?)
           MovementList(movements: movements, now: now, fresh: model.fresh)
         else if (model.busy)
@@ -217,7 +235,10 @@ class _WhereItWent extends StatelessWidget {
           style: aside,
         ),
         if (person.visaUntil case final until? when person.hurdle == null)
-          Text('Your visa ends on ${sayDate(until, now: now)}. Until then, money can go in and out.', style: aside),
+          Text(
+            'Your visa ends on ${sayDate(until, now: now)}. Until then you can add money and pay. What is left can go back to your card after that too.',
+            style: aside,
+          ),
         const SizedBox(height: 4),
         // Its words begin where the text above them does.
         Transform.translate(
