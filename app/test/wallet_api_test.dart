@@ -258,6 +258,7 @@ void main() {
       wallet(balances: null),
       wallet(balances: const <Object>[]),
       wallet(balances: '5.00'),
+      wallet(balances: [...balances, ...balances]), // one of them would have to be left out
       wallet(person: null),
       wallet(person: {...person, 'email': null}),
       wallet(person: {...person, 'status': 'Resting'}), // a gateway that is newer than the app

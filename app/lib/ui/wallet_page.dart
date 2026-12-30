@@ -103,7 +103,6 @@ class _InTheWallet extends StatelessWidget {
       children: [
         // One thing for a screen reader: the heading and the balance under it.
         Semantics(
-          container: true,
           header: true,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,

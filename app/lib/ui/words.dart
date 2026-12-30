@@ -21,11 +21,13 @@ String sayProblem(WalletProblem problem) => switch (problem) {
   Refused(code: 'PAPERS_CHECK_UNAVAILABLE') => 'Papers cannot be checked just now, and nothing was kept. Try again later.',
   Refused(code: 'TOO_MANY_REQUESTS' || 'TOO_MANY_ATTEMPTS') => _tooOften,
   Refused(code: 'SIGN_IN_BUSY') => 'Many people are signing in just now. Wait a few seconds, then try again.',
+  Refused(code: 'WALLET_BUSY') => _busy,
   Refused(:final code) => _notAccepted(code),
   _ => noAnswer,
 };
 
 const _tooOften = 'That was a lot in a short time. Wait a minute, then try again.';
+const _busy = 'The wallet is busy. Try again in a moment.';
 
 String _notAccepted(String code) => 'This was not accepted ($code).';
 
@@ -66,7 +68,7 @@ String sayRefusal(Refused refused, Wallet wallet) => switch (refused.code) {
   'WALLET_FULL' => 'This wallet may hold ${wallet.mostItMayHold}. Enter ${wallet.room} or less.',
   'WALLET_FROZEN' || 'PAPERS_NOT_APPROVED' || 'VISA_OVER' => 'No money can go in or out of this wallet just now.',
   'TOO_MANY_REQUESTS' => _tooOften,
-  'WALLET_BUSY' => 'The wallet is busy. Try again in a moment.',
+  'WALLET_BUSY' => _busy,
   final code => _notAccepted(code),
 };
 

@@ -59,6 +59,7 @@ void main() {
       ('TOO_MANY_REQUESTS', 'That was a lot in a short time. Wait a minute, then try again.'),
       ('TOO_MANY_ATTEMPTS', 'That was a lot in a short time. Wait a minute, then try again.'),
       ('SIGN_IN_BUSY', 'Many people are signing in just now. Wait a few seconds, then try again.'),
+      ('WALLET_BUSY', 'The wallet is busy. Try again in a moment.'),
       ('SOMETHING_NEW', 'This was not accepted (SOMETHING_NEW).'),
     ]) {
       expect(sayProblem(Refused(code)), said, reason: code);

@@ -50,6 +50,13 @@ Future<void> type(WidgetTester tester, String label, String text) async {
   await tester.pumpAndSettle();
 }
 
+/// Presses Enter in the field that somebody types in. What that does is up to the field.
+Future<void> pressEnter(WidgetTester tester) async {
+  final does = tester.testTextInput.setClientArgs!['inputAction'];
+  await tester.testTextInput.receiveAction(TextInputAction.values.firstWhere((action) => '$action' == does));
+  await tester.pumpAndSettle();
+}
+
 /// Enters an amount in the sheet that is open and presses the key for done.
 Future<void> enter(WidgetTester tester, String amount) async {
   await tester.enterText(find.byType(TextField), amount);
@@ -69,11 +76,20 @@ Future<void> comeBack(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
+/// Whether this is a button with a face: what most people are here for.
+bool standsOut(String label) => find.ancestor(of: find.text(label), matching: find.byType(FilledButton)).evaluate().isNotEmpty;
+
 bool usable(WidgetTester tester, String label) =>
     tester.widget<ButtonStyleButton>(find.ancestor(of: find.text(label), matching: find.bySubtype<ButtonStyleButton>())).enabled;
 
 /// What a screen reader says without being asked, when it comes up. The tester has to ensure semantics first.
 List<String> readOut() => [for (final node in find.semantics.byFlag(SemanticsFlag.isLiveRegion).evaluate()) node.label];
+
+/// What a screen reader can jump to, one after the other, as [readOut] has it.
+List<String> headings() => [
+  for (final node in find.semantics.byFlag(SemanticsFlag.isHeader).evaluate())
+    node.childrenCount == 0 ? node.label : '${node.label} with ${node.childrenCount} more things in it',
+];
 
 /// What was sent with a request.
 Map<String, Object?> jsonOf(http.Request request) => jsonDecode(request.body) as Map<String, Object?>;

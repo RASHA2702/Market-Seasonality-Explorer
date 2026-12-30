@@ -111,7 +111,7 @@ class WalletModel extends ChangeNotifier {
   }
 
   /// Reads the wallet and the latest movements again. What goes wrong is in [problem].
-  Future<void> refresh() => _token == null ? Future.value() : _inTurn(_read);
+  Future<void> refresh() => _inTurn(_read);
 
   /// Adds the movements before the ones in [movements]. What goes wrong is in [problem].
   Future<void> showEarlier() => _inTurn(() async {

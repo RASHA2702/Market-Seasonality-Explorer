@@ -57,6 +57,16 @@ void main() {
     expect(await tester.sendKeyEvent(LogicalKeyboardKey.keyA), isFalse);
   });
 
+  testWidgets('Once it is gone, a key that is pressed is none of its business', (tester) async {
+    await wait(tester);
+    await tester.pumpWidget(const SizedBox());
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+
+    await tester.pump(aWhile * 2);
+    expect(timesAway, 0);
+  });
+
   testWidgets('It matters only while somebody is signed in, and counts from then', (tester) async {
     await wait(tester, after: null);
     await tester.pump(aWhile * 2);

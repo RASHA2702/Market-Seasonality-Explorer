@@ -17,7 +17,6 @@ const noorsPassword = 'two mangoes before noon';
 class PretendGateway {
   PretendGateway({this.pageSize = 50});
 
-  static const _tokenLasts = Duration(minutes: 30);
   static const _codeLasts = Duration(minutes: 10);
 
   final int pageSize;
@@ -32,8 +31,12 @@ class PretendGateway {
   final Map<String, KeptWallet> _signedIn = {};
   final Map<String, ({String email, String? newPassword, String? code})> _tickets = {};
   int _mails = 0;
+  int _tokens = 0;
   DateTime now = DateTime.utc(2026, 12, 28, 9, 2);
   Money most = const Money(Money.rupee, 20000000);
+
+  /// Whoever does nothing for so long is signed out.
+  Duration idle = const Duration(minutes: 30);
 
   /// Answers this once instead of doing what is asked.
   http.Response? answerOnceWith;
@@ -202,13 +205,13 @@ class PretendGateway {
       return refusal('CODE_NOT_VALID');
     }
     _tickets.remove(ticket);
-    final token = 'token ${_signedIn.length + 1}';
+    final token = 'token ${++_tokens}'; // never one that opened something before
     final kept = _people[sent.email] ??= KeptWallet(sent.email, sent.newPassword!);
     _signedIn[token] = kept;
     return json({
       'token': token,
       'expiresAt': now.add(const Duration(hours: 12)).toUtc().toIso8601String(),
-      'idleMinutes': _tokenLasts.inMinutes,
+      'idleMinutes': idle.inMinutes,
       'wallet': _wallet(kept),
     }, 201);
   }

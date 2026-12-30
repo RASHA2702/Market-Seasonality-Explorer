@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:wallet_app/ui/field_button.dart';
 import 'package:wallet_app/ui/look.dart';
 
 /// How much lighter one colour is than the other, from 1 to 21, as the web's accessibility rules count it.
@@ -52,6 +53,33 @@ void main() {
       ]) {
         expect(contrast(edge, behind), greaterThanOrEqualTo(3));
       }
+    });
+
+    testWidgets('A button on the indigo can be read, and shows whether it waits, ${brightness.name}', (tester) async {
+      final theme = walletTheme(brightness);
+      final behind = theme.extension<Look>()!.field;
+      final drawn = <String, (Color face, Color words)>{};
+      for (final (label, second, waits) in [
+        ('first', false, false),
+        ('first, waits', false, true),
+        ('second', true, false),
+        ('second, waits', true, true),
+      ]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: theme,
+            home: FieldButton(key: Key(label), label: label, second: second, onPressed: waits ? null : () {}),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final button = tester.widget<Material>(find.descendant(of: find.byKey(Key(label)), matching: find.byType(Material)).first);
+        final (face, words) = (Color.alphaBlend(button.color!, behind), button.textStyle!.color!);
+        expect(contrast(words, face), greaterThanOrEqualTo(waits ? 3 : 4.5), reason: label);
+        drawn[label] = (face, words);
+      }
+
+      expect(drawn.values.toSet(), hasLength(4), reason: 'none looks like another');
+      expect([drawn['first']!.$1, drawn['second']!.$1], [isNot(behind), behind], reason: 'the first has a face, the second only an edge');
     });
   }
 }

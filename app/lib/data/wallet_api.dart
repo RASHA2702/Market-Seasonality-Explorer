@@ -262,8 +262,8 @@ class WalletApi {
   static Wallet _wallet(Map<String, dynamic> fields) => Wallet(
     person: _person(fields['person'] as Map<String, dynamic>),
     balance: switch (fields['balances']) {
-      [final Map<String, dynamic> only, ...] => _amount(only),
-      final none => throw FormatException('No balance', none),
+      [final Map<String, dynamic> only] => _amount(only),
+      final other => throw FormatException('Not one balance', other),
     },
     mostItMayHold: _amount(fields['mostItMayHold'] as Map<String, dynamic>),
   );
@@ -294,8 +294,8 @@ class WalletApi {
     );
   }
 
-  /// The gateway writes a number that it does not have as `XXXX0001`. What is known of it are the last four characters.
-  static String? _ending(String? masked) => masked == null || masked.length < 4 ? null : masked.substring(masked.length - 4);
+  /// The gateway writes the number of a passport or a visa as `XXXX0001`: it keeps only how it ends.
+  static String? _ending(String? masked) => masked?.replaceFirst('XXXX', '');
 
   static Money _amount(Map<String, dynamic> fields) => Money.fromGateway(fields['asset'] as String, fields['amount'] as String);
 

@@ -59,6 +59,22 @@ void main() {
     expect(find.text('+₹500.00'), findsOneWidget);
   });
 
+  testWidgets('Each of the pages says what will happen', (tester) async {
+    await show(tester);
+    for (final (door, happens) in [
+      ('Sign up', 'We mail a code to your address. Your wallet opens with it, so nobody else can open one in your name.'),
+      ('Sign in', 'After this we mail a code to your address, so nobody gets in who only knows your password.'),
+      (
+        'Freeze my wallet',
+        'No money goes in or out from then on, and everybody who is signed in is signed out. You can unfreeze it once you sign in again.',
+      ),
+    ]) {
+      await tap(tester, door);
+      expect(find.text(happens), findsOneWidget);
+      await tap(tester, 'Back');
+    }
+  });
+
   testWidgets('Where mails are really sent, there is only where it went', (tester) async {
     await show(tester);
     await tap(tester, 'Sign up');
@@ -85,8 +101,13 @@ void main() {
     await type(tester, 'Password', 'twelve chars');
     expect(find.text(wrongAddress), findsOneWidget);
     expect(find.text('Use 12 characters or more.'), findsNothing, reason: 'it is being put right');
+    await tap(tester, 'Send me a code');
+    expect(find.text(wrongAddress), findsOneWidget);
+    expect(gateway.asked, isEmpty, reason: 'an address that may be real goes nowhere');
     await type(tester, 'Email address', noor);
     expect(find.text(wrongAddress), findsNothing);
+    await askForCode(tester, noor, 'eleven char');
+    expect(find.text('Use 12 characters or more.'), findsOneWidget);
     await tap(tester, 'Back');
 
     await tap(tester, 'Sign in');
@@ -103,7 +124,8 @@ void main() {
     await tap(tester, 'Sign in');
     expect(readOut(), isEmpty);
     await askForCode(tester, gateway.maya.email, 'not that one');
-    expect(find.textContaining('That address and password do not belong together.'), findsOneWidget);
+    final refusal = find.textContaining('That address and password do not belong together.');
+    expect(tester.widget<Text>(refusal).style!.color, Theme.of(tester.element(refusal)).colorScheme.error);
     expect(readOut(), [startsWith('That address and password do not belong together.')]);
 
     gateway.offline = true;
@@ -122,19 +144,21 @@ void main() {
   testWidgets('While it is sent nothing can be changed, and two quick presses are one mail', (tester) async {
     await show(tester);
     await tap(tester, 'Sign up');
-    await type(tester, 'Email address', noor);
-    await type(tester, 'Password', noorsPassword);
+    gateway.answerOnceWith = PretendGateway.refusal('SIGN_IN_BUSY', 503);
+    await askForCode(tester, noor, noorsPassword);
+    expect(find.textContaining('Many people are signing in just now.'), findsOneWidget);
     final held = gateway.holdNextAnswer = Completer<void>();
     await tester.tap(find.text('Send me a code'));
     await tester.tap(find.text('Send me a code')); // before the button can show that it was pressed
     await tester.pumpAndSettle();
 
+    expect(find.textContaining('Many people are signing in just now.'), findsNothing, reason: 'that was about the try before');
     expect(usable(tester, 'Sending…'), isFalse);
     expect([field(tester, 'Email address').enabled, field(tester, 'Password').enabled], [false, false]);
     held.complete();
     await tester.pumpAndSettle();
     expect(find.text('Enter the code'), findsOneWidget);
-    expect(gateway.asked, hasLength(1));
+    expect(gateway.asked, hasLength(2));
   });
 
   testWidgets('Whoever leaves before the answer comes is not taken back', (tester) async {
@@ -152,14 +176,18 @@ void main() {
   });
 
   testWidgets('A password is shown only to somebody who asks for it', (tester) async {
+    final handle = tester.ensureSemantics();
     await show(tester);
     await tap(tester, 'Sign in');
     expect(field(tester, 'Password').obscureText, isTrue);
 
+    expect(find.semantics.byLabel('Show the password'), findsOne, reason: 'a screen reader says what is shown');
     await tap(tester, 'Show');
     expect(field(tester, 'Password').obscureText, isFalse);
+    expect(find.semantics.byLabel('Hide the password'), findsOne);
     await tap(tester, 'Hide');
     expect(field(tester, 'Password').obscureText, isTrue);
+    handle.dispose();
   });
 
   testWidgets('The keyboard and whatever keeps passwords are told what each field is', (tester) async {
@@ -173,6 +201,12 @@ void main() {
       for (final typed in [address, password]) {
         expect([typed.autocorrect, typed.enableSuggestions], [false, false], reason: 'nobody learns these words, or changes them');
       }
+      final together = find.ancestor(of: find.byWidget(address), matching: find.byType(AutofillGroup));
+      expect(
+        find.descendant(of: together, matching: find.byWidget(password)),
+        findsOneWidget,
+        reason: 'they are filled in together',
+      );
       if (door == 'Sign up') {
         await tap(tester, 'Back');
       }
@@ -180,6 +214,32 @@ void main() {
     await askForCode(tester, gateway.maya.email, gateway.maya.password);
     expect(field(tester, 'Code').autofillHints, [AutofillHints.oneTimeCode]);
     expect(field(tester, 'Code').keyboardType, TextInputType.number);
+  });
+
+  testWidgets('No more fits in a field than the gateway takes', (tester) async {
+    await show(tester);
+    await tap(tester, 'Sign up');
+    for (final (label, most) in [('Email address', 254), ('Password', 128)]) {
+      await type(tester, label, 'a' * 300);
+      expect(field(tester, label).controller!.text, hasLength(most));
+    }
+    await askForCode(tester, noor, noorsPassword);
+    await type(tester, 'Code', '1 2 3 4 5 6 7 8 9');
+    expect(field(tester, 'Code').controller!.text, '1 2 3 4 5 6');
+  });
+
+  testWidgets('Enter leads from the address to the password, then sends both, and then the code', (tester) async {
+    await show(tester);
+    await tap(tester, 'Sign in');
+    await type(tester, 'Email address', gateway.maya.email);
+    await pressEnter(tester);
+    tester.testTextInput.enterText(gateway.maya.password);
+    await pressEnter(tester);
+    expect(find.text('Enter the code'), findsOneWidget);
+
+    tester.testTextInput.enterText(gateway.code);
+    await pressEnter(tester);
+    expect(find.text('In your wallet'), findsOneWidget);
   });
 
   testWidgets('On a computer somebody can type at once, on a phone they see the page first', (tester) async {
@@ -196,6 +256,7 @@ void main() {
     await show(tester, size: computer);
     await tap(tester, 'Sign up');
     expect(tester.testTextInput.isVisible, isTrue);
+    expect(tester.getSize(find.byType(TextField).first).width, lessThan(500), reason: 'nobody has an address as wide as a computer');
     tester.testTextInput.enterText(noor);
     await tester.pumpAndSettle();
     expect(find.text(noor), findsOneWidget);
@@ -252,6 +313,9 @@ void main() {
     expect([usable(tester, 'Opening…'), usable(tester, 'Send another code'), usable(tester, 'Sign in instead')], [false, false, false]);
     expect(field(tester, 'Code').enabled, isFalse);
     held.complete();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(usable(tester, 'Opening…'), isFalse, reason: 'it worked, and the page is on its way out');
     await tester.pumpAndSettle();
     expect(find.text('₹0.00'), findsOneWidget);
     expect(gateway.asksFor('POST', '/v1/wallet/session'), hasLength(2));
@@ -277,9 +341,26 @@ void main() {
     expect(field(tester, 'Code').controller!.text, isEmpty);
     expect(jsonOf(gateway.asked.last), {'email': gateway.maya.email, 'password': gateway.maya.password});
     await type(tester, 'Code', gateway.code);
+    final heldAgain = gateway.holdNextAnswer = Completer<void>();
     await tap(tester, 'Sign in');
+    expect(usable(tester, 'Signing in…'), isFalse);
+    heldAgain.complete();
+    await tester.pumpAndSettle();
     expect(find.text('In your wallet'), findsOneWidget);
     handle.dispose();
+  });
+
+  testWidgets('Somebody new can ask for another code as well', (tester) async {
+    await show(tester);
+    await tap(tester, 'Sign up');
+    await askForCode(tester, noor, noorsPassword);
+
+    await tap(tester, 'Send another code');
+    await type(tester, 'Code', gateway.code);
+    await tap(tester, 'Open my wallet');
+
+    expect(gateway.asksFor('POST', '/v1/wallet/sign-up'), hasLength(2));
+    expect(find.text('In your wallet'), findsOneWidget);
   });
 
   testWidgets('If there have been too many codes, that is said and the latest still counts', (tester) async {

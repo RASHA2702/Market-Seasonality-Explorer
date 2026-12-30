@@ -302,8 +302,37 @@ void main() {
     await model.refresh();
     await model.showEarlier();
     await model.move(MoneyRequest.add(rupees(500)));
+    await model.sendPapers(passport: 'TEST00001', visa: 'VISA00030');
+    await model.freeze();
+    await model.unfreeze();
     expect(gateway.asked, hasLength(asked), reason: 'there is nothing to ask about');
     expect(state(), 'no wallet');
+  });
+
+  test('Whoever signs out is out at once, however long the gateway takes', () async {
+    await gateway.letMayaIn();
+    final heard = <String>[];
+    model.addListener(() => heard.add(state()));
+
+    final held = gateway.holdNextAnswer = Completer<void>();
+    final leaving = model.signOut();
+    await pumpEventQueue();
+    expect(heard, ['no wallet']);
+
+    held.complete();
+    await leaving;
+  });
+
+  test('Whoever signs in sees nothing of whoever was signed in before', () async {
+    await gateway.letMayaIn();
+    await model.move(MoneyRequest.add(rupees(500)));
+    expect(state(), '₹500.00 #1 new #1');
+
+    final next = await model.signUp(noor, noorsPassword);
+    gateway.answersLeft = 1; // the code is taken, and then nobody answers any more
+    await model.enterCode(next, gateway.code);
+
+    expect(state(), '₹0.00 noPapers movements unknown NoAnswer');
   });
 
   test('An answer that comes after signing out is not shown', () async {
@@ -393,6 +422,20 @@ void main() {
 
     expect(gateway.maya.frozenByYouAt, isNotNull);
     expect(state(), 'no wallet signed out: over');
+  });
+
+  test('A freeze that is done after somebody else signed in leaves their wallet open', () async {
+    await gateway.letMayaIn();
+    final held = gateway.holdNextAnswer = Completer<void>();
+    final freezing = model.freeze();
+    await pumpEventQueue();
+    await model.signOut();
+    await model.enterCode(await model.signUp(noor, noorsPassword), gateway.code);
+
+    held.complete();
+    await freezing;
+
+    expect(state(), '₹0.00 noPapers');
   });
 
   test('If unfreezing fails, the wallet says what is so, and why it failed', () async {

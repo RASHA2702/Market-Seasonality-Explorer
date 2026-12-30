@@ -72,6 +72,9 @@ BEGIN
     END IF;
     RAISE NOTICE 'ok: a wallet from before people signed up stays, and no money moves in it';
 
+    -- That others have a wallet does not make this one theirs.
+    PERFORM pg_temp.open_wallet(3);
+    PERFORM pg_temp.new_holder(3);
     PERFORM pg_temp.open_wallet(2);
     refusal := NULL;
     BEGIN

@@ -17,7 +17,11 @@ void main() {
 
     expect(find.text('Test money only. Nothing here is real.'), findsOneWidget);
     expect(find.text('Rupees for your trip to India'), findsOneWidget);
+    expect(find.text('Sign up as somebody you make up, add test money and pay test shops with it.'), findsOneWidget);
+    expect(find.text('The money is made up, and so are the shops.'), findsOneWidget);
     expect(find.text('Make up the address and the passport too. Real ones are not taken.'), findsOneWidget);
+    expect(find.text('Closing the app signs you out. Your wallet stays, and you can sign in to it again.'), findsOneWidget);
+    expect([standsOut('Sign up'), standsOut('Sign in')], [true, false]);
     expect(
       [
         for (final label in ['Sign up', 'Sign in', 'Freeze my wallet']) tester.getTopLeft(find.text(label)).dy,
@@ -105,6 +109,7 @@ void main() {
 
       expect(find.text('We froze this wallet yesterday. No money can go in or out. Speak to our staff about it.'), findsOneWidget);
       expect(find.text('Unfreeze it'), findsNothing, reason: 'that is not for them to do');
+      expect(find.text('Freeze this wallet'), findsOneWidget, reason: 'it stays frozen then, whatever staff do');
       gateway.maya.frozenByUsAt = null;
       await tap(tester, 'Check again');
       expect(find.text('Pay a test shop'), findsOneWidget);
@@ -136,6 +141,10 @@ void main() {
     await open(tester);
 
     await tap(tester, 'Freeze this wallet');
+    expect(
+      find.text('No money can go in or out, and everybody is signed out, here too. You can unfreeze it once you sign in again.'),
+      findsOneWidget,
+    );
     await tap(tester, 'Leave it open');
     await tap(tester, 'Freeze this wallet');
     await tester.tapAt(const Offset(5, 5)); // beside the question
@@ -150,8 +159,24 @@ void main() {
     held.complete();
     await tester.pumpAndSettle();
     expect(find.text('Your wallet is frozen'), findsOneWidget);
+    expect(find.text('No money can go in or out, and everybody was signed out. Sign in to unfreeze it.'), findsOneWidget);
     expect(find.byType(AlertDialog), findsNothing);
     expect(gateway.maya.frozenByYouAt, isNotNull);
+  });
+
+  testWidgets('Whoever closes the question while it freezes still sees that it did', (tester) async {
+    await show(tester);
+    await open(tester);
+    await tap(tester, 'Freeze this wallet');
+    final held = gateway.holdNextAnswer = Completer<void>();
+    await tap(tester, 'Freeze it');
+    await tap(tester, 'Leave it open');
+    expect(find.byType(AlertDialog), findsNothing);
+
+    held.complete();
+    await tester.pumpAndSettle();
+
+    expect(find.text('Your wallet is frozen'), findsOneWidget);
   });
 
   testWidgets('A freeze that did not arrive is said where it was asked for, and can be tried again', (tester) async {
@@ -162,11 +187,12 @@ void main() {
     gateway.answerOnceWith = PretendGateway.refusal('WALLET_BUSY', 503);
     await tap(tester, 'Freeze it');
 
-    expect(find.descendant(of: find.byType(AlertDialog), matching: find.text('This was not accepted (WALLET_BUSY).')), findsOneWidget);
-    expect(readOut(), ['This was not accepted (WALLET_BUSY).']);
+    const busy = 'The wallet is busy. Try again in a moment.';
+    expect(find.descendant(of: find.byType(AlertDialog), matching: find.text(busy)), findsOneWidget);
+    expect(readOut(), [busy]);
     final held = gateway.holdNextAnswer = Completer<void>();
     await tap(tester, 'Freeze it');
-    expect(find.text('This was not accepted (WALLET_BUSY).'), findsNothing, reason: 'that was about the try before');
+    expect(find.text(busy), findsNothing, reason: 'that was about the try before');
     held.complete();
     await tester.pumpAndSettle();
     expect(find.text('Your wallet is frozen'), findsOneWidget);
@@ -183,13 +209,14 @@ void main() {
     expect(gateway.asksFor('DELETE', '/v1/wallet/session'), hasLength(1));
   });
 
-  testWidgets('When nobody has touched the app for a while, whoever was signed in no longer is', (tester) async {
+  testWidgets('When nobody has touched the app for as long as the gateway says, whoever was signed in no longer is', (tester) async {
+    gateway.idle = const Duration(minutes: 10);
     await show(tester);
     await tester.pump(const Duration(hours: 2));
     await open(tester);
-    await tester.pump(const Duration(minutes: 29));
+    await tester.pump(const Duration(minutes: 9));
     await tap(tester, 'Freeze this wallet');
-    await tester.pump(const Duration(minutes: 29));
+    await tester.pump(const Duration(minutes: 9));
     expect(find.text('Freeze this wallet?'), findsOneWidget);
     await tester.pump(const Duration(minutes: 1, seconds: 1));
     await tester.pumpAndSettle();
@@ -213,6 +240,7 @@ void main() {
     expect(find.text('₹500.00'), findsOneWidget);
     expect(find.text('No answer came. Check your connection, then try again.'), findsOneWidget);
     expect(find.text('Nothing in it yet'), findsNothing);
+    expect(find.text('Looking up where your money went…'), findsNothing, reason: 'nobody is looking just now');
     gateway
       ..answersLeft = null
       ..offline = false;
@@ -294,6 +322,26 @@ void main() {
     expect(find.text('₹123.00'), findsOneWidget);
   });
 
+  testWidgets('Pulling the page down reads the wallet again, however little there is on it', (tester) async {
+    await show(tester);
+    await open(tester);
+    gateway.moveElsewhere(12300);
+
+    await tester.fling(find.text('₹0.00'), const Offset(0, 300), 1000);
+    await tester.pumpAndSettle();
+
+    expect(find.text('₹123.00'), findsOneWidget);
+  });
+
+  testWidgets('What happens to a wallet is nothing to a page that is gone', (tester) async {
+    await show(tester);
+    await tester.pumpWidget(const SizedBox());
+
+    await open(tester);
+
+    expect(gateway.model.wallet, isNotNull);
+  });
+
   testWidgets('Whoever was signed out is told why, also in the middle of a payment', (tester) async {
     await show(tester);
     await open(tester);
@@ -306,6 +354,7 @@ void main() {
     expect(find.text('You were signed out'), findsOneWidget);
     expect(find.textContaining('What is in your wallet is still there.'), findsOneWidget);
     expect(find.text('₹100.00'), findsNothing);
+    expect([standsOut('Sign up'), standsOut('Sign in')], [false, true], reason: 'they have a wallet');
     expect(tester.getTopLeft(find.text('Sign in')).dy, lessThan(tester.getTopLeft(find.text('Sign up')).dy));
     expect(find.text('Freeze my wallet'), findsOneWidget);
     await open(tester);
@@ -511,11 +560,6 @@ void main() {
 
   testWidgets('A screen reader can jump from heading to heading, and each is only itself', (tester) async {
     final handle = tester.ensureSemantics();
-    List<String> headings() => [
-      for (final node in find.semantics.byFlag(SemanticsFlag.isHeader).evaluate())
-        node.childrenCount == 0 ? node.label : '${node.label} with ${node.childrenCount} more things in it',
-    ];
-
     await show(tester);
     expect(headings(), ['Rupees for your trip to India', 'This is a trial', 'Is your phone gone?']);
     await tap(tester, 'Sign up');
