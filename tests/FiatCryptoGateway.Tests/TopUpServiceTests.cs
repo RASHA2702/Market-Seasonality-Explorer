@@ -568,6 +568,28 @@ public sealed class TopUpServiceTests
     }
 
     [Fact]
+    public async Task CardsThatWereLeftHalfDone_NeverKeepTheSweepFromTheMoney()
+    {
+        _processor.SweepBatchSize = 1;
+        var left = new List<TopUp>();
+        for (var number = 0; number < 2; number++)
+        {
+            left.Add(await PayAsync(await _topUps.OfferAsync(await OpenAsync(), 5_000m, "EUR", None), AsksForACode));
+        }
+
+        _network.FailCaptures = true;
+        var stuck = await PayAsync(await _topUps.OfferAsync(await OpenAsync(), 5_000m, "GBP", None), British);
+        _network.FailCaptures = false;
+        _time.Advance(TimeSpan.FromMinutes(10));
+
+        Assert.Equal(new TopUpSweep(Ended: 1, Added: 1, 0, 0), await _topUps.SweepAsync(None));
+
+        Assert.Equal(TopUpStatus.Added, await StatusAsync(stuck));
+        Assert.Equal(new TopUpSweep(Ended: 1, 0, 0, 0), await _topUps.SweepAsync(None));
+        Assert.Equal((TopUpStatus.NotTaken, TopUpStatus.NotTaken), (await StatusAsync(left[0]), await StatusAsync(left[1])));
+    }
+
+    [Fact]
     public async Task TheSweep_LeavesAloneWhatItsOwnerWasFirstTo()
     {
         var waiting = await PayAsync(await _topUps.OfferAsync(await OpenAsync(), 5_000m, "EUR", None), AsksForACode);
@@ -674,10 +696,9 @@ public sealed class TopUpServiceTests
             return await store.SaveAddedAsync(topUp, balance, movement, entry, cancellationToken);
         }
 
-        public async Task<IReadOnlyList<TopUp>> ListUnfinishedAsync(
-            DateTimeOffset now, DateTimeOffset stuckSince, int limit, CancellationToken cancellationToken)
+        public async Task<IReadOnlyList<TopUp>> ListUnansweredAsync(DateTimeOffset now, int limit, CancellationToken cancellationToken)
         {
-            var listed = await store.ListUnfinishedAsync(now + ListAsIf, stuckSince, limit, cancellationToken);
+            var listed = await store.ListUnansweredAsync(now + ListAsIf, limit, cancellationToken);
             if (AfterListing is { } then)
             {
                 await then();
@@ -689,6 +710,12 @@ public sealed class TopUpServiceTests
         public Task<TopUp?> FindAsync(Guid topUpId, CancellationToken cancellationToken) => store.FindAsync(topUpId, cancellationToken);
 
         public Task<TopUp?> FindUnderWayAsync(Guid walletId, CancellationToken cancellationToken) => store.FindUnderWayAsync(walletId, cancellationToken);
+
+        public Task<IReadOnlyList<TopUp>> ListUnfinishedAsync(DateTimeOffset stuckSince, int limit, CancellationToken cancellationToken) =>
+            store.ListUnfinishedAsync(stuckSince, limit, cancellationToken);
+
+        public Task<IReadOnlyList<TopUp>> ListLatestAsync(Guid walletId, int limit, CancellationToken cancellationToken) =>
+            store.ListLatestAsync(walletId, limit, cancellationToken);
 
         public Task<TopUp> OfferAsync(TopUp offer, CancellationToken cancellationToken) => store.OfferAsync(offer, cancellationToken);
 

@@ -3,6 +3,7 @@ using FiatCryptoGateway.Api.Tests;
 using FiatCryptoGateway.Application.Checkout;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Microsoft.Playwright;
@@ -29,7 +30,8 @@ public sealed class GatewayInChrome : IAsyncLifetime, IDisposable
 
     public GatewayInChrome() => Host = _gateway.Host.WithWebHostBuilder(builder => builder
         .UseSetting("Gateway:Wallet:AppFolder", WalletApp ?? "")
-        .UseSetting("Gateway:Wallet:SignIn:SignInAttemptsPerMinute", "1000")); // everybody in these tests has the same network address
+        .UseSetting("Gateway:Wallet:SignIn:SignInAttemptsPerMinute", "1000") // everybody in these tests has the same network address
+        .ConfigureTestServices(services => services.InterceptTheCardNetwork()));
 
     /// <summary>Where the wallet's app for browsers was built in this copy of the project, if it was.</summary>
     public static string? WalletApp { get; } = FindWalletApp();

@@ -158,6 +158,29 @@ public sealed class SystemStatusTests
             AlertKeys.Describe(["backup:stale", "refund:pending:c", "dispute:a:due", "dispute:b:late", "webhook:x"]));
     }
 
+    [Theory]
+    [InlineData("payout-destination:a", "1 payout account waiting for review", "2 payout accounts waiting for review")]
+    [InlineData("merchant-business:a", "1 merchant's business waiting for review", "2 merchants' businesses waiting for review")]
+    [InlineData("wallet-papers:a", "1 passport waiting for review", "2 passports waiting for review")]
+    [InlineData("crypto:held:a:due", "1 payment in crypto needing attention", "2 payments in crypto needing attention")]
+    [InlineData("wallet-card:not-taken:a", "1 stuck card payment of a wallet", "2 stuck card payments of wallets")]
+    public void EveryKindOfProblem_HasANameOfItsOwn(string key, string one, string two)
+    {
+        Assert.Equal(one, AlertKeys.Describe([key]));
+        Assert.Equal(two, AlertKeys.Describe([key, key + "b"]));
+    }
+
+    [Fact]
+    public void WhatWaitsForAPersonsDecision_IsNamedBeforeWhatIsStuck() =>
+        Assert.Equal(
+            "1 held payment, 1 wallet waiting for review, 1 payout account waiting for review, 1 merchant's business waiting for review, 1 passport waiting for review, "
+                + "1 stuck payment, 1 payment in crypto needing attention, 1 stuck card payment of a wallet, 1 bank transfer needing attention",
+            AlertKeys.Describe(
+            [
+                "bank:unmatched:a", "wallet-card:send-back:b", "crypto:deposit:c", "payment:uncaptured:d", "wallet-papers:e", "merchant-business:f",
+                "payout-destination:g", "wallet:h", "held:i:due",
+            ]));
+
     private static (DateTimeOffset, AlertKind, int, string) Tuple(AlertEmail email) => (email.SentAt, email.Kind, email.Problems, email.Summary);
 
     private Task<SystemStatus> GetAsync() =>

@@ -35,7 +35,7 @@ Sandbox only:** the wallets hold made-up money of made-up people, and nothing he
 | Sending back what is left | To the cards it came from, also after the visa has ended. The person first sees what each card gets and at which rate, and agrees to all of it or to nothing. No card gets more than it paid, and what no card paid stays in the wallet. Only in the API so far as well. |
 | Test money and a test shop | Until the app has those screens, its button still adds money by asking for it. A test shop is paid the same way. Shop codes and a PIN come in later steps. |
 | The books | Each movement is in the gateway's ledger with exactly its amount: what the issuer holds for people, and what is owed to them. |
-| What staff do | On the [reviewer console](../README.md#reviewer-console) they see whose papers wait, find a person by their address, decide, and freeze. It compares every wallet with the books. An email reminds them of papers with something found that wait too long. |
+| What staff do | On the [reviewer console](../README.md#reviewer-console) they see whose papers wait, find a person by their address, decide, and freeze. They see what somebody did with cards, and which card money has not arrived yet. It compares every wallet with the books. An email tells them of papers with something found that wait too long, and of card money that is stuck. |
 
 ## Try it
 
@@ -241,6 +241,10 @@ used here also as the most one may hold; the lawyer and the issuer decide the re
   the same key, until it has.
 - **Who gets it back.** Everybody whose papers were approved, also long after their visa. Nothing goes back out of a frozen wallet, nor to somebody whose approval staff took back,
   or whose last papers were a passport reported lost or belong to somebody on a sanctions list. Staff have to look at them first.
+- **What staff see of card money.** With the person: what they added and sent back, the last first, with the rate, the fee, the card's last four digits and country, the card network's
+  reference, and word for word what the app told them. And on a list of its own, of everybody: the money that has left one side and not arrived at the other. Staff only watch, since
+  the gateway goes on by itself. An email tells them once some has waited 30 minutes to go in, or 60 to go back (`Gateway__Alerts__StuckPaymentAfterMinutes` and
+  `Gateway__Alerts__RefundPendingAfterMinutes`), and the page marks it at the same moment.
 - **Two payments at the same moment** cannot spend the same money. A movement is saved only over the balance it was made from. If another
   was first, the service looks again: the money may be gone, or the other may have been the same request.
 - **Whose wallet it is.** Everybody signs in with an email address and not with a phone number: a visitor's Indian number ends some time after the
@@ -299,8 +303,9 @@ used here also as the most one may hold; the lawyer and the issuer decide the re
   it, and the margin both ways.
 - What no card paid stays in the wallet when its visa has ended: test money, and what the rupee has gained so much that a card would get more than it paid.
 - A shop cannot give money back yet.
-- A real card network takes money back for some months only, and somebody's card may be gone by then. The simulated one always takes it. When one does not, a person has to
-  help, and nothing tells them yet.
+- A real card network takes money back for some months only, and somebody's card may be gone by then. The simulated one always takes it. When one does not, staff are told, and have
+  to help. They cannot record yet that somebody got their money in another way, so it stays on their list, and the gateway goes on asking.
+- The gateway never gives up by itself on money that a card's bank agreed to. While it cannot take it, that person can use no other card, and only the email to staff says so.
 - A month's limit counts what was added, and sending money back makes no new room in it.
 - The test wallets of step 1, which were opened with one press for nobody, stay in the books. Nobody can open them any more, and no money moves in them.
 
@@ -308,8 +313,8 @@ used here also as the most one may hold; the lawyer and the issuer decide the re
 
 1. **Done:** the balance and its books, and the app's first screen on Linux and the web.
 2. **Done:** signing up, the passport and visa, a check by staff, signing in, and freezing the wallet.
-3. Adding money with a foreign test card, with the rate and the fee shown first, and sending back what is left. **The gateway does both; what staff see of it and the
-   app's screens are next.**
+3. Adding money with a foreign test card, with the rate and the fee shown first, and sending back what is left. **The gateway does both, and staff see it; the app's screens
+   are next.**
 4. Paying a shop by its code, with a PIN, a receipt and refunds by the shop. The app for Android comes here.
 5. Limits by the month, holds for review, disputes, alerts and the daily check; then iPhone, Windows and Mac.
 

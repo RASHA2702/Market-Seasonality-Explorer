@@ -127,20 +127,43 @@ public sealed class PostgresTopUpStore(NpgsqlDataSource dataSource, AssetCatalog
         return new TopUpActivity(checked((int)reader.GetInt64(0)), new Money(reader.GetDecimal(1), currency));
     }
 
-    public async Task<IReadOnlyList<TopUp>> ListUnfinishedAsync(
-        DateTimeOffset now, DateTimeOffset stuckSince, int limit, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<TopUp>> ListUnansweredAsync(DateTimeOffset now, int limit, CancellationToken cancellationToken)
     {
         await using var command = dataSource.CreateCommand(
             $"""
             SELECT {Columns}
               FROM wallet.top_up
-             WHERE (status IN ('STARTED', 'AWAITING_CODE') AND answer_by <= @now)
-                OR (status IN ('APPROVED', 'TAKEN', 'RETURNING') AND since <= @stuck_since)
+             WHERE status IN ('STARTED', 'AWAITING_CODE') AND answer_by <= @now
              ORDER BY since, top_up_id
              LIMIT @limit
             """);
-        return await ListAsync(
-            command.With("now", now.Utc()).With("stuck_since", stuckSince.Utc()).With("limit", limit), cancellationToken);
+        return await ListAsync(command.With("now", now.Utc()).With("limit", limit), cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<TopUp>> ListUnfinishedAsync(DateTimeOffset stuckSince, int limit, CancellationToken cancellationToken)
+    {
+        await using var command = dataSource.CreateCommand(
+            $"""
+            SELECT {Columns}
+              FROM wallet.top_up
+             WHERE status IN ('APPROVED', 'TAKEN', 'RETURNING') AND since <= @stuck_since
+             ORDER BY since, top_up_id
+             LIMIT @limit
+            """);
+        return await ListAsync(command.With("stuck_since", stuckSince.Utc()).With("limit", limit), cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<TopUp>> ListLatestAsync(Guid walletId, int limit, CancellationToken cancellationToken)
+    {
+        await using var command = dataSource.CreateCommand(
+            $"""
+            SELECT {Columns}
+              FROM wallet.top_up
+             WHERE wallet_id = @wallet AND started_at IS NOT NULL
+             ORDER BY started_at DESC, top_up_id
+             LIMIT @limit
+            """);
+        return await ListAsync(command.With("wallet", walletId).With("limit", limit), cancellationToken);
     }
 
     /// <summary>Saves the step over the version it was made from. What was offered never changes, so only what can is written.</summary>

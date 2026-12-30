@@ -517,6 +517,9 @@ public sealed class SendBackServiceTests
 
         public Task<SendBack?> FindAsync(Guid sendBackId, CancellationToken cancellationToken) => store.FindAsync(sendBackId, cancellationToken);
 
+        public Task<IReadOnlyList<SendBack>> ListLatestAsync(Guid walletId, int limit, CancellationToken cancellationToken) =>
+            store.ListLatestAsync(walletId, limit, cancellationToken);
+
         public Task<SendBack> SaveReturnedAsync(SendBack sendBack, JournalEntry entry, CancellationToken cancellationToken) =>
             store.SaveReturnedAsync(sendBack, entry, cancellationToken);
     }

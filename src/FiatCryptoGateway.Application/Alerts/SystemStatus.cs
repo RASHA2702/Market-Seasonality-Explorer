@@ -13,7 +13,12 @@ public static class AlertKeys
     [
         ("held", "held payment", "held payments"),
         ("wallet", "wallet waiting for review", "wallets waiting for review"),
+        ("payout-destination", "payout account waiting for review", "payout accounts waiting for review"),
+        ("merchant-business", "merchant's business waiting for review", "merchants' businesses waiting for review"),
+        ("wallet-papers", "passport waiting for review", "passports waiting for review"),
         ("payment", "stuck payment", "stuck payments"),
+        ("crypto", "payment in crypto needing attention", "payments in crypto needing attention"),
+        ("wallet-card", "stuck card payment of a wallet", "stuck card payments of wallets"),
         ("bank", "bank transfer needing attention", "bank transfers needing attention"),
         ("order", "order whose merchant has not been paid on time", "orders whose merchant has not been paid on time"),
         ("reconciliation","reconciliation day with differences", "reconciliation days with differences"),

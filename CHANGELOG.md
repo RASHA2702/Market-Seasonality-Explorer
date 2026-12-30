@@ -10,8 +10,11 @@
 - **What is left can go back to the cards it came from,** also after the visa has ended. A person asks what each card gets and at which rate, and agrees to all of it or to nothing.
   It leaves the wallet at once and is then given to the cards; what a network does not take at first is tried again until it does. No card gets more than it paid. There is no fee
   for this, but the one for adding the money is not given back, and the rate has a margin both ways: adding ₹5,000 and sending it straight back costs about 4%. Only in the API so far.
+- **Staff see card money, and are told when it is stuck.** The reviewer console shows what a person did with cards: the rate, the fee, where it stands, and what the app told them. A
+  new list has the money that has left one side and not arrived at the other. An email reports what has waited 30 minutes to go in, or 60 to go back, and the page marks it.
 - **Migrations 044 and 045.** The database holds the same rules: one top-up at a time for each wallet, what was agreed to never changes, nothing counts as added or sent back without
   its movement and its books, and what was offered together goes back together.
+- **Fixed: the console's list of alert emails** called payments in crypto, payout accounts, merchants' businesses and passports only "other problems". Every kind has a name now.
 - **A restart no longer leaves card money stuck in the sandbox.** The simulated card network keeps its payments in memory only. For one from before the API started again it now takes the
   gateway's word, so a refund to a card goes through, and money that was half way into a wallet gets there or goes back.
 

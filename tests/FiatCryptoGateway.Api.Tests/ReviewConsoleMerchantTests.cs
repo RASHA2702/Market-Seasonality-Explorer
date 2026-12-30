@@ -202,7 +202,7 @@ public sealed partial class ReviewConsoleMerchantTests(GatewayApiFactory factory
     {
         var refresh = Function(await PageAsync(), "refresh");
 
-        Assert.Contains("bankCredits, returnedCredits, merchants, account, people, person] = await Promise.all([", refresh, StringComparison.Ordinal);     // taken in the order they are asked for
+        Assert.Contains("bankCredits, returnedCredits, merchants, account, people, person, cardMoney] = await Promise.all([", refresh, StringComparison.Ordinal);     // taken in the order they are asked for
         Assert.Contains(
             "api('/v1/review/bank-credits'), api('/v1/review/bank-credits/returned'),\n      api('/v1/review/merchants'), shownMerchant ? api(merchantPath(shownMerchant)) : null,\n      api(peoplePath), shownPerson",
             refresh,
@@ -221,7 +221,7 @@ public sealed partial class ReviewConsoleMerchantTests(GatewayApiFactory factory
         Assert.Contains("onclick: () => box.remove()", Function(page, "showOnce"), StringComparison.Ordinal);
         Assert.Single(Regex.Matches(page, "'merchant-link'\\)"));                                  // nothing else writes there, so a refresh leaves it
         var signedOut = Function(page, "signedOut");
-        Assert.Contains("'merchant-list', 'merchant-link', 'merchant-account', 'people-waiting', 'people-latest', 'person']) { byId(id).replaceChildren(); }", signedOut, StringComparison.Ordinal);
+        Assert.Contains("'merchant-list', 'merchant-link', 'merchant-account', 'people-waiting', 'people-latest', 'person', 'card-money-list']) { byId(id).replaceChildren(); }", signedOut, StringComparison.Ordinal);
         Assert.Contains("shownMerchant = null;", signedOut, StringComparison.Ordinal);
         Assert.Contains("byId('open-form').reset();", signedOut, StringComparison.Ordinal);
     }

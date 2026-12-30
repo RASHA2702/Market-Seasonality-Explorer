@@ -469,8 +469,9 @@ check, and changed under a per-merchant lock on every instance.
   finished with (and what was sent back last, both read only), the latest reconciliation run per provider and
   day with its differences, notifications given up on in the last 7 days (listed newest first from a partial index
   on `dead_at`), every merchant with what may be done to it, the people with a wallet whose papers wait, and whoever of
-  them is looked for by address (sent in the body of a request, never in an address of the page or the API), whether the
-  ledger balances, and `GET /v1/review/system`: backups, open problems and alert emails (see Alerts).
+  them is looked for by address (sent in the body of a request, never in an address of the page or the API), the money on its
+  way between their cards and wallets (read only), whether the ledger balances, and `GET /v1/review/system`: backups, open
+  problems and alert emails (see Alerts).
   `Gateway:Review:ConsoleEnabled=false` turns the page off; the API is unaffected.
 - **Shared with the merchants' page.** This page and `GET /merchant` are each put together from their own file and one
   common style sheet and script (`Pages/Common.css`, `Pages/Common.js`), which hold the session, the requests and how
@@ -531,7 +532,8 @@ its own beside the merchants' gateway and shares the ledger, the clock and the w
   card network port (`IPaymentRail`) and the same fresh prices. Each step is saved before the network is asked for the next one, and the network is asked with the top-up's own
   ID as the key, so a step can be repeated after a crash: `SweepAsync`, in the payment worker, finishes whatever is halfway. One thing at a time happens with cards in a wallet
   (`OrderLockKeys.WalletCards`), and the movement that puts the money in is saved with the top-up and both journal entries in one transaction. A phone that loses its connection
-  does not stop what its owner agreed to.
+  does not stop what its owner agreed to. The sweep asks its store for money and for cards that nobody answered about apart, and takes the money first: however many people walk away
+  from their bank's question, they keep nobody's money waiting.
 - **Money goes back to the card it came from** (`SendBack`, `SendBackService`), and nowhere else. An offer has one part for each payment by card, and is agreed to as a whole: all
   parts leave the wallet in one transaction, each with a movement and an entry of its own, and only then is the network asked for each. So money that is on its way back can no
   longer be spent, and one card that is slow does not hold up another. What a card can still get is worked out from the top-ups and what has gone back
@@ -744,6 +746,10 @@ The schema enforces in the database what the domain enforces in code:
 - **People's papers.** `WalletPapersAlertChecks` reports the passport and visa of somebody with a wallet when the verification company found something and staff have
   not decided for 18 hours. Papers with nothing found wait until the person comes, however long that takes, and are not reported. The text has the wallet's short ID and the
   time, never who it is or what was found.
+- **Card money of people's wallets.** `CardMoneyAlertChecks` (on `ITopUpStore` and `ISendBackStore`) looks at up to 200 of each kind that are on their way, whatever has waited
+  longest first. It reports urgently money that a bank agreed to and that could not be taken, or that was taken and is not in the wallet, for `StuckPaymentAfterMinutes`; and as a
+  warning money that waits to go back to a card for `RefundPendingAfterMinutes`. `CardMoneyWaits` says what is too long, for the check and for the reviewers' list, so the email and the
+  page never disagree. The text has the wallet's short ID and the time, never who it is, the card or the amount.
 - **When to email.** `AlertService` compares the problems with the last email in `ops.alert_log`: new keys mean an
   email; open problems are emailed again after `RemindAfterHours`; an empty list after problems means one "all
   clear". A failed send records nothing, so the next check tries again. The check holds a lock (the order lock, on an

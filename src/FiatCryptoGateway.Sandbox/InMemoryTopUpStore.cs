@@ -83,19 +83,20 @@ public sealed class InMemoryTopUpStore(InMemoryWalletStore wallets, InMemoryLedg
         }
     }
 
-    public Task<IReadOnlyList<TopUp>> ListUnfinishedAsync(DateTimeOffset now, DateTimeOffset stuckSince, int limit, CancellationToken cancellationToken)
+    public Task<IReadOnlyList<TopUp>> ListUnansweredAsync(DateTimeOffset now, int limit, CancellationToken cancellationToken) =>
+        ListOldestAsync(topUp => topUp.Status is TopUpStatus.Started or TopUpStatus.AwaitingCode && topUp.Card!.AnswerBy <= now, limit);
+
+    public Task<IReadOnlyList<TopUp>> ListUnfinishedAsync(DateTimeOffset stuckSince, int limit, CancellationToken cancellationToken) =>
+        ListOldestAsync(topUp => topUp.IsOnItsWay && topUp.Since <= stuckSince, limit);
+
+    public Task<IReadOnlyList<TopUp>> ListLatestAsync(Guid walletId, int limit, CancellationToken cancellationToken)
     {
         lock (_gate)
         {
             return Task.FromResult<IReadOnlyList<TopUp>>(
                 [.. _topUps.Values
-                    .Where(topUp => topUp.Status switch
-                    {
-                        TopUpStatus.Started or TopUpStatus.AwaitingCode => topUp.Card!.AnswerBy <= now,
-                        TopUpStatus.Approved or TopUpStatus.Taken or TopUpStatus.Returning => topUp.Since <= stuckSince,
-                        _ => false,
-                    })
-                    .OrderBy(topUp => topUp.Since)
+                    .Where(topUp => topUp.WalletId == walletId && topUp.Card is not null)
+                    .OrderByDescending(topUp => topUp.Card!.StartedAt)
                     .ThenBy(topUp => topUp.TopUpId)
                     .Take(limit)]);
         }
@@ -110,6 +111,15 @@ public sealed class InMemoryTopUpStore(InMemoryWalletStore wallets, InMemoryLedg
                 .Where(topUp => topUp.WalletId == walletId && topUp.Status == TopUpStatus.Added)
                 .OrderByDescending(topUp => topUp.Since)
                 .ThenBy(topUp => topUp.TopUpId)];
+        }
+    }
+
+    private Task<IReadOnlyList<TopUp>> ListOldestAsync(Func<TopUp, bool> wanted, int limit)
+    {
+        lock (_gate)
+        {
+            return Task.FromResult<IReadOnlyList<TopUp>>(
+                [.. _topUps.Values.Where(wanted).OrderBy(topUp => topUp.Since).ThenBy(topUp => topUp.TopUpId).Take(limit)]);
         }
     }
 

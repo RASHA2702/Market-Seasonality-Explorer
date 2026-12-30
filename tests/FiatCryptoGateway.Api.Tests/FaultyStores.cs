@@ -2,6 +2,9 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
+using FiatCryptoGateway.Application.Payments;
+using FiatCryptoGateway.Domain.Payments;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace FiatCryptoGateway.Api.Tests;
@@ -109,17 +112,36 @@ internal static class FaultyStores
             typeof(T),
             provider =>
             {
-                var inner = (T)(registered.ImplementationInstance
+                return Wrap((T)(registered.ImplementationInstance
                     ?? registered.ImplementationFactory?.Invoke(provider)
-                    ?? ActivatorUtilities.CreateInstance(provider, registered.ImplementationType!));
-                var proxy = DispatchProxy.Create<T, Faulty<T>>();
-                ((Faulty<T>)(object)proxy).Inner = inner;
-                return proxy;
+                    ?? ActivatorUtilities.CreateInstance(provider, registered.ImplementationType!)));
             },
             registered.Lifetime));
+    }
+
+    /// <summary>
+    /// Puts the network that cards are paid through behind a <see cref="Faulty{T}"/>, for the payments themselves. The other networks stay as they
+    /// are. <see cref="CardNetworkOf"/> finds it again.
+    /// </summary>
+    public static void InterceptTheCardNetwork(this IServiceCollection services) =>
+        services.AddSingleton(provider => new PaymentRailSet(
+            provider.GetServices<IPaymentRail>().Select(rail => rail.Method == PaymentMethod.Card ? Wrap(rail) : rail)));
+
+    public static Faulty<IPaymentRail> CardNetworkOf(this WebApplicationFactory<Program> host)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        return ControlOf(host.Services.GetRequiredService<PaymentRailSet>().Require(PaymentMethod.Card));
     }
 
     /// <summary>The control of a store that was registered through <see cref="Intercept{T}"/>.</summary>
     public static Faulty<T> ControlOf<T>(T store)
         where T : class => (Faulty<T>)(object)store;
+
+    private static T Wrap<T>(T inner)
+        where T : class
+    {
+        var proxy = DispatchProxy.Create<T, Faulty<T>>();
+        ((Faulty<T>)(object)proxy).Inner = inner;
+        return proxy;
+    }
 }

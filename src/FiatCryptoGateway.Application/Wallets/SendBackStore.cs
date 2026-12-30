@@ -41,4 +41,10 @@ public interface ISendBackStore
 
     /// <summary>What has been on its way to a card since <paramref name="stuckSince"/> or before, oldest first, at most <paramref name="limit"/>.</summary>
     Task<IReadOnlyList<SendBack>> ListUnfinishedAsync(DateTimeOffset stuckSince, int limit, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// What went back to cards from this wallet, or is on its way there, the last first, at most <paramref name="limit"/>. An offer that nobody
+    /// agreed to is not among it.
+    /// </summary>
+    Task<IReadOnlyList<SendBack>> ListLatestAsync(Guid walletId, int limit, CancellationToken cancellationToken);
 }

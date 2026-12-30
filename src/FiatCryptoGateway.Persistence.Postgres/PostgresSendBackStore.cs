@@ -126,6 +126,18 @@ public sealed class PostgresSendBackStore(NpgsqlDataSource dataSource, AssetCata
         return await ListAsync(command.With("stuck_since", stuckSince.Utc()).With("limit", limit), cancellationToken);
     }
 
+    public async Task<IReadOnlyList<SendBack>> ListLatestAsync(Guid walletId, int limit, CancellationToken cancellationToken)
+    {
+        await using var command = dataSource.CreateCommand(
+            $"""
+            {Select}
+             WHERE back.wallet_id = @wallet AND back.status <> 'OFFERED'
+             ORDER BY back.offered_at DESC, back.send_back_id
+             LIMIT @limit
+            """);
+        return await ListAsync(command.With("wallet", walletId).With("limit", limit), cancellationToken);
+    }
+
     private static async Task InsertAsync(
         NpgsqlConnection connection, NpgsqlTransaction transaction, SendBack part, CancellationToken cancellationToken)
     {

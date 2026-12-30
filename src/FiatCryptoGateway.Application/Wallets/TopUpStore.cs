@@ -45,8 +45,20 @@ public interface ITopUpStore
         Guid walletId, Asset currency, DateTimeOffset triesSince, DateTimeOffset addedSince, CancellationToken cancellationToken);
 
     /// <summary>
-    /// What is left to be brought to an end, oldest first, at most <paramref name="limit"/>: cards whose bank and owner had time until
-    /// <paramref name="now"/> or before, and money that has been on its way since <paramref name="stuckSince"/> or before.
+    /// The cards whose bank and owner had time to answer until <paramref name="now"/> or before, and did not. The one that has had no answer
+    /// longest comes first, and there are at most <paramref name="limit"/>.
     /// </summary>
-    Task<IReadOnlyList<TopUp>> ListUnfinishedAsync(DateTimeOffset now, DateTimeOffset stuckSince, int limit, CancellationToken cancellationToken);
+    Task<IReadOnlyList<TopUp>> ListUnansweredAsync(DateTimeOffset now, int limit, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Money that has been on its way (<see cref="TopUp.IsOnItsWay"/>) since <paramref name="stuckSince"/> or before, oldest first, at most
+    /// <paramref name="limit"/>.
+    /// </summary>
+    Task<IReadOnlyList<TopUp>> ListUnfinishedAsync(DateTimeOffset stuckSince, int limit, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// What became of the cards that were given for this wallet, the last one first, at most <paramref name="limit"/>. An offer that nobody
+    /// agreed to is not among them.
+    /// </summary>
+    Task<IReadOnlyList<TopUp>> ListLatestAsync(Guid walletId, int limit, CancellationToken cancellationToken);
 }

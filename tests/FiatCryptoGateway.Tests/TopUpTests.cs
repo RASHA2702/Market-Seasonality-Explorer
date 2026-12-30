@@ -133,6 +133,12 @@ public sealed class TopUpTests
     }
 
     [Fact]
+    public async Task MoneyIsOnItsWay_FromWhenTheBankAgrees_UntilItIsInTheWalletOrBackOnTheCard() =>
+        Assert.Equal(
+            [TopUpStatus.Approved, TopUpStatus.Taken, TopUpStatus.Returning],
+            (await AtEachStepAsync()).Values.Where(topUp => topUp.IsOnItsWay).Select(topUp => topUp.Status).Order());
+
+    [Fact]
     public async Task NoStep_IsTakenOutOfTurn()
     {
         var steps = new (TopUpStatus Next, TopUpStatus[] From, Func<TopUp, TopUp> Take)[]

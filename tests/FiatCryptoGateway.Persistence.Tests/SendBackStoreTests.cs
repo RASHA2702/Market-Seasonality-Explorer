@@ -248,6 +248,27 @@ public sealed class SendBackStoreTests(PostgresFixture fixture)
             stores.SendBacks.ListUnfinishedAsync(at.AddMinutes(stuckSince).ToOffset(India), limit, None);
     }
 
+    [Theory]
+    [InlineData(InMemory)]
+    [InlineData(InPostgres)]
+    public async Task WhatSomebodySentBack_IsListedLastFirst_AndOffersAreNot(string kind)
+    {
+        await using var stores = Of(kind);
+        var maya = await OpenAsync(stores);
+        await AddAsync(stores, maya, At.AddMinutes(1));
+        Assert.Empty(await stores.SendBacks.ListLatestAsync(maya, 10, None));
+        var first = await TakeOutAsync(stores, await OfferAsync(stores, maya, 1_000m, at: At.AddMinutes(2)));
+        var arrived = await ReturnAsync(stores, first[0]);
+        var second = await TakeOutAsync(stores, await OfferAsync(stores, maya, 500m, at: At.AddMinutes(3)));
+        await OfferAsync(stores, maya, at: At.AddMinutes(4)); // nobody agrees to this one
+        var noah = await OpenAsync(stores);
+        await AddAsync(stores, noah, At);
+        await TakeOutAsync(stores, await OfferAsync(stores, noah, at: At.AddMinutes(5)));
+
+        Assert.Equal([second[0], arrived], await stores.SendBacks.ListLatestAsync(maya, 10, None));
+        Assert.Equal([second[0]], await stores.SendBacks.ListLatestAsync(maya, 1, None));
+    }
+
     [Fact]
     public async Task WhatTheDatabaseRefuses_IsNotTakenForAnotherCopyBeingFirst()
     {

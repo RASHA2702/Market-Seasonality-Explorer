@@ -106,7 +106,8 @@ public sealed record WalletPersonActionResponse(
 
 /// <summary>
 /// Somebody with a wallet, as staff see them: what they sign in with, what they are told about their papers (<c>PersonSees</c>), whether the
-/// wallet is frozen and by whom, what is in it, every paper they sent, and everything that was done, both oldest first.
+/// wallet is frozen and by whom, what is in it, what they did with cards lately, the last first, every paper they sent, and everything that was
+/// done, both oldest first.
 /// </summary>
 public sealed record ReviewWalletPersonResponse(
     Guid WalletId,
@@ -116,10 +117,12 @@ public sealed record ReviewWalletPersonResponse(
     DateTimeOffset? FrozenByPersonAt,
     DateTimeOffset? FrozenByStaffAt,
     IReadOnlyList<AmountResponse> Balances,
+    IReadOnlyList<ReviewCardMoneyResponse> CardMoney,
     IReadOnlyList<ReviewWalletPapersResponse> Papers,
     IReadOnlyList<WalletPersonActionResponse> History)
 {
-    public static ReviewWalletPersonResponse From(WalletHolder holder, IReadOnlyList<WalletBalance> balances, DateTimeOffset now)
+    public static ReviewWalletPersonResponse From(
+        WalletHolder holder, IReadOnlyList<WalletBalance> balances, IReadOnlyList<ReviewCardMoneyResponse> cardMoney, DateTimeOffset now)
     {
         ArgumentNullException.ThrowIfNull(holder);
         ArgumentNullException.ThrowIfNull(balances);
@@ -131,6 +134,7 @@ public sealed record ReviewWalletPersonResponse(
             holder.FrozenByHolderAt,
             holder.FrozenByStaffAt,
             [.. balances.Select(balance => AmountResponse.From(balance.Amount))],
+            cardMoney,
             [.. holder.Papers.Select(papers => ReviewWalletPapersResponse.From(papers, now))],
             [.. holder.History.Select(WalletPersonActionResponse.From)]);
     }

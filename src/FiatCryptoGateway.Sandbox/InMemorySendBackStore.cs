@@ -92,6 +92,19 @@ public sealed class InMemorySendBackStore(InMemoryWalletStore wallets, InMemoryT
         }
     }
 
+    public Task<IReadOnlyList<SendBack>> ListLatestAsync(Guid walletId, int limit, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            return Task.FromResult<IReadOnlyList<SendBack>>(
+                [.. _sendBacks
+                    .Where(sendBack => sendBack.WalletId == walletId && sendBack.Status != SendBackStatus.Offered)
+                    .OrderByDescending(sendBack => sendBack.OfferedAt)
+                    .ThenBy(sendBack => sendBack.SendBackId)
+                    .Take(limit)]);
+        }
+    }
+
     /// <summary>What a card paid, less what was sent back to it, whether it has arrived or not.</summary>
     private CardCharge ChargeOf(TopUp topUp)
     {

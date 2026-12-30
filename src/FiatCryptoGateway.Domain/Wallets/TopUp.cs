@@ -141,6 +141,9 @@ public sealed record TopUp(
     /// <summary>Whether a card is being asked, or its money is on the way into the wallet. A wallet has one such top-up at a time.</summary>
     public bool IsUnderWay => Status is TopUpStatus.Started or TopUpStatus.AwaitingCode or TopUpStatus.Approved or TopUpStatus.Taken;
 
+    /// <summary>Whether money is on its way: the bank has agreed, and the money is neither in the wallet nor back on the card.</summary>
+    public bool IsOnItsWay => Status is TopUpStatus.Approved or TopUpStatus.Taken or TopUpStatus.Returning;
+
     /// <summary>Shows somebody what it costs, and holds that for a while.</summary>
     public static TopUp Offer(Guid walletId, TopUpCost cost, DateTimeOffset now, TimeSpan held) =>
         new(Guid.NewGuid(), walletId, cost, now, now + held, TopUpStatus.Offered, now);

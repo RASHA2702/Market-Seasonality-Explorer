@@ -79,6 +79,7 @@ td button { padding: 4px 10px; font-size: 13px; }
       <a class="tile" href="#failed"><span class="count" id="count-failed">0</span><span class="label">Failed notifications</span><span class="hint"></span></a>
       <a class="tile" href="#merchants"><span class="count" id="count-merchants">0</span><span class="label">Merchants</span><span class="hint" id="hint-merchants"></span></a>
       <a class="tile" href="#people"><span class="count" id="count-people">0</span><span class="label">Passports to check</span><span class="hint" id="hint-people"></span></a>
+      <a class="tile" href="#card-money"><span class="count" id="count-card-money">0</span><span class="label">Card money on its way</span><span class="hint" id="hint-card-money"></span></a>
       <div class="tile"><span class="count" id="ledger-state">–</span><span class="label">Ledger</span><span class="hint"></span></div>
       <div class="tile"><span class="count" id="merchants-books-state">–</span><span class="label">Merchants’ books</span><span class="hint" id="hint-merchants-books"></span></div>
       <div class="tile"><span class="count" id="wallets-books-state">–</span><span class="label">People’s wallets</span><span class="hint" id="hint-wallets-books"></span></div>
@@ -197,7 +198,7 @@ td button { padding: 4px 10px; font-size: 13px; }
 
     <section class="card" id="people">
       <h2>People with wallets</h2>
-      <p class="lead">Visitors who signed up for a wallet in the app. No money goes in or out until you approve the person's passport and visa, and none once the visa has ended. Their papers wait here until the person comes to you. A reason is kept for good, so write no name, address or number in it.</p>
+      <p class="lead">Visitors who signed up for a wallet in the app. No money goes in or out until you approve the person's passport and visa. Once the visa has ended, what is left can only go back to the cards it came from. Their papers wait here until the person comes to you. A reason is kept for good, so write no name, address or number in it.</p>
       <form class="inline-form" id="find-person-form">
         <label for="find-person">Find the person in front of you</label>
         <input id="find-person" type="email" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="254" placeholder="Email address of the wallet" required>
@@ -212,6 +213,9 @@ td button { padding: 4px 10px; font-size: 13px; }
         <summary>Signed up last</summary>
         <div id="people-latest"></div>
       </details>
+      <h3 id="card-money">Card money on its way</h3>
+      <p class="lead">Money between a card and a wallet that has not arrived yet, whatever has waited longest first. The gateway brings it to its end by itself, usually at once, so nothing here needs a decision. Money that is marked has waited too long: ask the card network about its reference.</p>
+      <div id="card-money-list"></div>
     </section>
 
     <section class="card" id="system">
@@ -894,6 +898,57 @@ td button { padding: 4px 10px; font-size: 13px; }
     byId('people-latest').replaceChildren(list(latest, 'Nobody has signed up yet.'));
   }
 
+  // Money between cards and wallets. The gateway brings it to an end by itself, so staff only watch.
+  const cardMoneyStandings = {
+    Started: ['The bank is being asked', 'wait'], AwaitingCode: ['The bank waits for its code', 'wait'], Approved: ['Agreed, but not taken yet', 'wait'],
+    Taken: ['Taken, but not in the wallet yet', 'wait'], Added: ['In the wallet', 'ok'], NotTaken: ['Nothing was taken', ''],
+    Returning: ['On its way back to the card', 'wait'], Returned: ['Back on the card', 'ok'],
+  };
+  const cardMoneyStanding = (item) => {
+    const [words, tone] = cardMoneyStandings[item.status] ?? [item.status, ''];
+    return h('span', { class: 'badge ' + tone, text: words });
+  };
+  const cardOf = (item) => item.card + (item.cardCountry ? ' (' + item.cardCountry + ')' : '');
+  const amountOf = ({ amount, asset }) => money(amount, asset);
+  // What the person was told, word for word: staff answer their questions about it.
+  const toldAboutCard = (item) => (item.reason ? h('p', { class: 'help', text: 'The app told them: “' + item.reason.message + '”' }) : null);
+
+  // The server says which money has waited long enough for the alert to report it.
+  function renderCardMoney(items) {
+    const late = items.filter((item) => item.overdue).length;
+    setTile('count-card-money', 'hint-card-money', String(items.length), '', late ? late + ' waiting too long' : '', late > 0);
+    fill('card-money-list', items, (item) => h('article', { class: 'item' + (item.overdue ? ' overdue' : '') },
+      h('div', { class: 'row' },
+        h('span', { class: 'amount', text: amountOf(item.amount) }),
+        cardMoneyStanding(item),
+        h('span', { class: 'badge' + (item.overdue ? ' warn' : ''), text: waited(item.waitingMinutes) })),
+      pairs([
+        ['Number of the wallet', h('code', { text: short(item.walletId) })],
+        ['Card', cardOf(item)],
+        [item.status === 'Returning' ? 'The card gets' : 'The card pays', amountOf(item.onCard)],
+        ['Waiting since', when(item.since)],
+        ['Card network’s reference', h('code', { text: item.reference })],
+      ]),
+      toldAboutCard(item),
+      h('div', { class: 'decisions' }, h('button', {
+        type: 'button', class: 'secondary', text: 'Show the person', 'aria-label': 'Show the person with wallet ' + short(item.walletId), onclick: () => showPerson(item.walletId),
+      }))),
+      'No card money is on its way.');
+  }
+
+  // What somebody did with cards lately, the last first. It is open while money is on its way.
+  function cardMoneyOf(person) {
+    if (!person.cardMoney.length) { return ''; }
+    return h('details', { open: person.cardMoney.some((item) => item.waitingMinutes !== null) },
+      h('summary', { text: 'Money by card (' + person.cardMoney.length + ')' }),
+      table(['Asked', 'What', 'Amount', 'On the card', 'Card', 'Where it stands', 'Card network’s reference'], person.cardMoney.map((item) => [
+        when(item.askedAt), item.kind === 'SendBack' ? 'Sending back' : 'Adding money', amountOf(item.amount),
+        [amountOf(item.onCard), h('p', { class: 'help', text: 'At ' + item.rate + (item.fee ? ', with a fee of ' + amountOf(item.fee) + ' and GST of ' + amountOf(item.tax) : '') })],
+        cardOf(item),
+        [cardMoneyStanding(item), item.waitingMinutes === null ? null : [' ', h('span', { class: 'badge' + (item.overdue ? ' warn' : ''), text: waited(item.waitingMinutes) })], toldAboutCard(item)],
+        item.reference ? h('code', { text: item.reference }) : '–'])));
+  }
+
   async function showPerson(walletId) {
     byId('person-error').hidden = true;
     shownPerson = walletId;
@@ -924,7 +979,7 @@ td button { padding: 4px 10px; font-size: 13px; }
       waits && !papers.visaIsOver && !papers.canBeApproved ? h('p', { class: 'help', text: 'Nobody can be approved with a passport that was reported lost, or when they are on a sanctions list.' }) : null,
       h('div', { class: 'decisions' },
         papers.canBeApproved ? decision('Approve', path + '/approve', {
-          note: 'Approve only with the person, the passport and the visa in front of you. Their money can move from then on, until the visa ends.'
+          note: 'Approve only with the person, the passport and the visa in front of you. They can add and spend money from then on, until the visa ends.'
             + (holdsOffice ? ' This person holds a public office: say in the reason who agreed to it.' : '') }) : null,
         waits ? decision('Reject', path + '/reject', { danger: true, note: 'The person is told that the papers were not accepted, and not why. They can send others.' }) : null,
         papers.status === 'Approved' ? decision('Take the approval back', path + '/revoke', {
@@ -959,6 +1014,7 @@ td button { padding: 4px 10px; font-size: 13px; }
       h('h3', { text: 'Passport and visa' }),
       papers ? papersItem(papers, base) : h('p', { class: 'empty', text: 'None sent yet. The person sends them in the app.' }),
       earlier.length ? h('details', null, h('summary', { text: 'Earlier ones (' + earlier.length + ')' }), earlier.map((older) => papersItem(older, base))) : '',
+      cardMoneyOf(person),
       h('details', null, h('summary', { text: 'History (' + person.history.length + ')' }),
         table(['#', 'What', 'By', 'Reason', 'At'], person.history.map((action) => [
           action.sequence, personActionNames[action.action] ?? action.action, action.reviewer ?? 'the person', action.reason ?? '', when(action.occurredAt)]))));
@@ -1131,7 +1187,7 @@ td button { padding: 4px 10px; font-size: 13px; }
 
   async function refresh() {
     const [held, frozen, cryptoHeld, cryptoFrozen, wallets, destinations, payouts, runs, failed, ledger, system, disputes, endedDisputes, pendingRefunds, owing,
-      bankCredits, returnedCredits, merchants, account, people, person] = await Promise.all([
+      bankCredits, returnedCredits, merchants, account, people, person, cardMoney] = await Promise.all([
       api('/v1/review/queue'), api('/v1/review/frozen'),
       api('/v1/review/crypto-payments/queue'), api('/v1/review/crypto-payments/frozen'),
       api('/v1/review/settlement-wallets'),
@@ -1142,7 +1198,7 @@ td button { padding: 4px 10px; font-size: 13px; }
       api('/v1/review/merchants/owing'),
       api('/v1/review/bank-credits'), api('/v1/review/bank-credits/returned'),
       api('/v1/review/merchants'), shownMerchant ? api(merchantPath(shownMerchant)) : null,
-      api(peoplePath), shownPerson ? api(personPath(shownPerson)) : null,
+      api(peoplePath), shownPerson ? api(personPath(shownPerson)) : null, api('/v1/review/wallets/card-money'),
     ]);
     renderHeld(held, cryptoHeld);
     renderFrozen(frozen, cryptoFrozen);
@@ -1161,6 +1217,7 @@ td button { padding: 4px 10px; font-size: 13px; }
     renderAccount(account);
     renderPeople(people);
     renderPerson(person);
+    renderCardMoney(cardMoney);
     byId('console-error').hidden = true;
     byId('updated').textContent = 'Updated ' + when(new Date().toISOString()) + '.';
     for (const tile of document.querySelectorAll('.tile')) {
@@ -1176,7 +1233,7 @@ td button { padding: 4px 10px; font-size: 13px; }
   function signedOut(message) {
     byId('who').textContent = '';
     byId('sign-in-notice').hidden = true;
-    for (const id of ['held-list', 'wallet-list', 'destination-list', 'payout-list', 'frozen-list', 'dispute-list', 'ended-dispute-list', 'refund-list', 'bank-credit-list', 'bank-returned-list', 'owing-list', 'reconciliation-list', 'failed-list', 'open-list', 'backup-summary', 'backup-list', 'alert-summary', 'email-list', 'merchant-list', 'merchant-link', 'merchant-account', 'people-waiting', 'people-latest', 'person']) { byId(id).replaceChildren(); }
+    for (const id of ['held-list', 'wallet-list', 'destination-list', 'payout-list', 'frozen-list', 'dispute-list', 'ended-dispute-list', 'refund-list', 'bank-credit-list', 'bank-returned-list', 'owing-list', 'reconciliation-list', 'failed-list', 'open-list', 'backup-summary', 'backup-list', 'alert-summary', 'email-list', 'merchant-list', 'merchant-link', 'merchant-account', 'people-waiting', 'people-latest', 'person', 'card-money-list']) { byId(id).replaceChildren(); }
     shownMerchant = null;
     byId('merchant-error').hidden = true;
     byId('open-form').reset();

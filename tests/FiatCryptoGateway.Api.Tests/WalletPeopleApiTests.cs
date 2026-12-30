@@ -280,7 +280,7 @@ public sealed class WalletPeopleApiTests(GatewayOfWallets gateway) : IClassFixtu
         var found = (await finding.Content.ReadFromJsonAsync<ReviewWalletPersonResponse>())!;
         Assert.Equivalent(
             new ReviewWalletPersonResponse(
-                walletId, first, signedUpAt, "UnderReview", null, null, [new AmountResponse("INR", "0.00")], [papers],
+                walletId, first, signedUpAt, "UnderReview", null, null, [new AmountResponse("INR", "0.00")], CardMoney: [], [papers],
                 [
                     new WalletPersonActionResponse(1, "SignedUp", null, null, null, signedUpAt),
                     new WalletPersonActionResponse(2, "PapersSent", null, null, papers.CheckId, Now),

@@ -240,7 +240,7 @@ public sealed class TopUpStoreTests(PostgresFixture fixture)
     [Theory]
     [InlineData(InMemory)]
     [InlineData(InPostgres)]
-    public async Task WhatIsUnfinished_IsListedOldestFirst(string kind)
+    public async Task WhatIsUnfinished_IsListedOldestFirst_AndCardsThatNobodyAnsweredAbout_OnTheirOwn(string kind)
     {
         // Long before every other test, so that nothing of theirs is unfinished yet.
         var at = At.AddYears(kind == InMemory ? -20 : -21);
@@ -284,21 +284,53 @@ public sealed class TopUpStoreTests(PostgresFixture fixture)
 
         // 0 and 1 wait for an answer until minutes 10 and 11; 2, 3 and 4 are on their way since minutes 2, 3 and 4; 5 waits until minute 15; and
         // to 6 nobody has agreed.
-        Assert.Empty(await ListAsync(now: 9, stuckSince: 1));
-        Assert.Equal([topUps[0]], await ListAsync(now: 10, stuckSince: 1));
-        Assert.Equal([topUps[2], topUps[3]], await ListAsync(now: 9, stuckSince: 3));
-        Assert.Equal(topUps[..5], await ListAsync(now: 11, stuckSince: 4));
-        Assert.Equal(topUps[..3], await ListAsync(now: 11, stuckSince: 4, limit: 3));
-        Assert.Equal(topUps[..6], await ListAsync(now: 30, stuckSince: 30));
+        Assert.Empty(await UnansweredAsync(9));
+        Assert.Equal([topUps[0]], await UnansweredAsync(10));
+        Assert.Equal([topUps[0], topUps[1]], await UnansweredAsync(11));
+        Assert.Equal([topUps[0], topUps[1], topUps[5]], await UnansweredAsync(30));
+        Assert.Equal([topUps[0], topUps[1]], await UnansweredAsync(30, limit: 2));
+        Assert.Empty(await UnfinishedAsync(1));
+        Assert.Equal([topUps[2], topUps[3]], await UnfinishedAsync(3));
+        Assert.Equal([topUps[2], topUps[3], topUps[4]], await UnfinishedAsync(30));
+        Assert.Equal([topUps[2], topUps[3]], await UnfinishedAsync(30, limit: 2));
 
         // Nothing is left to do for these.
         await StepAsync(0, topUp => topUp.End("TIMED_OUT", at));
         await StepAsync(4, topUp => topUp.GiveBack(at), at);
         await PutInAsync(stores, topUps[3]);
-        Assert.Equal([topUps[1], topUps[2], topUps[5]], await ListAsync(now: 30, stuckSince: 30));
+        Assert.Equal([topUps[1], topUps[5]], await UnansweredAsync(30));
+        Assert.Equal([topUps[2]], await UnfinishedAsync(30));
 
-        Task<IReadOnlyList<TopUp>> ListAsync(int now, int stuckSince, int limit = 100) =>
-            stores.TopUps.ListUnfinishedAsync(at.AddMinutes(now).ToOffset(TimeSpan.FromHours(5.5)), at.AddMinutes(stuckSince).ToOffset(TimeSpan.FromHours(5.5)), limit, None);
+        Task<IReadOnlyList<TopUp>> UnansweredAsync(int now, int limit = 100) =>
+            stores.TopUps.ListUnansweredAsync(at.AddMinutes(now).ToOffset(TimeSpan.FromHours(5.5)), limit, None);
+
+        Task<IReadOnlyList<TopUp>> UnfinishedAsync(int stuckSince, int limit = 100) =>
+            stores.TopUps.ListUnfinishedAsync(at.AddMinutes(stuckSince).ToOffset(TimeSpan.FromHours(5.5)), limit, None);
+    }
+
+    [Theory]
+    [InlineData(InMemory)]
+    [InlineData(InPostgres)]
+    public async Task WhatBecameOfAWalletsCards_IsListedLastFirst_AndOffersAreNot(string kind)
+    {
+        await using var stores = Of(kind);
+        var maya = await OpenAsync(stores);
+        Assert.Empty(await stores.TopUps.ListLatestAsync(maya, 10, None));
+
+        async Task<TopUp> StartAsync(int minute)
+        {
+            var offer = await stores.TopUps.OfferAsync(NewOffer(maya, At.AddMinutes(minute)), None);
+            return await stores.TopUps.SaveAsync(offer.PayWith(Visa, At.AddMinutes(minute), TimeSpan.FromMinutes(10)), null, None);
+        }
+
+        var added = await PutInAsync(stores, await TakeAsync(stores, await StartAsync(1)));
+        var refused = await stores.TopUps.SaveAsync((await StartAsync(2)).End("DO_NOT_HONOR", At.AddMinutes(9)), null, None); // the last that ended
+        var asked = await StartAsync(3);
+        await stores.TopUps.OfferAsync(NewOffer(maya, At.AddMinutes(4)), None); // nobody agrees to this one
+        await TakeAsync(stores, await OpenAsync(stores)); // somebody else's
+
+        Assert.Equal([asked, refused, added], await stores.TopUps.ListLatestAsync(maya, 10, None));
+        Assert.Equal([asked, refused], await stores.TopUps.ListLatestAsync(maya, 2, None));
     }
 
     [Fact]

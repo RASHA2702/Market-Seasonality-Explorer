@@ -207,8 +207,12 @@ public sealed partial class TopUpService(
     {
         int ended = 0, added = 0, returned = 0, failed = 0;
         var now = time.GetUtcNow();
-        var unfinished = await topUps.ListUnfinishedAsync(
-            now, now - TimeSpan.FromSeconds(processor.Value.StuckAfterSeconds), processor.Value.SweepBatchSize, cancellationToken);
+        IReadOnlyList<TopUp> unfinished =
+        [
+            .. await topUps.ListUnfinishedAsync(
+                now - TimeSpan.FromSeconds(processor.Value.StuckAfterSeconds), processor.Value.SweepBatchSize, cancellationToken),
+            .. await topUps.ListUnansweredAsync(now, processor.Value.SweepBatchSize, cancellationToken),
+        ];
         foreach (var item in unfinished)
         {
             try
