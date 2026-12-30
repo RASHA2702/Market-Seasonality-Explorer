@@ -180,7 +180,10 @@ public static class EntryKinds
     /// <summary>Money was taken from a person's card to be added to their wallet.</summary>
     public const string WalletCardCharged = "WALLET_CARD_CHARGED";
 
-    /// <summary>Money that was taken from a person's card could not be added to their wallet, and went back to the card.</summary>
+    /// <summary>A person sent back what was left in their wallet, and it is on its way to the card it came from.</summary>
+    public const string WalletSentBack = "WALLET_SENT_BACK";
+
+    /// <summary>Money went back to a person's card: what could not be added to their wallet, or what was left in it.</summary>
     public const string WalletCardReturned = "WALLET_CARD_RETURNED";
 }
 

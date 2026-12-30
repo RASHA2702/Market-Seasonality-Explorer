@@ -90,6 +90,9 @@ String? sayAmount(Money? amount, Wallet wallet, {required bool paying}) {
   return null;
 }
 
+/// Where the money of a movement came from or went to.
+String sayMovement(Movement movement) => movement.kind == MovementKind.sentBack ? 'Back to ${movement.description}' : movement.description;
+
 /// `Today`, `Yesterday`, `Friday 26 December`, and with the year if it is another one.
 String sayDay(DateTime day, {required DateTime now}) {
   // Days are compared as dates, because a day in a country with summer time can have 23 or 25 hours.

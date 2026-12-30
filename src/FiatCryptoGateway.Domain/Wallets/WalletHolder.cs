@@ -11,7 +11,13 @@ public sealed record WalletSignIn(Guid WalletId, string Address, string Password
 /// <param name="ApprovedUntil">The last day of the visa staff approved; null when there is none.</param>
 /// <param name="FrozenByHolderAt">When the person froze the wallet; null when they did not.</param>
 /// <param name="FrozenByStaffAt">When staff froze it; null when they did not.</param>
-public sealed record WalletStanding(DateOnly? ApprovedUntil, DateTimeOffset? FrozenByHolderAt, DateTimeOffset? FrozenByStaffAt)
+/// <param name="MoneyMayGoBack">
+/// Whether, as far as the person's papers go, what is left may go back to the cards it came from. It may once staff have approved papers of
+/// theirs, also after the visa has ended; it may not while that approval is taken back, nor when the last papers say that nobody may deal
+/// with this person.
+/// </param>
+public sealed record WalletStanding(
+    DateOnly? ApprovedUntil, DateTimeOffset? FrozenByHolderAt, DateTimeOffset? FrozenByStaffAt, bool MoneyMayGoBack)
 {
     public bool IsFrozen => FrozenByHolderAt is not null || FrozenByStaffAt is not null;
 
@@ -22,6 +28,16 @@ public sealed record WalletStanding(DateOnly? ApprovedUntil, DateTimeOffset? Fro
             ? new GatewayRuleException("PAPERS_NOT_APPROVED", "Money can be added and spent once your passport and visa have been checked.")
         : DaysInIndia.Of(now) > until ? new GatewayRuleException("VISA_OVER", "Your visa has ended, so no money can be added or spent.")
         : null;
+
+    /// <summary>Why nothing can go back to the cards it came from; null when it can.</summary>
+    public GatewayRuleException? WhyNothingGoesBack() =>
+        IsFrozen ? new GatewayRuleException("WALLET_FROZEN", "The wallet is frozen, so no money can go back to your card.")
+        : MoneyMayGoBack ? null
+        : new GatewayRuleException("PAPERS_NOT_APPROVED", "Your passport and visa are not approved, so no money can go back to your card.");
+
+    /// <summary>Why no movement of this kind can be made at this moment; null when one can.</summary>
+    public GatewayRuleException? WhyNot(WalletMovementKind kind, DateTimeOffset now) =>
+        kind == WalletMovementKind.SentBack ? WhyNothingGoesBack() : WhyMoneyStands(now);
 }
 
 public enum WalletHolderActionKind
@@ -117,8 +133,11 @@ public sealed class WalletHolder
     /// <summary>The stored version this copy was loaded at, used to refuse saving over a newer change; 0 until it is first kept.</summary>
     public int Version { get; internal set; }
 
-    public WalletStanding Standing =>
-        new(LatestPapers is { Status: PersonCheckStatus.Approved } approved ? approved.VisaUntil : null, FrozenByHolderAt, FrozenByStaffAt);
+    public WalletStanding Standing => new(
+        LatestPapers is { Status: PersonCheckStatus.Approved } approved ? approved.VisaUntil : null,
+        FrozenByHolderAt,
+        FrozenByStaffAt,
+        LatestPapers is { CanBeApproved: true } && _papers.FindLast(papers => papers.WasApproved) is { Status: not PersonCheckStatus.Revoked });
 
     /// <summary>Somebody who has just signed up. Nothing is known about them but their address.</summary>
     public static WalletHolder SignUp(Guid walletId, string address, string passwordHash, DateTimeOffset now)

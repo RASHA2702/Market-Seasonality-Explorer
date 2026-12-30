@@ -20,7 +20,7 @@ Sandbox only:** the wallets hold made-up money of made-up people, and nothing he
   adding money and seeing the balance.
 - **Not in it:** crypto, sending money to people, taking out cash, credit, and paying abroad for people who live in India.
 
-## What works today (steps 1 and 2, and the gateway's part of adding money by card)
+## What works today (steps 1 and 2, and the gateway's part of step 3)
 
 | Part | What it does |
 |---|---|
@@ -30,8 +30,9 @@ Sandbox only:** the wallets hold made-up money of made-up people, and nothing he
 | Passport and visa | The person sends both numbers. A verification company (simulated) says whose they are. Staff see the person and both papers, compare them with what the company said, and approve or reject them. Money moves from then until the visa's last day has ended in India. |
 | Freezing | In the app, or from any other device with only the address and the password. No money goes in or out, and everybody who was signed in is signed out. Only the person lifts it, after signing in. Staff can freeze a wallet as well, and lift only what they froze. |
 | The balance | In rupees. It starts empty, changes only by a movement, and never goes below nothing. At most ₹2,00,000 fits in a wallet (a setting). |
-| Movements | Money added and shops paid, numbered 1, 2, 3 without a gap. They are never changed or deleted. |
+| Movements | Money added, shops paid and money sent back, numbered 1, 2, 3 without a gap. They are never changed or deleted. |
 | Adding money by card | With a foreign test card. The person first sees the exchange rate, the fee, the tax on it and what the card will be charged, and then gives the card, and the bank's code if it wants one. Only in the API so far: the app gets its screens for it next. |
+| Sending back what is left | To the cards it came from, also after the visa has ended. The person first sees what each card gets and at which rate, and agrees to all of it or to nothing. No card gets more than it paid, and what no card paid stays in the wallet. Only in the API so far as well. |
 | Test money and a test shop | Until the app has those screens, its button still adds money by asking for it. A test shop is paid the same way. Shop codes and a PIN come in later steps. |
 | The books | Each movement is in the gateway's ledger with exactly its amount: what the issuer holds for people, and what is owed to them. |
 | What staff do | On the [reviewer console](../README.md#reviewer-console) they see whose papers wait, find a person by their address, decide, and freeze. It compares every wallet with the books. An email reminds them of papers with something found that wait too long. |
@@ -113,6 +114,19 @@ curl -s http://127.0.0.1:5080/v1/wallet -H "Authorization: Bearer $token"
 curl -s http://127.0.0.1:5080/v1/wallet/movements -H "Authorization: Bearer $token"
 ```
 
+Send what is left back to the card. First ask what it gets. The answer has an `offerId`, and says what leaves the wallet (`total`), what each card gets for
+it (`parts`), and what no card has paid and so `stays`. Again, nothing is agreed to yet:
+
+```bash
+curl -s -X POST http://127.0.0.1:5080/v1/wallet/send-backs -H "Authorization: Bearer $token"
+```
+
+Then agree to it. The card has its money when the `status` says `Returned`:
+
+```bash
+curl -s -X POST http://127.0.0.1:5080/v1/wallet/send-backs/<the offerId>/confirm -H "Authorization: Bearer $token"
+```
+
 Freeze it. This signs the token out as well. To sign in again, ask `/v1/wallet/sign-in` the way you asked to sign up; `/v1/wallet/unfreeze` then lifts the freeze.
 
 ```bash
@@ -165,6 +179,7 @@ The answer says why, with a code, and nothing happened.
 | Money | `PAPERS_NOT_APPROVED`, `VISA_OVER` and `WALLET_FROZEN` while no money may move. `NOT_ENOUGH_MONEY` for more than is in the wallet, `WALLET_FULL` for more than may be in it. `INVALID_AMOUNT` and `AMOUNT_PRECISION` for amounts that are none, `INVALID_SHOP` for a name of no characters or more than 100. `IDEMPOTENCY_KEY_REQUIRED`, and `IDEMPOTENCY_KEY_REUSED` when the key was used for something else. |
 | A card, before anything was asked of its bank | `CURRENCY_NOT_ACCEPTED`, `AMOUNT_TOO_SMALL`, `MONTHLY_LIMIT` for more than may still be added this month, and `WALLET_FULL`. `INVALID_CARD_NUMBER`, `INVALID_EXPIRY`, `INVALID_SECURITY_CODE`, `INVALID_CODE` for a code of no digits, `TEST_CARDS_ONLY` in the sandbox, `CARD_COUNTRY_NOT_ACCEPTED` for a card from India or from a country nobody knows. `OFFER_OVER` after 10 minutes, `TOP_UP_IN_PROGRESS` while another one is on its way, `TOO_MANY_CARD_TRIES` after ten in 24 hours. `PRICE_STALE` (503) when there is no fresh exchange rate; ask again. |
 | A card, once its bank was asked | No error: the answer is the top-up with the `status` `NotTaken`, and a `reason` with a code and a sentence for the person. If the money was taken from the card but may not go into the wallet any more, for example because it was frozen in between, the status is `Returning` and then `Returned`. |
+| Sending money back | `NOTHING_TO_SEND_BACK` when nothing in the wallet came from a card. `NOT_ENOUGH_MONEY` when some of it was spent since it was offered, and `OFFER_OVER` after 10 minutes: ask again. An offer that was asked for anew takes the place of the one before, which is not found any more (404). `WALLET_FROZEN`, and `PAPERS_NOT_APPROVED` when staff never approved the person, took that back, or have to look at them first. `PRICE_STALE` (503) as above. |
 | Everything | `TOO_MANY_REQUESTS` or `TOO_MANY_ATTEMPTS` (429) for too many requests from one network address in a minute. `WALLET_BUSY` or `SIGN_IN_BUSY` (503) when too much happened at the same moment; ask again. |
 
 ## Settings
@@ -174,14 +189,14 @@ The answer says why, with a code, and nothing happened.
 | `Gateway__Wallet__Currency` | `INR` | The currency a wallet holds, one the gateway supports. |
 | `Gateway__Wallet__MostItMayHold` | `200000` | The most a wallet may hold at any time, in that currency. |
 | `Gateway__Wallet__AppFolder` | empty | Where the app for browsers was built (`app/build/web`), for a gateway that is not in a container. Empty means the folder `wallet-app` beside the gateway's own files, where the container image has it. Without the app, `/wallet/` answers 404 and everything else works. |
-| `Gateway__Wallet__SandboxRequestsPerMinute` | `30` | How often a minute one network address may add money, take a step of adding it by card, or pay a test shop, 1 to 1,000. |
+| `Gateway__Wallet__SandboxRequestsPerMinute` | `30` | How often a minute one network address may add money, take a step of adding it by card or of sending it back, or pay a test shop, 1 to 1,000. |
 | `Gateway__Wallet__CardCurrencies` | `USD,GBP,EUR,AUD,CAD` | The currencies a card can add money in, out of those the gateway has a price for. |
 | `Gateway__Wallet__RefusedCardCountries` | `IN` | The countries whose cards add no money, as two-letter codes. A card whose country nobody knows adds none either. |
-| `Gateway__Wallet__ExchangeMarginBasisPoints` | `100` | How much less than the market rate a person gets, in hundredths of a percent, 0 to 2,000. It is in the rate they are shown. |
+| `Gateway__Wallet__ExchangeMarginBasisPoints` | `100` | How much worse than the market rate a person's rate is, in hundredths of a percent, 0 to 2,000: when money is added, and again when it goes back. It is in the rate they are shown. |
 | `Gateway__Wallet__FeeBasisPoints` | `200` | The fee for adding money, as a part of what goes into the wallet, in hundredths of a percent, 0 to 2,000. It comes on top, and so does the GST on it (`Gateway__Pricing__GstBasisPoints`). |
 | `Gateway__Wallet__LeastAddedAtOnce` | `500` | The least that can be added at once by card. |
 | `Gateway__Wallet__MostAddedInAMonth` | `200000` | The most that can be added in a calendar month (India's). Spending the money makes no new room. |
-| `Gateway__Wallet__OfferMinutes` | `10` | How long the rate and the fee a person was shown hold, and how long the bank then has to agree, in minutes, 1 to 60. |
+| `Gateway__Wallet__OfferMinutes` | `10` | How long what a person was shown holds, when they add money and when they send it back, and how long the bank has to agree to a card, in minutes, 1 to 60. |
 | `Gateway__Wallet__MostCardTriesInADay` | `10` | How often a person can try a card in 24 hours, however it ends, 1 to 100. |
 | `Gateway__Wallet__SignIn__CodeMinutes` | `10` | How many minutes a mailed code works, 1 to 60. |
 | `Gateway__Wallet__SignIn__CodesPerHour` | `6` | How many codes are mailed to one address in an hour, 1 to 100. Signing up and signing in are counted apart. |
@@ -207,15 +222,25 @@ used here also as the most one may hold; the lawyer and the issuer decide the re
   | the same entry: the fee, and the tax on it | `assets:receivable_from_wallet_issuer:<issuer>` | `revenue:wallet_fees` and `liabilities:wallet_gst_payable` |
   | `WALLET_CARD_RETURNED`, when a card's money may not go in | `liabilities:wallet_card_money` | `assets:wallet_funds:<issuer>` |
   | `WALLET_PAYMENT` | `liabilities:wallet_balances` | `assets:wallet_funds:<issuer>` |
+  | `WALLET_SENT_BACK`: what leaves the wallet for a card | `liabilities:wallet_balances` | `assets:wallet_funds:<issuer>` |
+  | the same entry: it is exchanged into the card's currency | `assets:wallet_funds:<issuer>` | `liabilities:wallet_card_money`, both in the card's currency |
+  | `WALLET_CARD_RETURNED`, when the card has it | `liabilities:wallet_card_money` | `assets:wallet_funds:<issuer>` |
 
-  What is owed to people is a liability and never revenue, and is kept apart from what customers pay merchants. Money that was taken from a card and is not in the
-  wallet yet is owed too, in the card's currency (`liabilities:wallet_card_money`), so the books show when some of it is stuck. The issuer has the fee and the tax with the rest
+  What is owed to people is a liability and never revenue, and is kept apart from what customers pay merchants. Money that is on its way between a card and the
+  wallet is owed too, in the card's currency (`liabilities:wallet_card_money`), so the books show when some of it is stuck. The issuer has the fee and the tax with the rest
   of the card's money, and owes them to the gateway.
 - **Adding money by card** (`TopUp`, `TopUpService`) is an offer first: the amount in rupees, the fee, the tax, the rate and what the card pays, all fixed for ten minutes. The
   rate is the market's less the margin, rounded down, and the card's amount is rounded up. With the card the bank is asked, and with its code if it wants one. Only then is the
   money taken, and in one transaction put into the wallet. Before it is taken, the gateway looks once more whether it may go in; if that changes at the last moment, the card gets
   all of it back. Whatever stops halfway, a lost connection or a gateway that goes down, is taken up again by the sweep every few seconds, and the network is asked with the same
   key, so a card is never charged twice. The full card number goes to the card network and is written down nowhere: the gateway keeps its last four digits and its country.
+- **Sending back what is left** (`SendBack`, `SendBackService`) is an offer first as well. What is left goes back to the cards that paid it, the last payment first, because card
+  networks give money back for some months only. Each payment gets at most what it put into the wallet, and its card at most what it paid. The rate is that moment's: the market's
+  plus the margin, rounded up, and what the card gets is rounded down. There is no fee, and the one for adding the money is not given back. When the person agrees, all of it leaves
+  the wallet at once, so nobody can spend it as well; then the network is asked to give each card its part. What does not get there is asked for again, by the same sweep and with
+  the same key, until it has.
+- **Who gets it back.** Everybody whose papers were approved, also long after their visa. Nothing goes back out of a frozen wallet, nor to somebody whose approval staff took back,
+  or whose last papers were a passport reported lost or belong to somebody on a sanctions list. Staff have to look at them first.
 - **Two payments at the same moment** cannot spend the same money. A movement is saved only over the balance it was made from. If another
   was first, the service looks again: the money may be gone, or the other may have been the same request.
 - **Whose wallet it is.** Everybody signs in with an email address and not with a phone number: a visitor's Indian number ends some time after the
@@ -233,11 +258,12 @@ used here also as the most one may hold; the lawyer and the issuer decide the re
   only one at a time about each person, and at most five in 24 hours, not counting those it did not answer.
 - **Staff always decide.** Only somebody who sees the papers and whoever holds them knows that they belong together. Every decision and every freeze by staff needs a reason,
   and is kept with who made it and when. Somebody on a sanctions list, or with a passport that was reported lost, cannot be approved by anybody.
-- **The database holds the same rules** (migrations 040 to 044, in a schema of its own, `wallet`). A balance starts empty and is, when a transaction
+- **The database holds the same rules** (migrations 040 to 045, in a schema of its own, `wallet`). A balance starts empty and is, when a transaction
   ends, what its last movement left. Movements continue one from another, are made once for a request, and are never changed or deleted. A
   movement cannot be saved without its entry in the ledger, nor may anything but a movement touch what is owed to people. A wallet is somebody's from the start. Money
-  moves only while its owner's papers are approved, their visa runs and nobody froze it, also when a freeze comes at the same moment. Money
-  that was taken from a card is in the wallet, on its way back or in the books as owed, and what was agreed to never changes.
+  moves only while its owner's papers are approved, their visa runs and nobody froze it, also when a freeze comes at the same moment; only what goes back to a card may leave after
+  the visa. Money that was taken from a card is in the wallet, on its way back or in the books as owed, and what was agreed to never changes. No card gets more than it paid,
+  whatever is asked for at the same moment, and what was offered together goes back together.
 - **The app decides nothing.** It shows what the gateway says and reads the wallet again after every movement. If no answer comes to a payment, it
   says that it does not know, and lets a person only try the same one again, with the same key. It keeps the token in memory only, and the password no longer
   than signing in takes, and asks nobody but the gateway: no font, no script and no report goes anywhere else. More is in [app/README.md](../app/README.md).
@@ -269,15 +295,21 @@ used here also as the most one may hold; the lawyer and the issuer decide the re
 - A bank that agreed to a payment the gateway then did not take is not told so. It lets go of the money by itself after some days.
 - When the gateway starts again, the simulated card network has forgotten what it approved, and takes the gateway's word for it. Only somebody who was just asked for their
   bank's code has to begin again. A real network forgets nothing.
-- Nothing can be sent back yet, neither by a shop nor to the card. So what is left in a wallet when its visa ends stays there.
+- **Adding money and sending it straight back costs about 4%:** ₹5,000 costs USD 61.01, and the card gets USD 58.41 of it back when the market has not moved. That is the fee, the tax on
+  it, and the margin both ways.
+- What no card paid stays in the wallet when its visa has ended: test money, and what the rupee has gained so much that a card would get more than it paid.
+- A shop cannot give money back yet.
+- A real card network takes money back for some months only, and somebody's card may be gone by then. The simulated one always takes it. When one does not, a person has to
+  help, and nothing tells them yet.
+- A month's limit counts what was added, and sending money back makes no new room in it.
 - The test wallets of step 1, which were opened with one press for nobody, stay in the books. Nobody can open them any more, and no money moves in them.
 
 ## What comes next
 
 1. **Done:** the balance and its books, and the app's first screen on Linux and the web.
 2. **Done:** signing up, the passport and visa, a check by staff, signing in, and freezing the wallet.
-3. Adding money with a foreign test card, with the rate and the fee shown first, and sending back what is left. **The gateway can add money; sending it back
-   and the app's screens are next.**
+3. Adding money with a foreign test card, with the rate and the fee shown first, and sending back what is left. **The gateway does both; what staff see of it and the
+   app's screens are next.**
 4. Paying a shop by its code, with a PIN, a receipt and refunds by the shop. The app for Android comes here.
 5. Limits by the month, holds for review, disputes, alerts and the daily check; then iPhone, Windows and Mac.
 
@@ -287,8 +319,9 @@ used here also as the most one may hold; the lawyer and the issuer decide the re
   offered to people in other countries, and what we may say there. Who may check a person and their papers, and whether that may be our staff.
   How long details of a passport and a visa may be kept, by whom, and what has to be erased when somebody asks for it. What to do, and whom to tell,
   when somebody on a sanctions list or with a lost passport signs up. What a person has to be told, and agree to, before they send their papers.
-  Which limits apply to what a wallet may hold, take in a month and pay at once. What happens to money that is left when a visa ends.
-  Whether taking cards from people in other countries needs a licence there, and whether the card has to be the person's own.
+  Which limits apply to what a wallet may hold, take in a month and pay at once. Whether taking cards from people in other countries needs a licence there,
+  and whether the card has to be the person's own. Whether money that is left may go back at that day's rate, less a margin, and what a person has to be told about that before
+  they add any. What happens to money that no card can take back, and to that of somebody whose approval was taken back or who is on a sanctions list.
 - **[Accountant]** How the money the issuer holds for people is shown, if at all, in our own books. GST on the fee for adding money and on
-  the exchange rate. How the margin in the rate and the issuer's share are booked.
+  the exchange, both ways. How the margin in the rate and the issuer's share are booked. Whether the fee and the tax on it stay ours when money goes back.
 - **[Issuer]** Its rules for checking people and for the app, the limits, the daily report we compare with our books, and what happens to money nobody claims.

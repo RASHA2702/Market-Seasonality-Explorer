@@ -56,6 +56,7 @@ class _MovementRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final look = Look.of(context);
     final text = Theme.of(context).textTheme;
+    final added = movement.kind == MovementKind.added;
     final time = MaterialLocalizations.of(context)
         .formatTimeOfDay(TimeOfDay.fromDateTime(movement.at.toLocal()), alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context));
     final row = MergeSemantics(
@@ -69,14 +70,18 @@ class _MovementRow extends StatelessWidget {
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(movement.description, style: text.titleMedium),
+                Text(sayMovement(movement), style: text.titleMedium),
                 Text(time, style: text.bodyMedium?.copyWith(color: look.muted)),
               ],
             ),
             Text(
-              movement.moneyIn ? '+${movement.amount}' : '−${movement.amount}',
-              semanticsLabel: movement.moneyIn ? 'added ${movement.amount}' : 'paid ${movement.amount}',
-              style: text.titleMedium?.copyWith(color: movement.moneyIn ? look.moneyIn : null, fontFeatures: evenDigits),
+              added ? '+${movement.amount}' : '−${movement.amount}',
+              semanticsLabel: switch (movement.kind) {
+                MovementKind.added => 'added ${movement.amount}',
+                MovementKind.paid => 'paid ${movement.amount}',
+                MovementKind.sentBack => 'sent back ${movement.amount}',
+              },
+              style: text.titleMedium?.copyWith(color: added ? look.moneyIn : null, fontFeatures: evenDigits),
             ),
           ],
         ),

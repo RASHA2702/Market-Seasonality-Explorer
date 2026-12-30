@@ -20,7 +20,7 @@ public sealed class WalletHolderTests
         Assert.Empty(maya.Papers);
         Assert.Null(maya.LatestPapers);
         Assert.Equal([new WalletHolderAction(1, WalletHolderActionKind.SignedUp, null, null, null, At)], maya.History);
-        Assert.Equal(new WalletStanding(null, null, null), maya.Standing);
+        Assert.Equal(new WalletStanding(null, null, null, MoneyMayGoBack: false), maya.Standing);
         Assert.Equal("PAPERS_NOT_APPROVED", maya.Standing.WhyMoneyStands(At)?.Code);
         Assert.Throws<ArgumentException>(() => WalletHolder.SignUp(walletId, " ", "a hash", At));
         Assert.Throws<ArgumentException>(() => WalletHolder.SignUp(walletId, "maya@example.com", " ", At));
@@ -58,7 +58,7 @@ public sealed class WalletHolderTests
 
         Assert.Equal(sent with { Status = PersonCheckStatus.Approved, Since = later }, Assert.Single(maya.Papers));
         Assert.Equal(new WalletHolderAction(3, WalletHolderActionKind.PapersApproved, "asha", Why, sent.CheckId, later), maya.History[^1]);
-        Assert.Equal(new WalletStanding(Today.AddDays(30), null, null), maya.Standing);
+        Assert.Equal(new WalletStanding(Today.AddDays(30), null, null, MoneyMayGoBack: true), maya.Standing);
 
         // The last day ends at midnight in India, which is half past six in the evening in Greenwich.
         var midnight = new DateTimeOffset(2026, 3, 31, 18, 30, 0, TimeSpan.Zero);
@@ -293,7 +293,80 @@ public sealed class WalletHolderTests
         var maya = Maya();
         maya.Freeze(At);
         maya.Approve(At);
-        Assert.Equal(new WalletStanding(Today.AddDays(30), At, null), maya.Standing);
+        Assert.Equal(new WalletStanding(Today.AddDays(30), At, null, MoneyMayGoBack: true), maya.Standing);
+    }
+
+    [Fact]
+    public void WhatIsLeft_MayGoBack_FromTheFirstApprovalOn_AlsoAfterTheVisa()
+    {
+        var maya = Maya();
+        AssertStays(maya);
+        var first = maya.SendPapers(Guid.NewGuid(), Passport, Visa, Report(), At);
+        AssertStays(maya); // nothing of theirs was ever approved
+        maya.RejectPapers(first.CheckId, "asha", Why, At);
+        AssertStays(maya);
+        maya.Approve(At);
+        Assert.Null(maya.Standing.WhyNothingGoesBack());
+
+        var after = At.AddDays(31);
+        foreach (var kind in Enum.GetValues<WalletMovementKind>())
+        {
+            Assert.Null(maya.Standing.WhyNot(kind, At));
+            Assert.Equal(kind == WalletMovementKind.SentBack ? null : "VISA_OVER", maya.Standing.WhyNot(kind, after)?.Code);
+        }
+
+        // While newer papers wait, and when staff turn them down, the money can still go home.
+        var second = maya.SendPapers(Guid.NewGuid(), Passport, Visa, Report(visaDays: 77, findings: PersonFinding.HoldsPublicOffice), after);
+        Assert.Null(maya.Standing.WhyNothingGoesBack());
+        maya.RejectPapers(second.CheckId, "asha", Why, after);
+        Assert.Null(maya.Standing.WhyNothingGoesBack());
+        Assert.Equal("PAPERS_NOT_APPROVED", maya.Standing.WhyNot(WalletMovementKind.Payment, after)?.Code);
+    }
+
+    [Theory]
+    [InlineData(PersonFinding.PassportReportedLost)]
+    [InlineData(PersonFinding.OnSanctionsList)]
+    public void NothingGoesBack_ToSomebodyWhoseLastPapersCannotBeApproved(PersonFinding finding)
+    {
+        var maya = Maya();
+        maya.Approve(At);
+        var after = At.AddDays(31);
+
+        var second = maya.SendPapers(Guid.NewGuid(), Passport, Visa, Report(visaDays: 77, findings: finding), after);
+        AssertStays(maya);
+        maya.RejectPapers(second.CheckId, "asha", Why, after);
+        AssertStays(maya); // a person has to look at this, and staff cannot send it
+
+        maya.SendPapers(Guid.NewGuid(), Passport, Visa, Report(visaDays: 77), after.AddDays(1));
+        Assert.Null(maya.Standing.WhyNothingGoesBack());
+    }
+
+    [Fact]
+    public void AnApprovalThatIsTakenBack_KeepsTheMoneyWhereItIs_UntilAnotherIsGiven()
+    {
+        var maya = Maya();
+        maya.RevokeApproval(maya.Approve(At), "asha", Why, At.AddHours(1));
+        AssertStays(maya);
+
+        var again = maya.SendPapers(Guid.NewGuid(), Passport, Visa, Report(), At.AddHours(2));
+        AssertStays(maya); // newer papers that nobody has approved do not undo that
+        maya.ApprovePapers(again.CheckId, "ravi", Why, At.AddHours(3));
+        Assert.Null(maya.Standing.WhyNothingGoesBack());
+    }
+
+    [Fact]
+    public void AFrozenWallet_SendsNothingBack()
+    {
+        var maya = Maya();
+        maya.Freeze(At);
+        Assert.Equal("WALLET_FROZEN", maya.Standing.WhyNothingGoesBack()?.Code); // whatever else there is to say
+        maya.LiftFreeze(At);
+        maya.Approve(At);
+
+        maya.FreezeByStaff("asha", Why, At);
+        var refusal = maya.Standing.WhyNothingGoesBack();
+        Assert.Equal(("WALLET_FROZEN", "The wallet is frozen, so no money can go back to your card."), (refusal!.Code, refusal.Message));
+        Assert.Equal("WALLET_FROZEN", maya.Standing.WhyNot(WalletMovementKind.SentBack, At)?.Code);
     }
 
     [Theory]
@@ -436,5 +509,12 @@ public sealed class WalletHolderTests
         Assert.Equal(new DateOnly(2026, 12, 31), DaysInIndia.Of(new DateTimeOffset(2026, 12, 31, 18, 29, 59, TimeSpan.Zero)));
         Assert.Equal(new DateOnly(2027, 1, 1), DaysInIndia.Of(new DateTimeOffset(2026, 12, 31, 18, 30, 0, TimeSpan.Zero)));
         Assert.Equal(new DateOnly(2027, 1, 1), DaysInIndia.Of(new DateTimeOffset(2026, 12, 31, 10, 30, 0, TimeSpan.FromHours(-8))));
+    }
+
+    private static void AssertStays(WalletHolder holder)
+    {
+        var refusal = holder.Standing.WhyNothingGoesBack();
+        Assert.Equal(
+            ("PAPERS_NOT_APPROVED", "Your passport and visa are not approved, so no money can go back to your card."), (refusal?.Code, refusal?.Message));
     }
 }

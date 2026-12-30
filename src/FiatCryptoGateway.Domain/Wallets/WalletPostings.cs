@@ -4,9 +4,9 @@ namespace FiatCryptoGateway.Domain.Wallets;
 
 /// <summary>
 /// The books of people's wallets. The money is in the account of the licensed company that issued the wallet (an asset: it is held there
-/// for these people) and is owed to the people (a liability, never revenue), in a wallet or on its way there from a card. Every entry changes
-/// both by the same amount, so in each currency what is held is always exactly what is owed. The entry of a movement belongs to the movement,
-/// and what happens to a card before or instead of that belongs to the top-up.
+/// for these people) and is owed to the people (a liability, never revenue), in a wallet or on its way between a wallet and a card. Every
+/// entry changes both by the same amount, so in each currency what is held is always exactly what is owed. The entry of a movement belongs to
+/// the movement, and what happens to a card before, after or instead of that belongs to the top-up or to the sending back.
 /// </summary>
 public static class WalletPostings
 {
@@ -32,6 +32,23 @@ public static class WalletPostings
                 .Credit(LedgerAccount.WalletGstPayable(tax.Asset.Id), tax));
     }
 
+    /// <summary>
+    /// The movement that takes what goes back to a card out of the wallet. The company exchanges it, so what it held in the wallet's currency it
+    /// holds in the card's from now on, and still owes it to the person until the card has it.
+    /// </summary>
+    public static JournalEntry For(WalletBalance balance, WalletMovement movement, SendBack sendBack)
+    {
+        ArgumentNullException.ThrowIfNull(balance);
+        ArgumentNullException.ThrowIfNull(sendBack);
+        var returned = sendBack.Cost.Returned;
+        return Of(
+            balance,
+            movement,
+            new JournalEntryBuilder()
+                .Debit(LedgerAccount.WalletFunds(balance.Issuer, returned.Asset.Id), returned)
+                .Credit(LedgerAccount.WalletCardMoney(returned.Asset.Id), returned));
+    }
+
     /// <summary>The network took the money from the card. The licensed company has it, and owes it to the person.</summary>
     public static JournalEntry CardCharged(string issuer, TopUp topUp, DateTimeOffset at)
     {
@@ -51,15 +68,17 @@ public static class WalletPostings
     public static JournalEntry CardReturned(string issuer, TopUp topUp, DateTimeOffset returnedAt, DateTimeOffset at)
     {
         ArgumentNullException.ThrowIfNull(topUp);
-        var charged = topUp.Cost.Charged;
-        return new JournalEntryBuilder()
-            .Debit(LedgerAccount.WalletCardMoney(charged.Asset.Id), charged)
-            .Credit(LedgerAccount.WalletFunds(issuer, charged.Asset.Id), charged)
-            .Build(
-                EntryKinds.WalletCardReturned,
-                topUp.TopUpId,
-                at,
-                new ExternalReference(issuer, topUp.Card!.RailReference!, charged, returnedAt));
+        return CardReturned(topUp.TopUpId, new ExternalReference(issuer, topUp.Card!.RailReference!, topUp.Cost.Charged, returnedAt), at);
+    }
+
+    /// <summary>
+    /// The network gave what was left in the wallet back to the card, at <paramref name="returnedAt"/> by its own clock. One payment by card can
+    /// get money back more than once, so the reference is that of this one time.
+    /// </summary>
+    public static JournalEntry CardReturned(string issuer, SendBack sendBack, DateTimeOffset returnedAt, DateTimeOffset at)
+    {
+        ArgumentNullException.ThrowIfNull(sendBack);
+        return CardReturned(sendBack.SendBackId, new ExternalReference(issuer, sendBack.RefundKey, sendBack.Cost.Returned, returnedAt), at);
     }
 
     /// <summary>
@@ -71,6 +90,12 @@ public static class WalletPostings
         ArgumentNullException.ThrowIfNull(movement);
         return $"sbx_wm_{movement.MovementId:N}";
     }
+
+    private static JournalEntry CardReturned(Guid subject, ExternalReference returned, DateTimeOffset at) =>
+        new JournalEntryBuilder()
+            .Debit(LedgerAccount.WalletCardMoney(returned.Amount.Asset.Id), returned.Amount)
+            .Credit(LedgerAccount.WalletFunds(returned.Provider, returned.Amount.Asset.Id), returned.Amount)
+            .Build(EntryKinds.WalletCardReturned, subject, at, returned);
 
     private static JournalEntry Of(WalletBalance balance, WalletMovement movement, JournalEntryBuilder entry)
     {
@@ -93,6 +118,7 @@ public static class WalletPostings
     {
         WalletMovementKind.MoneyAdded => EntryKinds.WalletMoneyAdded,
         WalletMovementKind.Payment => EntryKinds.WalletPayment,
+        WalletMovementKind.SentBack => EntryKinds.WalletSentBack,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "This kind of movement has no entry in the books yet."),
     };
 }

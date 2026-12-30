@@ -42,10 +42,7 @@ public sealed record TopUpCost(Money Amount, Money Fee, Money Tax, decimal Marke
         ArgumentNullException.ThrowIfNull(prices);
         ArgumentNullException.ThrowIfNull(terms);
         WalletBalance.RequirePositive(amount);
-        var market = decimal.Round(
-            QuoteCalculator.ComposeRate(prices, cardCurrency.Id, amount.Asset.Id, now, terms.MaximumPriceAge),
-            MarketRateDecimals,
-            MidpointRounding.ToZero);
+        var market = MarketRateOf(cardCurrency, amount.Asset, prices, terms.MaximumPriceAge, now);
         var rate = decimal.Round(
             market * (BasisPointsPerUnit - terms.ExchangeMarginBasisPoints) / BasisPointsPerUnit, RateDecimals, MidpointRounding.ToZero);
         if (rate < LeastRate)
@@ -57,6 +54,12 @@ public sealed record TopUpCost(Money Amount, Money Fee, Money Tax, decimal Marke
         var tax = Money.RoundUp(fee.Amount * terms.TaxBasisPoints / BasisPointsPerUnit, amount.Asset);
         return new TopUpCost(amount, fee, tax, market, rate, Money.RoundUp(amount.Add(fee).Add(tax).Amount / rate, cardCurrency));
     }
+
+    /// <summary>What one unit of a card's currency is worth in the wallet's currency, by the market.</summary>
+    internal static decimal MarketRateOf(
+        Asset cardCurrency, Asset walletCurrency, IReadOnlyList<PriceObservation> prices, TimeSpan maximumPriceAge, DateTimeOffset now) =>
+        decimal.Round(
+            QuoteCalculator.ComposeRate(prices, cardCurrency.Id, walletCurrency.Id, now, maximumPriceAge), MarketRateDecimals, MidpointRounding.ToZero);
 }
 
 /// <summary>How far adding money with a card has got.</summary>
@@ -144,9 +147,11 @@ public sealed record TopUp(
 
     /// <summary>They agree, and pay with this card. The bank and they have <paramref name="time"/> to bring it to an end.</summary>
     public TopUp PayWith(PaymentInstrument card, DateTimeOffset now, TimeSpan time) =>
-        now < HeldUntil
-            ? To(TopUpStatus.Started, now) with { Card = new TopUpCard(card, now, now + time) }
-            : throw new GatewayRuleException("OFFER_OVER", "The exchange rate was held for a while only, and that is over. Ask for a new one.");
+        now < HeldUntil ? To(TopUpStatus.Started, now) with { Card = new TopUpCard(card, now, now + time) } : throw OfferOver();
+
+    /// <summary>An exchange rate that somebody was shown is held for a while only.</summary>
+    internal static GatewayRuleException OfferOver() =>
+        new("OFFER_OVER", "The exchange rate was held for a while only, and that is over. Ask for a new one.");
 
     /// <summary>Their bank wants a code. They can type it <paramref name="tries"/> times.</summary>
     public TopUp AskForCode(string railReference, int tries, DateTimeOffset now) =>

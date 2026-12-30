@@ -558,6 +558,23 @@ void main() {
     handle.dispose();
   });
 
+  testWidgets('What went back to a card says so, and does not look like a payment to a shop', (tester) async {
+    final handle = tester.ensureSemantics();
+    await show(tester);
+    await open(tester);
+    gateway
+      ..moveElsewhere(50000, description: 'Visa ····0000')
+      ..moveElsewhere(-20000, description: 'Visa ····0000', kind: 'SentBack');
+    await add(tester, '100'); // which reads the wallet again
+
+    expect(find.text('Back to Visa ····0000'), findsOne);
+    expect(find.text('Visa ····0000'), findsOne);
+    expect(find.text('+₹500.00'), findsOne);
+    expect(find.text('−₹200.00'), findsOne);
+    expect(find.semantics.byLabel(RegExp(r'^Back to Visa ····0000\n21:15\nsent back ₹200\.00$')), findsOne);
+    handle.dispose();
+  });
+
   testWidgets('A screen reader can jump from heading to heading, and each is only itself', (tester) async {
     final handle = tester.ensureSemantics();
     await show(tester);

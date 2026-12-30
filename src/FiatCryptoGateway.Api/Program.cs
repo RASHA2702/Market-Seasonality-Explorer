@@ -33,6 +33,7 @@ app.MapDisputeEndpoints();
 app.MapBankTransferEndpoints();
 app.MapWalletEndpoints();
 app.MapWalletTopUpEndpoints();
+app.MapWalletSendBackEndpoints();
 app.MapWalletReviewEndpoints();
 app.MapCheckout();
 app.MapCryptoCheckout();

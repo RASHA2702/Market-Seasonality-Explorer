@@ -95,12 +95,15 @@ public sealed record WalletTopUpResponse(
             AmountResponse.From(cost.Fee),
             AmountResponse.From(cost.Tax),
             AmountResponse.From(cost.Total),
-            cost.Rate.ToString($"F{TopUpCost.RateDecimals}", CultureInfo.InvariantCulture),
+            RateOf(cost.Rate),
             AmountResponse.From(cost.Charged),
             topUp.HeldUntil,
             topUp.Card is { } card ? new WalletTopUpCardResponse(card.Instrument.Label, card.AnswerBy, card.TriesLeft) : null,
             topUp.Reason is { } reason ? new ErrorDetail(reason, WalletCardMessages.For(topUp.Status, reason)) : null);
     }
+
+    /// <summary>A rate as people are shown it, always with the same number of decimals.</summary>
+    internal static string RateOf(decimal rate) => rate.ToString($"F{TopUpCost.RateDecimals}", CultureInfo.InvariantCulture);
 
     /// <summary>Whether the bank is being asked, has agreed, or has paid is all the same to a person who waits.</summary>
     private static string StatusOf(TopUpStatus status) =>

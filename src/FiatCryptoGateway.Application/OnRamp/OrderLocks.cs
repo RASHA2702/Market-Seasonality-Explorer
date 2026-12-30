@@ -72,8 +72,9 @@ public static class OrderLockKeys
         new(SHA256.HashData(Encoding.UTF8.GetBytes($"account\n{clientId}")).AsSpan(0, 16));
 
     /// <summary>
-    /// One thing at a time with the cards that add money to one wallet, on every instance. Held while the card network is asked. Freezing the
-    /// wallet never waits for it: what stops the money then is looked at again before it is taken and before it goes into the wallet.
+    /// One thing at a time with the cards that money comes from into one wallet, and goes back to, on every instance. Held while the card
+    /// network is asked. Freezing the wallet never waits for it: what stops the money then is looked at again before it is taken from a card,
+    /// and when it goes into the wallet or out of it.
     /// </summary>
     public static Guid WalletCards(Guid walletId) =>
         new(SHA256.HashData(Encoding.UTF8.GetBytes($"wallet cards\n{walletId:N}")).AsSpan(0, 16));

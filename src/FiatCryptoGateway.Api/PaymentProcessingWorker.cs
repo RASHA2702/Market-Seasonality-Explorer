@@ -10,16 +10,17 @@ namespace FiatCryptoGateway.Api;
 /// Periodically finishes what a crash or an outage left half done in the payment processor: ends attempts that ran out
 /// of time, captures payments the network approved, records captured payments on their orders, sends merchants'
 /// refunds the network could not take at first, closes the card disputes whose deadline passed without an answer (the
-/// card network counts those as lost), and brings to an end what people began to add to their wallets with a card. Every
-/// step it calls is safe to repeat, so overlapping with a customer's or a merchant's own request, or with another
-/// instance, is harmless. Each step stands alone: one that fails is logged and the others still run, so a stuck refund can
-/// never keep a dispute from being closed on time.
+/// card network counts those as lost), and brings to an end what people began to add to their wallets with a card, and what
+/// they sent back to one. Every step it calls is safe to repeat, so overlapping with a customer's or a merchant's own
+/// request, or with another instance, is harmless. Each step stands alone: one that fails is logged and the others still
+/// run, so a stuck refund can never keep a dispute from being closed on time.
 /// </summary>
 public sealed partial class PaymentProcessingWorker(
     PaymentProcessor processor,
     MerchantRefundService refunds,
     CardDisputeService disputes,
     TopUpService topUps,
+    SendBackService sendBacks,
     IOptions<ProcessingOptions> options,
     IOptions<ProcessorOptions> processorOptions,
     TimeProvider time,
@@ -41,8 +42,8 @@ public sealed partial class PaymentProcessingWorker(
 
     /// <summary>
     /// One pass of every sweep: the payments, then the merchants' refunds, then the disputes past their deadline, then the money
-    /// for wallets. It does not throw when a sweep fails (the failure is logged and the next pass tries again), only when it is
-    /// cancelled.
+    /// on its way into wallets and out of them. It does not throw when a sweep fails (the failure is logged and the next pass
+    /// tries again), only when it is cancelled.
     /// </summary>
     public async Task RunCycleAsync(CancellationToken cancellationToken)
     {
@@ -78,6 +79,15 @@ public sealed partial class PaymentProcessingWorker(
                 LogTopUpsSwept(logger, finished.Added, finished.Ended, finished.Returned, finished.Failed);
             }
         }, cancellationToken);
+
+        await RunStepAsync("send-back sweep", async () =>
+        {
+            var sent = await sendBacks.SweepAsync(cancellationToken);
+            if (sent.Total > 0)
+            {
+                LogSendBacksSwept(logger, sent.Returned, sent.Failed);
+            }
+        }, cancellationToken);
     }
 
     [SuppressMessage(
@@ -104,6 +114,9 @@ public sealed partial class PaymentProcessingWorker(
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Top-up sweep: {Added} put into wallets, {Ended} ended with nothing taken, {Returned} given back to cards, {Failed} to try again.")]
     private static partial void LogTopUpsSwept(ILogger logger, int added, int ended, int returned, int failed);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Send-back sweep: {Returned} given back to cards, {Failed} to try again.")]
+    private static partial void LogSendBacksSwept(ILogger logger, int returned, int failed);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "The {Step} failed; retrying on the next tick.")]
     private static partial void LogStepFailed(ILogger logger, string step, Exception exception);

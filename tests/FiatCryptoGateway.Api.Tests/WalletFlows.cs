@@ -81,6 +81,18 @@ internal static partial class WalletFlows
     /// <summary>Where staff see this person.</summary>
     public static string Person(Guid walletId) => $"/v1/review/wallets/people/{walletId}";
 
+    /// <summary>Adds money with a card whose bank agrees at once.</summary>
+    public static async Task AddByCardAsync(HttpClient app, string number, string currency, string amount)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+        using var offering = await app.PostAsJsonAsync(At("/v1/wallet/top-ups"), new { amount, currency });
+        offering.EnsureSuccessStatusCode();
+        var offer = (await offering.Content.ReadFromJsonAsync<WalletTopUpResponse>())!;
+        using var paying = await app.PostAsJsonAsync(At($"/v1/wallet/top-ups/{offer.TopUpId}/card"), new WalletCardRequest(number, 12, 2029, "123"));
+        paying.EnsureSuccessStatusCode();
+        Assert.Equal("Added", (await paying.Content.ReadFromJsonAsync<WalletTopUpResponse>())!.Status);
+    }
+
     public static async Task<HttpResponseMessage> MoveMoneyAsync(HttpClient app, string path, object body)
     {
         ArgumentNullException.ThrowIfNull(app);

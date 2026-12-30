@@ -44,6 +44,33 @@ public sealed class WalletBalanceTests
     }
 
     [Fact]
+    public void WhetherThereIsEnough_CanBeAskedFirst()
+    {
+        _balance.Add(Inr(100m), MostItMayHold, "Test money", "request-1", At);
+
+        Assert.Null(_balance.WhyItIsNotEnough(Inr(100m)));
+        var refusal = _balance.WhyItIsNotEnough(Inr(100.01m));
+        Assert.Equal(("NOT_ENOUGH_MONEY", "The wallet has 100.00 INR in it, which is less than 100.01 INR."), (refusal!.Code, refusal.Message));
+        AssertRefused("INVALID_AMOUNT", () => _balance.WhyItIsNotEnough(Inr(0))!);
+        Assert.Equal((Inr(100m), 1), (_balance.Amount, _balance.MovementCount)); // nothing moved
+    }
+
+    [Fact]
+    public void MoneyThatGoesBackToACard_LeavesTheWallet_LikeAPayment()
+    {
+        _balance.Add(Inr(100m), MostItMayHold, "Visa ····0000", "request-1", At);
+
+        AssertRefused("NOT_ENOUGH_MONEY", () => _balance.SendBack(Inr(100.01m), "Visa ····0000", "request-2", At));
+        AssertRefused("INVALID_AMOUNT", () => _balance.SendBack(Inr(0), "Visa ····0000", "request-2", At));
+        var sent = _balance.SendBack(Inr(60m), "Visa ····0000", "request-2", At.AddMinutes(1));
+
+        Assert.Equal(
+            new WalletMovement(sent.MovementId, _balance.WalletId, 2, WalletMovementKind.SentBack, Inr(60m), Inr(40m), "Visa ····0000", "request-2", At.AddMinutes(1)), sent);
+        Assert.False(sent.IsIn);
+        Assert.Equal((Inr(40m), 2), (_balance.Amount, _balance.MovementCount));
+    }
+
+    [Fact]
     public void NothingIsAdded_AboveTheMostItMayHold()
     {
         _balance.Add(Inr(199_999.99m), MostItMayHold, "Test money", "request-1", At);

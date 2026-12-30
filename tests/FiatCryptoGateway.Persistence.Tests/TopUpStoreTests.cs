@@ -9,6 +9,7 @@ using FiatCryptoGateway.Domain.Wallets;
 using FiatCryptoGateway.Sandbox;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
+using static FiatCryptoGateway.Persistence.Tests.CardMoneyStores;
 
 namespace FiatCryptoGateway.Persistence.Tests;
 
@@ -19,23 +20,9 @@ namespace FiatCryptoGateway.Persistence.Tests;
 [Collection(SharedPostgres.Name)]
 public sealed class TopUpStoreTests(PostgresFixture fixture)
 {
-    private const string Memory = "memory";
-    private const string Postgres = "PostgreSQL";
-    private const string Issuer = "test-issuer";
-    private static readonly CancellationToken None = CancellationToken.None;
-    private static readonly AssetCatalog Catalog = SandboxAssets.CreateCatalog();
-    private static readonly Asset Rupee = Catalog.Get(AssetId.Fiat("INR"));
-    private static readonly Asset Dollar = Catalog.Get(AssetId.Fiat("USD"));
-    private static readonly Asset Yen = Catalog.Get(AssetId.Fiat("JPY"));
-    private static readonly string PasswordHash = PasswordHashing.Hash("monsoon in the western ghats");
-
-    // As fine as the database keeps a time.
-    private static readonly DateTimeOffset At = new(2062, 3, 1, 9, 30, 0, 123, 456, TimeSpan.Zero);
-    private static readonly PaymentInstrument Visa = new(PaymentMethod.Card, "Visa ····0000", "Visa", "0000", "GB");
-
     [Theory]
-    [InlineData(Memory)]
-    [InlineData(Postgres)]
+    [InlineData(InMemory)]
+    [InlineData(InPostgres)]
     public async Task AnOffer_IsKeptToTheLastDetail_UntilTheNextOneTakesItsPlace(string kind)
     {
         await using var stores = Of(kind);
@@ -62,8 +49,8 @@ public sealed class TopUpStoreTests(PostgresFixture fixture)
     }
 
     [Theory]
-    [InlineData(Memory)]
-    [InlineData(Postgres)]
+    [InlineData(InMemory)]
+    [InlineData(InPostgres)]
     public async Task EveryStep_IsKept_AndOnlyTheWayIntoTheWalletIsUnderWay(string kind)
     {
         await using var stores = Of(kind);
@@ -108,8 +95,8 @@ public sealed class TopUpStoreTests(PostgresFixture fixture)
     }
 
     [Theory]
-    [InlineData(Memory)]
-    [InlineData(Postgres)]
+    [InlineData(InMemory)]
+    [InlineData(InPostgres)]
     public async Task TheMoneyGoesIntoTheWallet_TogetherWithItsMovementAndItsEntry(string kind)
     {
         await using var stores = Of(kind);
@@ -132,8 +119,8 @@ public sealed class TopUpStoreTests(PostgresFixture fixture)
     }
 
     [Theory]
-    [InlineData(Memory)]
-    [InlineData(Postgres)]
+    [InlineData(InMemory)]
+    [InlineData(InPostgres)]
     public async Task AStepFromAnOlderCopy_ChangesNothing(string kind)
     {
         await using var stores = Of(kind);
@@ -168,8 +155,8 @@ public sealed class TopUpStoreTests(PostgresFixture fixture)
     }
 
     [Theory]
-    [InlineData(Memory)]
-    [InlineData(Postgres)]
+    [InlineData(InMemory)]
+    [InlineData(InPostgres)]
     public async Task ASecondCard_CannotBeStarted_WhileOneIsUnderWay(string kind)
     {
         await using var stores = Of(kind);
@@ -187,8 +174,8 @@ public sealed class TopUpStoreTests(PostgresFixture fixture)
     }
 
     [Theory]
-    [InlineData(Memory)]
-    [InlineData(Postgres)]
+    [InlineData(InMemory)]
+    [InlineData(InPostgres)]
     public async Task MoneyThatMayNotGoIntoTheWalletAnyMore_IsNotSavedThere(string kind)
     {
         await using var stores = Of(kind);
@@ -209,8 +196,8 @@ public sealed class TopUpStoreTests(PostgresFixture fixture)
     }
 
     [Theory]
-    [InlineData(Memory)]
-    [InlineData(Postgres)]
+    [InlineData(InMemory)]
+    [InlineData(InPostgres)]
     public async Task TriesAndMoney_AreCountedFromWhenTheCardWasGiven(string kind)
     {
         await using var stores = Of(kind);
@@ -251,12 +238,12 @@ public sealed class TopUpStoreTests(PostgresFixture fixture)
     }
 
     [Theory]
-    [InlineData(Memory)]
-    [InlineData(Postgres)]
+    [InlineData(InMemory)]
+    [InlineData(InPostgres)]
     public async Task WhatIsUnfinished_IsListedOldestFirst(string kind)
     {
         // Long before every other test, so that nothing of theirs is unfinished yet.
-        var at = At.AddYears(kind == Memory ? -20 : -21);
+        var at = At.AddYears(kind == InMemory ? -20 : -21);
         await using var stores = Of(kind);
         var topUps = new List<TopUp>();
         async Task<TopUp> StepAsync(int number, Func<TopUp, TopUp> step, DateTimeOffset? entryAt = null)
@@ -317,7 +304,7 @@ public sealed class TopUpStoreTests(PostgresFixture fixture)
     [Fact]
     public async Task WhatTheDatabaseRefuses_IsNotTakenForAnotherCopyBeingFirst()
     {
-        await using var stores = Of(Postgres);
+        await using var stores = Of(InPostgres);
         var maya = await OpenAsync(stores);
         var approved = await ApproveAsync(stores, await stores.TopUps.OfferAsync(NewOffer(maya), None));
         var taken = approved.Take(At, At);
@@ -342,7 +329,7 @@ public sealed class TopUpStoreTests(PostgresFixture fixture)
         await using var one = fixture.BuildServices(time: null);
         await using var two = fixture.BuildServices(time: null);
         var services = new[] { one.GetRequiredService<TopUpService>(), two.GetRequiredService<TopUpService>() };
-        var stores = new Stores(one);
+        var stores = new CardMoneyStores(one);
         var now = one.GetRequiredService<TimeProvider>().GetUtcNow();
         var maya = await OpenAsync(stores, now);
 
@@ -366,7 +353,7 @@ public sealed class TopUpStoreTests(PostgresFixture fixture)
         await using var one = fixture.BuildServices(time);
         await using var two = fixture.BuildServices(time);
         var services = new[] { one.GetRequiredService<TopUpService>(), two.GetRequiredService<TopUpService>() };
-        var stores = new Stores(one);
+        var stores = new CardMoneyStores(one);
         var waiting = new List<TopUp>();
         for (var number = 0; number < 6; number++)
         {
@@ -386,20 +373,6 @@ public sealed class TopUpStoreTests(PostgresFixture fixture)
         }
     }
 
-    private static Money Rupees(decimal amount) => new(amount, Rupee);
-
-    private static CardInput Typed(string number, DateTimeOffset now) => new(number, 12, now.Year + 3, "123", "Maya Testperson");
-
-    /// <summary>5,000 rupees, or as many as are said, with a fee of 2% and the GST on it, at this rate.</summary>
-    private static TopUpCost Cost(Asset card, decimal market, decimal rate, decimal amount = 5_000m)
-    {
-        var (fee, tax) = (Money.RoundUp(amount * 0.02m, Rupee), Money.RoundUp(amount * 0.0036m, Rupee));
-        return new TopUpCost(Rupees(amount), fee, tax, market, rate, Money.RoundUp((amount + fee.Amount + tax.Amount) / rate, card));
-    }
-
-    private static TopUp NewOffer(Guid walletId, DateTimeOffset? at = null, decimal amount = 5_000m) =>
-        TopUp.Offer(walletId, Cost(Dollar, 84.74576271m, 83.8983m, amount), at ?? At, TimeSpan.FromMinutes(10));
-
     /// <summary>The entry that the gateway makes with a step.</summary>
     private static JournalEntry? EntryOf(TopUp topUp, DateTimeOffset at) => topUp.Status switch
     {
@@ -408,88 +381,5 @@ public sealed class TopUpStoreTests(PostgresFixture fixture)
         _ => null,
     };
 
-    private static async Task<TopUp> ApproveAsync(Stores stores, TopUp topUp, string? reference = null)
-    {
-        if (topUp.Status == TopUpStatus.Offered)
-        {
-            topUp = await stores.TopUps.SaveAsync(topUp.PayWith(Visa, topUp.OfferedAt, TimeSpan.FromMinutes(10)), null, None);
-        }
-
-        return await stores.TopUps.SaveAsync(topUp.Approve(reference ?? $"card_{topUp.TopUpId:N}", topUp.Since), null, None);
-    }
-
-    private static async Task<TopUp> TakeAsync(Stores stores, Guid walletId) => await TakeAsync(stores, await stores.TopUps.OfferAsync(NewOffer(walletId), None));
-
-    private static async Task<TopUp> TakeAsync(Stores stores, TopUp topUp)
-    {
-        var approved = topUp.Status == TopUpStatus.Approved ? topUp : await ApproveAsync(stores, topUp);
-        var taken = approved.Take(approved.Since, approved.Since);
-        return await stores.TopUps.SaveAsync(taken, WalletPostings.CardCharged(Issuer, taken, taken.Since), None);
-    }
-
-    private static async Task PutInAsync(Stores stores, TopUp taken)
-    {
-        var balance = await BalanceAsync(stores, taken.WalletId);
-        var movement = Move(balance, taken);
-        await stores.TopUps.SaveAddedAsync(taken.PutIn(movement.MovementId, taken.Since), balance, movement, WalletPostings.For(balance, movement, taken), None);
-    }
-
-    private static WalletMovement Move(WalletBalance balance, TopUp topUp) =>
-        balance.Add(topUp.Cost.Amount, Rupees(200_000m), topUp.Card!.Instrument.Label, Guid.NewGuid().ToString("N"), topUp.Since.ToUniversalTime());
-
-    private static async Task<WalletBalance> BalanceAsync(Stores stores, Guid walletId) => Assert.Single(await stores.Wallets.ListBalancesAsync(walletId, None));
-
-    /// <summary>The wallet of somebody whose papers were approved until long after every test. It is another person each time.</summary>
-    private static async Task<Guid> OpenAsync(Stores stores, DateTimeOffset? at = null)
-    {
-        var (id, opened) = (Guid.NewGuid(), at ?? At.AddYears(-30));
-        var holder = WalletHolder.SignUp(id, $"top-up-{id:N}@example.com", PasswordHash, opened);
-        Assert.True(await stores.Holders.AddAsync(holder, new PersonalWallet(id, opened), [WalletBalance.Open(id, Issuer, Rupee)], None));
-        var papers = holder.SendPapers(
-            Guid.NewGuid(),
-            PapersNumber.ReadPassport("TEST12341"),
-            PapersNumber.ReadVisa("VISA00030"),
-            new PersonReport("a-company", "check-1", $"person-{id:N}", "Maya Testperson", "UTO", new DateOnly(2099, 12, 31), IsAdult: true, []),
-            opened);
-        Assert.Null(await stores.Holders.SaveAsync(holder, None));
-        holder.ApprovePapers(papers.CheckId, "asha", "Saw both papers", opened);
-        Assert.Null(await stores.Holders.SaveAsync(holder, None));
-        return id;
-    }
-
-    private Stores Of(string kind)
-    {
-        if (kind == Postgres)
-        {
-            return new Stores(fixture.BuildServices(TimeProvider.System));
-        }
-
-        var ledger = new InMemoryLedgerStore();
-        var wallets = new InMemoryWalletStore(ledger);
-        return new Stores(new InMemoryTopUpStore(wallets, ledger), wallets, new InMemoryWalletHolderStore(wallets), ledger);
-    }
-
-    private sealed class Stores(
-        ITopUpStore topUps, IWalletStore wallets, IWalletHolderStore holders, ILedgerStore ledger, ServiceProvider? services = null) : IAsyncDisposable
-    {
-        /// <summary>Those of one copy of the gateway with a real database. Disposing of them disposes of that copy.</summary>
-        public Stores(ServiceProvider services)
-            : this(
-                services.GetRequiredService<ITopUpStore>(),
-                services.GetRequiredService<IWalletStore>(),
-                services.GetRequiredService<IWalletHolderStore>(),
-                services.GetRequiredService<ILedgerStore>(),
-                services) =>
-            Assert.Equal("PostgresTopUpStore", TopUps.GetType().Name);
-
-        public ITopUpStore TopUps { get; } = topUps;
-
-        public IWalletStore Wallets { get; } = wallets;
-
-        public IWalletHolderStore Holders { get; } = holders;
-
-        public ILedgerStore Ledger { get; } = ledger;
-
-        public ValueTask DisposeAsync() => services?.DisposeAsync() ?? ValueTask.CompletedTask;
-    }
+    private CardMoneyStores Of(string kind) => CardMoneyStores.Of(kind, fixture);
 }

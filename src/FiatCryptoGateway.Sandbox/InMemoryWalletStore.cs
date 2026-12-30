@@ -61,29 +61,28 @@ public sealed class InMemoryWalletStore(InMemoryLedgerStore ledger) : IWalletSto
 
     public Task SaveMovementAsync(WalletBalance balance, WalletMovement movement, JournalEntry entry, CancellationToken cancellationToken)
     {
-        SaveMovement(balance, movement, entry);
+        SaveMovements(balance, [(movement, entry)]);
         return Task.CompletedTask;
     }
 
-    internal void SaveMovement(WalletBalance balance, WalletMovement movement, JournalEntry entry)
+    /// <summary>Saves all the movements that made this balance out of the one that is kept, or none of them.</summary>
+    internal void SaveMovements(WalletBalance balance, IReadOnlyList<(WalletMovement Movement, JournalEntry Entry)> made)
     {
         ArgumentNullException.ThrowIfNull(balance);
-        ArgumentNullException.ThrowIfNull(movement);
-        ArgumentNullException.ThrowIfNull(entry);
         lock (_gate)
         {
             var key = (balance.WalletId, balance.Amount.Asset.Id);
             if (!_balances.TryGetValue(key, out var stored) || stored.Version != balance.Version ||
-                MadeFor(movement.WalletId, movement.RequestId) is not null ||
-                _standings[movement.WalletId].WhyMoneyStands(movement.At) is not null)
+                made.Any(one => MadeFor(balance.WalletId, one.Movement.RequestId) is not null ||
+                                _standings[balance.WalletId].WhyNot(one.Movement.Kind, one.Movement.At) is not null))
             {
                 throw new WalletConcurrencyException();
             }
 
             balance.Version++;
             _balances[key] = balance.Copy();
-            _movements.Add(movement);
-            ledger.AppendAll([entry]);
+            _movements.AddRange(made.Select(one => one.Movement));
+            ledger.AppendAll([.. made.Select(one => one.Entry)]);
         }
     }
 

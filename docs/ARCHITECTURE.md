@@ -532,6 +532,10 @@ its own beside the merchants' gateway and shares the ledger, the clock and the w
   ID as the key, so a step can be repeated after a crash: `SweepAsync`, in the payment worker, finishes whatever is halfway. One thing at a time happens with cards in a wallet
   (`OrderLockKeys.WalletCards`), and the movement that puts the money in is saved with the top-up and both journal entries in one transaction. A phone that loses its connection
   does not stop what its owner agreed to.
+- **Money goes back to the card it came from** (`SendBack`, `SendBackService`), and nowhere else. An offer has one part for each payment by card, and is agreed to as a whole: all
+  parts leave the wallet in one transaction, each with a movement and an entry of its own, and only then is the network asked for each. So money that is on its way back can no
+  longer be spent, and one card that is slow does not hold up another. What a card can still get is worked out from the top-ups and what has gone back
+  (`ISendBackStore.ListChargesAsync`), and the database adds it up again at the moment somebody agrees.
 - **A person is kept apart from their wallet.** `WalletHolder` is who signed up, their papers, the freezes and the history; `WalletBalance` and the
   movements know only the wallet's ID. What is known about a person has to go one day, and the books have to stay, so there is no name, address or
   number in either the movements or the history. A person's changes run one at a time (`WalletPeople`, under the wallet's lock) and are saved over the version that was read.
@@ -801,8 +805,8 @@ The container setup (`Dockerfile`, `docker-compose.yml`, `deploy/`) puts the API
 
 ## Deliberately not built yet
 
-- For people's wallets: adding money by card, sending back what is left, paying by a shop's code, a PIN, a way back in without the password, erasing what is
-  known about a person, and everything else in [wallet.md](wallet.md#what-comes-next).
+- For people's wallets: the app's screens for adding money by card and for sending back what is left, paying by a shop's code, a PIN, a way back in without the
+  password, erasing what is known about a person, and everything else in [wallet.md](wallet.md#what-comes-next).
 - Any real provider adapter, real KYC, real prices.
 - Keeping who made a refund, answered a dispute or changed a wallet: a person on the merchant's page or its server. The merchant's account
   keeps who made and revoked its keys and changed its webhook and return address; payments, disputes and wallets do not.

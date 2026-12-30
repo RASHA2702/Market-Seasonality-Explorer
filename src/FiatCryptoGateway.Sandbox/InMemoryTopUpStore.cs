@@ -64,7 +64,7 @@ public sealed class InMemoryTopUpStore(InMemoryWalletStore wallets, InMemoryLedg
         lock (_gate)
         {
             EnsureNobodyWasFirst(topUp);
-            wallets.SaveMovement(balance, movement, entry);
+            wallets.SaveMovements(balance, [(movement, entry)]);
             return Task.FromResult(Keep(topUp));
         }
     }
@@ -98,6 +98,18 @@ public sealed class InMemoryTopUpStore(InMemoryWalletStore wallets, InMemoryLedg
                     .OrderBy(topUp => topUp.Since)
                     .ThenBy(topUp => topUp.TopUpId)
                     .Take(limit)]);
+        }
+    }
+
+    /// <summary>The top-ups that put money into this wallet, the last one first.</summary>
+    internal IReadOnlyList<TopUp> ListAdded(Guid walletId)
+    {
+        lock (_gate)
+        {
+            return [.. _topUps.Values
+                .Where(topUp => topUp.WalletId == walletId && topUp.Status == TopUpStatus.Added)
+                .OrderByDescending(topUp => topUp.Since)
+                .ThenBy(topUp => topUp.TopUpId)];
         }
     }
 

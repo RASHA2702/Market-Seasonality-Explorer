@@ -19,6 +19,9 @@ public enum WalletMovementKind
 
     /// <summary>The person paid a shop out of the wallet.</summary>
     Payment,
+
+    /// <summary>What was left went back to a card it had come from.</summary>
+    SentBack,
 }
 
 /// <summary>One change of a balance. Movements are never changed or taken back: what puts one right is another one.</summary>
@@ -46,7 +49,7 @@ public sealed record WalletMovement(
     public static bool PutsMoneyIn(WalletMovementKind kind) => kind switch
     {
         WalletMovementKind.MoneyAdded => true,
-        WalletMovementKind.Payment => false,
+        WalletMovementKind.Payment or WalletMovementKind.SentBack => false,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "This kind of movement has no direction yet."),
     };
 
@@ -113,6 +116,15 @@ public sealed class WalletBalance
             : null;
     }
 
+    /// <summary>Why this much cannot be taken out; null when it can.</summary>
+    public GatewayRuleException? WhyItIsNotEnough(Money amount)
+    {
+        RequirePositive(amount);
+        return Amount.Subtract(amount).IsNegative
+            ? new GatewayRuleException("NOT_ENOUGH_MONEY", $"The wallet has {Amount} in it, which is less than {amount}.")
+            : null;
+    }
+
     /// <summary>Adds money.</summary>
     /// <param name="amount">How much.</param>
     /// <param name="mostItMayHold">The most this balance may hold afterwards.</param>
@@ -134,17 +146,16 @@ public sealed class WalletBalance
     /// <param name="shop">Who is paid.</param>
     /// <param name="requestId">What it was asked for with.</param>
     /// <param name="at">When.</param>
-    public WalletMovement Pay(Money amount, string shop, string requestId, DateTimeOffset at)
-    {
-        RequirePositive(amount);
-        var after = Amount.Subtract(amount);
-        if (after.IsNegative)
-        {
-            throw new GatewayRuleException("NOT_ENOUGH_MONEY", $"The wallet has {Amount} in it, which is less than {amount}.");
-        }
+    public WalletMovement Pay(Money amount, string shop, string requestId, DateTimeOffset at) =>
+        TakeOut(WalletMovementKind.Payment, amount, shop, requestId, at);
 
-        return Move(WalletMovementKind.Payment, amount, after, shop, requestId, at);
-    }
+    /// <summary>Sends money back to a card it came from.</summary>
+    /// <param name="amount">How much.</param>
+    /// <param name="card">The card.</param>
+    /// <param name="requestId">What it was asked for with.</param>
+    /// <param name="at">When.</param>
+    public WalletMovement SendBack(Money amount, string card, string requestId, DateTimeOffset at) =>
+        TakeOut(WalletMovementKind.SentBack, amount, card, requestId, at);
 
     internal static void RequirePositive(Money amount)
     {
@@ -153,6 +164,16 @@ public sealed class WalletBalance
         {
             throw new GatewayRuleException("INVALID_AMOUNT", "The amount must be more than nothing.");
         }
+    }
+
+    private WalletMovement TakeOut(WalletMovementKind kind, Money amount, string description, string requestId, DateTimeOffset at)
+    {
+        if (WhyItIsNotEnough(amount) is { } refusal)
+        {
+            throw refusal;
+        }
+
+        return Move(kind, amount, Amount.Subtract(amount), description, requestId, at);
     }
 
     private WalletMovement Move(

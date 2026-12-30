@@ -284,6 +284,7 @@ BEGIN
 
     -- Each table by itself: with CASCADE, the refusal of another table would hide that this one has none.
     ALTER TABLE wallet.top_up DROP CONSTRAINT top_up_movement_id_fkey; -- which came with 044
+    ALTER TABLE wallet.send_back DROP CONSTRAINT send_back_movement_id_fkey; -- and with 045
     PERFORM pg_temp.must_refuse('the movements truncated', 'TRUNCATE wallet.movement', 'LG003 wallet.movement is');
     ALTER TABLE wallet.movement DROP CONSTRAINT fk_movement_balance;
     ALTER TABLE wallet.top_up DROP CONSTRAINT fk_top_up_balance; -- with 044 too

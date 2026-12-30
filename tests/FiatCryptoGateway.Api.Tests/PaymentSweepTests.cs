@@ -23,8 +23,8 @@ namespace FiatCryptoGateway.Api.Tests;
 /// <summary>
 /// What the gateway's payment worker does on every pass: sweeps the payments, sends the refunds the card network could not
 /// take at first, closes the card disputes whose deadline passed without an answer, and finishes what people began to add to
-/// their wallets. A dispute the merchant never answered is lost on the network's clock, so the gateway has to close it on time
-/// even when another sweep is failing.
+/// their wallets or to send back out of them. A dispute the merchant never answered is lost on the network's clock, so the
+/// gateway has to close it on time even when another sweep is failing.
 /// </summary>
 public sealed class PaymentSweepTests(GatewayApiFactory factory) : IClassFixture<GatewayApiFactory>
 {
@@ -93,10 +93,12 @@ public sealed class PaymentSweepTests(GatewayApiFactory factory) : IClassFixture
     [InlineData("refund sweep", typeof(InvalidOperationException))]
     [InlineData("dispute deadline sweep", typeof(InvalidOperationException))]
     [InlineData("top-up sweep", typeof(InvalidOperationException))]
+    [InlineData("send-back sweep", typeof(InvalidOperationException))]
     [InlineData("payment sweep", typeof(TaskCanceledException))] // how an HTTP client reports its own timeout: nobody cancelled the pass
     [InlineData("refund sweep", typeof(TaskCanceledException))]
     [InlineData("dispute deadline sweep", typeof(TaskCanceledException))]
     [InlineData("top-up sweep", typeof(TaskCanceledException))]
+    [InlineData("send-back sweep", typeof(TaskCanceledException))]
     public async Task ASweepThatFails_IsLoggedAsAnError_AndTheOtherSweepsStillRun_AndItIsTriedAgainOnTheNextPass(string failing, Type error)
     {
         var clock = new ManualTimeProvider(Start);
@@ -109,18 +111,22 @@ public sealed class PaymentSweepTests(GatewayApiFactory factory) : IClassFixture
         var refunds = FaultyStores.ControlOf(host.Services.GetRequiredService<IMerchantRefundStore>());
         var disputes = FaultyStores.ControlOf(host.Services.GetRequiredService<ICardDisputeStore>());
         var topUps = FaultyStores.ControlOf(host.Services.GetRequiredService<ITopUpStore>());
+        var sendBacks = FaultyStores.ControlOf(host.Services.GetRequiredService<ISendBackStore>());
         const string PaymentSweepCall = nameof(IPaymentAttemptStore.ListPendingExpiredAsync);
         const string RefundSweepCall = nameof(IMerchantRefundStore.ListPendingAsync);
         const string DisputeSweepCall = nameof(ICardDisputeStore.ListOpenPastDeadlineAsync);
         const string TopUpSweepCall = nameof(ITopUpStore.ListUnfinishedAsync);
-        (int Payments, int Refunds, int Disputes, int TopUps) Asked() =>
-            (attempts.CountOf(PaymentSweepCall), refunds.CountOf(RefundSweepCall), disputes.CountOf(DisputeSweepCall), topUps.CountOf(TopUpSweepCall));
+        const string SendBackSweepCall = nameof(ISendBackStore.ListUnfinishedAsync);
+        (int Payments, int Refunds, int Disputes, int TopUps, int SendBacks) Asked() =>
+            (attempts.CountOf(PaymentSweepCall), refunds.CountOf(RefundSweepCall), disputes.CountOf(DisputeSweepCall), topUps.CountOf(TopUpSweepCall),
+                sendBacks.CountOf(SendBackSweepCall));
         Exception Failure() => (Exception)Activator.CreateInstance(error)!;
         Action arm = failing switch
         {
             "payment sweep" => () => attempts.Fail(PaymentSweepCall, Failure),
             "refund sweep" => () => refunds.Fail(RefundSweepCall, Failure),
             "top-up sweep" => () => topUps.Fail(TopUpSweepCall, Failure),
+            "send-back sweep" => () => sendBacks.Fail(SendBackSweepCall, Failure),
             _ => () => disputes.Fail(DisputeSweepCall, Failure),
         };
         Action mend = failing switch
@@ -128,6 +134,7 @@ public sealed class PaymentSweepTests(GatewayApiFactory factory) : IClassFixture
             "payment sweep" => () => attempts.Mend(PaymentSweepCall),
             "refund sweep" => () => refunds.Mend(RefundSweepCall),
             "top-up sweep" => () => topUps.Mend(TopUpSweepCall),
+            "send-back sweep" => () => sendBacks.Mend(SendBackSweepCall),
             _ => () => disputes.Mend(DisputeSweepCall),
         };
         var before = Asked();
@@ -137,8 +144,9 @@ public sealed class PaymentSweepTests(GatewayApiFactory factory) : IClassFixture
 
         var after = Asked();
         Assert.Equal( // every sweep was tried
-            (1, 1, 1, 1),
-            (after.Payments - before.Payments, after.Refunds - before.Refunds, after.Disputes - before.Disputes, after.TopUps - before.TopUps));
+            (1, 1, 1, 1, 1),
+            (after.Payments - before.Payments, after.Refunds - before.Refunds, after.Disputes - before.Disputes, after.TopUps - before.TopUps,
+                after.SendBacks - before.SendBacks));
         var failures = logs.Entries.Where(entry => entry.Level == LogLevel.Error && entry.Category.EndsWith(nameof(PaymentProcessingWorker), StringComparison.Ordinal)).ToList();
         Assert.Equal([$"The {failing} failed; retrying on the next tick."], failures.Select(entry => entry.Message));
         Assert.All(failures, entry => Assert.IsType(error, entry.Exception));
@@ -152,12 +160,13 @@ public sealed class PaymentSweepTests(GatewayApiFactory factory) : IClassFixture
     }
 
     [Theory]
-    [InlineData("payment sweep", 1, 0, 0, 0)]
-    [InlineData("refund sweep", 1, 1, 0, 0)]
-    [InlineData("dispute deadline sweep", 1, 1, 1, 0)]
-    [InlineData("top-up sweep", 1, 1, 1, 1)]
+    [InlineData("payment sweep", 1, 0, 0, 0, 0)]
+    [InlineData("refund sweep", 1, 1, 0, 0, 0)]
+    [InlineData("dispute deadline sweep", 1, 1, 1, 0, 0)]
+    [InlineData("top-up sweep", 1, 1, 1, 1, 0)]
+    [InlineData("send-back sweep", 1, 1, 1, 1, 1)]
     public async Task APassThatIsCancelled_StopsThere_WithoutCallingItAFailure_AndTheSweepsAfterItAreNotTried(
-        string underWay, int paymentSweeps, int refundSweeps, int disputeSweeps, int topUpSweeps)
+        string underWay, int paymentSweeps, int refundSweeps, int disputeSweeps, int topUpSweeps, int sendBackSweeps)
     {
         using var logs = new CapturedLogs();
         using var host = Host(new ManualTimeProvider(Start), logs);
@@ -165,11 +174,13 @@ public sealed class PaymentSweepTests(GatewayApiFactory factory) : IClassFixture
         var refunds = FaultyStores.ControlOf(host.Services.GetRequiredService<IMerchantRefundStore>());
         var disputes = FaultyStores.ControlOf(host.Services.GetRequiredService<ICardDisputeStore>());
         var topUps = FaultyStores.ControlOf(host.Services.GetRequiredService<ITopUpStore>());
+        var sendBacks = FaultyStores.ControlOf(host.Services.GetRequiredService<ISendBackStore>());
         var waiting = underWay switch
         {
             "payment sweep" => attempts.Hang(nameof(IPaymentAttemptStore.ListPendingExpiredAsync)),
             "refund sweep" => refunds.Hang(nameof(IMerchantRefundStore.ListPendingAsync)),
             "top-up sweep" => topUps.Hang(nameof(ITopUpStore.ListUnfinishedAsync)),
+            "send-back sweep" => sendBacks.Hang(nameof(ISendBackStore.ListUnfinishedAsync)),
             _ => disputes.Hang(nameof(ICardDisputeStore.ListOpenPastDeadlineAsync)),
         };
         using var stop = new CancellationTokenSource();
@@ -180,11 +191,12 @@ public sealed class PaymentSweepTests(GatewayApiFactory factory) : IClassFixture
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pass);
         Assert.Equal(
-            (paymentSweeps, refundSweeps, disputeSweeps, topUpSweeps),
+            (paymentSweeps, refundSweeps, disputeSweeps, topUpSweeps, sendBackSweeps),
             (attempts.CountOf(nameof(IPaymentAttemptStore.ListPendingExpiredAsync)),
                 refunds.CountOf(nameof(IMerchantRefundStore.ListPendingAsync)),
                 disputes.CountOf(nameof(ICardDisputeStore.ListOpenPastDeadlineAsync)),
-                topUps.CountOf(nameof(ITopUpStore.ListUnfinishedAsync))));
+                topUps.CountOf(nameof(ITopUpStore.ListUnfinishedAsync)),
+                sendBacks.CountOf(nameof(ISendBackStore.ListUnfinishedAsync))));
         Assert.DoesNotContain(logs.Entries, entry => entry.Level >= LogLevel.Warning);
     }
 
@@ -267,6 +279,39 @@ public sealed class PaymentSweepTests(GatewayApiFactory factory) : IClassFixture
     }
 
     [Fact]
+    public async Task APass_BringsWhatDidNotGetThereAtFirstBackToTheCard_AndSaysSoOnce()
+    {
+        var clock = new ManualTimeProvider(Start);
+        using var logs = new CapturedLogs();
+        using var host = Host(clock, logs);
+        using var app = host.ClientWith((await host.SignUpAndBeApprovedAsync(WalletFlows.NewEmail())).Token);
+        await WalletFlows.AddByCardAsync(app, "4000008260000000", "GBP", "5000");
+        using var offering = await app.PostAsync(WalletFlows.At("/v1/wallet/send-backs"), content: null);
+        var path = $"/v1/wallet/send-backs/{(await offering.Content.ReadFromJsonAsync<WalletSendBackResponse>())!.OfferId}";
+        var store = FaultyStores.ControlOf(host.Services.GetRequiredService<ISendBackStore>());
+        store.Fail(nameof(ISendBackStore.SaveReturnedAsync), () => new InvalidOperationException("The database is not there."));
+
+        // The person agreed, and the money has left their wallet. They are told that it is on its way, not that something failed.
+        using var agreeing = await app.PostAsync(WalletFlows.At(path + "/confirm"), content: null);
+        Assert.Equal((HttpStatusCode.OK, "Returning"), (agreeing.StatusCode, (await agreeing.Content.ReadFromJsonAsync<WalletSendBackResponse>())!.Status));
+        clock.Advance(TimeSpan.FromMinutes(10));
+        await Worker(host).RunCycleAsync(CancellationToken.None);
+        Assert.Equal("Send-back sweep: 0 given back to cards, 1 to try again.", Swept()[^1]);
+
+        store.Mend(nameof(ISendBackStore.SaveReturnedAsync));
+        await Worker(host).RunCycleAsync(CancellationToken.None);
+        await Worker(host).RunCycleAsync(CancellationToken.None);
+
+        Assert.Equal("Returned", (await app.GetFromJsonAsync<WalletSendBackResponse>(WalletFlows.At(path)))!.Status);
+        Assert.Equal(
+            ["Send-back sweep: 0 given back to cards, 1 to try again.", "Send-back sweep: 1 given back to cards, 0 to try again."], Swept());
+        Assert.DoesNotContain(logs.Entries, entry => entry.Level >= LogLevel.Error);
+
+        List<string> Swept() =>
+            [.. logs.Entries.Select(entry => entry.Message).Where(message => message.StartsWith("Send-back sweep:", StringComparison.Ordinal))];
+    }
+
+    [Fact]
     public async Task AWorkerThatIsOff_ReturnsAtOnce_AndOneThatIsOn_KeepsRunningUntilItIsStopped()
     {
         using var logs = new CapturedLogs();
@@ -302,6 +347,7 @@ public sealed class PaymentSweepTests(GatewayApiFactory factory) : IClassFixture
                 host.Services.GetRequiredService<MerchantRefundService>(),
                 host.Services.GetRequiredService<CardDisputeService>(),
                 host.Services.GetRequiredService<TopUpService>(),
+                host.Services.GetRequiredService<SendBackService>(),
                 Options.Create(processing),
                 host.Services.GetRequiredService<IOptions<ProcessorOptions>>(),
                 host.Services.GetRequiredService<TimeProvider>(),
@@ -324,6 +370,7 @@ public sealed class PaymentSweepTests(GatewayApiFactory factory) : IClassFixture
                 services.Intercept<IMerchantRefundStore>();
                 services.Intercept<ICardDisputeStore>();
                 services.Intercept<ITopUpStore>();
+                services.Intercept<ISendBackStore>();
             });
         });
 

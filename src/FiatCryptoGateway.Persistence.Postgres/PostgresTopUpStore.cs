@@ -16,7 +16,7 @@ public sealed class PostgresTopUpStore(NpgsqlDataSource dataSource, AssetCatalog
 {
     private const string Columns =
         "top_up_id, wallet_id, asset_key, amount, fee, tax, market_rate, rate, card_asset_key, charged, offered_at, held_until, status, since, " +
-        "card_label, card_brand, card_last4, card_country, started_at, answer_by, rail_reference, tries_left, taken_at, movement_id, reason, row_version";
+        $"{TopUpRows.CardColumns}, started_at, answer_by, rail_reference, tries_left, taken_at, movement_id, reason, row_version";
 
     private const string UnderWay = "status IN ('STARTED', 'AWAITING_CODE', 'APPROVED', 'TAKEN')";
 
@@ -98,7 +98,7 @@ public sealed class PostgresTopUpStore(NpgsqlDataSource dataSource, AssetCatalog
         ArgumentNullException.ThrowIfNull(balance);
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
-        await WalletRows.InsertMovementAsync(connection, transaction, balance, movement, entry, cancellationToken);
+        await WalletRows.InsertMovementsAsync(connection, transaction, balance, [(movement, entry)], cancellationToken);
         var kept = await UpdateAsync(connection, transaction, topUp, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         balance.Version++;
@@ -216,15 +216,15 @@ public sealed class PostgresTopUpStore(NpgsqlDataSource dataSource, AssetCatalog
             reader.GetDecimal(6),
             reader.GetDecimal(7),
             new Money(reader.GetDecimal(9), cards));
-        var card = Text(14) is { } label
-            ? new TopUpCard(
-                new PaymentInstrument(PaymentMethod.Card, label, Text(15), Text(16), Text(17)),
+        var card = reader.IsDBNull(14)
+            ? null
+            : new TopUpCard(
+                TopUpRows.ReadCard(reader, 14),
                 At(18)!.Value,
                 At(19)!.Value,
                 Text(20),
                 reader.IsDBNull(21) ? null : reader.GetInt32(21),
-                At(22))
-            : null;
+                At(22));
         return new TopUp(
             reader.GetGuid(0),
             reader.GetGuid(1),
@@ -241,5 +241,19 @@ public sealed class PostgresTopUpStore(NpgsqlDataSource dataSource, AssetCatalog
         string? Text(int column) => reader.IsDBNull(column) ? null : reader.GetString(column);
 
         DateTimeOffset? At(int column) => reader.IsDBNull(column) ? null : reader.GetFieldValue<DateTimeOffset>(column);
+    }
+}
+
+/// <summary>How the card that paid into a wallet is kept with what it paid: as it is shown to its owner, never its number.</summary>
+internal static class TopUpRows
+{
+    public const string CardColumns = "card_label, card_brand, card_last4, card_country";
+
+    /// <summary>The card in <see cref="CardColumns"/>, which begin at this column.</summary>
+    public static PaymentInstrument ReadCard(NpgsqlDataReader reader, int first)
+    {
+        return new PaymentInstrument(PaymentMethod.Card, reader.GetString(first), Text(first + 1), Text(first + 2), Text(first + 3));
+
+        string? Text(int column) => reader.IsDBNull(column) ? null : reader.GetString(column);
     }
 }

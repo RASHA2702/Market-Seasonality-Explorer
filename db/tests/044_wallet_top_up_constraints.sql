@@ -407,6 +407,7 @@ BEGIN
 
     PERFORM pg_temp.must_refuse('a card forgotten', format('DELETE FROM wallet.top_up WHERE status = %L', step), 'is kept, because a card was given')
        FROM unnest(ARRAY['STARTED', 'AWAITING_CODE', 'APPROVED', 'TAKEN', 'ADDED', 'NOT_TAKEN', 'RETURNING', 'RETURNED']) AS step;
+    ALTER TABLE wallet.send_back DROP CONSTRAINT send_back_top_up_id_fkey; -- which came with 045
     PERFORM pg_temp.must_refuse('all of them emptied', 'TRUNCATE wallet.top_up', 'LG003 wallet.top_up is');
     RAISE NOTICE 'ok: what a card was given for is kept';
 END $$;

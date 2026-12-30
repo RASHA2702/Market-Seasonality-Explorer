@@ -50,7 +50,7 @@ public sealed class PostgresWalletStore(NpgsqlDataSource dataSource, AssetCatalo
         ArgumentNullException.ThrowIfNull(balance);
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
-        await WalletRows.InsertMovementAsync(connection, transaction, balance, movement, entry, cancellationToken);
+        await WalletRows.InsertMovementsAsync(connection, transaction, balance, [(movement, entry)], cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         balance.Version++;
     }
@@ -145,18 +145,19 @@ internal static class WalletRows
     /// <summary>The database's own rule: papers that are not approved, a visa that has ended, or a wallet that is frozen.</summary>
     private const string MoneyMayNotMove = "WA007";
 
-    /// <summary>A movement, the balance it makes and its entry in the books. Fails when it was made from a balance that is not the last one.</summary>
-    public static async Task InsertMovementAsync(
+    /// <summary>
+    /// Movements that are made together, the balance they make and their entries in the books. Fails when they were made from a balance that is
+    /// not the last one.
+    /// </summary>
+    public static async Task InsertMovementsAsync(
         NpgsqlConnection connection,
         NpgsqlTransaction transaction,
         WalletBalance balance,
-        WalletMovement movement,
-        JournalEntry entry,
+        IReadOnlyList<(WalletMovement Movement, JournalEntry Entry)> made,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(balance);
-        ArgumentNullException.ThrowIfNull(movement);
-        ArgumentNullException.ThrowIfNull(entry);
+        ArgumentNullException.ThrowIfNull(made);
         await using (var update = new NpgsqlCommand(
             """
             UPDATE wallet.balance
@@ -178,40 +179,48 @@ internal static class WalletRows
             }
         }
 
-        await using (var insert = new NpgsqlCommand(
+        foreach (var (movement, _) in made)
+        {
+            await InsertMovementAsync(connection, transaction, movement, cancellationToken);
+        }
+
+        await LedgerRows.InsertAsync(connection, transaction, made.Select(one => one.Entry), cancellationToken);
+    }
+
+    private static async Task InsertMovementAsync(
+        NpgsqlConnection connection, NpgsqlTransaction transaction, WalletMovement movement, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(movement);
+        await using var insert = new NpgsqlCommand(
             $"""
             INSERT INTO wallet.movement ({MovementColumns})
             VALUES (@movement, @wallet, @number, @kind, @change, @asset, @after, @description, @request, @at)
             """,
             connection,
-            transaction))
+            transaction);
+        insert
+            .With("movement", movement.MovementId)
+            .With("wallet", movement.WalletId)
+            .With("number", movement.Number)
+            .With("kind", DbNames.Of(movement.Kind))
+            .With("change", movement.IsIn ? movement.Amount.Amount : -movement.Amount.Amount)
+            .With("asset", movement.Amount.Asset.Id.ToString())
+            .With("after", movement.BalanceAfter.Amount)
+            .With("description", movement.Description)
+            .With("request", movement.RequestId)
+            .With("at", movement.At.Utc());
+        try
         {
-            insert
-                .With("movement", movement.MovementId)
-                .With("wallet", movement.WalletId)
-                .With("number", movement.Number)
-                .With("kind", DbNames.Of(movement.Kind))
-                .With("change", movement.IsIn ? movement.Amount.Amount : -movement.Amount.Amount)
-                .With("asset", movement.Amount.Asset.Id.ToString())
-                .With("after", movement.BalanceAfter.Amount)
-                .With("description", movement.Description)
-                .With("request", movement.RequestId)
-                .With("at", movement.At.Utc());
-            try
-            {
-                await insert.ExecuteNonQueryAsync(cancellationToken);
-            }
-            catch (PostgresException exception) when (exception is { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "ux_movement_request" })
-            {
-                throw new WalletConcurrencyException("A movement was made for the same request in the meantime.", exception);
-            }
-            catch (PostgresException exception) when (exception.SqlState == MoneyMayNotMove)
-            {
-                throw new WalletConcurrencyException("The wallet was frozen in the meantime, or its owner's papers no longer let money move.", exception);
-            }
+            await insert.ExecuteNonQueryAsync(cancellationToken);
         }
-
-        await LedgerRows.InsertAsync(connection, transaction, [entry], cancellationToken);
+        catch (PostgresException exception) when (exception is { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "ux_movement_request" })
+        {
+            throw new WalletConcurrencyException("A movement was made for the same request in the meantime.", exception);
+        }
+        catch (PostgresException exception) when (exception.SqlState == MoneyMayNotMove)
+        {
+            throw new WalletConcurrencyException("The wallet was frozen in the meantime, or its owner's papers no longer let money move.", exception);
+        }
     }
 
     /// <summary>A wallet that has just been opened, with its empty balances.</summary>

@@ -64,14 +64,19 @@ final class Wallet {
   Money get room => balance > mostItMayHold ? balance.whole(0) : mostItMayHold - balance;
 }
 
-/// One change of the balance: money added, or a shop paid.
+/// What changed a balance: money was added, a shop was paid, or what was left went back to the card it came from.
+enum MovementKind { added, paid, sentBack }
+
+/// One change of the balance.
 final class Movement {
-  const Movement({required this.number, required this.moneyIn, required this.amount, required this.description, required this.at});
+  const Movement({required this.number, required this.kind, required this.amount, required this.description, required this.at});
 
   /// Counts the movements of a wallet from 1.
   final int number;
-  final bool moneyIn;
+  final MovementKind kind;
   final Money amount;
+
+  /// The shop, or the card.
   final String description;
   final DateTime at;
 }
@@ -301,9 +306,10 @@ class WalletApi {
 
   static Movement _movement(Map<String, dynamic> fields) => Movement(
     number: fields['number'] as int,
-    moneyIn: switch (fields['kind']) {
-      'MoneyAdded' => true,
-      'Payment' => false,
+    kind: switch (fields['kind']) {
+      'MoneyAdded' => MovementKind.added,
+      'Payment' => MovementKind.paid,
+      'SentBack' => MovementKind.sentBack,
       final kind => throw FormatException('Unknown movement', kind),
     },
     amount: _amount(fields),

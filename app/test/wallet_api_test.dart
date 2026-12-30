@@ -149,8 +149,8 @@ void main() {
       expect(request.headers['Idempotency-Key'], key);
       expect(request.headers['Content-Type'], startsWith('application/json'));
     }
-    expect((added.number, added.moneyIn, '${added.amount}', added.description), (1, true, '₹1,00,000.10', 'Test money'));
-    expect((paid.number, paid.moneyIn, '${paid.amount}', paid.description), (2, false, '₹20.50', 'Asha’s Tea Stall'));
+    expect((added.number, added.kind, '${added.amount}', added.description), (1, MovementKind.added, '₹1,00,000.10', 'Test money'));
+    expect((paid.number, paid.kind, '${paid.amount}', paid.description), (2, MovementKind.paid, '₹20.50', 'Asha’s Tea Stall'));
     expect(paid.at, DateTime.utc(2026, 12, 28, 9, 2));
     expect('${(await gateway.api.wallet(token)).balance}', '₹99,979.60');
   });
@@ -170,6 +170,18 @@ void main() {
     expect([for (final movement in earlier.movements) movement.number], [1]);
     expect(earlier.next, isNull);
     expect(gateway.asked.last.url.query, 'before=2');
+  });
+
+  test('Money that went back to a card is neither a payment nor money that was added', () async {
+    final token = await gateway.tokenForMaya();
+    gateway
+      ..moveElsewhere(500, description: 'Visa ····0000')
+      ..moveElsewhere(-500, description: 'Visa ····0000', kind: 'SentBack');
+
+    final movements = (await gateway.api.movements(token)).movements;
+
+    expect([for (final movement in movements) movement.kind], [MovementKind.sentBack, MovementKind.added]);
+    expect('${movements.first.amount}', '₹5.00');
   });
 
   test('After a session is ended, the token opens nothing', () async {

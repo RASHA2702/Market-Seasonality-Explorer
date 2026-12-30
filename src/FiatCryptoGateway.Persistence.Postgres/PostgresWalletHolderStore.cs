@@ -17,10 +17,11 @@ public sealed class PostgresWalletHolderStore(NpgsqlDataSource dataSource) : IWa
     private const string SignInColumns = "wallet_id, address, password_hash, sign_outs";
 
     private const string OverviewColumns =
-        "holder.wallet_id, holder.address, holder.signed_up_at, holder.frozen_by_holder_at, holder.frozen_by_staff_at, " + PapersColumns;
+        "holder.wallet_id, holder.address, holder.signed_up_at, holder.frozen_by_holder_at, holder.frozen_by_staff_at, " +
+        "wallet.money_may_go_back(holder.wallet_id), " + PapersColumns;
 
     /// <summary>Where the columns of the papers begin in <see cref="OverviewColumns"/>.</summary>
-    private const int PapersInOverview = 5;
+    private const int PapersInOverview = 6;
 
     private const string PapersColumns =
         "papers.check_id, papers.status, papers.passport, papers.visa, papers.provider, papers.reference, papers.person_reference, " +
@@ -93,7 +94,7 @@ public sealed class PostgresWalletHolderStore(NpgsqlDataSource dataSource) : IWa
     {
         await using var command = dataSource.CreateCommand(
             """
-            SELECT papers.visa_until, holder.frozen_by_holder_at, holder.frozen_by_staff_at
+            SELECT papers.visa_until, holder.frozen_by_holder_at, holder.frozen_by_staff_at, wallet.money_may_go_back(holder.wallet_id)
               FROM wallet.holder AS holder
               LEFT JOIN wallet.person_check AS papers ON papers.wallet_id = holder.wallet_id AND papers.status = 'APPROVED'
              WHERE holder.wallet_id = @wallet
@@ -101,7 +102,10 @@ public sealed class PostgresWalletHolderStore(NpgsqlDataSource dataSource) : IWa
         await using var reader = await command.With("wallet", walletId).ExecuteReaderAsync(cancellationToken);
         return await reader.ReadAsync(cancellationToken)
             ? new WalletStanding(
-                reader.GetFieldValue<DateOnly?>(0), reader.GetFieldValue<DateTimeOffset?>(1), reader.GetFieldValue<DateTimeOffset?>(2))
+                reader.GetFieldValue<DateOnly?>(0),
+                reader.GetFieldValue<DateTimeOffset?>(1),
+                reader.GetFieldValue<DateTimeOffset?>(2),
+                reader.GetBoolean(3))
             : null;
     }
 
@@ -325,7 +329,8 @@ public sealed class PostgresWalletHolderStore(NpgsqlDataSource dataSource) : IWa
                 new WalletStanding(
                     papers is { Status: PersonCheckStatus.Approved } ? papers.VisaUntil : null,
                     reader.GetFieldValue<DateTimeOffset?>(3),
-                    reader.GetFieldValue<DateTimeOffset?>(4)),
+                    reader.GetFieldValue<DateTimeOffset?>(4),
+                    reader.GetBoolean(5)),
                 papers));
         }
 

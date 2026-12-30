@@ -81,8 +81,8 @@ class PretendGateway {
     return token;
   }
 
-  /// As when Maya's money is spent or added from somewhere else.
-  void moveElsewhere(int units, {String description = 'Test money'}) => maya.move(units, description, now);
+  /// As when Maya's money is spent, added or sent back from somewhere else.
+  void moveElsewhere(int units, {String description = 'Test money', String? kind}) => maya.move(units, description, now, kind: kind);
 
   /// As when nobody has used the wallet for a while, or staff froze it.
   void signEverybodyOut() => _signedIn.clear();
@@ -313,12 +313,12 @@ class KeptWallet {
   DateTime? frozenByYouAt;
   DateTime? frozenByUsAt;
 
-  Map<String, Object?> move(int units, String description, DateTime at) {
+  Map<String, Object?> move(int units, String description, DateTime at, {String? kind}) {
     balance = Money(balance.asset, balance.units + units);
     final made = {
       'movementId': '7d3c1f4e-0000-4000-9000-${'${movements.length + 1}'.padLeft(12, '0')}',
       'number': movements.length + 1,
-      'kind': units > 0 ? 'MoneyAdded' : 'Payment',
+      'kind': kind ?? (units > 0 ? 'MoneyAdded' : 'Payment'),
       'asset': balance.asset,
       'amount': Money(balance.asset, units.abs()).toGateway(),
       'balanceAfter': balance.toGateway(),

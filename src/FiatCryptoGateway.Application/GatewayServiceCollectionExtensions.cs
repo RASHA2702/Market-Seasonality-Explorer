@@ -75,6 +75,7 @@ public static class GatewayServiceCollectionExtensions
         services.AddOptions<Wallets.WalletOptions>().Bind(configuration.GetSection(Wallets.WalletOptions.SectionName)).ValidateOnStart();
         services.AddSingleton<Wallets.WalletService>();
         services.AddSingleton<Wallets.TopUpService>();
+        services.AddSingleton<Wallets.SendBackService>();
         services.AddSingleton<IValidateOptions<Wallets.WalletAccessOptions>, Wallets.WalletAccessOptionsValidator>();
         services.AddOptions<Wallets.WalletAccessOptions>()
             .Bind(configuration.GetSection(Wallets.WalletAccessOptions.SectionName))
