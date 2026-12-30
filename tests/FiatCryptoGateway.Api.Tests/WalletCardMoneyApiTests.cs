@@ -74,6 +74,7 @@ public sealed class WalletCardMoneyApiTests(GatewayOfWallets gateway) : IClassFi
         using var app = await OpenAsync(gateway.Host);
         await TypeCodeAsync(app, await GiveCardAsync(app, BritishWithTooLittle, "GBP", "1000"));
 
+        gateway.Time.Advance(TimeSpan.FromSeconds(1)); // of two cards at the very same moment, neither would be the last
         await AddByCardAsync(app, British, "GBP", "1000");
 
         await AssertToldAsync(app, "1000.00", [], []);
