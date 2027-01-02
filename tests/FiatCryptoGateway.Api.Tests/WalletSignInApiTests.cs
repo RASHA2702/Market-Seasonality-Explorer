@@ -192,14 +192,16 @@ public sealed class WalletSignInApiTests(GatewayOfWallets gateway) : IClassFixtu
     {
         using var host = gateway.With(services: services => services.AddSingleton(new PublicPasswordChecks(atOnce: 1, waiting: 0)));
         using var browser = host.CreateClient();
-        await PostAsync(browser, SignIn, new { email = NewEmail(), password = Password }); // everything has started
-
         foreach (var path in new[] { SignIn, SignUp, EmergencyFreeze })
         {
-            var answers = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => PostAsync(browser, path, new { email = NewEmail(), password = Password })));
-            Assert.Equal(
-                [path == SignUp ? HttpStatusCode.OK : HttpStatusCode.Unauthorized, HttpStatusCode.ServiceUnavailable],
-                answers.Select(answer => answer.StatusCode).Distinct().Order());
+            await using (new PasswordBeingChecked(host.Services))
+            {
+                using var busy = await PostAsync(browser, path, new { email = NewEmail(), password = Password });
+                Assert.Equal((HttpStatusCode.ServiceUnavailable, "SIGN_IN_BUSY"), (busy.StatusCode, await DisputeFlows.CodeAsync(busy)));
+            }
+
+            using var answer = await PostAsync(browser, path, new { email = NewEmail(), password = Password });
+            Assert.Equal(path == SignUp ? HttpStatusCode.OK : HttpStatusCode.Unauthorized, answer.StatusCode);
         }
     }
 

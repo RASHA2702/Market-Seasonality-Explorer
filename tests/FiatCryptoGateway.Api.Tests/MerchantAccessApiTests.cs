@@ -283,17 +283,16 @@ public sealed class MerchantAccessApiTests(GatewayApiFactory factory) : IClassFi
     {
         using var host = Host(services => services.AddSingleton(new PublicPasswordChecks(atOnce: 1, waiting: 0)));
         using var browser = host.CreateClient();
-        await PostAsync(browser, SignIn, new { clientId = "nobody", password = Password, code = "000000" }); // everything has started
+        await using (new PasswordBeingChecked(host.Services))
+        {
+            using var merchant = await PostAsync(browser, SignIn, new { clientId = "nobody", password = Password, code = "000000" });
+            using var reviewer = await PostAsync(browser, "/v1/review/sign-in", new { username = "nobody", password = Password, code = "000000" });
+            Assert.Equal((HttpStatusCode.ServiceUnavailable, "SIGN_IN_BUSY"), (merchant.StatusCode, await DisputeFlows.CodeAsync(merchant)));
+            Assert.Equal(HttpStatusCode.Unauthorized, reviewer.StatusCode);
+        }
 
-        var merchants = await Task.WhenAll(
-            Enumerable.Range(0, 6).Select(_ => PostAsync(browser, SignIn, new { clientId = "nobody", password = Password, code = "000000" })));
-        var reviewers = await Task.WhenAll(Enumerable.Range(0, 6).Select(
-            _ => PostAsync(browser, "/v1/review/sign-in", new { username = "nobody", password = Password, code = "000000" })));
-
-        Assert.Equal(
-            [HttpStatusCode.Unauthorized, HttpStatusCode.ServiceUnavailable],
-            merchants.Select(response => response.StatusCode).Distinct().Order());
-        Assert.All(reviewers, response => Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode));
+        using var next = await PostAsync(browser, SignIn, new { clientId = "nobody", password = Password, code = "000000" });
+        Assert.Equal(HttpStatusCode.Unauthorized, next.StatusCode);
     }
 
     [Fact]
