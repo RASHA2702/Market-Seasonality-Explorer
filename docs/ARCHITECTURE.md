@@ -511,7 +511,7 @@ own storage, where a reviewer opens and changes its account while the gateway ru
   the encryption: one merchant's secret copied to another's record, or a webhook secret to where an authenticator key belongs, does not
   open. At start-up `SecretRenewal` encrypts what is still under an earlier key (`PreviousKeys`) again and logs what it cannot read,
   which stops nothing else. In memory, a gateway without a key makes one for as long as it runs; with PostgreSQL it refuses to make a
-  link or a webhook until one is set.
+  link or a webhook until one is set. The PINs of people with a wallet are kept under the same key.
 - **IDs.** One table (`gateway.api_client`) holds the ID of every merchant there ever was, with who keeps it (`source`, which never
   changes). An ID is never given twice, nor to a reviewer's username or a name the gateway uses for itself, so a name in the books, a
   history or a log means one party. The API does not start when its settings name a merchant it already keeps, or a reviewer who has
@@ -549,6 +549,10 @@ its own beside the merchants' gateway and shares the ledger, the clock and the w
   works in both countries. A code belongs to a ticket that only the asking app holds. The gateway keeps the SHA-256 of the ticket, and of the ticket with the code, so
   whoever reads the database cannot try the million codes there are. Anybody on the internet can come here, so hashing passwords takes turns (`PublicPasswordChecks`) and a
   stranger learns nowhere whether an address has a wallet. A freeze raises a number that every session was opened with, which ends them all at once.
+- **A PIN, and phones that are remembered** (`WalletPins`, `WalletPin`). Whoever enters a PIN gets five tries in a row; each is counted under the wallet's lock and saved
+  before the answer, and nothing cancels it, so neither many tries at once nor hanging up in time gets more of them. A slow hash does not protect six digits, so what is kept
+  is the hash encrypted with the key for secrets. A phone that is remembered has a secret of 256 random bits, of which the gateway keeps the SHA-256. The two together open a
+  session like any other: one is what the person has, the other what they know. Every freeze forgets all phones.
 - **A session of its own.** The app's token gives the role `WalletHolder` and one wallet. No other endpoint accepts that role, and
   the wallet's endpoints accept no other.
 - **The numbers of a passport and a visa** are a type of their own (`PapersNumber`) whose text is the mask, so a log line or a message cannot have a whole one
@@ -707,8 +711,9 @@ The schema enforces in the database what the domain enforces in code:
 - a person's wallet (migration 040): a balance starts empty, never goes below nothing, and when a transaction ends is what its last movement
   left; movements continue one from another without a gap, are made once for a request and never change; each is in the ledger with
   exactly its amount, and nothing else touches what is owed to people;
-- whoever signed up for a wallet (migrations 041 to 043): a wallet comes with its person in the same transaction, and stays theirs. Of a password, a code, a
-  ticket and a session token only hashes fit in the columns, and of a passport and a visa only the masked form. A code works once and a session ends once.
+- whoever signed up for a wallet (migrations 041 to 043, and 047): a wallet comes with its person in the same transaction, and stays theirs. Of a password, a code, a
+  ticket, a session token and a phone's secret only hashes fit in the columns, of a PIN only something encrypted, and of a passport and a visa only the masked form. A code
+  works once and a session ends once. A PIN that is blocked never works again, and no phone is remembered without one that works or after everybody was signed out.
   Papers move forward only, and ones with a lost passport or somebody on a sanctions list in them can never be approved. The same person has one approved wallet.
   Money moves only while the papers are approved, the visa runs in India's time, and nobody froze the wallet. The history is append-only;
 - money between a card and a wallet (migrations 044 to 046): the card pays, and gets back, exactly what the rate that was shown makes of it. What was agreed to never
@@ -815,7 +820,7 @@ The container setup (`Dockerfile`, `docker-compose.yml`, `deploy/`) puts the API
 
 ## Deliberately not built yet
 
-- For people's wallets: paying by a shop's code, a PIN, a way back in without the password, erasing what is known about a person, and everything else in
+- For people's wallets: paying by a shop's code, a way back in without the password, erasing what is known about a person, and everything else in
   [wallet.md](wallet.md#what-comes-next).
 - Any real provider adapter, real KYC, real prices.
 - Keeping who made a refund, answered a dispute or changed a wallet: a person on the merchant's page or its server. The merchant's account

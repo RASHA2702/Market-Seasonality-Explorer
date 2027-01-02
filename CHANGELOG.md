@@ -1,5 +1,15 @@
 # Change log
 
+## Under way — People's wallets, fourth step: paying a shop by its code
+
+- **A PIN** ([docs/wallet.md](docs/wallet.md)). A person chooses six digits with their password (`PUT /v1/wallet/pin`); payments will ask for them. Easy ones such as `123456` are
+  refused. Five wrong ones in a row block the PIN until they choose another one.
+- **Phones that are remembered.** A phone somebody signed in on can keep a secret (`POST /v1/wallet/phones`), and then the PIN alone opens the wallet on it. Every freeze
+  forgets all phones. Staff see whether there is a PIN that works and on how many phones it opens the wallet, and never the PIN.
+- **`Gateway__Secrets__Key` guards the PINs too,** so a gateway that keeps its data in PostgreSQL needs it for more than merchants: without it nobody can choose a PIN or use
+  one. If it is lost, everybody chooses a new one.
+- **Migration 047.** The database holds the same rules: a blocked PIN stays blocked, and no phone is remembered without a PIN that works or once everybody was signed out.
+
 ## 2027-01-02 — People's wallets, third step: adding money with a foreign card
 
 - **The gateway can add money by card** ([docs/wallet.md](docs/wallet.md)), with foreign test cards only. A person asks what it costs and sees the exchange rate, the fee, the

@@ -48,7 +48,7 @@ provider setting that looks live (a non-test environment or URL, or a live-looki
 | Containers and HTTPS | The API as a small container image (no shell, non-root, read-only), started with PostgreSQL behind an HTTPS proxy (Caddy) by one command. Caddy gets and renews certificates by itself: a local one for this machine, a public one for a real domain. The reviewer console and review API answer only from private networks (configurable), and per-client sign-in limits use the address the proxy saw, which clients cannot fake. Checked end to end in CI, which also takes on a new merchant there, from its sign-in link to its first payment, and signs somebody up for a wallet, up to their first payment. |
 | Database backups | Every night (and at start), the database is dumped, restored into a scratch database and checked (the ledger balances, nothing is missing), then encrypted to a key you keep off the server. Old local copies are pruned; new ones can be copied off-site. A restore command recovers any backup into a new database, never over the live one. CI backs up, restores and compares on every push, and runs a gateway on the restored copy, where a merchant must still be able to sign in and use its key, and somebody with a wallet to sign in and find their money. |
 | Email alerts | Every 5 minutes the gateway checks for held payments, new wallets, payout accounts, merchants' businesses and people's passports with something found waiting long for review (and for a held payment again when its 24-hour limit passes), payments stuck between the payment network and their order, payouts of rupees that wait for a person, cannot be sent or never confirm, bank transfer money not finished with in time, money stuck between somebody's card and their wallet, reconciliation differences, notifications given up on, and failed or missing backups. Someone is emailed when something new appears, reminded while problems stay open, and told once when all is clear. Emails carry no customer details and link to the console. |
-| Tests and CI | 4,486 .NET tests (320 of them against a real PostgreSQL in Docker, and 83 in a real browser), 651 database constraint tests, 345 tests of the wallet's app, which is also built for Linux and for browsers, a check of the whole container stack through the HTTPS proxy, and a secret scan, run on every push. |
+| Tests and CI | 4,564 .NET tests (329 of them against a real PostgreSQL in Docker, and 84 in a real browser), 660 database constraint tests, 345 tests of the wallet's app, which is also built for Linux and for browsers, a check of the whole container stack through the HTTPS proxy, and a secret scan, run on every push. |
 
 What it does **not** do yet, and what is needed to get there, is in
 [docs/decisions.md](docs/decisions.md).
@@ -269,7 +269,8 @@ reviewer's username (`MERCHANT_ID_TAKEN`), and the API does not start when its s
 
 **Set the key for secrets first.** The gateway has to read two things back that belong to a merchant: its authenticator key, to check a
 code, and its webhook secret, to sign a notification. Both are kept encrypted (AES-256-GCM) with a key that is only in the gateway's own
-settings, so a copy of the database alone does not give them away. Make one:
+settings, so a copy of the database alone does not give them away. The same key guards the PINs of [people with a wallet](docs/wallet.md):
+a PIN has only six digits, and without the key whoever has the database could try them all. Make one:
 
 ```bash
 openssl rand -base64 32
@@ -282,8 +283,9 @@ export Gateway__Secrets__Key=<the key>
 ```
 
 Keep it in your secret store, apart from the database and its backups. If it is lost, every merchant needs a new link to sign in and has
-to set its webhook again. Without a key no link can be made (`SECRETS_KEY_NOT_SET`). While everything is kept in memory (the default, for
-development) the gateway makes a temporary one at each start, so there is nothing to set.
+to set its webhook again, and everybody with a wallet has to choose a new PIN. Without a key no link can be made (`SECRETS_KEY_NOT_SET`)
+and no PIN chosen (`PIN_UNAVAILABLE`). While everything is kept in memory (the default, for development) the gateway makes a temporary one
+at each start, so there is nothing to set.
 
 **To take on a merchant**, in the console's "Merchants" section:
 
@@ -360,8 +362,8 @@ the reason or who did it.
 1. Add the new key to the settings of every instance as `Gateway__Secrets__PreviousKeys__0`, and restart them. Now each can read it.
 2. Swap the two: the new key as `Gateway__Secrets__Key`, the old one as `Gateway__Secrets__PreviousKeys__0`, and restart them. Each
    instance encrypts what is still under the old key again when it starts, and says in its log how much that was.
-3. When all have restarted, take the old key out. If an instance then logs that it cannot read a merchant's secret, put the old key back
-   and restart it once more before you take the key out.
+3. When all have restarted, take the old key out. If an instance then logs that it cannot read a secret, put the old key back and restart
+   it once more before you take the key out.
 
 Known limits: a merchant has one sign-in, not one for each of its people. Accounts cannot be closed, only suspended, and the list shows
 every merchant at once. Whether a suspended merchant's money may be held is a question for your lawyer (compliance backlog A4).
@@ -1436,7 +1438,8 @@ It prints the new database's name and how to remove it afterwards. In a real rec
 connection string at the restored database (or rename the databases), and start it again. Anything after the
 backup's time is not in it; for real money, add the managed database's continuous point-in-time recovery as well.
 Give the API the same `Gateway__Secrets__Key` as before. No backup holds it, and without it no merchant can sign in or be
-notified until it has a new link and has set its webhook again.
+notified until it has a new link and has set its webhook again, and nobody with a wallet can use their PIN until they
+have chosen another one.
 
 **Off-site copies.** A backup on the same disk as the database does not survive losing that disk. Set
 `BACKUP_COPY_TO` to an [rclone](https://rclone.org) destination, such as S3-compatible storage in an India region,
@@ -1507,6 +1510,9 @@ storage keeps them with its own retention rules.
 | `POST /v1/wallet/session` | Finish signing up or in (`ticket`, `code`). `201` with the `token` that opens the wallet (`Authorization: Bearer`), shown this once, when it expires, and the `wallet`. |
 | `POST /v1/wallet/emergency-freeze` | Freeze a wallet without signing in to it (`email`, `password`), when the phone is gone. |
 | `GET /v1/wallet`, `GET /v1/wallet/movements?before=&limit=20` | With a wallet's token only, as for all that follow: the wallet with its `balances`, the most it may hold, the `person` it belongs to with where their papers stand, and `cardMoney`: what is between it and a card (`topUps` that have not ended, or that came to nothing in the last 24 hours, and `sendBacks` that have not arrived); its movements, the latest first (100 at most), with `next` to give as `before` for the ones earlier. |
+| `PUT /v1/wallet/pin` | Choose the PIN, the first one or another (`password`, `pin`). The answer is the `person`, whose `pin` is `Chosen`; it is `Blocked` after five wrong ones. |
+| `POST /v1/wallet/phones`, `DELETE /v1/wallet/phones/{id}` | Remember the phone that asks, and forget it again. `201` with the `phoneId` and the `secret` the phone has to keep, shown this once. |
+| `POST /v1/wallet/phones/session` | On a phone that is remembered: open the wallet with the PIN alone (`secret`, `pin`). No key and no token needed. The answer is the one of `POST /v1/wallet/session`, or `401` when the phone is not remembered any more. |
 | `POST /v1/wallet/papers` | Send the numbers of a passport and a visa (`passportNumber`, `visaNumber`) for staff to look at. The answers show the last four characters only. |
 | `POST /v1/wallet/freeze`, `POST /v1/wallet/unfreeze` | Stop all money in the wallet and sign everybody out; lift that again after signing in. |
 | `GET /v1/wallet/top-ups/terms` | What adding money by card costs and takes: the `currencies`, the least at once, the most now and in a month, the fee and the tax on it in percent, and in the sandbox the test cards (`test`). |

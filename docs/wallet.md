@@ -27,14 +27,15 @@ Sandbox only:** the wallets hold made-up money of made-up people, and nothing he
 | The app | On Linux and in a browser, which gets it from the gateway: signing up and signing in, sending a passport and a visa, what is in the wallet, the latest movements, adding money with a test card, sending back what is left, paying a test shop, and freezing the wallet. Every screen says that nothing here is real. |
 | Signing up | With an email address and a password of 12 characters or more. A code is mailed to the address, and the wallet is opened with it, so nobody gets one with an address that is not theirs. |
 | Signing in | With the password, and then a new code from the mail. It lasts until the app is closed, or was not used for 30 minutes, and 12 hours at most. |
+| A PIN | Six digits that the person chooses with their password. A phone they signed in on can be remembered, and then the PIN alone opens the wallet on it. Five wrong ones in a row block the PIN until they choose another one. Only the gateway can do this so far; the app gets it with paying by a shop's code. |
 | Passport and visa | The person sends both numbers. A verification company (simulated) says whose they are. Staff see the person and both papers, compare them with what the company said, and approve or reject them. Money moves from then until the visa's last day has ended in India. |
-| Freezing | In the app, or from any other device with only the address and the password. No money goes in or out, and everybody who was signed in is signed out. Only the person lifts it, after signing in. Staff can freeze a wallet as well, and lift only what they froze. |
+| Freezing | In the app, or from any other device with only the address and the password. No money goes in or out, everybody who was signed in is signed out, and no phone opens it with the PIN any more. Only the person lifts it, after signing in. Staff can freeze a wallet as well, and lift only what they froze. |
 | The balance | In rupees. It starts empty, changes only by a movement, and never goes below nothing. At most ₹2,00,000 fits in a wallet (a setting). |
 | Movements | Money added, shops paid and money sent back, numbered 1, 2, 3 without a gap. They are never changed or deleted. |
 | Adding money by card | With a foreign test card. The person first sees the exchange rate, the fee, the tax on it and what the card will be charged, and then gives the card, and the bank's code if it wants one. If the bank says no, the app says why, and another card can pay. |
 | Sending back what is left | To the cards it came from, also after the visa has ended. The person first sees what each card gets and at which rate, and agrees to all of it or to nothing. No card gets more than it paid, and what no card paid stays in the wallet. |
 | Money on its way | The wallet's page says what has left a card or the wallet and has not arrived yet, also when the app was closed in between, and why a card was not charged after all. |
-| Test shops | Paid by asking for it. Shop codes and a PIN come in later steps. |
+| Test shops | Paid by asking for it. Shop codes, and the PIN with every payment, are what is being built now. |
 | The books | Each movement is in the gateway's ledger with exactly its amount: what the issuer holds for people, and what is owed to them. |
 | What staff do | On the [reviewer console](../README.md#reviewer-console) they see whose papers wait, find a person by their address, decide, and freeze. They see what somebody did with cards, and which card money has not arrived yet. It compares every wallet with the books. An email tells them of papers with something found that wait too long, and of card money that is stuck. |
 
@@ -123,7 +124,25 @@ Then agree to it. The card has its money when the `status` says `Returned`:
 curl -s -X POST http://127.0.0.1:5080/v1/wallet/send-backs/<the offerId>/confirm -H "Authorization: Bearer $token"
 ```
 
-Freeze it. This signs the token out as well. To sign in again, ask `/v1/wallet/sign-in` the way you asked to sign up; `/v1/wallet/unfreeze` then lifts the freeze.
+Choose a PIN, and have this computer remembered as if it were a phone. The answer to the second has a `secret`, shown this once:
+
+```bash
+curl -s -X PUT http://127.0.0.1:5080/v1/wallet/pin -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+  -d '{"password": "mangoes in the monsoon", "pin": "908172"}'
+```
+
+```bash
+curl -s -X POST http://127.0.0.1:5080/v1/wallet/phones -H "Authorization: Bearer $token"
+```
+
+From now on the secret and the PIN open the wallet, without the password and without a mail. The answer is like the one to signing in, with a new `token`:
+
+```bash
+curl -s -X POST http://127.0.0.1:5080/v1/wallet/phones/session -H "Content-Type: application/json" \
+  -d '{"secret": "<the secret>", "pin": "908172"}'
+```
+
+Freeze it. This signs every token out, and the secret above opens nothing any more. To sign in again, ask `/v1/wallet/sign-in` the way you asked to sign up; `/v1/wallet/unfreeze` then lifts the freeze.
 
 ```bash
 curl -s -X POST http://127.0.0.1:5080/v1/wallet/freeze -H "Authorization: Bearer $token"
@@ -171,6 +190,7 @@ The answer says why, with a code, and nothing happened.
 | About | Codes |
 |---|---|
 | Signing up and in | `INVALID_EMAIL`, `PASSWORD_NOT_ALLOWED` (12 to 128 characters), `TEST_EMAILS_ONLY` in the sandbox. `SIGN_IN_FAILED` (401) for an address and a password that do not belong together. `CODE_NOT_VALID` for a wrong code; after five, or when it is too old, `CODE_NO_LONGER_WORKS`. `TOO_MANY_CODES` after six mails to one address in an hour. `SIGN_IN_PAUSED` for 15 minutes after five wrong codes in a row. `WALLET_EXISTS` when the address got a wallet in the meantime. |
+| The PIN | `INVALID_PIN` for anything but six digits, which counts as no try. `PIN_TOO_EASY` for fewer than four different digits, or ones in a row like `123456`. `WRONG_PASSWORD` when it is chosen with another password. `WRONG_PIN`, which says how many tries are left, and then `PIN_BLOCKED`; `PIN_NOT_CHOSEN` before there is one. `PHONE_NOT_KNOWN` (401) on a phone that is not remembered, or not any more. `PIN_UNAVAILABLE` (503) when the gateway has no key for secrets, or not the right one. |
 | Passport and visa | `INVALID_PASSPORT_NUMBER`, `INVALID_VISA_NUMBER`, `TEST_PEOPLE_ONLY` in the sandbox. `PAPERS_NOT_FOUND`, `UNDER_AGE`, `VISA_OVER`. `PAPERS_UNDER_REVIEW` or `PAPERS_ALREADY_APPROVED` when there is nothing to send. `TOO_MANY_PAPERS` after five times in 24 hours. `PAPERS_CHECK_UNAVAILABLE` when the company does not answer. |
 | Money | `PAPERS_NOT_APPROVED`, `VISA_OVER` and `WALLET_FROZEN` while no money may move. `NOT_ENOUGH_MONEY` for more than is in the wallet, `WALLET_FULL` for more than may be in it. `INVALID_AMOUNT` and `AMOUNT_PRECISION` for amounts that are none, `INVALID_SHOP` for a name of no characters or more than 100. `IDEMPOTENCY_KEY_REQUIRED`, and `IDEMPOTENCY_KEY_REUSED` when the key was used for something else. |
 | A card, before anything was asked of its bank | `CURRENCY_NOT_ACCEPTED`, `AMOUNT_TOO_SMALL`, `MONTHLY_LIMIT` for more than may still be added this month, and `WALLET_FULL`. `INVALID_CARD_NUMBER`, `INVALID_EXPIRY`, `INVALID_SECURITY_CODE`, `INVALID_CODE` for a code of no digits, `TEST_CARDS_ONLY` in the sandbox, `CARD_COUNTRY_NOT_ACCEPTED` for a card from India or from a country nobody knows. `OFFER_OVER` after 10 minutes, `TOP_UP_IN_PROGRESS` while another one is on its way, `TOO_MANY_CARD_TRIES` after ten in 24 hours. `PRICE_STALE` (503) when there is no fresh exchange rate; ask again. |
@@ -198,9 +218,9 @@ The answer says why, with a code, and nothing happened.
 | `Gateway__Wallet__SignIn__CodesPerHour` | `6` | How many codes are mailed to one address in an hour, 1 to 100. Signing up and signing in are counted apart. |
 | `Gateway__Wallet__SignIn__SessionIdleMinutes` | `30` | Whoever does nothing for so long is signed out, 1 to 240. |
 | `Gateway__Wallet__SignIn__SessionMaxHours` | `12` | Everybody is signed out after so long, 1 to 24. |
-| `Gateway__Wallet__SignIn__MaxFailedAttempts` | `5` | How many wrong codes in a row pause signing in to a wallet, 1 to 100. |
+| `Gateway__Wallet__SignIn__MaxFailedAttempts` | `5` | How many wrong codes in a row pause signing in to a wallet, and how many wrong PINs in a row block the PIN, 1 to 100. |
 | `Gateway__Wallet__SignIn__LockoutMinutes` | `15` | For how long, 1 to 1,440. |
-| `Gateway__Wallet__SignIn__SignInAttemptsPerMinute` | `20` | How often a minute one network address may sign up, sign in, enter a code or freeze a wallet without signing in, 1 to 1,000. |
+| `Gateway__Wallet__SignIn__SignInAttemptsPerMinute` | `20` | How often a minute one network address may sign up, sign in, enter a code, choose a PIN, open a wallet with one or freeze a wallet without signing in, 1 to 1,000. |
 
 The gateway does not start with a setting that makes no sense. The ₹2,00,000 is how we read today's monthly limit for visitors' wallets,
 used here also as the most one may hold; the lawyer and the issuer decide the real limits. The fee, the margin and the countries are placeholders.
@@ -251,6 +271,13 @@ used here also as the most one may hold; the lawyer and the issuer decide the re
   pause signing in for 15 minutes: they take somebody who knows the password. Freezing works even then.
 - **The session.** A token is `whs_` and 256 random bits. The gateway keeps only its SHA-256, as it does for codes and their tickets, and a password only as a slow hash
   (PBKDF2). The token opens this one wallet and nothing else: neither a merchant's nor a reviewer's part of the API takes it, and theirs open no wallet.
+- **The PIN** stands for the person with every payment. It is their own choice, except that easy ones are refused, and takes the password: whoever finds the app open on somebody's
+  phone cannot make the PIN their own. Six digits are few. So a wrong one is counted before the answer goes out, also when many are tried at the same moment, the fifth in a
+  row blocks the PIN, and no right one opens it after that. And what the gateway keeps of a PIN is encrypted with the
+  [key for secrets](../README.md#merchant-accounts), which is not in the database: with a copy of the database alone, nobody can try out which one it is.
+- **A phone that is remembered** keeps a secret of 256 random bits (`whp_…`), of which the gateway has only the SHA-256. With it, the PIN opens the wallet: one is something the
+  person has, the other something they know. Without it nobody gets to try a PIN at all. At most five phones are remembered, and a sixth takes the place of the one from longest
+  ago. Every freeze forgets them all, so a phone that is lost opens nothing once its owner has frozen the wallet from another one.
 - **What is known about a person** is kept apart from the wallet and its movements: it has to go one day, and they have to stay. It is the address, the name, the nationality
   and the visa's last day, what was found, the last four characters of both numbers, and the verification company's reference. The whole numbers go to the company and are
   written down nowhere. Of the age the gateway learns only that somebody is 18 or older. The person never learns what was found, nor why staff decided as they did.
@@ -258,7 +285,7 @@ used here also as the most one may hold; the lawyer and the issuer decide the re
   only one at a time about each person, and at most five in 24 hours, not counting those it did not answer.
 - **Staff always decide.** Only somebody who sees the papers and whoever holds them knows that they belong together. Every decision and every freeze by staff needs a reason,
   and is kept with who made it and when. Somebody on a sanctions list, or with a passport that was reported lost, cannot be approved by anybody.
-- **The database holds the same rules** (migrations 040 to 046, in a schema of its own, `wallet`). A balance starts empty and is, when a transaction
+- **The database holds the same rules** (migrations 040 to 047, in a schema of its own, `wallet`). A balance starts empty and is, when a transaction
   ends, what its last movement left. Movements continue one from another, are made once for a request, and are never changed or deleted. A
   movement cannot be saved without its entry in the ledger, nor may anything but a movement touch what is owed to people. A wallet is somebody's from the start. Money
   moves only while its owner's papers are approved, their visa runs and nobody froze it, also when a freeze comes at the same moment; only what goes back to a card may leave after
@@ -274,7 +301,9 @@ used here also as the most one may hold; the lawyer and the issuer decide the re
 
 ## Known limits
 
-- **Closing the app signs out,** and each start asks for the password and a code. A PIN on the phone comes in step 4.
+- **Closing the app signs out,** and each start asks for the password and a code. The gateway can remember a phone that opens the wallet with a PIN; the app does not ask for it yet.
+- Nobody is told by mail when a PIN is chosen or a phone remembered. A phone stays remembered until it is forgotten, the wallet is frozen or five others have come; its secret
+  is not tied to the phone's hardware.
 - **There is no way back in without the password,** and none for somebody who lost their address. Staff would take back the approval of the old wallet, and approve the person
   for a new one; what is in the old one cannot be moved yet.
 - **In the sandbox the code is shown in the app,** so it is no real second check there. A real mailer has to be connected before a real person signs up.
@@ -311,7 +340,8 @@ used here also as the most one may hold; the lawyer and the issuer decide the re
 1. **Done:** the balance and its books, and the app's first screen on Linux and the web.
 2. **Done:** signing up, the passport and visa, a check by staff, signing in, and freezing the wallet.
 3. **Done:** adding money with a foreign test card, with the rate and the fee shown first, and sending back what is left.
-4. Paying a shop by its code, with a PIN, a receipt and refunds by the shop. The app for Android comes here.
+4. **Being built:** paying a shop by its code, with a PIN, a receipt and refunds by the shop. The app for Android comes here. The PIN and the phones that are remembered are
+   there in the gateway.
 5. Limits by the month, holds for review, disputes, alerts and the daily check; then iPhone, Windows and Mac.
 
 ## For your advisers, before any real money

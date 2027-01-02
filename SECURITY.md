@@ -19,6 +19,9 @@ explicit change to this policy.
   the gateway's name, so keep it in a secret store, apart from the database and its backups, and keep a second copy in a
   safe place. If it may have leaked, replace it (README, "Merchant accounts"), and if the database may have leaked with
   it, give every merchant a new sign-in link and have it replace its webhook secret.
+- The same key guards the PINs of people with a wallet. There are only a million PINs, so whoever has it and a copy of
+  the database can find out every one. To pay with one they still need a phone that is remembered, or the password and
+  the code from the mail.
 - A merchant's sign-in link is as good as its account until it is used. Send it where only the merchant reads it, and
   cancel it on the console if it went astray.
 - Reviewers sign in with their own account: a password (stored only as a PBKDF2 hash) and an authenticator-app
