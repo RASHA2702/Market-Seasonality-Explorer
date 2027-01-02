@@ -31,6 +31,7 @@ public sealed class GatewayInChrome : IAsyncLifetime, IDisposable
     public GatewayInChrome() => Host = _gateway.Host.WithWebHostBuilder(builder => builder
         .UseSetting("Gateway:Wallet:AppFolder", WalletApp ?? "")
         .UseSetting("Gateway:Wallet:SignIn:SignInAttemptsPerMinute", "1000") // everybody in these tests has the same network address
+        .UseSetting("Gateway:Wallet:SandboxRequestsPerMinute", "1000")
         .ConfigureTestServices(services => services.InterceptTheCardNetwork()));
 
     /// <summary>Where the wallet's app for browsers was built in this copy of the project, if it was.</summary>
