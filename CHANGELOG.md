@@ -1,6 +1,6 @@
 # Change log
 
-## Not finished — People's wallets, third step: adding money with a foreign card
+## 2027-01-02 — People's wallets, third step: adding money with a foreign card
 
 - **The gateway can add money by card** ([docs/wallet.md](docs/wallet.md)), with foreign test cards only. A person asks what it costs and sees the exchange rate, the fee, the
   tax on it and what the card will be charged, which holds for ten minutes. Then they give the card, and the bank's code if it wants one. Cards from India are refused, as is
@@ -15,8 +15,13 @@
   When no answer comes, the app says that it does not know, and asks about the same payment again, never for a second one. The button that added test money is gone.
 - **Only a card puts money into a wallet.** `POST /v1/sandbox/wallet/money`, which added test money from nowhere, is gone, and the database refuses such money whoever asks for it. What
   a wallet has from before stays, can be spent, and goes back to no card.
+- **Fixed: using the app with the keyboard alone.** In a wide window the Tab key could get stuck between two buttons. And when the button somebody had pressed went grey or went
+  away, the keyboard moved on to another one by itself, so that pressing Enter twice could sign them out. Now the Tab key goes through one half of the page and then the other, and
+  Enter does nothing until somebody has gone to a button.
 - **Staff see card money, and are told when it is stuck.** The reviewer console shows what a person did with cards: the rate, the fee, where it stands, and what the app told them. A
   new list has the money that has left one side and not arrived at the other. An email reports what has waited 30 minutes to go in, or 60 to go back, and the page marks it.
+- **What staff open on the reviewer console stays open.** When the page was refreshed, a history or a merchant's answer closed while somebody was reading it. Now each part stays as
+  they left it until they sign out.
 - **Migrations 044, 045 and 046.** The database holds the same rules: one top-up at a time for each wallet, what was agreed to never changes, nothing counts as added or sent back without
   its movement and its books, what was offered together goes back together, and money is added only with a card that paid for it.
 - **Fixed: the console's list of alert emails** called payments in crypto, payout accounts, merchants' businesses and passports only "other problems". Every kind has a name now.

@@ -310,8 +310,7 @@ used here also as the most one may hold; the lawyer and the issuer decide the re
 
 1. **Done:** the balance and its books, and the app's first screen on Linux and the web.
 2. **Done:** signing up, the passport and visa, a check by staff, signing in, and freezing the wallet.
-3. **Nearly done:** adding money with a foreign test card, with the rate and the fee shown first, and sending back what is left. What is missing:
-   one last check of all of it together.
+3. **Done:** adding money with a foreign test card, with the rate and the fee shown first, and sending back what is left.
 4. Paying a shop by its code, with a PIN, a receipt and refunds by the shop. The app for Android comes here.
 5. Limits by the month, holds for review, disputes, alerts and the daily check; then iPhone, Windows and Mac.
 
