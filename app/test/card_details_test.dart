@@ -93,6 +93,19 @@ void main() {
       expect(after(expiry, '04/|29', '04|29'), '04|/29');
     });
 
+    test('so does whoever deletes forwards', () {
+      const number = AsOnACard.number();
+      expect(after(number, '4000| 0082', '4000|0082'), '4000 |0082', reason: 'the space comes back, and the next digit goes the next time');
+      expect(after(number, '4000 |0082', '4000 |082'), '4000 |082');
+      expect(after(const AsOnACard.expiry(), '04|/29', '04|29'), '04/|29');
+    });
+
+    test('a digit that was just typed goes at the first press of Backspace', () {
+      const number = AsOnACard.number();
+      expect(after(number, '400|0 0082', '4001|0 0082'), '4001| 0008 2');
+      expect(after(number, '4001| 0008 2', '400| 0008 2'), '400|0 0082');
+    });
+
     test('no more digits than a card can have are taken', () {
       const longest = '4000 0082 6000 0000 123';
       const longestDate = '04/2029';

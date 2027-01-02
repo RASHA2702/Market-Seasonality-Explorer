@@ -76,8 +76,10 @@ class AsOnACard extends TextInputFormatter {
         }
       }
     }
-    if (newValue.text.length < oldValue.text.length && at > 0 && text.startsWith(_other, at - 1)) {
-      at--; // who deletes gets past what stands between the digits, and does not delete it for ever
+    // In front of what stands between the digits, so that Backspace gets past it. The Delete key does not move the cursor, and has to leave it
+    // behind that to get any further.
+    if (newValue.selection.start != oldValue.selection.start && at > 0 && text.startsWith(_other, at - 1)) {
+      at--;
     }
     return TextEditingValue(
       text: text,

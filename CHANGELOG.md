@@ -17,7 +17,7 @@
   a wallet has from before stays, can be spent, and goes back to no card.
 - **Fixed: using the app with the keyboard alone.** In a wide window the Tab key could get stuck between two buttons. And when the button somebody had pressed went grey or went
   away, the keyboard moved on to another one by itself, so that pressing Enter twice could sign them out. Now the Tab key goes through one half of the page and then the other, and
-  Enter does nothing until somebody has gone to a button.
+  Enter does nothing until somebody has gone to a button. In the number of a card the Delete key no longer stops at the spaces.
 - **Staff see card money, and are told when it is stuck.** The reviewer console shows what a person did with cards: the rate, the fee, where it stands, and what the app told them. A
   new list has the money that has left one side and not arrived at the other. An email reports what has waited 30 minutes to go in, or 60 to go back, and the page marks it.
 - **What staff open on the reviewer console stays open.** When the page was refreshed, a history or a merchant's answer closed while somebody was reading it. Now each part stays as
