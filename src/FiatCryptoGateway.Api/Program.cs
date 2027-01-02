@@ -32,6 +32,7 @@ app.MapRefundEndpoints();
 app.MapDisputeEndpoints();
 app.MapBankTransferEndpoints();
 app.MapWalletEndpoints();
+app.MapWalletPinEndpoints();
 app.MapWalletTopUpEndpoints();
 app.MapWalletSendBackEndpoints();
 app.MapWalletReviewEndpoints();

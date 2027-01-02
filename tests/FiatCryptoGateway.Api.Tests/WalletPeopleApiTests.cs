@@ -26,7 +26,7 @@ public sealed class WalletPeopleApiTests(GatewayOfWallets gateway) : IClassFixtu
         var email = NewEmail();
         var signedIn = await gateway.Host.SignUpForAWalletAsync(email);
         using var app = gateway.Host.ClientWith(signedIn.Token);
-        var nothingSent = new WalletPersonResponse(email, "NoPapers", null, null, null, null, null, null, null);
+        var nothingSent = new WalletPersonResponse(email, "NoPapers", null, null, null, null, null, null, null, Pin: "NotChosen");
         Assert.Equal(nothingSent, signedIn.Wallet.Person);
         await AssertNoMoneyMovesAsync(app, "PAPERS_NOT_APPROVED");
 
@@ -53,7 +53,7 @@ public sealed class WalletPeopleApiTests(GatewayOfWallets gateway) : IClassFixtu
         var person = (await app.GetFromJsonAsync<JsonElement>(At(Wallet))).GetProperty("person");
 
         Assert.Equal(
-            ["email", "status", "passport", "visa", "papersSentAt", "name", "visaUntil", "frozenByYouAt", "frozenByUsAt"],
+            ["email", "status", "passport", "visa", "papersSentAt", "name", "visaUntil", "frozenByYouAt", "frozenByUsAt", "pin"],
             person.EnumerateObject().Select(property => property.Name));
         Assert.Equal(
             (JsonValueKind.String, DaysInIndia.Of(Now).AddDays(30).ToString("yyyy-MM-dd", null)),
@@ -280,7 +280,8 @@ public sealed class WalletPeopleApiTests(GatewayOfWallets gateway) : IClassFixtu
         var found = (await finding.Content.ReadFromJsonAsync<ReviewWalletPersonResponse>())!;
         Assert.Equivalent(
             new ReviewWalletPersonResponse(
-                walletId, first, signedUpAt, "UnderReview", null, null, [new AmountResponse("INR", "0.00")], CardMoney: [], [papers],
+                walletId, first, signedUpAt, "UnderReview", null, null, PinChosenAt: null, PinBlockedAt: null, RememberedPhones: 0,
+                [new AmountResponse("INR", "0.00")], CardMoney: [], [papers],
                 [
                     new WalletPersonActionResponse(1, "SignedUp", null, null, null, signedUpAt),
                     new WalletPersonActionResponse(2, "PapersSent", null, null, papers.CheckId, Now),

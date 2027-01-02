@@ -106,8 +106,8 @@ public sealed record WalletPersonActionResponse(
 
 /// <summary>
 /// Somebody with a wallet, as staff see them: what they sign in with, what they are told about their papers (<c>PersonSees</c>), whether the
-/// wallet is frozen and by whom, what is in it, what they did with cards lately, the last first, every paper they sent, and everything that was
-/// done, both oldest first.
+/// wallet is frozen and by whom, whether they have a PIN that works and how many phones open the wallet with it, what is in it, what they did with
+/// cards lately, the last first, every paper they sent, and everything that was done, both oldest first.
 /// </summary>
 public sealed record ReviewWalletPersonResponse(
     Guid WalletId,
@@ -116,6 +116,9 @@ public sealed record ReviewWalletPersonResponse(
     string PersonSees,
     DateTimeOffset? FrozenByPersonAt,
     DateTimeOffset? FrozenByStaffAt,
+    DateTimeOffset? PinChosenAt,
+    DateTimeOffset? PinBlockedAt,
+    int RememberedPhones,
     IReadOnlyList<AmountResponse> Balances,
     IReadOnlyList<ReviewCardMoneyResponse> CardMoney,
     IReadOnlyList<ReviewWalletPapersResponse> Papers,
@@ -133,6 +136,9 @@ public sealed record ReviewWalletPersonResponse(
             WalletPersonResponse.StatusOf(holder.LatestPapers, now),
             holder.FrozenByHolderAt,
             holder.FrozenByStaffAt,
+            holder.Pin?.ChosenAt,
+            holder.Pin?.BlockedAt,
+            holder.Phones.Count,
             [.. balances.Select(balance => AmountResponse.From(balance.Amount))],
             cardMoney,
             [.. holder.Papers.Select(papers => ReviewWalletPapersResponse.From(papers, now))],

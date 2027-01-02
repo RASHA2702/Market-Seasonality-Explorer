@@ -16,7 +16,11 @@ internal static partial class WalletFlows
     public const string Papers = "/v1/wallet/papers";
     public const string TopUps = "/v1/wallet/top-ups";
     public const string Pay = "/v1/sandbox/wallet/payments";
+    public const string ThePin = "/v1/wallet/pin";
+    public const string Phones = "/v1/wallet/phones";
+    public const string OnPhone = "/v1/wallet/phones/session";
     public const string Password = "monsoon in the western ghats";
+    public const string Pin = "908172";
 
     private static int _people;
 
@@ -68,6 +72,23 @@ internal static partial class WalletFlows
         using var response = await app.PostAsJsonAsync(At(Papers), new { passportNumber = passport, visaNumber = visa });
         response.EnsureSuccessStatusCode();
         return (await response.Content.ReadFromJsonAsync<WalletPersonResponse>())!;
+    }
+
+    /// <summary>They choose the PIN they pay with.</summary>
+    public static async Task ChoosePinAsync(HttpClient app, string pin = Pin)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+        using var response = await app.PutAsJsonAsync(At(ThePin), new { password = Password, pin });
+        response.EnsureSuccessStatusCode();
+    }
+
+    /// <summary>Their phone opens the wallet with the PIN alone from now on.</summary>
+    public static async Task<WalletPhoneResponse> RememberPhoneAsync(HttpClient app)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+        using var response = await app.PostAsync(At(Phones), content: null);
+        response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync<WalletPhoneResponse>())!;
     }
 
     /// <summary>Staff approve, reject or revoke the papers that the person sent last.</summary>

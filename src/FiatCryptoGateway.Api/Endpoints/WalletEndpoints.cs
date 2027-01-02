@@ -10,7 +10,8 @@ namespace FiatCryptoGateway.Api.Endpoints;
 
 /// <summary>
 /// What a person's wallet app calls: signing up and signing in, sending a passport and a visa, freezing the wallet, the wallet itself and its
-/// statement, and, in the sandbox only, paying shops that do not exist. How money gets into it is in <see cref="WalletTopUpEndpoints"/>.
+/// statement, and, in the sandbox only, paying shops that do not exist. The PIN is in <see cref="WalletPinEndpoints"/>, and how money gets into
+/// the wallet in <see cref="WalletTopUpEndpoints"/>.
 /// </summary>
 public static class WalletEndpoints
 {
@@ -83,7 +84,7 @@ public static class WalletEndpoints
         ClaimsPrincipal user, WalletService wallets, WalletCardMoney cards, TimeProvider time, CancellationToken cancellationToken) =>
         ReadAsync(user.GetWallet().WalletId, wallets, cards, time, cancellationToken);
 
-    private static async Task<WalletResponse> ReadAsync(
+    internal static async Task<WalletResponse> ReadAsync(
         Guid walletId, WalletService wallets, WalletCardMoney cards, TimeProvider time, CancellationToken cancellationToken)
     {
         // In this order: money that gets into the wallet at this very moment may then be in both, but never in neither.

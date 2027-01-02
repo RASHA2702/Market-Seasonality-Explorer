@@ -48,6 +48,17 @@ public sealed record WalletSignedInResponse(string Token, DateTimeOffset Expires
     }
 }
 
+/// <summary>The PIN that somebody would like to pay with, six digits, and their password once more.</summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record WalletPinRequest(string? Password, string? Pin);
+
+/// <summary>A phone that is remembered from now on. It has to keep <c>Secret</c>, which is shown here only.</summary>
+public sealed record WalletPhoneResponse(Guid PhoneId, string Secret);
+
+/// <summary>What opens the wallet on a phone that is remembered: the secret it keeps, and the PIN.</summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record WalletPhoneSignInRequest(string? Secret, string? Pin);
+
 /// <summary>The number of a passport, and the number of the visa in it.</summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record WalletPapersRequest(string? PassportNumber, string? VisaNumber);
@@ -60,6 +71,9 @@ public sealed record WalletPapersRequest(string? PassportNumber, string? VisaNum
 /// Of the numbers that were sent last there are only the last characters. Whose they are and until when the visa runs is there once staff have
 /// approved them: nobody learns that by typing somebody else's numbers. What was found, and why staff decided as they did, is never here.
 /// </para>
+/// <para>
+/// <c>Pin</c> is <c>NotChosen</c>, <c>Chosen</c>, or <c>Blocked</c> after too many wrong ones, until they choose another.
+/// </para>
 /// </summary>
 public sealed record WalletPersonResponse(
     string Email,
@@ -70,7 +84,8 @@ public sealed record WalletPersonResponse(
     string? Name,
     DateOnly? VisaUntil,
     DateTimeOffset? FrozenByYouAt,
-    DateTimeOffset? FrozenByUsAt)
+    DateTimeOffset? FrozenByUsAt,
+    string Pin)
 {
     public static WalletPersonResponse From(WalletHolder holder, DateTimeOffset now)
     {
@@ -86,7 +101,8 @@ public sealed record WalletPersonResponse(
             approved?.Name,
             approved?.VisaUntil,
             holder.FrozenByHolderAt,
-            holder.FrozenByStaffAt);
+            holder.FrozenByStaffAt,
+            holder.Pin switch { null => "NotChosen", { BlockedAt: not null } => "Blocked", _ => "Chosen" });
     }
 
     /// <summary>What a person is told about the papers they sent last.</summary>

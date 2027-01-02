@@ -877,6 +877,7 @@ td button { padding: 4px 10px; font-size: 13px; }
   const personActionNames = {
     SignedUp: 'Signed up', PapersSent: 'Papers sent', PapersNotAccepted: 'Papers refused at once', PapersApproved: 'Papers approved',
     PapersRejected: 'Papers rejected', ApprovalRevoked: 'Approval taken back', Frozen: 'Wallet frozen', FreezeLifted: 'Freeze lifted',
+    PinChosen: 'PIN chosen', PinBlocked: 'PIN blocked after wrong ones', PhoneRemembered: 'Phone remembered', PhoneForgotten: 'Phone forgotten',
   };
   const foundIn = (papers) => papers.findings.map((finding) => papersFindings[finding] ?? finding).join('; ');
   const sentence = (words) => words.charAt(0).toUpperCase() + words.slice(1);
@@ -1011,6 +1012,9 @@ td button { padding: 4px 10px; font-size: 13px; }
           ['In the wallet', person.balances.map((balance) => money(balance.amount, balance.asset)).join(', ')],
           ['Number of the wallet', h('code', { text: short(person.walletId) })],
           ['The app tells them', toldAboutPapers[person.personSees] ?? person.personSees],
+          ['PIN', person.pinBlockedAt ? 'Blocked since ' + when(person.pinBlockedAt) + ', after wrong ones. They choose another one with their password.'
+            : person.pinChosenAt ? 'Chosen ' + when(person.pinChosenAt) : 'None yet'],
+          ['Phones that open it with the PIN', String(person.rememberedPhones)],
           person.frozenByPersonAt ? ['Frozen by the person', 'Since ' + when(person.frozenByPersonAt) + '. Only they can lift it.'] : null,
           person.frozenByStaffAt ? ['Frozen by staff', 'Since ' + when(person.frozenByStaffAt) + '. Only staff can lift it.'] : null,
         ]),

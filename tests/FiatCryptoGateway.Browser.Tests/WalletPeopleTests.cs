@@ -141,6 +141,30 @@ public sealed class WalletPeopleTests(GatewayInChrome chrome) : IClassFixture<Ga
     });
 
     [Fact]
+    public Task Staff_SeeWhetherThePersonHasAPinThatWorks_AndOnHowManyPhones() => VisitAsync(async it =>
+    {
+        using var mei = await SignUpAsync();
+        await it.FindPersonAsync(mei.Email);
+        await it.SaysAsync(Person, "PIN None yet Phones that open it with the PIN 0");
+
+        await WalletFlows.ChoosePinAsync(mei.App);
+        var phone = await WalletFlows.RememberPhoneAsync(mei.App);
+        await it.RefreshAsync();
+        await it.SaysAsync(Person, new Regex($"PIN Chosen {Day()}, .* Phones that open it with the PIN 1"));
+
+        for (var wrong = 1; wrong <= 5; wrong++)
+        {
+            using var refused = await mei.App.PostAsJsonAsync(WalletFlows.At(WalletFlows.OnPhone), new { secret = phone.Secret, pin = "271809" });
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, refused.StatusCode);
+        }
+
+        await it.RefreshAsync();
+        await it.SaysAsync(Person, new Regex($"PIN Blocked since {Day()}, .*, after wrong ones. They choose another one with their password. Phones"));
+        await HistoryIsAsync(
+            it, "1 Signed up the person", "2 PIN chosen the person", "3 Phone remembered the person", "4 PIN blocked after wrong ones the person");
+    });
+
+    [Fact]
     public Task Staff_FreezeAWallet_AndLiftOnlyTheirOwnFreeze() => VisitAsync(async it =>
     {
         using var mei = await SignUpAsync("TEST20091");

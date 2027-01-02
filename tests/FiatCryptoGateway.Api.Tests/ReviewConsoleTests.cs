@@ -504,7 +504,11 @@ public sealed partial class ReviewConsoleTests(GatewayApiFactory factory) : ICla
             (nameof(WalletHolderActionKind.PapersRejected), "Papers rejected"),
             (nameof(WalletHolderActionKind.ApprovalRevoked), "Approval taken back"),
             (nameof(WalletHolderActionKind.Frozen), "Wallet frozen"),
-            (nameof(WalletHolderActionKind.FreezeLifted), "Freeze lifted"));
+            (nameof(WalletHolderActionKind.FreezeLifted), "Freeze lifted"),
+            (nameof(WalletHolderActionKind.PinChosen), "PIN chosen"),
+            (nameof(WalletHolderActionKind.PinBlocked), "PIN blocked after wrong ones"),
+            (nameof(WalletHolderActionKind.PhoneRemembered), "Phone remembered"),
+            (nameof(WalletHolderActionKind.PhoneForgotten), "Phone forgotten"));
         Assert.Equal(Enum.GetNames<WalletHolderActionKind>().Order(), Keys(Table(page, "personActionNames")));
     }
 
