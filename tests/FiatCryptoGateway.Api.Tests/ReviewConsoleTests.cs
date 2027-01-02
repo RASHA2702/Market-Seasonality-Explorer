@@ -257,8 +257,8 @@ public sealed partial class ReviewConsoleTests(GatewayApiFactory factory) : ICla
         }
 
         // The merchant's answer when there is one, and a plain "not answered" when there is not.
-        Assert.Contains("dispute.evidence ? merchantsAnswer(dispute.evidence) : h('p', { class: 'muted', text: 'The merchant has not answered.' }),", code, StringComparison.Ordinal);
-        Assert.Contains("h('summary', { text: 'The merchant’s answer, sent ' + when(evidence.submittedAt) })", code, StringComparison.Ordinal);
+        Assert.Contains("dispute.evidence ? merchantsAnswer(dispute) : h('p', { class: 'muted', text: 'The merchant has not answered.' }),", code, StringComparison.Ordinal);
+        Assert.Contains("'The merchant’s answer, sent ' + when(dispute.evidence.submittedAt),", code, StringComparison.Ordinal);
         // The history, each step with its cause in words.
         Assert.Contains("entry.sequence, entry.from ?? '', entry.to, disputeCauses[entry.cause] ?? entry.cause, when(entry.occurredAt)", code, StringComparison.Ordinal);
         Assert.Contains("disputeHistory(dispute),\n      disputeNotifications(dispute)),", code.Replace("\r\n", "\n", StringComparison.Ordinal), StringComparison.Ordinal);
@@ -290,7 +290,7 @@ public sealed partial class ReviewConsoleTests(GatewayApiFactory factory) : ICla
         var sections = page[page.IndexOf("<section class=\"card\" id=\"disputes\">", StringComparison.Ordinal)..page.IndexOf("<section class=\"card\" id=\"reconciliation\">", StringComparison.Ordinal)];
 
         // The merchant's own words go in as text: no markup in an answer, or in a name, becomes part of the page.
-        Assert.Contains("h('p', { class: 'answer', text: evidence.text })", page, StringComparison.Ordinal);
+        Assert.Contains("h('p', { class: 'answer', text: dispute.evidence.text })", page, StringComparison.Ordinal);
         Assert.Contains(".answer { margin: 8px 0 0; padding: 10px 12px; border-radius: 10px; background: var(--chip); white-space: pre-wrap; }", page, StringComparison.Ordinal);
 
         // A long word in it is broken at the edge, as everywhere on the page: the rule is on the body, and an answer keeps it.

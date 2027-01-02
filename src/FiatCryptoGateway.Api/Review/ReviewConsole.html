@@ -250,6 +250,15 @@ td button { padding: 4px 10px; font-size: 13px; }
     list.replaceChildren(...(items.length ? items.map(render) : [h('p', { class: 'empty', text: emptyText })]));
   }
 
+  // A part that somebody opens to read more. The page is drawn anew on every refresh, so what they opened or closed is kept by its key, which
+  // has to be another one for each item.
+  const leftOpen = new Map();
+  function fold(key, title, inside, open = false) {
+    const part = h('details', { open: leftOpen.get(key) ?? open },
+      h('summary', { text: title, onclick: () => leftOpen.set(key, !part.open) }), inside); // it opens or closes right after the click
+    return part;
+  }
+
   // An input with what it is for above it.
   function field(label, input) {
     input.id = 'field-' + Math.random().toString(36).slice(2);
@@ -291,7 +300,7 @@ td button { padding: 4px 10px; font-size: 13px; }
   // The full record of an order or of a payment in crypto, loaded when opened.
   function history(item) {
     const body = h('div', null, h('p', { class: 'muted', text: 'Loading…' }));
-    const details = h('details', null, h('summary', { text: 'Screening, history and decisions' }), body);
+    const details = fold(item.base, 'Screening, history and decisions', body);
     details.addEventListener('toggle', async () => {
       if (!details.open || details.dataset.loaded) { return; }
       details.dataset.loaded = 'yes';
@@ -491,18 +500,17 @@ td button { padding: 4px 10px; font-size: 13px; }
   const whoseDispute = (item) => item.merchant + (item.merchantName === item.merchant ? '' : ' (' + item.merchantName + ')');
 
   // The merchant's own words go in as text, never as HTML.
-  const merchantsAnswer = (evidence) => h('details', null,
-    h('summary', { text: 'The merchant’s answer, sent ' + when(evidence.submittedAt) }),
-    h('p', { class: 'answer', text: evidence.text }));
+  const merchantsAnswer = (dispute) => fold(dispute.disputeId + ' answer', 'The merchant’s answer, sent ' + when(dispute.evidence.submittedAt),
+    h('p', { class: 'answer', text: dispute.evidence.text }));
 
-  const disputeHistory = (dispute) => h('details', null, h('summary', { text: 'History' }),
+  const disputeHistory = (dispute) => fold(dispute.disputeId + ' history', 'History',
     table(['#', 'From', 'To', 'Why', 'At'], dispute.events.map((entry) => [
       entry.sequence, entry.from ?? '', entry.to, disputeCauses[entry.cause] ?? entry.cause, when(entry.occurredAt)])));
 
   // What was sent to the merchant about one dispute, loaded when opened: a merchant who was never told cannot answer in time.
   function disputeNotifications(dispute) {
     const body = h('div', null, h('p', { class: 'muted', text: 'Loading…' }));
-    const details = h('details', null, h('summary', { text: 'Notifications to the merchant' }), body);
+    const details = fold(dispute.disputeId + ' notifications', 'Notifications to the merchant', body);
     details.addEventListener('toggle', async () => {
       if (!details.open || details.dataset.loaded) { return; }
       details.dataset.loaded = 'yes';
@@ -551,7 +559,7 @@ td button { padding: 4px 10px; font-size: 13px; }
         ['Order', h('code', { text: dispute.orderId })],
         ['Dispute', h('code', { text: dispute.disputeId })],
       ]),
-      dispute.evidence ? merchantsAnswer(dispute.evidence) : h('p', { class: 'muted', text: 'The merchant has not answered.' }),
+      dispute.evidence ? merchantsAnswer(dispute) : h('p', { class: 'muted', text: 'The merchant has not answered.' }),
       disputeHistory(dispute),
       disputeNotifications(dispute)),
       'No card disputes are going.');
@@ -825,10 +833,10 @@ td button { padding: 4px 10px; font-size: 13px; }
           h('div', { class: 'decisions' }, decision('Revoke', base + '/keys/' + key.keyId + '/revoke', {
             quiet: true, danger: true, note: 'Whatever uses this key stops working at once, and the key cannot be brought back. Only the merchant can make a new one.' }))))
           : [h('p', { class: 'empty', text: 'None in use. Only the merchant can make one.' })]),
-        revoked.length ? h('details', null, h('summary', { text: 'Revoked keys (' + revoked.length + ')' }),
+        revoked.length ? fold(base + ' revoked keys', 'Revoked keys (' + revoked.length + ')',
           table(['Key', 'Made', 'Last used', 'Revoked', 'By'], revoked.map((key) => [
             [key.label ? key.label + ' ' : '', ending(key)], when(key.createdAt), when(key.lastUsedAt), when(key.revokedAt), by(key.revokedBy)]))) : null,
-        h('details', null, h('summary', { text: 'History (' + merchant.history.length + ')' }),
+        fold(base + ' history', 'History (' + merchant.history.length + ')',
           table(['#', 'What', 'By', 'Reason', 'Details', 'At'], merchant.history.map((action) => [
             action.sequence, merchantActionNames[action.action] ?? action.action, by(action.actor), action.reason ?? '', action.detail ?? '', when(action.occurredAt)]))),
       ] : []),
@@ -936,17 +944,17 @@ td button { padding: 4px 10px; font-size: 13px; }
       'No card money is on its way.');
   }
 
-  // What somebody did with cards lately, the last first. It is open while money is on its way.
+  // What somebody did with cards lately, the last first. It is open while money is on its way, unless staff closed it.
   function cardMoneyOf(person) {
     if (!person.cardMoney.length) { return ''; }
-    return h('details', { open: person.cardMoney.some((item) => item.waitingMinutes !== null) },
-      h('summary', { text: 'Money by card (' + person.cardMoney.length + ')' }),
+    return fold(personPath(person.walletId) + ' cards', 'Money by card (' + person.cardMoney.length + ')',
       table(['Asked', 'What', 'Amount', 'On the card', 'Card', 'Where it stands', 'Card network’s reference'], person.cardMoney.map((item) => [
         when(item.askedAt), item.kind === 'SendBack' ? 'Sending back' : 'Adding money', amountOf(item.amount),
         [amountOf(item.onCard), h('p', { class: 'help', text: 'At ' + item.rate + (item.fee ? ', with a fee of ' + amountOf(item.fee) + ' and GST of ' + amountOf(item.tax) : '') })],
         cardOf(item),
         [cardMoneyStanding(item), item.waitingMinutes === null ? null : [' ', h('span', { class: 'badge' + (item.overdue ? ' warn' : ''), text: waited(item.waitingMinutes) })], toldAboutCard(item)],
-        item.reference ? h('code', { text: item.reference }) : '–'])));
+        item.reference ? h('code', { text: item.reference }) : '–'])),
+      person.cardMoney.some((item) => item.waitingMinutes !== null));
   }
 
   async function showPerson(walletId) {
@@ -1013,9 +1021,9 @@ td button { padding: 4px 10px; font-size: 13px; }
             danger: true, note: 'No money goes in or out, and whoever is signed in to the wallet is signed out. The person sees that staff froze it, and not why. Only staff can lift it.' }))),
       h('h3', { text: 'Passport and visa' }),
       papers ? papersItem(papers, base) : h('p', { class: 'empty', text: 'None sent yet. The person sends them in the app.' }),
-      earlier.length ? h('details', null, h('summary', { text: 'Earlier ones (' + earlier.length + ')' }), earlier.map((older) => papersItem(older, base))) : '',
+      earlier.length ? fold(base + ' earlier', 'Earlier ones (' + earlier.length + ')', earlier.map((older) => papersItem(older, base))) : '',
       cardMoneyOf(person),
-      h('details', null, h('summary', { text: 'History (' + person.history.length + ')' }),
+      fold(base + ' history', 'History (' + person.history.length + ')',
         table(['#', 'What', 'By', 'Reason', 'At'], person.history.map((action) => [
           action.sequence, personActionNames[action.action] ?? action.action, action.reviewer ?? 'the person', action.reason ?? '', when(action.occurredAt)]))));
   }
@@ -1233,6 +1241,7 @@ td button { padding: 4px 10px; font-size: 13px; }
   function signedOut(message) {
     byId('who').textContent = '';
     byId('sign-in-notice').hidden = true;
+    leftOpen.clear();
     for (const id of ['held-list', 'wallet-list', 'destination-list', 'payout-list', 'frozen-list', 'dispute-list', 'ended-dispute-list', 'refund-list', 'bank-credit-list', 'bank-returned-list', 'owing-list', 'reconciliation-list', 'failed-list', 'open-list', 'backup-summary', 'backup-list', 'alert-summary', 'email-list', 'merchant-list', 'merchant-link', 'merchant-account', 'people-waiting', 'people-latest', 'person', 'card-money-list']) { byId(id).replaceChildren(); }
     shownMerchant = null;
     byId('merchant-error').hidden = true;

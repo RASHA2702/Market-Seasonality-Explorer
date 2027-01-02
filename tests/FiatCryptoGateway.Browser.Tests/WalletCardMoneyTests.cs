@@ -45,6 +45,10 @@ public sealed class WalletCardMoneyTests(GatewayInChrome chrome) : IClassFixture
                     + $"Waiting since {since} Card network’s reference card_{adding.TopUpId:N} Show the person");
             await it.CountsAsync($"{OnItsWay} .overdue", 0);
 
+            await it.ChangeNextAnswerAsync("/v1/review/wallets/card-money", list => list[0]!["status"] = "Taken"); // as if the card had paid by now
+            await it.RefreshAsync();
+            await it.SaysAsync($"{OnItsWay} .badge.wait", "Taken, but not in the wallet yet");
+
             chrome.Time.Advance(TimeSpan.FromMinutes(29));
             await it.RefreshAsync();
             await it.SaysAsync(OnItsWay, "29 minutes");
@@ -147,6 +151,49 @@ public sealed class WalletCardMoneyTests(GatewayInChrome chrome) : IClassFixture
             $"{first} Adding money ₹1,000.00 $12.21 At 83.8983, with a fee of ₹20.00 and GST of ₹3.60 Visa ····3178 (GB) Nothing was taken "
                 + $"The app told them: “There is not enough money on this card. Nothing was taken from your card.” card_{refused.TopUpId:N}",
             rows);
+    });
+
+    [Fact]
+    public Task WhatStaffOpenOrClose_StaysSo_WhenThePageIsDrawnAnew() => VisitAsync(async it =>
+    {
+        const string Open = $"{Person} details[open] > summary";
+        using var maya = await OpenAsync();
+        await WalletFlows.AddByCardAsync(maya.App, British, "GBP", "5000");
+        await it.FindPersonAsync(maya.Email);
+        await it.At($"{ByCard} > summary").ClickAsync();
+        await it.At($"{Person} summary", "History").PressAsync("Enter");
+        await it.RefreshAsync();
+        Assert.Equal(["Money by card (1)", "History (3)"], await it.TextsAsync(Open));
+
+        // Nobody has opened anything of somebody else yet. Money on its way is open by itself, and can be closed all the same.
+        using var noah = await OpenAsync();
+        var network = chrome.Host.CardNetworkOf();
+        network.Fail(nameof(IPaymentRail.CaptureAsync));
+        try
+        {
+            await WalletFlows.GiveCardAsync(noah.App, British, "GBP", "5000");
+            await it.FindPersonAsync(noah.Email);
+            Assert.Equal(["Money by card (1)"], await it.TextsAsync(Open));
+            await it.At($"{ByCard} > summary").ClickAsync();
+            await it.RefreshAsync();
+            await it.SaysAsync(Person, noah.Email);
+            Assert.Empty(await it.TextsAsync(Open));
+        }
+        finally
+        {
+            network.Mend(nameof(IPaymentRail.CaptureAsync));
+            await chrome.Host.Services.GetRequiredService<TopUpService>().SweepAsync(CancellationToken.None);
+        }
+
+        await it.FindPersonAsync(maya.Email);
+        Assert.Equal(["Money by card (1)", "History (3)"], await it.TextsAsync(Open));
+        await it.At($"{Person} summary", "History").ClickAsync();
+        await it.RefreshAsync();
+        Assert.Equal(["Money by card (1)"], await it.TextsAsync(Open));
+        await it.At("#sign-out").ClickAsync();
+        await it.SignInAsync();
+        await it.FindPersonAsync(maya.Email);
+        Assert.Empty(await it.TextsAsync(Open)); // whoever signs in next starts with everything closed
     });
 
     [Fact]

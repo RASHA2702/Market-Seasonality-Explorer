@@ -107,6 +107,8 @@ public sealed class WalletPeopleTests(GatewayInChrome chrome) : IClassFixture<Ga
         await it.SaysAsync(Person, new Regex("Mei Testperson Waiting for a decision Passport XXXX0061"));
         await it.At($"{Person} summary", "Earlier ones (1)").ClickAsync();
         await it.SaysAsync($"{Person} details .item", new Regex("Mei Testperson Rejected Passport XXXX0047"));
+        await it.RefreshAsync();
+        Assert.Equal(["Earlier ones (1)"], await it.TextsAsync($"{Person} details[open] > summary"));
     });
 
     [Fact]
