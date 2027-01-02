@@ -14,11 +14,11 @@ void main() {
 
   const fields = ['Card number', 'Expiry date', 'Security code'];
 
-  /// Maya has said that she wants to add ₹5,000 with a card in dollars.
-  Future<void> goThere(WidgetTester tester, {Size size = phone, double textScale = 1}) async {
+  /// Maya has said that she wants to add ₹5,000, with a card in dollars if nothing else is said.
+  Future<void> goThere(WidgetTester tester, {Size size = phone, double textScale = 1, String currency = 'US dollars'}) async {
     await show(tester, size: size, textScale: textScale);
     await open(tester);
-    await askWhatItCosts(tester, '5000');
+    await askWhatItCosts(tester, '5000', currency: currency);
     gateway.asked.clear();
   }
 
@@ -42,7 +42,7 @@ void main() {
 
   testWidgets('What is typed stands as it does on a card', (tester) async {
     await goThere(tester);
-    await enterCard(tester, american, expiry: '429', securityCode: '12345');
+    await enterCard(tester, american, expiry: '429', securityCode: '1a2345');
 
     expect([for (final field in fields) typed(tester, field)], ['4000 0084 0000 0001', '04/29', '1234']);
   });
@@ -110,8 +110,20 @@ void main() {
     expect(said(), [0, 0, 0]);
   });
 
+  for (final (label, wrong) in const [('Card number', '4242'), ('Expiry date', '1329'), ('Security code', '12')]) {
+    testWidgets('A card with nothing wrong but its ${label.toLowerCase()} is not sent either', (tester) async {
+      await goThere(tester);
+      await enterCard(tester, american);
+      await type(tester, label, wrong);
+      await tap(tester, 'Pay USD 61.01');
+
+      expect(gateway.asked, isEmpty);
+    });
+  }
+
   testWidgets('A test card is a tap away, and the button to pay with it comes into sight', (tester) async {
-    await goThere(tester);
+    await goThere(tester, size: smallPhone);
+    expect(find.text('4000 0084 0000 0001'), findsOneWidget, reason: 'as it stands on a card');
     for (final (choose, number) in [
       ('Fill in a test card', '4000 0082 6000 0000'),
       ('From Germany: the bank asks for a code, then approves', '4000 0027 6000 3184'),
@@ -119,11 +131,32 @@ void main() {
       await tap(tester, choose);
       expect([for (final field in fields) typed(tester, field)], [number, '12/29', '123']);
       final button = tester.getRect(find.widgetWithText(FilledButton, 'Pay USD 61.01'));
-      expect([button.top, phone.height - button.bottom], [greaterThan(0), greaterThan(0)], reason: choose);
+      expect([button.top, smallPhone.height - button.bottom], [greaterThan(0), greaterThan(0)], reason: choose);
     }
 
     await tap(tester, 'Pay USD 61.01');
     expect(find.text('Your bank wants a code'), findsOneWidget);
+  });
+
+  testWidgets('As long as the cards to try could not be read, there is none to fill in', (tester) async {
+    await goThere(tester);
+    await enterCard(tester, german);
+    await tap(tester, 'Pay USD 61.01');
+    await tap(tester, 'Back to my wallet');
+    await tap(tester, 'Sign out');
+    final sent = await gateway.model.signIn(gateway.maya.email, gateway.maya.password);
+    gateway.answersLeft = 1;
+    await gateway.model.enterCode(sent, gateway.code);
+    await tester.pumpAndSettle();
+    gateway
+      ..answersLeft = null
+      ..offline = false;
+    await tap(tester, 'Enter the code');
+    await tap(tester, 'Use another card');
+
+    expect(find.text('Your card pays'), findsOneWidget);
+    expect([find.text('Our fee').evaluate().length, find.text('Tax on the fee').evaluate().length], [1, 1], reason: 'without a percentage');
+    expect(usable(tester, 'Fill in a test card'), isFalse);
   });
 
   testWidgets('The date and the code stand beside each other if there is room, and below each other if there is none', (tester) async {
@@ -186,6 +219,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('₹5,000.00'), findsOneWidget);
     handle.dispose();
+  });
+
+  testWidgets('Whoever goes back without paying has asked nothing more of the gateway', (tester) async {
+    await goThere(tester);
+    await tap(tester, 'Back');
+
+    expect(find.text('See what it costs'), findsOneWidget);
+    expect(gateway.asked, isEmpty);
   });
 
   testWidgets('Whoever leaves after a refusal is at their wallet at once', (tester) async {
@@ -252,14 +293,15 @@ void main() {
     expect(find.text('₹5,000.00'), findsOneWidget);
   });
 
-  testWidgets('A price that somebody replaced elsewhere is asked for again as well', (tester) async {
-    await goThere(tester);
-    await enterCard(tester, american);
+  testWidgets('A price that somebody replaced elsewhere is asked for again as well, for the same amount and currency', (tester) async {
+    await goThere(tester, currency: 'British pounds');
+    await enterCard(tester, british);
     final offers = gateway.maya.topUps..clear();
-    await tap(tester, 'Pay USD 61.01');
+    await tap(tester, 'Pay GBP 48.04');
 
     expect(find.textContaining('Here is the new one.'), findsOneWidget);
     expect(offers, hasLength(1));
+    expect(jsonOf(gateway.asksFor('POST', '/v1/wallet/top-ups').single), {'amount': '5000.00', 'currency': 'GBP'});
   });
 
   testWidgets('If the answer is lost, the same card can only be sent again, and pays once', (tester) async {
@@ -274,6 +316,7 @@ void main() {
     expect(usable(tester, 'Fill in a test card'), isFalse);
     await tester.tap(find.text('From Australia: approved at once'), warnIfMissed: false);
     await tester.pumpAndSettle();
+    expect(typed(tester, 'Card number'), '4000 0084 0000 0001');
     await tap(tester, 'Try again');
 
     expect(find.text('Added ₹5,000.00.'), findsOneWidget);
@@ -344,6 +387,20 @@ void main() {
     expect(find.text('₹5,000.00'), findsOneWidget);
     expect(usable(tester, 'Pay a test shop'), isTrue);
     expect(find.text('Added ₹5,000.00.'), findsNothing, reason: 'they see it');
+  });
+
+  testWidgets('An answer that comes while they are leaving opens nothing over their wallet', (tester) async {
+    await goThere(tester);
+    await enterCard(tester, german);
+    final held = gateway.holdNextAnswer = Completer<void>();
+    await tap(tester, 'Pay USD 61.01');
+    await tester.tap(find.text('Back to my wallet'));
+    await tester.pump(); // the page is on its way out, and not gone yet
+    held.complete();
+    await tester.pumpAndSettle();
+
+    expect(find.text('Code from your bank'), findsNothing);
+    expect(find.text('Enter the code'), findsOneWidget, reason: 'they go on from there when they want to');
   });
 
   testWidgets('Whoever leaves without an answer sees what became of it', (tester) async {

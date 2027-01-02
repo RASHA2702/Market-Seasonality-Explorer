@@ -102,8 +102,11 @@ void main() {
 
     await model.refresh();
     expect(state(), '₹480.00 #2 #1 new #2');
+    gateway.moveElsewhere(10000);
+    await model.refresh();
+    expect(state(), '₹580.00 #3 #2 #1 new #2', reason: 'the third was not done from here');
     await model.pay(tea());
-    expect(state(), '₹460.00 #3 #2 #1 new #3');
+    expect(state(), '₹560.00 #4 #3 #2 #1 new #4');
   });
 
   test('A refusal goes to who asked, and changes nothing', () async {

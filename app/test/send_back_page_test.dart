@@ -190,9 +190,28 @@ void main() {
     expect(find.text('USD 57.67'), findsOneWidget);
     expect(find.text('This holds until 21:36.'), findsOneWidget);
     expect(gateway.maya.balance.toGateway(), '5000.00');
+    final held = gateway.holdNextAnswer = Completer<void>();
     await tap(tester, 'Send ₹5,000.00 back');
+    expect(readOut(), isEmpty, reason: 'they have agreed to what it is now');
+    held.complete();
+    await tester.pumpAndSettle();
     expect(find.text('Sent ₹5,000.00 back.'), findsOneWidget);
     handle.dispose();
+  });
+
+  testWidgets('If the first try did not arrive and the rate no longer holds then, it is clear that nothing was sent', (tester) async {
+    await goThere(tester);
+    gateway.offline = true;
+    await tap(tester, 'Send ₹5,000.00 back');
+    expect(find.textContaining('it cannot be sent twice'), findsOneWidget);
+    gateway
+      ..offline = false
+      ..now = gateway.now.add(const Duration(minutes: 11));
+    await tap(tester, 'Try again');
+
+    expect(find.text('That could not be sent any more. This is what your cards get now.'), findsOneWidget);
+    expect(find.textContaining('it cannot be sent twice'), findsNothing);
+    expect(usable(tester, 'Send ₹5,000.00 back'), isTrue);
   });
 
   testWidgets('Whoever uses the keyboard is at no button for an offer they have not seen', (tester) async {
@@ -222,6 +241,9 @@ void main() {
     await tap(tester, 'Send ₹5,000.00 back');
 
     expect(find.text('That could not be sent any more. This is what your cards get now.'), findsOneWidget);
+    await tap(tester, 'Back');
+    expect([find.text('₹4,000.00').evaluate().length, find.text('Meera’s Thali House').evaluate().length], [1, 1]);
+    await tap(tester, 'Send back what is left');
     await tap(tester, 'Send ₹4,000.00 back');
     expect(find.text('Sent ₹4,000.00 back.'), findsOneWidget);
   });
@@ -291,6 +313,19 @@ void main() {
     await tap(tester, 'Send ₹5,000.00 back');
     await tap(tester, 'Back');
     expect(usable(tester, 'Checking your wallet…'), isFalse);
+    held.complete();
+    await tester.pumpAndSettle();
+
+    expect(find.text('₹0.00'), findsOneWidget);
+    expect(find.text('Sent ₹5,000.00 back.'), findsNothing, reason: 'they see it');
+  });
+
+  testWidgets('An answer that comes while they are leaving closes nothing else', (tester) async {
+    await goThere(tester);
+    final held = gateway.holdNextAnswer = Completer<void>();
+    await tap(tester, 'Send ₹5,000.00 back');
+    await tester.tap(find.text('Back'));
+    await tester.pump(); // the page is on its way out, and not gone yet
     held.complete();
     await tester.pumpAndSettle();
 

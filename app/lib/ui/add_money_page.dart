@@ -121,7 +121,7 @@ class _AddMoneyPageState extends State<AddMoneyPage> {
         style: text.titleLarge?.copyWith(fontFeatures: evenDigits),
         decoration: InputDecoration(
           labelText: 'Amount',
-          prefixText: _terms.leastAtOnce.asset == Money.rupee ? '₹ ' : '${_terms.leastAtOnce.asset} ',
+          prefixText: '${_terms.leastAtOnce.sign} ',
           errorText: _wrongAmount,
           helperText: sayRange(_terms),
         ),
@@ -155,7 +155,7 @@ class _AddMoneyPageState extends State<AddMoneyPage> {
   Widget _currencies(TextTheme text) => RadioGroup<String>(
     groupValue: _currency,
     onChanged: (currency) {
-      if (currency != null && !_asking) {
+      if (currency != null) {
         setState(() => _currency = currency);
       }
     },

@@ -162,7 +162,7 @@ class _PaySheetState extends State<PaySheet> {
                     style: text.titleLarge?.copyWith(fontFeatures: evenDigits),
                     decoration: InputDecoration(
                       labelText: 'Amount',
-                      prefixText: wallet.balance.asset == Money.rupee ? '₹ ' : '${wallet.balance.asset} ',
+                      prefixText: '${wallet.balance.sign} ',
                       errorText: _wrong,
                       helperText: 'You have ${wallet.balance}.',
                     ),

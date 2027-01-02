@@ -31,6 +31,10 @@ void main() {
     expect('${Money.fromGateway('JPY', '1500')}', 'JPY 1,500');
   });
 
+  test('Rupees have a sign, and other currencies their name', () {
+    expect([rupees('5.00').sign, Money.fromGateway('JPY', '5').sign], ['₹', 'JPY']);
+  });
+
   test('Whole amounts can be said without the paise', () {
     expect(rupees('500.00').short, '₹500');
     expect(rupees('500.50').short, '₹500.50');

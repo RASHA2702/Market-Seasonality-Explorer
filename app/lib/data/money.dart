@@ -58,6 +58,9 @@ final class Money implements Comparable<Money> {
   @override
   String toString() => asset == rupee ? '₹${_fixed(_group('$_wholePart', 2))}' : '$asset ${_fixed(_group('$_wholePart', 3))}';
 
+  /// What stands in front of the field where somebody types an amount: the sign of the currency, or its name if this app has none for it.
+  String get sign => asset == rupee ? '₹' : asset;
+
   /// Without the paise if there are none: `₹500` rather than `₹500.00`.
   String get short => decimals > 0 && units % _unit == 0 ? '$this'.substring(0, '$this'.length - decimals - 1) : '$this';
 

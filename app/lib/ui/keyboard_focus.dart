@@ -69,8 +69,8 @@ class _KeyboardFocusState extends State<KeyboardFocus> {
 
   void _changed() {
     final left = _left!;
-    if (left.canRequestFocus && FocusManager.instance.primaryFocus == left.enclosingScope) {
-      left.requestFocus();
+    if (FocusManager.instance.primaryFocus == left.enclosingScope) {
+      left.requestFocus(); // which does nothing as long as it is grey
     }
   }
 

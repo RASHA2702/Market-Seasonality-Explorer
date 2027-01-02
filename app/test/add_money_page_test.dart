@@ -51,7 +51,7 @@ void main() {
     expect(gateway.maya.balance.isZero, isTrue);
   });
 
-  testWidgets('Whoever goes back from the price finds what they had entered', (tester) async {
+  testWidgets('Whoever goes back from the price finds what they had entered, and can ask again', (tester) async {
     await goThere(tester);
     await type(tester, 'Amount', '1500');
     await tap(tester, 'Euros');
@@ -60,6 +60,9 @@ void main() {
 
     expect(typed(tester, 'Amount'), '1500');
     expect(chosen(tester), 'EUR');
+    await tap(tester, 'See what it costs');
+    expect(find.text('Your card pays'), findsOneWidget);
+    await tap(tester, 'Back');
     await tap(tester, 'Back');
     expect(find.text('Nothing in it yet'), findsOneWidget);
   });
@@ -152,16 +155,23 @@ void main() {
     expect(gateway.asked, hasLength(1));
   });
 
-  testWidgets('Two quick presses ask once', (tester) async {
-    await goThere(tester);
-    await type(tester, 'Amount', '5000');
+  for (final (answer, slow) in const [('at once', false), ('after a while', true)]) {
+    testWidgets('Two quick presses ask once, also if the answer comes $answer', (tester) async {
+      await goThere(tester);
+      await type(tester, 'Amount', '5000');
+      final held = Completer<void>();
+      gateway.holdNextAnswer = slow ? held : null;
 
-    await tester.tap(find.text('See what it costs'));
-    await tester.tap(find.text('See what it costs')); // before the button can show that it was pressed
-    await tester.pumpAndSettle();
+      await tester.tap(find.text('See what it costs'));
+      await tester.tap(find.text('See what it costs')); // before the button can show that it was pressed
+      await tester.pumpAndSettle();
+      held.complete();
+      await tester.pumpAndSettle();
 
-    expect(gateway.asksFor('POST', '/v1/wallet/top-ups'), hasLength(1));
-  });
+      expect(gateway.asksFor('POST', '/v1/wallet/top-ups'), hasLength(1));
+      expect(find.text('USD 61.01'), findsOneWidget);
+    });
+  }
 
   testWidgets('If the gateway knows more than was read here, it is said what still fits', (tester) async {
     await goThere(tester);
@@ -170,10 +180,21 @@ void main() {
     await tap(tester, 'See what it costs');
 
     expect(find.text('This wallet may hold ₹2,00,000.00. Enter ₹3,000.00 or less.'), findsOneWidget);
+    expect(find.textContaining('That is more than you can add now.'), findsNothing, reason: 'it is said beside the amount already');
     await type(tester, 'Amount', '3000');
     expect(find.text('From ₹500 to ₹3,000.'), findsOneWidget);
     await tap(tester, 'See what it costs');
     expect(find.text('USD 36.61'), findsOneWidget);
+  });
+
+  testWidgets('If the wallet is full meanwhile, there is nothing to enter any more, and it says so', (tester) async {
+    await goThere(tester);
+    await type(tester, 'Amount', '5000');
+    gateway.moveElsewhere(20000000);
+    await tap(tester, 'See what it costs');
+
+    expect(find.text('This wallet is full. It may hold ₹2,00,000.00.'), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
   });
 
   for (final (what, fail, said) in <(String, void Function(), String)>[
@@ -184,7 +205,7 @@ void main() {
       'There is no exchange rate just now. Try again in a few minutes.',
     ),
   ]) {
-    testWidgets('If $what, that is said and it can be tried again', (tester) async {
+    testWidgets('If $what, that is said after one try, and it can be tried again', (tester) async {
       final handle = tester.ensureSemantics();
       await goThere(tester);
       await type(tester, 'Amount', '5000');
@@ -192,8 +213,13 @@ void main() {
       await tap(tester, 'See what it costs');
 
       expect(readOut(), [said]);
+      expect(gateway.asked, hasLength(1));
       gateway.offline = false;
+      final held = gateway.holdNextAnswer = Completer<void>();
       await tap(tester, 'See what it costs');
+      expect(find.text(said), findsNothing, reason: 'that was about the try before');
+      held.complete();
+      await tester.pumpAndSettle();
       expect(find.text('USD 61.01'), findsOneWidget);
       handle.dispose();
     });

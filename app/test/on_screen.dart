@@ -78,9 +78,13 @@ String? atTheKeyboard(WidgetTester tester) {
 
 /// Goes on with the Tab key until the keyboard is at this button.
 Future<void> tabTo(WidgetTester tester, String label) async {
-  do {
+  for (var i = 0; i < 40; i++) {
     await press(tester, LogicalKeyboardKey.tab);
-  } while (atTheKeyboard(tester) != label);
+    if (atTheKeyboard(tester) == label) {
+      return;
+    }
+  }
+  fail('The Tab key does not get to “$label”.');
 }
 
 /// Enters an amount where one is asked for, and presses the key for done.

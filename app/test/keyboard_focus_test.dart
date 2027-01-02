@@ -76,6 +76,19 @@ void main() {
     expect(atTheKeyboard(tester), 'Three');
   });
 
+  testWidgets('That is so as well if they are at no button any more', (tester) async {
+    await begin(tester);
+    await tabTo(tester, 'Two');
+    await change(tester, {'Two': null});
+    await press(tester, LogicalKeyboardKey.tab);
+    primaryFocus!.unfocus(); // as a click beside a field does
+    await tester.pumpAndSettle();
+
+    await change(tester, {'Two': does('Two')});
+
+    expect(atTheKeyboard(tester), isNull);
+  });
+
   testWidgets('It is the same for the first button somebody went to', (tester) async {
     await begin(tester);
     await tabTo(tester, 'One');
@@ -137,17 +150,31 @@ void main() {
     final other = ValueNotifier<Map<String, VoidCallback?>>({'There': does('There')});
     addTearDown(other.dispose);
     final navigator = tester.state<NavigatorState>(find.byType(Navigator));
-    await tabTo(tester, 'Two');
-    await change(tester, {'Two': null});
-    navigator.push(MaterialPageRoute<void>(builder: (context) => pageOf(other))).ignore();
+    await tabTo(tester, 'One');
+    await change(tester, {'One': null});
+    navigator.push(PageRouteBuilder<void>(opaque: false, pageBuilder: (context, _, _) => pageOf(other))).ignore(); // as a sheet is
     await tester.pumpAndSettle();
 
-    await change(tester, {'Two': does('Two')});
+    await change(tester, {'One': does('One')});
 
     expect(atTheKeyboard(tester), isNull);
     await press(tester, LogicalKeyboardKey.enter);
     expect(pressed, isEmpty);
     await press(tester, LogicalKeyboardKey.tab);
     expect(atTheKeyboard(tester), 'There');
+  });
+
+  testWidgets('Once it is gone it does nothing more, and Flutter passes the keyboard to the button before', (tester) async {
+    await begin(tester);
+    await tabTo(tester, 'Two');
+    await change(tester, {'Two': null});
+    await tester.pumpWidget(MaterialApp(home: pageOf(buttons))); // the same page, and nobody watches over it
+
+    await change(tester, {'Two': does('Two')});
+    expect(atTheKeyboard(tester), isNull);
+    await tabTo(tester, 'One');
+    await tabTo(tester, 'Two');
+    await change(tester, {'Two': null});
+    expect(atTheKeyboard(tester), 'One', reason: 'if not, there is no need for the rule any more');
   });
 }

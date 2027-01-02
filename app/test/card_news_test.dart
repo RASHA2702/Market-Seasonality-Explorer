@@ -35,6 +35,7 @@ void main() {
     await tap(tester, 'Check again');
     expect(readOut(), ['Nothing has changed yet.']);
     gateway.cards.arrive(gateway.maya);
+    gateway.asked.clear();
     final held = gateway.holdNextAnswer = Completer<void>();
     await tester.tap(find.text('Check again'));
     await tester.tap(find.text('Check again')); // before the button can show that it was pressed
@@ -46,6 +47,7 @@ void main() {
 
     expect(find.text('Added ₹5,000.00.'), findsOneWidget);
     expect(find.text('+₹5,000.00'), findsOneWidget);
+    expect(gateway.asksFor('GET', '/v1/wallet/top-ups/${gateway.maya.topUps.single.id}'), hasLength(1));
     handle.dispose();
   });
 
@@ -61,6 +63,31 @@ void main() {
     await tap(tester, 'Check again');
     expect(find.text('No answer came. Check your connection, then try again.'), findsNothing);
     expect(find.text('Nothing has changed yet.'), findsOneWidget);
+  });
+
+  testWidgets('Whoever leaves without an answer sees in their wallet what became of it', (tester) async {
+    gateway.cards.slow = true;
+    await begin(tester);
+    await addWith(tester, british);
+    gateway.cards.arrive(gateway.maya);
+    gateway.loseNextAnswer = true;
+    await tap(tester, 'Check again');
+    await tap(tester, 'Back to my wallet');
+
+    expect(find.text('+₹5,000.00'), findsOneWidget);
+    expect(find.text('₹5,000.00 is on its way'), findsNothing);
+  });
+
+  testWidgets('How far it has got can be looked up although the wallet is frozen', (tester) async {
+    gateway.cards.slow = true;
+    await begin(tester);
+    await addWith(tester, british);
+    gateway.maya.frozenByUsAt = DateTime(2026, 12, 28, 21);
+    await comeBack(tester);
+
+    await tap(tester, 'Check again');
+    expect(find.text('Nothing has changed yet.'), findsOneWidget);
+    expect(usable(tester, 'Check again'), isTrue);
   });
 
   testWidgets('It is said in the wallet as well, and does not have to be waited for', (tester) async {

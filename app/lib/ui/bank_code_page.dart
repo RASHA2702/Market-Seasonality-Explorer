@@ -32,7 +32,6 @@ class BankCodePage extends StatefulWidget {
 }
 
 class _BankCodePageState extends State<BankCodePage> {
-  late TopUp _topUp = widget.topUp;
   final _code = TextEditingController();
   bool _confirming = false;
   bool _askingAnew = false;
@@ -67,7 +66,7 @@ class _BankCodePageState extends State<BankCodePage> {
     TopUp? topUp;
     String? wrong;
     try {
-      topUp = await widget.model.enterBankCode(_topUp, _code.text.trim());
+      topUp = await widget.model.enterBankCode(widget.topUp, _code.text.trim());
     } on NoAnswer {
       wrong = 'No answer came, so it is not clear yet whether your card was charged. Try again: it cannot be charged twice.';
     } on WalletProblem catch (problem) {
@@ -85,7 +84,6 @@ class _BankCodePageState extends State<BankCodePage> {
       _unsure = topUp == null;
       _wrong = wrong;
       if (topUp != null) {
-        _topUp = topUp;
         _code.clear();
         _wrongCode = 'That was not the code. You can try ${topUp.triesLeft == 1 ? 'once' : '${topUp.triesLeft} times'} more.';
       }
@@ -106,7 +104,7 @@ class _BankCodePageState extends State<BankCodePage> {
       wrong = await _findOut();
     }
     if (mounted && !_unsure) {
-      wrong = await useAnotherCard(context, widget.model, _topUp);
+      wrong = await useAnotherCard(context, widget.model, widget.topUp);
     }
     if (mounted) {
       setState(() {
@@ -120,7 +118,7 @@ class _BankCodePageState extends State<BankCodePage> {
   /// Says why if nobody knows.
   Future<String?> _findOut() async {
     try {
-      final topUp = await widget.model.lookAgain(_topUp);
+      final topUp = await widget.model.lookAgain(widget.topUp);
       if (topUp.status == TopUpStatus.awaitingCode) {
         _unsure = false;
       } else if (mounted) {
@@ -135,7 +133,7 @@ class _BankCodePageState extends State<BankCodePage> {
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    final said = sayTopUp(_topUp, until: sayTime(context, _topUp.answerBy!));
+    final said = sayTopUp(widget.topUp, until: sayTime(context, widget.topUp.answerBy!));
     return PopScope(
       onPopInvokedWithResult: (popped, _) {
         if (!popped) {

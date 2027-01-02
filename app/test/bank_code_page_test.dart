@@ -12,13 +12,19 @@ import 'pretend_gateway.dart';
 void main() {
   setUp(() => gateway = PretendGateway());
 
-  /// Maya adds ₹5,000 with a card whose bank wants a code.
-  Future<void> goThere(WidgetTester tester, {String card = german, Size size = phone}) async {
+  /// Maya adds ₹5,000 with a card whose bank wants a code. It pays in dollars if nothing else is said.
+  Future<void> goThere(
+    WidgetTester tester, {
+    String card = german,
+    Size size = phone,
+    (String, String) pays = ('US dollars', 'USD 61.01'),
+  }) async {
+    final (currency, price) = pays;
     await show(tester, size: size);
     await open(tester);
-    await askWhatItCosts(tester, '5000');
+    await askWhatItCosts(tester, '5000', currency: currency);
     await enterCard(tester, card);
-    await tap(tester, 'Pay USD 61.01');
+    await tap(tester, 'Pay $price');
     gateway.asked.clear();
   }
 
@@ -31,7 +37,7 @@ void main() {
     expect(find.text('After that, your Visa ending in 3184 can pay USD 61.01 for ₹5,000.00. The bank waits until 21:20.'), findsOneWidget);
     expect(find.text('No bank sends anything in this trial. The code is 123456.'), findsOneWidget);
 
-    await enter(tester, PretendCards.bankCode);
+    await enter(tester, ' ${PretendCards.bankCode} '); // as it may come out of a message
 
     expect(codesAsked(), [PretendCards.bankCode]);
     expect(find.text('Added ₹5,000.00.'), findsOneWidget);
@@ -116,7 +122,11 @@ void main() {
     await enter(tester, PretendCards.bankCode);
 
     expect(readOut(), ['No answer came, so it is not clear yet whether your card was charged. Try again: it cannot be charged twice.']);
+    final held = gateway.holdNextAnswer = Completer<void>();
     await tap(tester, 'Confirm');
+    expect(readOut(), isEmpty, reason: 'that was about the try before');
+    held.complete();
+    await tester.pumpAndSettle();
     expect(find.text('Added ₹5,000.00.'), findsOneWidget);
     expect(gateway.maya.balance.toGateway(), '5000.00');
     handle.dispose();
@@ -139,7 +149,13 @@ void main() {
 
     expect(find.text('₹5,000.00 was not added'), findsOneWidget);
     expect(find.text('There is not enough money on this card. Nothing was taken from your card.'), findsOneWidget);
-    await tap(tester, 'Try another card');
+    final held = gateway.holdNextAnswer = Completer<void>();
+    await tester.tap(find.text('Try another card'));
+    await tester.tap(find.text('Try another card')); // before the button can show that it was pressed
+    await tester.pumpAndSettle();
+    held.complete();
+    await tester.pumpAndSettle();
+    expect(gateway.asksFor('POST', '/v1/wallet/top-ups'), hasLength(1));
     expect(find.text('USD 61.01'), findsOneWidget);
     expect(find.text('Back to my wallet'), findsOneWidget, reason: 'the page where the amount was entered is gone');
     await enterCard(tester, american);
@@ -199,8 +215,23 @@ void main() {
     gateway.answerOnceWith = PretendGateway.refusal('PRICE_STALE', 503);
     await tap(tester, 'Use another card');
 
-    expect(find.text('There is no exchange rate just now. Try again in a few minutes.'), findsOneWidget);
+    const said = 'There is no exchange rate just now. Try again in a few minutes.';
+    expect(find.text(said), findsOneWidget);
     expect([usable(tester, 'Use another card'), usable(tester, 'Confirm')], [true, true]);
+    final held = gateway.holdNextAnswer = Completer<void>();
+    await tap(tester, 'Use another card');
+    expect(find.text(said), findsNothing, reason: 'that was about the try before');
+    held.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Your card pays'), findsOneWidget);
+  });
+
+  testWidgets('Another card pays the same amount in the same currency', (tester) async {
+    await goThere(tester, pays: ('British pounds', 'GBP 48.04'));
+    await tap(tester, 'Use another card');
+
+    expect(jsonOf(gateway.asksFor('POST', '/v1/wallet/top-ups').single), {'amount': '5000.00', 'currency': 'GBP'});
+    expect(find.text('GBP 48.04'), findsOneWidget);
   });
 
   testWidgets('If the wallet was frozen meanwhile, no other card is asked, and the wallet says why', (tester) async {
@@ -227,7 +258,9 @@ void main() {
   testWidgets('Whoever comes later finds the way to the code in their wallet, unless the bank has stopped waiting', (tester) async {
     await goThere(tester);
     await tap(tester, 'Back to my wallet');
+    expect(gateway.asked, isEmpty, reason: 'no code was sent, so there is nothing to find out');
     expect(find.text('Your bank wants a code'), findsOneWidget);
+    expect(find.textContaining('The bank waits until 21:20.'), findsOneWidget);
     await tap(tester, 'Enter the code');
     expect(find.text('Code from your bank'), findsOneWidget);
     gateway.now = gateway.now.add(const Duration(minutes: 6));

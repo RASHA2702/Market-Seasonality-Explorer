@@ -342,11 +342,22 @@ void main() {
     await tap(tester, 'Close');
 
     expect(find.byType(TextField), findsNothing);
-    expect([usable(tester, 'Checking your wallet…'), usable(tester, 'Add money')], [false, false]);
+    const others = ['Add money', 'Send back what is left'];
+    expect(
+      [
+        for (final label in const ['Checking your wallet…', ...others]) usable(tester, label),
+      ],
+      [false, false, false],
+    );
     held.complete();
     await tester.pumpAndSettle();
     expect(find.text('₹80.00'), findsOneWidget);
-    expect([usable(tester, 'Pay a test shop'), usable(tester, 'Add money')], [true, true]);
+    expect(
+      [
+        for (final label in const ['Pay a test shop', ...others]) usable(tester, label),
+      ],
+      [true, true, true],
+    );
   });
 
   testWidgets('A screen reader says it by itself when it is not clear whether it was done', (tester) async {

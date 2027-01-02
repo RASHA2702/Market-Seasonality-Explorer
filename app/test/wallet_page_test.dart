@@ -383,14 +383,22 @@ void main() {
     expect(find.text('No answer came. Check your connection, then try again.'), findsNothing);
   });
 
-  testWidgets('Coming back to the app reads the wallet again', (tester) async {
+  testWidgets('Coming back to the app reads the wallet again, and nobody has to wait for that', (tester) async {
     await show(tester);
     await open(tester);
+    await add(tester, 100);
     gateway.moveElsewhere(12300);
 
+    final held = gateway.holdNextAnswer = Completer<void>();
     await comeBack(tester);
+    expect(find.text('₹100.00'), findsOneWidget);
+    for (final label in ['Pay a test shop', 'Add money', 'Send back what is left']) {
+      expect(usable(tester, label), isTrue, reason: label);
+    }
+    held.complete();
+    await tester.pumpAndSettle();
 
-    expect(find.text('₹123.00'), findsOneWidget);
+    expect(find.text('₹223.00'), findsOneWidget);
   });
 
   testWidgets('Pulling the page down reads the wallet again, however little there is on it', (tester) async {
@@ -488,7 +496,7 @@ void main() {
     await tap(tester, 'Pay a test shop');
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.tap(find.text('Pay ₹20.00'));
-    while (find.text('−₹20.00').evaluate().isEmpty) {
+    for (var i = 0; i < 50 && find.text('−₹20.00').evaluate().isEmpty; i++) {
       await tester.pump(const Duration(milliseconds: 20));
     }
     expect([mark('−₹20.00'), mark('+₹100.00')], [greaterThan(0.3), isNull], reason: 'only what was just done');
@@ -516,6 +524,43 @@ void main() {
     expect(reached, [...field, 'Licences']);
   });
 
+  testWidgets('That is so as well when the second half was scrolled down', (tester) async {
+    await show(tester, size: computer);
+    await open(tester);
+    await askWhatItCosts(tester, '5000');
+    await enterCard(tester, german);
+    await tap(tester, 'Pay USD 61.01');
+    await tap(tester, 'Back to my wallet');
+    for (var i = 0; i < 20; i++) {
+      gateway.moveElsewhere(100);
+    }
+    await comeBack(tester);
+    await tester.ensureVisible(find.text('Licences'));
+    await tester.pumpAndSettle();
+    expect(tester.getBottomLeft(find.text('Enter the code')).dy, lessThan(0));
+
+    final reached = <String?>[];
+    for (var i = 0; i < 7; i++) {
+      await press(tester, LogicalKeyboardKey.tab);
+      reached.add(atTheKeyboard(tester));
+    }
+    const field = ['Pay a test shop', 'Add money', 'Send back what is left', 'Freeze this wallet', 'Sign out'];
+    expect(reached, [...field, 'Enter the code', 'Licences']);
+  });
+
+  testWidgets('Whoever pays all there is with the keyboard is not at “Add money” afterwards', (tester) async {
+    await show(tester, size: computer);
+    await open(tester);
+    await add(tester, 20);
+    await tabTo(tester, 'Pay a test shop');
+    await press(tester, LogicalKeyboardKey.enter);
+    await tabTo(tester, 'Pay ₹20.00');
+    await press(tester, LogicalKeyboardKey.enter);
+
+    expect([find.text('₹0.00').evaluate().length, find.text('Add money').evaluate().length], [1, 1]);
+    expect(atTheKeyboard(tester), isNull, reason: 'the button that led to the payment is gone');
+  });
+
   testWidgets('Only whoever uses the keyboard is shown where it is', (tester) async {
     bool ringed(String label) {
       final button = tester.widget<ButtonStyleButton>(find.ancestor(of: find.text(label), matching: find.bySubtype<ButtonStyleButton>()));
@@ -538,9 +583,8 @@ void main() {
     expect(await tester.sendKeyEvent(LogicalKeyboardKey.f5), isFalse, reason: 'a key the app has no use for is left to the browser');
 
     for (final (button, back) in [('Pay a test shop', 'Close'), ('Add money', 'Back'), ('Send back what is left', 'Back')]) {
-      while (!ringed(button)) {
-        await press(tester, LogicalKeyboardKey.tab);
-      }
+      await tabTo(tester, button);
+      expect(ringed(button), isTrue);
       await press(tester, LogicalKeyboardKey.enter);
       await tester.tap(find.text(back), kind: PointerDeviceKind.mouse);
       await tester.pumpAndSettle();
