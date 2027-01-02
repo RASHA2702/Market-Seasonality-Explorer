@@ -211,8 +211,9 @@ BEGIN
         ('a card that pays', '{"returned": -58.41}', not_worth),
         ('no market', '{"market_rate": 0}', 'send_back_market_rate_check'),
         ('more than the market gives', '{"market_rate": 85.5934}', 'ck_send_back_rate'),
-        ('a cent more than it is worth', '{"returned": 58.42}', not_worth),
+        ('a cent more than it is worth', '{"returned": 58.42}', 'WA011 sending back e0450000-0000-0000-0003-000000000001: 58.42'),
         ('a cent less than it is worth', '{"returned": 58.40}', not_worth),
+        ('a cent less when nothing has to be rounded', '{"market_rate": 100, "rate": 100, "returned": 49.99}', not_worth),
         ('nothing out of the wallet', '{"amount": 0}', not_worth),
         ('a paisa less than the card gets', '{"amount": 85.58, "returned": 1}', not_worth),
         ('half a paisa', '{"amount": 4999.995}', 'WA011 sending back e0450000-0000-0000-0003-000000000001 has more decimal places'),
@@ -260,6 +261,11 @@ DECLARE
     change TEXT;
     one RECORD;
 BEGIN
+    IF (SELECT count(*) FROM pg_trigger WHERE tgname IN ('send_back_is_in_the_books', 'movement_goes_back_to_a_card') AND tginitdeferred) <> 2 THEN
+        RAISE EXCEPTION 'FAILED: a step or a movement can be saved only after its books';
+    END IF;
+    RAISE NOTICE 'ok: a step of a sending back, its movement and its books are looked at together, when the transaction ends';
+
     -- Sending back 12 stays an offer, 13 is on its way, and 14 has arrived.
     PERFORM pg_temp.offer(n, n + 10, n + 10) FROM generate_series(2, 4) AS n;
     PERFORM pg_temp.take_out(3, 13);
@@ -303,8 +309,9 @@ BEGIN
     PERFORM pg_temp.must_refuse('no movement in the end', $q$SELECT pg_temp.step(13, 'RETURNED', '{"movement_id": null}')$q$, 'ck_send_back_movement');
     RAISE NOTICE 'ok: what was offered stays as it was, is agreed to in time, and no step is saved over another';
 
-    PERFORM pg_temp.must_refuse('one that is on its way forgotten', format('DELETE FROM wallet.send_back WHERE status = %L', step), 'is kept, because somebody agreed to it')
-       FROM unnest(ARRAY['RETURNING', 'RETURNED']) AS step;
+    PERFORM pg_temp.must_refuse('one forgotten that is ' || status, format('DELETE FROM wallet.send_back WHERE send_back_id = %L', send_back_id),
+            format('WA011 sending back %s is kept, because somebody agreed to it', send_back_id))
+       FROM wallet.send_back WHERE status <> 'OFFERED';
     PERFORM pg_temp.must_refuse('all of them emptied', 'TRUNCATE wallet.send_back', 'LG003 wallet.send_back is');
     RAISE NOTICE 'ok: what somebody agreed to is kept';
 END $$;
@@ -313,10 +320,14 @@ END $$;
 
 DO $$
 BEGIN
-    -- Top-up 1 put in 5,000 rupees for 61.01 dollars. 3,000 of them go back for 40 dollars, when the rupee has risen.
-    PERFORM pg_temp.offer(1, 1, 21, '{"amount": 3000, "market_rate": 75, "rate": 75, "returned": 40}');
+    -- Top-up 1 put in 5,000 rupees for 61.01 dollars. 3,000 of them go back for 40 dollars, when the rupee has risen: half of it has arrived, and
+    -- half is on its way. Of the dollars 21.01 are left, and of the rupees 2,000, also when the rupee has fallen.
+    PERFORM pg_temp.offer(1, 1, 20, '{"amount": 1500, "market_rate": 75, "rate": 75, "returned": 20}');
+    PERFORM pg_temp.take_out(1, 20);
+    PERFORM pg_temp.give_back(20, '{"liabilities:wallet_card_money USD": 20, "assets:wallet_funds:sandbox-wallet-issuer USD": -20}');
+    PERFORM pg_temp.offer(1, 1, 21, '{"amount": 1500, "market_rate": 75, "rate": 75, "returned": 20}');
     PERFORM pg_temp.take_out(1, 21);
-    PERFORM pg_temp.offer(1, 1, 22, '{"amount": 2001, "returned": 23.37}');
+    PERFORM pg_temp.offer(1, 1, 22, '{"amount": 2001, "market_rate": 100.05, "rate": 100.05, "returned": 20}');
     PERFORM pg_temp.must_refuse('a rupee more than was put in', 'SELECT pg_temp.take_out(1, 22)', 'WA011 sending back e0450000-0000-0000-0003-000000000022: with what went back before, that is more than the card paid');
     DELETE FROM wallet.send_back WHERE status = 'OFFERED' AND wallet_id = pg_temp.wallet_id(1);
     PERFORM pg_temp.offer(1, 1, 22, '{"amount": 1576.5, "market_rate": 75, "rate": 75, "returned": 21.02}');
@@ -343,6 +354,7 @@ DECLARE
     n INTEGER := 60;
     step TEXT;
     sent CONSTANT TEXT := $q$SELECT pg_temp.move(%s, gen_random_uuid(), 'SENT_BACK', -1, %L)$q$;
+    said BOOLEAN[] := '{}';
 BEGIN
     FOR one IN SELECT * FROM (VALUES
         ('nobody has seen any papers', NULL, FALSE),
@@ -353,6 +365,7 @@ BEGIN
         ('their approval was taken back, and others wait', 'SENT APPROVED REVOKED SENT', FALSE),
         ('their approval was taken back, and others were rejected', 'SENT APPROVED REVOKED SENT REJECTED', FALSE),
         ('their approval was taken back, and others were approved', 'SENT APPROVED REVOKED SENT APPROVED', TRUE),
+        ('their visa has ended, others were approved, and that was taken back', 'SENT APPROVED REPLACED SENT APPROVED REVOKED', FALSE),
         ('their visa has ended, and others wait', 'SENT APPROVED REPLACED SENT', TRUE),
         ('their visa has ended, and others were rejected', 'SENT APPROVED REPLACED SENT REJECTED', TRUE),
         ('their visa has ended, and others say they hold a public office', 'SENT APPROVED REPLACED OFFICE', TRUE),
@@ -375,6 +388,7 @@ BEGIN
         IF wallet.money_may_go_back(pg_temp.wallet_id(n)) IS DISTINCT FROM one.may_go_back THEN
             RAISE EXCEPTION 'FAILED: % (money may go back: %)', one.what, wallet.money_may_go_back(pg_temp.wallet_id(n));
         END IF;
+        said := said || one.may_go_back;
 
         -- The movement itself is refused by that rule, or then only because there is nothing in the wallet: long after the visa, too.
         PERFORM pg_temp.must_refuse(one.what, format(sent, n, '2027-06-01T10:00:00Z'),
@@ -383,6 +397,9 @@ BEGIN
             format('WA007 wallet %s: the papers of its owner let no money move', pg_temp.wallet_id(n)));
     END LOOP;
     PERFORM pg_temp.commit_now();
+    IF (SELECT array_agg(wallet.money_may_go_back(pg_temp.wallet_id(60 + nth)) ORDER BY nth) FROM generate_series(1, n - 60) AS nth) <> said THEN
+        RAISE EXCEPTION 'FAILED: the papers of others decide whether money may go back';
+    END IF;
     RAISE NOTICE 'ok: money goes back to somebody whose papers staff approved, also after the visa, but not while that is taken back or nobody may deal with them';
 
     UPDATE wallet.holder SET frozen_by_holder_at = '2026-12-30T10:20:00Z', sign_outs = 1, row_version = 2 WHERE wallet_id = pg_temp.wallet_id(2);
@@ -424,6 +441,8 @@ BEGIN
     PERFORM pg_temp.offer(5, 16, 16, jsonb_build_object('offer_id', pg_temp.id(6, 99)));
     PERFORM pg_temp.commit_now();
     PERFORM pg_temp.commit_must_refuse('a part of what was offered', 'SELECT pg_temp.take_out(5, 15)', 'WA011 sending back e0450000-0000-0000-0003-000000000015: only a part');
+    PERFORM pg_temp.commit_must_refuse('one of two that goes to a shop', $q$SELECT pg_temp.take_out(5, 15), pg_temp.take_out(5, 16, p_kind => 'PAYMENT')$q$,
+        'WA011 sending back e0450000-0000-0000-0003-000000000016: its movement did not take');
     PERFORM pg_temp.take_out(5, 15);
     PERFORM pg_temp.take_out(5, 16);
     PERFORM pg_temp.commit_now();
@@ -455,6 +474,12 @@ BEGIN
         $q$SELECT pg_temp.book(NULL, '{"liabilities:wallet_card_money USD": -1, "assets:wallet_funds:sandbox-wallet-issuer USD": 1}')$q$, 'WA010 only money that is added with a card');
     PERFORM pg_temp.commit_must_refuse('an entry that belongs to nothing',
         $q$SELECT pg_temp.book(pg_temp.back_id(97), '{"liabilities:gst_payable INR": -1, "assets:wallet_funds:sandbox-wallet-issuer INR": 1}')$q$, 'LG004 journal entry');
+    INSERT INTO wallet.balance (wallet_id, asset_key, issuer, amount, movement_count, row_version) VALUES (pg_temp.wallet_id(3), 'GBP', 'sandbox-wallet-issuer', 0, 0, 1);
+    ALTER TABLE wallet.movement DISABLE TRIGGER movement_append_only;
+    PERFORM pg_temp.commit_must_refuse('a movement that says it was another currency',
+        $q$WITH other AS (UPDATE wallet.movement SET asset_key = 'GBP' WHERE movement_id = pg_temp.sent_id(13) RETURNING 1) SELECT pg_temp.give_back(13) FROM other$q$,
+        'WA011 sending back e0450000-0000-0000-0003-000000000013: its movement did not take');
+    ALTER TABLE wallet.movement ENABLE TRIGGER movement_append_only;
     PERFORM pg_temp.give_back(13);
     PERFORM pg_temp.commit_now();
     RAISE NOTICE 'ok: what goes back is owed to its owner until the card has it, exactly, and costs no fee';

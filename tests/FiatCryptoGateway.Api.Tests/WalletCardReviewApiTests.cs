@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using FiatCryptoGateway.Api.Contracts;
 using FiatCryptoGateway.Api.Endpoints;
+using FiatCryptoGateway.Application.Alerts;
 using FiatCryptoGateway.Application.Payments;
 using FiatCryptoGateway.Application.Wallets;
 using FiatCryptoGateway.Domain.Wallets;
@@ -41,7 +42,11 @@ public sealed class WalletCardReviewApiTests(GatewayOfWallets gateway) : IClassF
         await SendBackAsync(app);
         var sentBackAt = Now;
         gateway.Time.Advance(TimeSpan.FromMinutes(1));
-        var waiting = await GiveCardAsync(app, German, "USD", "2000");
+        using var offering = await app.PostAsJsonAsync(At("/v1/wallet/top-ups"), new { amount = "2000", currency = "USD" });
+        var offer = (await offering.Content.ReadFromJsonAsync<WalletTopUpResponse>())!;
+        gateway.Time.Advance(TimeSpan.FromMinutes(1)); // while they look for their card
+        using var giving = await app.PostAsJsonAsync(At($"/v1/wallet/top-ups/{offer.TopUpId}/card"), new WalletCardRequest(German, 12, 2029, "123"));
+        var waiting = (await giving.Content.ReadFromJsonAsync<WalletTopUpResponse>())!;
         (await app.PostAsJsonAsync(At("/v1/wallet/top-ups"), new { amount = "700", currency = "GBP" })).Dispose(); // nobody agreed to this
 
         var seen = (await PersonAsync(staff, wallet)).CardMoney;
@@ -157,6 +162,58 @@ public sealed class WalletCardReviewApiTests(GatewayOfWallets gateway) : IClassF
             using var asking = await who.GetAsync(At(OnItsWay));
             Assert.Equal(status, asking.StatusCode);
         }
+    }
+
+    [Fact]
+    public async Task OfAllThatIsOnItsWay_StaffSeeAsMuchAsFits_WhatHasWaitedLongestFirst()
+    {
+        using var host = gateway.With(services: services => services.InterceptTheCardNetwork());
+        var (wallet, app) = await OpenAsync(host);
+        app.Dispose();
+        host.CardNetworkOf().Fail(nameof(IPaymentRail.RefundAsync));
+        var topUps = host.Services.GetRequiredService<TopUpService>();
+        var sendBacks = host.Services.GetRequiredService<SendBackService>();
+        var card = new CardInput(British, 12, 2029, "123", null);
+        var times = new List<(string Kind, DateTimeOffset Since)>();
+        for (var number = 0; number < (WalletReviewView.MostOnItsWay / 2) + 10; number++)
+        {
+            gateway.Time.Advance(TimeSpan.FromHours(3)); // ten cards a day at most
+            var added = await topUps.PayAsync(wallet, (await topUps.OfferAsync(wallet, 500m, "GBP", CancellationToken.None)).TopUpId, card, CancellationToken.None);
+            await LeaveOnItsWayAsync(added);
+            times.Add(("TopUp", Now));
+            gateway.Time.Advance(TimeSpan.FromMinutes(1));
+            await sendBacks.ConfirmAsync(wallet, (await sendBacks.OfferAsync(wallet, CancellationToken.None)).OfferId, CancellationToken.None);
+            times.Add(("SendBack", Now));
+        }
+
+        using var staff = await host.SignInReviewerAsync();
+        var seen = (await staff.GetFromJsonAsync<List<ReviewCardMoneyResponse>>(At(OnItsWay)))!;
+
+        Assert.Equal(200, seen.Count);
+        Assert.Equal(times.Take(200), seen.Select(item => (item.Kind, item.Since)));
+
+        // Somebody else paid as much with the same card, and it has not got to their wallet yet.
+        async Task LeaveOnItsWayAsync(TopUp paid)
+        {
+            var store = host.Services.GetRequiredService<ITopUpStore>();
+            var offer = await store.OfferAsync(TopUp.Offer(Guid.NewGuid(), paid.Cost, Now, TimeSpan.FromMinutes(10)), CancellationToken.None);
+            var started = await store.SaveAsync(offer.PayWith(paid.Card!.Instrument, Now, TimeSpan.FromMinutes(10)), entry: null, CancellationToken.None);
+            await store.SaveAsync(started.Approve($"card_{offer.TopUpId:N}", Now), entry: null, CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task MoneyThatMovedAMomentAgo_ByTheClockOfAnotherCopy_HasNotWaited()
+    {
+        var (wallet, app) = await OpenAsync(gateway.Host);
+        using var _ = app;
+        await GiveCardAsync(app, British, "GBP", "1000");
+        var topUp = Assert.Single(await gateway.Host.Services.GetRequiredService<ITopUpStore>().ListLatestAsync(wallet, 1, CancellationToken.None));
+        var onItsWay = topUp with { Status = TopUpStatus.Taken };
+
+        var seen = ReviewCardMoneyResponse.From(onItsWay, topUp.Since.AddMinutes(-3), new AlertOptions());
+
+        Assert.Equal(0, seen.WaitingMinutes);
     }
 
     [Fact]

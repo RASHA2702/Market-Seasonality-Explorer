@@ -29,6 +29,7 @@ public sealed class SendBackServiceTests
     private readonly PricingOptions _pricing = new();
     private readonly ProcessorOptions _processor = new();
     private readonly LockWatch _locks = new(new InMemoryOrderLocks());
+    private readonly LogSink _logs = new();
     private readonly InMemoryWalletStore _money;
     private readonly InMemoryWalletHolderStore _holders;
     private readonly WatchedSendBackStore _store;
@@ -49,7 +50,7 @@ public sealed class SendBackServiceTests
         _topUps = new TopUpService(
             _wallets, topUps, prices, rails, _locks, Fixtures.Catalog, Options.Create(_options), Options.Create(_pricing), Options.Create(_processor), _time, NullLogger<TopUpService>.Instance);
         _sendBacks = new SendBackService(
-            _wallets, _store, prices, rails, _locks, Options.Create(_options), Options.Create(_pricing), Options.Create(_processor), _time, NullLogger<SendBackService>.Instance);
+            _wallets, _store, prices, rails, _locks, Options.Create(_options), Options.Create(_pricing), Options.Create(_processor), _time, new CapturingLogger<SendBackService>(_logs));
     }
 
     [Fact]
@@ -71,6 +72,7 @@ public sealed class SendBackServiceTests
         AssertSame(offer with { Stays = null }, await _sendBacks.GetAsync(wallet, offer.OfferId, None));
 
         _time.Advance(TimeSpan.FromMinutes(1));
+        _network.Clock = _time.GetUtcNow().AddSeconds(-3);
         var sent = await _sendBacks.ConfirmAsync(wallet, offer.OfferId, None);
 
         Assert.Equal((SendBackStatus.Returned, Inr(4_000m), null), (sent.Status, sent.Total, sent.Stays));
@@ -81,7 +83,9 @@ public sealed class SendBackServiceTests
         Assert.Equal(
             (sent.Parts[0].MovementId, 3, WalletMovementKind.SentBack, Inr(4_000m), "Visa ····0000", _time.GetUtcNow()),
             (movement.MovementId, movement.Number, movement.Kind, movement.Amount, movement.Description, movement.At));
-        Assert.Equal(["WALLET_SENT_BACK", "WALLET_CARD_RETURNED"], (await _ledger.ListAsync(null, None)).TakeLast(2).Select(entry => entry.Kind));
+        var entries = (await _ledger.ListAsync(null, None)).TakeLast(2).ToList();
+        Assert.Equal(["WALLET_SENT_BACK", "WALLET_CARD_RETURNED"], entries.Select(entry => entry.Kind));
+        Assert.Equal((_time.GetUtcNow(), _network.Clock), (entries[1].PostedAt, entries[1].External!.OccurredAt)); // the network has its own clock
         Assert.Equal(
             [
                 ("assets:receivable_from_wallet_issuer:test-issuer", "INR", 118m), // the fee for adding the money stays with us
@@ -298,12 +302,15 @@ public sealed class SendBackServiceTests
         var offer = await _sendBacks.OfferAsync(wallet, None);
         Assert.Equal(SendBackStatus.Returning, (await _sendBacks.ConfirmAsync(wallet, offer.OfferId, None)).Status);
         Assert.Equal(Inr(0), await BalanceAsync(wallet)); // nobody can spend it meanwhile
+        var told = $"Warning: Money that was sent back ({offer.Parts[0].SendBackId}) is not on the card yet (the card network or the database failed). It is tried again.";
+        Assert.StartsWith(told, Assert.Single(_logs.Lines), StringComparison.Ordinal);
 
         _time.Advance(TimeSpan.FromSeconds(119));
         Assert.Equal(new SendBackSweep(0, 0), await _sendBacks.SweepAsync(None)); // whoever is on it now may still do it
         _time.Advance(TimeSpan.FromSeconds(1));
         var sweep = await _sendBacks.SweepAsync(None);
         Assert.Equal((new SendBackSweep(0, Failed: 1), 1), (sweep, sweep.Total));
+        Assert.Equal(2, _logs.Lines.Count(line => line.StartsWith(told, StringComparison.Ordinal) && line.Contains("unreachable", StringComparison.Ordinal)));
         _network.FailRefunds = false;
         Assert.Equal(new SendBackSweep(Returned: 1, 0), await _sendBacks.SweepAsync(None));
 
@@ -368,6 +375,7 @@ public sealed class SendBackServiceTests
             stopped.Token.ThrowIfCancellationRequested();
         };
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _sendBacks.SweepAsync(stopped.Token));
+        Assert.Empty(_logs.Lines);
     }
 
     [Fact]

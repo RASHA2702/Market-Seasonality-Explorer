@@ -200,7 +200,7 @@ BEGIN
 
     PERFORM pg_temp.offer(1, 1);
     PERFORM pg_temp.offer(2, 2, '{"fee": 0, "tax": 0, "charged": 59.60}');
-    PERFORM pg_temp.offer(3, 3, '{"market_rate": 0.56, "rate": 0.5543, "card_asset_key": "JPY", "charged": 9234}');
+    PERFORM pg_temp.offer(3, 3, '{"amount": 5000.5, "market_rate": 0.56, "rate": 0.5543, "card_asset_key": "JPY", "charged": 9235}');
     PERFORM pg_temp.offer(4, 4, '{"market_rate": 2, "rate": 2, "card_asset_key": "GBP", "charged": 2559}');
     PERFORM pg_temp.must_refuse('a yen less', $q$SELECT pg_temp.offer(5, 5, '{"market_rate": 0.56, "rate": 0.5543, "card_asset_key": "JPY", "charged": 9233}')$q$, 'WA010 top-up');
     PERFORM pg_temp.must_refuse('a yen more', $q$SELECT pg_temp.offer(5, 5, '{"market_rate": 0.56, "rate": 0.5543, "card_asset_key": "JPY", "charged": 9235}')$q$, 'WA010 top-up');
@@ -208,7 +208,7 @@ BEGIN
     PERFORM pg_temp.must_refuse('the ID of another', 'SELECT pg_temp.offer(5, 1)', 'top_up_pkey');
     PERFORM pg_temp.must_refuse('a second offer for a wallet', 'SELECT pg_temp.offer(1, 5)', 'uq_top_up_offer');
     PERFORM pg_temp.commit_now();
-    RAISE NOTICE 'ok: also without a fee, in a currency without cents, and when nothing has to be rounded';
+    RAISE NOTICE 'ok: also without a fee, in a currency without cents though the wallet''s has some, and when nothing has to be rounded';
 
     DELETE FROM wallet.top_up WHERE top_up_id IN (pg_temp.top_up_id(2), pg_temp.top_up_id(3), pg_temp.top_up_id(4));
     PERFORM pg_temp.offer(2, 2);
@@ -220,7 +220,13 @@ END $$;
 DO $$
 DECLARE
     wrong RECORD;
+    whole_numbers CONSTANT TEXT[] := ARRAY['4000008260000000', '4000 0082 6000 0000', '4000-0082-6000-0000', '4000008260000'];
 BEGIN
+    IF (SELECT count(*) FROM pg_trigger WHERE tgname IN ('top_up_is_in_the_books', 'journal_line_of_a_card_is_card_money') AND tginitdeferred) <> 2 THEN
+        RAISE EXCEPTION 'FAILED: a step can be saved only after its books, or its books only after the step';
+    END IF;
+    RAISE NOTICE 'ok: a step of a top-up and its books are looked at together, when the transaction ends';
+
     -- Top-up 1: a bank that asks for a code, which is typed wrongly once.
     FOR wrong IN SELECT * FROM (VALUES
         ('no card', '{"card_label": null}', 'ck_top_up_card'),
@@ -234,16 +240,22 @@ BEGIN
         ('a reason at once', '{"reason": "DO_NOT_HONOR"}', 'ck_top_up_reason'),
         ('a card without a name', '{"card_label": ""}', 'top_up_card_label_check'),
         ('a card with a long name', format('{"card_label": "%s"}', repeat('x', 65)), 'top_up_card_label_check'),
-        ('a whole card number as its name', '{"card_label": "Visa 4000 0082 6000 0000"}', 'top_up_card_label_check'),
         ('no brand', '{"card_brand": ""}', 'top_up_card_brand_check'),
         ('a long brand', format('{"card_brand": "%s"}', repeat('x', 33)), 'top_up_card_brand_check'),
-        ('a whole card number as its brand', '{"card_brand": "4000008260000000"}', 'top_up_card_brand_check'),
         ('three digits', '{"card_last4": "000"}', 'top_up_card_last4_check'),
+        ('five digits', '{"card_last4": "00000"}', 'top_up_card_last4_check'),
         ('a whole card number for its last digits', '{"card_last4": "4000008260000000"}', 'top_up_card_last4_check'),
-        ('a country in words', '{"card_country": "Britain"}', 'top_up_card_country_check'),
+        ('letters for its last digits', '{"card_last4": "VISA"}', 'top_up_card_last4_check'),
+        ('a country in one letter', '{"card_country": "G"}', 'top_up_card_country_check'),
+        ('a country in three letters', '{"card_country": "GBR"}', 'top_up_card_country_check'),
         ('a country in small letters', '{"card_country": "gb"}', 'top_up_card_country_check')) AS one (what, changes, rule)
     LOOP
         PERFORM pg_temp.must_refuse(wrong.what, format('SELECT pg_temp.start(1, %L)', wrong.changes), wrong.rule);
+    END LOOP;
+    -- However a whole number is written, and the shortest there is.
+    FOR wrong IN SELECT * FROM unnest(ARRAY['card_label', 'card_brand']) AS word, unnest(whole_numbers) AS number LOOP
+        PERFORM pg_temp.must_refuse('a whole card number in ' || wrong.word, format('SELECT pg_temp.start(1, %L)', jsonb_build_object(wrong.word, 'Visa ' || wrong.number)),
+            format('top_up_%s_check', wrong.word));
     END LOOP;
     PERFORM pg_temp.start(1);
     PERFORM pg_temp.commit_now();
@@ -256,17 +268,20 @@ BEGIN
         ('a code with less than no tries', 'AWAITING_CODE', '{"rail_reference": "card_1", "tries_left": -1}', 'top_up'),
         ('a payment without a reference', 'AWAITING_CODE', '{"rail_reference": "", "tries_left": 3}', 'top_up_rail_reference_check'),
         ('a payment with a long one', 'AWAITING_CODE', format('{"rail_reference": "%s", "tries_left": 3}', repeat('x', 129)), 'top_up_rail_reference_check'),
+        ('a code with the money taken', 'AWAITING_CODE', '{"rail_reference": "card_1", "tries_left": 3, "taken_at": "2026-12-30T10:05:00Z"}', 'ck_top_up_taken'),
         ('a yes without a payment', 'APPROVED', '{}', 'ck_top_up_bank'),
         ('a yes with the money taken', 'APPROVED', '{"rail_reference": "card_1", "taken_at": "2026-12-30T10:05:00Z"}', 'ck_top_up_taken'),
         ('a yes with a movement', 'APPROVED', '{"rail_reference": "card_1", "movement_id": "e0440000-0000-0000-0002-000000000001"}', 'ck_top_up_added'),
         ('a no without a reason', 'NOT_TAKEN', '{}', 'ck_top_up_reason'),
         ('a no with an empty reason', 'NOT_TAKEN', '{"reason": ""}', 'top_up_reason_check'),
         ('a no with a long reason', 'NOT_TAKEN', format('{"reason": "%s"}', repeat('x', 65)), 'top_up_reason_check'),
-        ('a no with a card number', 'NOT_TAKEN', '{"reason": "4000-0082-6000-0000"}', 'top_up_reason_check'),
+        ('a no with the money taken', 'NOT_TAKEN', '{"reason": "DO_NOT_HONOR", "taken_at": "2026-12-30T10:05:00Z"}', 'ck_top_up_taken'),
         ('a no with tries at nothing', 'NOT_TAKEN', '{"reason": "DO_NOT_HONOR", "tries_left": 1}', 'ck_top_up_bank')) AS one (what, next, changes, rule)
     LOOP
         PERFORM pg_temp.must_refuse(wrong.what, format('SELECT pg_temp.step(1, %L, %L)', wrong.next, wrong.changes), wrong.rule);
     END LOOP;
+    PERFORM pg_temp.must_refuse('a no with a card number', format($q$SELECT pg_temp.step(1, 'NOT_TAKEN', %L)$q$, jsonb_build_object('reason', number)), 'top_up_reason_check')
+       FROM unnest(whole_numbers) AS number;
     PERFORM pg_temp.step(1, 'AWAITING_CODE', '{"rail_reference": "card_1", "tries_left": 3}');
     PERFORM pg_temp.commit_now();
 
@@ -290,6 +305,10 @@ BEGIN
     PERFORM pg_temp.take(1);
     PERFORM pg_temp.commit_now();
     PERFORM pg_temp.must_refuse('money in the wallet without a movement', $q$SELECT pg_temp.step(1, 'ADDED')$q$, 'ck_top_up_added');
+    PERFORM pg_temp.must_refuse('money in the wallet that was never taken',
+        $q$SELECT pg_temp.step(1, 'ADDED', '{"movement_id": "e0440000-0000-0000-0002-000000000001", "taken_at": null}')$q$, 'ck_top_up_taken');
+    PERFORM pg_temp.must_refuse('money on its way back that was never taken', $q$SELECT pg_temp.step(1, 'RETURNING', '{"reason": "WALLET_FROZEN", "taken_at": null}')$q$,
+        'ck_top_up_taken');
     PERFORM pg_temp.must_refuse('money that goes back for no reason', $q$SELECT pg_temp.step(1, 'RETURNING')$q$, 'ck_top_up_reason');
     PERFORM pg_temp.must_refuse('money taken at another time', $q$SELECT pg_temp.step(1, 'RETURNING', '{"reason": "WALLET_FROZEN", "taken_at": "2026-12-30T10:05:02Z"}')$q$,
         'WA010 top-up e0440000-0000-0000-0001-000000000001: what is known');
@@ -307,14 +326,18 @@ BEGIN
     PERFORM pg_temp.commit_now();
     PERFORM pg_temp.must_refuse('another reason in the end', $q$SELECT pg_temp.step(2, 'RETURNED', '{"reason": "WALLET_FULL"}')$q$,
         'WA010 top-up e0440000-0000-0000-0001-000000000002: what is known');
+    PERFORM pg_temp.must_refuse('no reason in the end', $q$SELECT pg_temp.step(2, 'RETURNED', '{"reason": null}')$q$, 'ck_top_up_reason');
+    PERFORM pg_temp.must_refuse('money back on the card that was never taken', $q$SELECT pg_temp.step(2, 'RETURNED', '{"taken_at": null}')$q$, 'ck_top_up_taken');
     PERFORM pg_temp.step(2, 'RETURNED');
     PERFORM pg_temp.book(pg_temp.top_up_id(2), '{"liabilities:wallet_card_money USD": 61.01, "assets:wallet_funds:sandbox-wallet-issuer USD": -61.01}');
     PERFORM pg_temp.offer(3, 3);
-    PERFORM pg_temp.start(3);
-    PERFORM pg_temp.step(3, 'NOT_TAKEN', '{"reason": "DO_NOT_HONOR"}');
+    -- There is room for long words, and a number that is too short for a card is none.
+    PERFORM pg_temp.start(3, jsonb_build_object('card_label', rpad('Visa 400000826000 ', 64, 'x'), 'card_brand', rpad('Visa 400000826000 ', 32, 'x')));
+    PERFORM pg_temp.step(3, 'NOT_TAKEN', jsonb_build_object('reason', rpad('DO_NOT_HONOR 400000826000 ', 64, 'x')));
     PERFORM pg_temp.offer(4, 4);
     PERFORM pg_temp.start(4, '{"card_brand": null, "card_last4": null, "card_country": null}');
-    PERFORM pg_temp.step(4, 'AWAITING_CODE', '{"rail_reference": "card_4", "tries_left": 1}');
+    PERFORM pg_temp.step(4, 'AWAITING_CODE', jsonb_build_object('rail_reference', rpad('card_4_', 128, 'x'), 'tries_left', 1));
+    PERFORM pg_temp.must_refuse('fewer tries than none', $q$SELECT pg_temp.step(4, 'NOT_TAKEN', '{"reason": "AUTHENTICATION_FAILED", "tries_left": -1}')$q$, 'top_up_tries_left_check');
     PERFORM pg_temp.step(4, 'NOT_TAKEN', '{"reason": "AUTHENTICATION_FAILED", "tries_left": 0}');
     PERFORM pg_temp.commit_now();
     RAISE NOTICE 'ok: or back to the card, and what the bank refused is never taken';
@@ -405,8 +428,9 @@ BEGIN
     PERFORM pg_temp.must_refuse('a step over one that never was', $q$SELECT pg_temp.start(11, '{"row_version": 3}')$q$, 'WA010 top-up e0440000-0000-0000-0001-000000000011 was changed');
     RAISE NOTICE 'ok: neither the offer nor the card changes, and no step is saved over another';
 
-    PERFORM pg_temp.must_refuse('a card forgotten', format('DELETE FROM wallet.top_up WHERE status = %L', step), 'is kept, because a card was given')
-       FROM unnest(ARRAY['STARTED', 'AWAITING_CODE', 'APPROVED', 'TAKEN', 'ADDED', 'NOT_TAKEN', 'RETURNING', 'RETURNED']) AS step;
+    PERFORM pg_temp.must_refuse('a card forgotten that is ' || status, format('DELETE FROM wallet.top_up WHERE top_up_id = %L', top_up_id),
+            format('WA010 top-up %s is kept, because a card was given', top_up_id))
+       FROM wallet.top_up WHERE status <> 'OFFERED';
     ALTER TABLE wallet.send_back DROP CONSTRAINT send_back_top_up_id_fkey; -- which came with 045
     PERFORM pg_temp.must_refuse('all of them emptied', 'TRUNCATE wallet.top_up', 'LG003 wallet.top_up is');
     RAISE NOTICE 'ok: what a card was given for is kept';
@@ -460,10 +484,14 @@ BEGIN
     PERFORM pg_temp.commit_now();
     ALTER TABLE wallet.movement DISABLE TRIGGER movement_append_only;
     ALTER TABLE wallet.movement DROP CONSTRAINT ck_movement_kind;
-    PERFORM pg_temp.commit_must_refuse('a movement that says it is something else',
-        $q$WITH other AS (UPDATE wallet.movement SET kind = 'PAYMENT' WHERE movement_id = pg_temp.movement_id(15) RETURNING 1)
-           SELECT pg_temp.book(pg_temp.movement_id(15), '{"liabilities:wallet_gst_payable INR": 1, "assets:receivable_from_wallet_issuer:sandbox-wallet-issuer INR": -1}') FROM other$q$,
-        'WA010 top-up e0440000-0000-0000-0001-000000000015: its movement');
+    INSERT INTO wallet.balance (wallet_id, asset_key, issuer, amount, movement_count, row_version) VALUES (pg_temp.id(9), 'GBP', 'sandbox-wallet-issuer', 0, 0, 1);
+    FOR one IN SELECT * FROM unnest(ARRAY[$q$kind = 'PAYMENT'$q$, $q$asset_key = 'GBP'$q$]) AS other LOOP
+        PERFORM pg_temp.commit_must_refuse('a movement that says it is something else: ' || one.other,
+            format($q$WITH other AS (UPDATE wallet.movement SET %s WHERE movement_id = pg_temp.movement_id(15) RETURNING 1)
+                      SELECT pg_temp.book(pg_temp.movement_id(15), '{"liabilities:wallet_gst_payable INR": 1, "assets:receivable_from_wallet_issuer:sandbox-wallet-issuer INR": -1}') FROM other$q$,
+                one.other),
+            'WA010 top-up e0440000-0000-0000-0001-000000000015: its movement');
+    END LOOP;
     RAISE NOTICE 'ok: with the money in the wallet, nothing is owed for the card any more, and our fee and its tax are in the books';
 
     PERFORM pg_temp.commit_must_refuse('money given back that is still owed', $q$SELECT pg_temp.step(16, 'RETURNED')$q$, 'WA010 top-up e0440000-0000-0000-0001-000000000016 is RETURNED, but the books say');

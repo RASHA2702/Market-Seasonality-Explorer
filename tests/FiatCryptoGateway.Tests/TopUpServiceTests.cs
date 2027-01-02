@@ -9,7 +9,6 @@ using FiatCryptoGateway.Domain.Ledger;
 using FiatCryptoGateway.Domain.Payments;
 using FiatCryptoGateway.Domain.Wallets;
 using FiatCryptoGateway.Sandbox;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
 namespace FiatCryptoGateway.Tests;
@@ -33,6 +32,7 @@ public sealed class TopUpServiceTests
     private readonly PricingOptions _pricing = new();
     private readonly ProcessorOptions _processor = new();
     private readonly LockWatch _locks = new(new InMemoryOrderLocks());
+    private readonly LogSink _logs = new();
     private readonly InMemoryWalletStore _money;
     private readonly InMemoryWalletHolderStore _holders;
     private readonly WatchedTopUpStore _store;
@@ -58,7 +58,7 @@ public sealed class TopUpServiceTests
             Options.Create(_pricing),
             Options.Create(_processor),
             _time,
-            NullLogger<TopUpService>.Instance);
+            new CapturingLogger<TopUpService>(_logs));
     }
 
     [Fact]
@@ -243,6 +243,9 @@ public sealed class TopUpServiceTests
 
         Assert.Equal(asked, await _topUps.GetAsync(wallet, asked.TopUpId, None));
         Assert.Single(_network.Asked);
+
+        var tried = await _topUps.AnswerAsync(wallet, asked.TopUpId, " 12345678901234567890 ", None); // one that could be, and is not
+        Assert.Equal((TopUpStatus.AwaitingCode, asked.Card!.TriesLeft - 1, 2), (tried.Status, tried.Card!.TriesLeft, _network.Asked.Count));
     }
 
     [Fact]
@@ -367,12 +370,15 @@ public sealed class TopUpServiceTests
     {
         var wallet = await OpenAsync();
         _network.WhileCapturing = () => ChangeAsync(wallet, holder => holder.FreezeByStaff("asha", "Reported stolen", _time.GetUtcNow()));
+        _network.Clock = _time.GetUtcNow().AddSeconds(-3);
 
         var returned = await PayAsync(await _topUps.OfferAsync(wallet, 5_000m, "GBP", None), British);
 
         Assert.Equal((TopUpStatus.Returned, "WALLET_FROZEN", null), (returned.Status, returned.Reason, returned.MovementId));
         Assert.Equal($"refund card_{returned.TopUpId:N} 48.04 GBP top-up-{returned.TopUpId:N}", _network.Asked[^1]);
-        Assert.Equal(["WALLET_CARD_CHARGED", "WALLET_CARD_RETURNED"], (await _ledger.ListAsync(null, None)).Select(entry => entry.Kind));
+        var entries = await _ledger.ListAsync(null, None);
+        Assert.Equal(["WALLET_CARD_CHARGED", "WALLET_CARD_RETURNED"], entries.Select(entry => entry.Kind));
+        Assert.All(entries, entry => Assert.Equal((_time.GetUtcNow(), _network.Clock), (entry.PostedAt, entry.External!.OccurredAt))); // the network has its own clock
         Assert.Empty(await BooksAsync());
         Assert.Equal(Inr(0), await BalanceAsync(wallet));
 
@@ -416,6 +422,9 @@ public sealed class TopUpServiceTests
         _network.WhileAsked = () => throw new HttpRequestException("unreachable");
         var unreachable = await PayAsync(await _topUps.OfferAsync(wallet, 5_000m, "GBP", None), British);
         Assert.Equal((TopUpStatus.NotTaken, "RAIL_UNAVAILABLE"), (unreachable.Status, unreachable.Reason));
+        var told = Assert.Single(_logs.Lines);
+        Assert.StartsWith($"Warning: The card network gave no answer for top-up {unreachable.TopUpId}. It ends, and nothing is taken.", told, StringComparison.Ordinal);
+        Assert.Contains("unreachable", told, StringComparison.Ordinal); // and why
 
         _network.WhileAsked = null;
         var asked = await PayAsync(await _topUps.OfferAsync(wallet, 5_000m, "EUR", None), AsksForACode);
@@ -445,6 +454,11 @@ public sealed class TopUpServiceTests
         _network.AnswerToCode = RailResponse.Approved("card_of_somebody_else");
         var mistaken = await _topUps.AnswerAsync(wallet, asked.TopUpId, SandboxTestInstruments.Otp, None);
         Assert.Equal((TopUpStatus.NotTaken, "RAIL_UNAVAILABLE"), (mistaken.Status, mistaken.Reason));
+
+        asked = await PayAsync(await _topUps.OfferAsync(wallet, 5_000m, "EUR", None), AsksForACode);
+        _network.AnswerToCode = new RailResponse(RailOutcome.ChallengeRequired, asked.Card!.RailReference, Challenge: ChallengeKind.Otp); // it asks once
+        mistaken = await _topUps.AnswerAsync(wallet, asked.TopUpId, SandboxTestInstruments.Otp, None);
+        Assert.Equal((TopUpStatus.NotTaken, "RAIL_UNAVAILABLE"), (mistaken.Status, mistaken.Reason));
         Assert.Empty(await _ledger.ListAsync(null, None));
     }
 
@@ -454,15 +468,36 @@ public sealed class TopUpServiceTests
         var wallet = await OpenAsync();
         using var gone = new CancellationTokenSource();
         var offer = await _topUps.OfferAsync(wallet, 5_000m, "GBP", None);
-        _network.WhileAsked = async () =>
-        {
-            await gone.CancelAsync();
-            gone.Token.ThrowIfCancellationRequested();
-        };
+        _network.WhileAsked = () => GiveUpAsync(gone);
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _topUps.PayAsync(wallet, offer.TopUpId, Typed(British), gone.Token));
 
-        Assert.Equal(TopUpStatus.Started, (await _topUps.GetAsync(wallet, offer.TopUpId, None)).Status); // the sweep ends it when its time is up
+        Assert.Equal(TopUpStatus.Started, (await _topUps.GetAsync(wallet, offer.TopUpId, None)).Status); // nobody knows what the bank said
+        _time.Advance(TimeSpan.FromMinutes(10));
+        Assert.Equal(new TopUpSweep(Ended: 1, 0, 0, 0), await _topUps.SweepAsync(None));
+        var ended = await _topUps.GetAsync(wallet, offer.TopUpId, None);
+        Assert.Equal((TopUpStatus.NotTaken, "TIMED_OUT"), (ended.Status, ended.Reason));
+        Assert.Empty(_logs.Lines);
+    }
+
+    [Fact]
+    public async Task ARequestThatIsGivenUp_IsNotTakenForAFailure()
+    {
+        var wallet = await OpenAsync();
+        var offer = await _topUps.OfferAsync(wallet, 5_000m, "GBP", None);
+        using var gone = new CancellationTokenSource();
+        using var stopped = new CancellationTokenSource();
+
+        _network.WhileCapturing = () => GiveUpAsync(gone);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _topUps.PayAsync(wallet, offer.TopUpId, Typed(British), gone.Token));
+        Assert.Equal(TopUpStatus.Approved, (await _topUps.GetAsync(wallet, offer.TopUpId, None)).Status); // the sweep does the rest
+
+        _time.Advance(TimeSpan.FromMinutes(2));
+        _network.WhileCapturing = () => GiveUpAsync(stopped);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _topUps.SweepAsync(stopped.Token)); // the gateway is being stopped
+
+        Assert.Empty(_logs.Lines);
+        Assert.Equal(new TopUpSweep(0, Added: 1, 0, 0), await _topUps.SweepAsync(None));
     }
 
     [Fact]
@@ -473,6 +508,8 @@ public sealed class TopUpServiceTests
 
         var approved = await PayAsync(await _topUps.OfferAsync(wallet, 5_000m, "GBP", None), British);
         Assert.Equal((TopUpStatus.Approved, true), (approved.Status, approved.IsUnderWay));
+        var told = $"Warning: Top-up {approved.TopUpId} is not finished yet (the card network or the database failed). It is tried again.";
+        Assert.StartsWith(told, Assert.Single(_logs.Lines), StringComparison.Ordinal);
         Assert.Equal(Inr(5_000m), (await _topUps.GetRulesAsync(wallet, None)).AddedThisMonth); // it counts already
 
         var another = await _topUps.OfferAsync(wallet, 6_000m, "GBP", None);
@@ -482,6 +519,7 @@ public sealed class TopUpServiceTests
         Assert.Equal(new TopUpSweep(0, 0, 0, 0), await _topUps.SweepAsync(None)); // whoever is on it now may still do it
         _time.Advance(TimeSpan.FromSeconds(1));
         Assert.Equal(new TopUpSweep(0, 0, 0, Failed: 1), await _topUps.SweepAsync(None));
+        Assert.Equal(3, _logs.Lines.Count(line => line.StartsWith(told, StringComparison.Ordinal) && line.Contains("unreachable", StringComparison.Ordinal))); // the other card tried too
         _network.FailCaptures = false;
         var sweep = await _topUps.SweepAsync(None);
         Assert.Equal((new TopUpSweep(0, Added: 1, 0, 0), 1), (sweep, sweep.Total));
@@ -505,6 +543,23 @@ public sealed class TopUpServiceTests
         Assert.Equal(TopUpStatus.Added, added.Status);
         Assert.Equal(TopUpStatus.Added, (await _topUps.GetAsync(wallet, approved.TopUpId, None)).Status);
         Assert.Equal(Inr(11_000m), await BalanceAsync(wallet));
+    }
+
+    [Fact]
+    public async Task AnotherCard_TakesThePlaceOfOneWhoseBankNeverAnswered()
+    {
+        var wallet = await OpenAsync();
+        var offer = await _topUps.OfferAsync(wallet, 5_000m, "GBP", None);
+        using var gone = new CancellationTokenSource();
+        _network.WhileAsked = () => GiveUpAsync(gone);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _topUps.PayAsync(wallet, offer.TopUpId, Typed(British), gone.Token));
+        _network.WhileAsked = null;
+
+        await AddAsync(wallet, 6_000m);
+
+        var ended = await _topUps.GetAsync(wallet, offer.TopUpId, None);
+        Assert.Equal((TopUpStatus.NotTaken, "SUPERSEDED"), (ended.Status, ended.Reason));
+        Assert.Equal(Inr(6_000m), await BalanceAsync(wallet));
     }
 
     [Fact]
@@ -546,6 +601,14 @@ public sealed class TopUpServiceTests
         var asked = _network.Asked.Count;
         ended = await _topUps.AnswerAsync(later.WalletId, later.TopUpId, SandboxTestInstruments.Otp, None);
         Assert.Equal((TopUpStatus.NotTaken, "TIMED_OUT", asked), (ended.Status, ended.Reason, _network.Asked.Count));
+
+        for (var number = 0; number < 3; number++)
+        {
+            await PayAsync(await _topUps.OfferAsync(await OpenAsync(), 5_000m, "EUR", None), AsksForACode);
+        }
+
+        _time.Advance(TimeSpan.FromMinutes(10));
+        Assert.Equal(new TopUpSweep(Ended: 3, 0, 0, 0), await _topUps.SweepAsync(None));
     }
 
     [Fact]
@@ -639,6 +702,32 @@ public sealed class TopUpServiceTests
         Assert.NotEqual(wallet, OrderLockKeys.WalletCards(wallet));
     }
 
+    [Fact]
+    public async Task OneThingAtATime_IsDoneWithTheCardsOfAWallet_FromTheOfferToTheSweep()
+    {
+        var wallet = await OpenAsync();
+        var held = new List<bool>();
+        void Look() => held.Add(_locks.IsHeld(OrderLockKeys.WalletCards(wallet)));
+        Task LookAsync()
+        {
+            Look();
+            return Task.CompletedTask;
+        }
+
+        _store.BeforeOffering = Look;
+        _network.WhileAsked = LookAsync;
+        _network.FailCaptures = true;
+        var asked = await PayAsync(await _topUps.OfferAsync(wallet, 5_000m, "EUR", None), AsksForACode);
+        Assert.Equal(TopUpStatus.Approved, (await _topUps.AnswerAsync(wallet, asked.TopUpId, SandboxTestInstruments.Otp, None)).Status);
+        _network.FailCaptures = false;
+        _network.WhileCapturing = LookAsync;
+        _time.Advance(TimeSpan.FromMinutes(2));
+        Assert.Equal(new TopUpSweep(0, Added: 1, 0, 0), await _topUps.SweepAsync(None));
+
+        Assert.Equal([true, true, true, true], held); // the offer, the card, the code, and what the sweep takes
+        Assert.False(_locks.IsHeld(OrderLockKeys.WalletCards(wallet)));
+    }
+
     private static Money Inr(decimal amount) => new(amount, Fixtures.Inr);
 
     private static Money In(string currency, decimal amount) => new(amount, Fixtures.Catalog.Get(AssetId.Fiat(currency)));
@@ -650,6 +739,13 @@ public sealed class TopUpServiceTests
         var refusal = await Assert.ThrowsAsync<GatewayRuleException>(attempt);
         Assert.Equal(code, refusal.Code);
         return refusal;
+    }
+
+    /// <summary>What happens when whoever asked does not wait any longer.</summary>
+    private static async Task GiveUpAsync(CancellationTokenSource request)
+    {
+        await request.CancelAsync();
+        request.Token.ThrowIfCancellationRequested();
     }
 
     private async Task<Guid> OpenAsync() => (await _holders.OpenApprovedAsync(_time.GetUtcNow(), Fixtures.Inr)).WalletId;
@@ -680,6 +776,8 @@ public sealed class TopUpServiceTests
     private sealed class WatchedTopUpStore(ITopUpStore store) : ITopUpStore
     {
         public Func<Task>? BeforeAdding { get; set; }
+
+        public Action? BeforeOffering { get; set; }
 
         public Func<Task>? AfterListing { get; set; }
 
@@ -718,7 +816,11 @@ public sealed class TopUpServiceTests
         public Task<IReadOnlyList<TopUp>> ListLatestAsync(Guid walletId, int limit, CancellationToken cancellationToken) =>
             store.ListLatestAsync(walletId, limit, cancellationToken);
 
-        public Task<TopUp> OfferAsync(TopUp offer, CancellationToken cancellationToken) => store.OfferAsync(offer, cancellationToken);
+        public Task<TopUp> OfferAsync(TopUp offer, CancellationToken cancellationToken)
+        {
+            BeforeOffering?.Invoke();
+            return store.OfferAsync(offer, cancellationToken);
+        }
 
         public Task<TopUp> SaveAsync(TopUp topUp, JournalEntry? entry, CancellationToken cancellationToken) => store.SaveAsync(topUp, entry, cancellationToken);
 

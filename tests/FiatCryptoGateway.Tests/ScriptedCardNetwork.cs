@@ -38,6 +38,9 @@ internal sealed class ScriptedCardNetwork(TimeProvider time) : IPaymentRail
     /// <summary>What happens while it gives money back.</summary>
     public Action? WhileRefunding { get; set; }
 
+    /// <summary>When it says that it took money or gave it back, if its clock is not the gateway's.</summary>
+    public DateTimeOffset? Clock { get; set; }
+
     public string Name => _rail.Name;
 
     public PaymentMethod Method => _rail.Method;
@@ -87,10 +90,11 @@ internal sealed class ScriptedCardNetwork(TimeProvider time) : IPaymentRail
             await happens();
         }
 
-        return await _rail.CaptureAsync(railReference, amount, cancellationToken);
+        var takenAt = await _rail.CaptureAsync(railReference, amount, cancellationToken);
+        return Clock ?? takenAt;
     }
 
-    public Task<DateTimeOffset> RefundAsync(string railReference, Money amount, string idempotencyKey, CancellationToken cancellationToken)
+    public async Task<DateTimeOffset> RefundAsync(string railReference, Money amount, string idempotencyKey, CancellationToken cancellationToken)
     {
         if (FailRefunds || railReference == FailRefundOf)
         {
@@ -99,6 +103,7 @@ internal sealed class ScriptedCardNetwork(TimeProvider time) : IPaymentRail
 
         WhileRefunding?.Invoke();
         Asked.Add($"refund {railReference} {amount} {idempotencyKey}");
-        return _rail.RefundAsync(railReference, amount, idempotencyKey, cancellationToken);
+        var returnedAt = await _rail.RefundAsync(railReference, amount, idempotencyKey, cancellationToken);
+        return Clock ?? returnedAt;
     }
 }

@@ -129,8 +129,9 @@ public sealed class TopUpStoreTests(PostgresFixture fixture)
         var approved = await ApproveAsync(stores, offer);
 
         await Assert.ThrowsAsync<WalletConcurrencyException>(() => stores.TopUps.SaveAsync(offer.PayWith(Visa, At, TimeSpan.FromMinutes(10)), null, None));
-        await Assert.ThrowsAsync<WalletConcurrencyException>(() => stores.TopUps.SaveAsync(NewOffer(maya).PayWith(Visa, At, TimeSpan.FromMinutes(10)), null, None)); // never offered
         Assert.Equal(approved, await stores.TopUps.FindAsync(offer.TopUpId, None));
+        var neverOffered = NewOffer(await OpenAsync(stores)).PayWith(Visa, At, TimeSpan.FromMinutes(10));
+        await Assert.ThrowsAsync<WalletConcurrencyException>(() => stores.TopUps.SaveAsync(neverOffered, null, None));
 
         // The money was taken and then put into the wallet, each by two copies of the gateway at once: once.
         var taken = approved.Take(At, At);
@@ -215,7 +216,7 @@ public sealed class TopUpStoreTests(PostgresFixture fixture)
 
         await stores.TopUps.SaveAsync((await StartAsync(1)).End("DO_NOT_HONOR", At), null, None); // 200
         await PutInAsync(stores, await TakeAsync(stores, await StartAsync(2))); // 400
-        await stores.TopUps.SaveAsync((await TakeAsync(stores, await StartAsync(3))).SendBack("WALLET_FULL", At), null, None); // 800
+        var returning = await stores.TopUps.SaveAsync((await TakeAsync(stores, await StartAsync(3))).SendBack("WALLET_FULL", At), null, None); // 800
         var last = await StartAsync(4); // 1,600
         Assert.Equal(new TopUpActivity(4, Rupees(400m)), await ReadAsync(TimeSpan.Zero, TimeSpan.Zero));
         last = await stores.TopUps.SaveAsync(last.AskForCode($"card_{last.TopUpId:N}", 3, At), null, None);
@@ -224,6 +225,9 @@ public sealed class TopUpStoreTests(PostgresFixture fixture)
         Assert.Equal(new TopUpActivity(4, Rupees(2_000m)), await ReadAsync(TimeSpan.Zero, TimeSpan.Zero));
         await TakeAsync(stores, last);
         await stores.TopUps.OfferAsync(NewOffer(maya, At.AddMinutes(5)), None);
+        Assert.Equal(new TopUpActivity(4, Rupees(2_000m)), await ReadAsync(TimeSpan.Zero, TimeSpan.Zero));
+        var returned = returning.GiveBack(At);
+        await stores.TopUps.SaveAsync(returned, EntryOf(returned, At), None);
         Assert.Equal(new TopUpActivity(4, Rupees(2_000m)), await ReadAsync(TimeSpan.Zero, TimeSpan.Zero));
 
         // A try at that very moment is over, and money at that very moment counts.
@@ -353,6 +357,18 @@ public sealed class TopUpStoreTests(PostgresFixture fixture)
         Assert.Equal("top_up_rail_reference_key", refusal.ConstraintName);
 
         Assert.Equal(approved, await stores.TopUps.FindAsync(approved.TopUpId, None));
+    }
+
+    [Fact]
+    public async Task OfTwoCopiesThatOfferAtTheSameMoment_OneIsToldThatTheOtherWasFirst()
+    {
+        await using var stores = Of(InPostgres);
+        var maya = await OpenAsync(stores);
+        await stores.TopUps.OfferAsync(NewOffer(maya), None);
+
+        var outcomes = await stores.OfferTwiceAtOnceAsync("wallet.top_up", maya, () => stores.TopUps.OfferAsync(NewOffer(maya), None));
+
+        Assert.Equal(["another was first", "offered"], outcomes);
     }
 
     [Fact]

@@ -65,6 +65,12 @@ public sealed class TopUpTests
 
         var refusal = await Assert.ThrowsAsync<GatewayRuleException>(() => CostAsync(500m, "NGN", Terms));
         Assert.Equal(("PRICE_TOO_SMALL", "One NGN is worth too little INR to be exchanged here."), (refusal.Code, refusal.Message));
+
+        // A currency worth exactly a tenth is still taken, and one worth any less is not.
+        TopUpCost AtMarket(decimal price) => TopUpCost.Of(
+            Inr(500m), Fixtures.Usd, [new(Fixtures.Usd.Id, Fixtures.Inr.Id, price, At, At, "test")], Terms with { ExchangeMarginBasisPoints = 0 }, At);
+        Assert.Equal(0.1m, AtMarket(0.1m).Rate);
+        AssertRefused("PRICE_TOO_SMALL", () => AtMarket(0.0999m));
     }
 
     [Fact]

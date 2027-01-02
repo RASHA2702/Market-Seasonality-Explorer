@@ -7,6 +7,7 @@ using FiatCryptoGateway.Domain.Payments;
 using FiatCryptoGateway.Domain.Wallets;
 using FiatCryptoGateway.Sandbox;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 
 namespace FiatCryptoGateway.Persistence.Tests;
 
@@ -165,6 +166,48 @@ internal sealed class CardMoneyStores(
             PapersNumber.ReadVisa("VISA00030"),
             new PersonReport("a-company", "check-1", $"person-{holder.WalletId:N}", "Maya Testperson", "UTO", visaUntil, IsAdult: true, findings),
             at);
+
+    /// <summary>
+    /// Has two copies of the gateway offer something for one wallet at the same moment, each in place of what was offered before: somebody else
+    /// holds on to that until both wait for it. Only in PostgreSQL. Returns what became of both.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> OfferTwiceAtOnceAsync(string table, Guid walletId, Func<Task> offerAsync)
+    {
+        var database = services!.GetRequiredService<NpgsqlDataSource>();
+        await using var connection = await database.OpenConnectionAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        await using (var hold = new NpgsqlCommand($"SELECT 1 FROM {table} WHERE wallet_id = @wallet AND status = 'OFFERED' FOR UPDATE", connection, transaction))
+        {
+            hold.Parameters.AddWithValue("wallet", walletId);
+            Assert.Equal(1, await hold.ExecuteScalarAsync());
+        }
+
+        var both = new[] { OutcomeAsync(), OutcomeAsync() };
+        await using (var waiting = database.CreateCommand($"SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'DELETE FROM {table} %'"))
+        {
+            for (var tries = 0; await waiting.ExecuteScalarAsync() is not 2L; tries++)
+            {
+                Assert.True(tries < 500, "The two do not wait for the offer that both replace.");
+                await Task.Delay(20);
+            }
+        }
+
+        await transaction.CommitAsync();
+        return [.. (await Task.WhenAll(both)).Order(StringComparer.Ordinal)];
+
+        async Task<string> OutcomeAsync()
+        {
+            try
+            {
+                await offerAsync();
+                return "offered";
+            }
+            catch (WalletConcurrencyException)
+            {
+                return "another was first";
+            }
+        }
+    }
 
     public ValueTask DisposeAsync() => services?.DisposeAsync() ?? ValueTask.CompletedTask;
 }

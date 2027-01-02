@@ -48,6 +48,20 @@ public sealed class SandboxPaymentRailTests
         }
     }
 
+    /// <summary>Whoever tries a card in the app goes by what the list says about it.</summary>
+    [Fact]
+    public async Task EveryCardForWallets_DoesWhatIsSaidAboutIt()
+    {
+        var rail = Card();
+        foreach (var card in SandboxTestInstruments.WalletCards)
+        {
+            var answer = await rail.StartAsync(Request(Guid.NewGuid(), Typed(card.Number, "123")), None);
+
+            var asks = card.Meaning.Contains("the bank asks for a code", StringComparison.Ordinal);
+            Assert.Equal((card.Number, asks ? RailOutcome.ChallengeRequired : RailOutcome.Approved), (card.Number, answer.Outcome));
+        }
+    }
+
     [Theory]
     [InlineData("4012888888881881", "TEST_CARDS_ONLY")]   // a real-looking number that passes the checksum: not a listed test card
     [InlineData("5200 8282 8282 8210", "TEST_CARDS_ONLY")]

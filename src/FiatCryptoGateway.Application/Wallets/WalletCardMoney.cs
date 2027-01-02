@@ -16,7 +16,7 @@ public sealed record CardMoneyToTell(IReadOnlyList<TopUp> TopUps, IReadOnlyList<
 public sealed class WalletCardMoney(ITopUpStore topUps, ISendBackStore sendBacks, TimeProvider time)
 {
     /// <summary>For how long somebody is told that a card came to nothing.</summary>
-    public static readonly TimeSpan ToldFor = TimeSpan.FromDays(1);
+    private static readonly TimeSpan ToldFor = TimeSpan.FromDays(1);
 
     /// <summary>Far more than anybody does with cards while something is on its way.</summary>
     private const int MostLookedAt = 50;

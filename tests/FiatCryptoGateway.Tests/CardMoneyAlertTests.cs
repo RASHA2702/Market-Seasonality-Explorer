@@ -156,6 +156,24 @@ public sealed class CardMoneyAlertTests : IAsyncDisposable
         Assert.Empty(await ProblemsAsync());
     }
 
+    [Fact]
+    public async Task OnlyMoneyOnItsWay_CanBeLate()
+    {
+        var alerts = new AlertOptions();
+        var wallet = await OpenAsync();
+        var added = await PayAsync(wallet);
+        var offer = await SendBacks.OfferAsync(wallet, None);
+        var arrived = await SendBacks.ConfirmAsync(wallet, offer.OfferId, None);
+        var another = await TopUps.OfferAsync(wallet, 5_000m, "GBP", None);
+        var waitsForACode = await PayAsync(wallet, AsksForACode);
+        var later = _time.GetUtcNow().AddDays(3);
+
+        Assert.Equal((TopUpStatus.Added, TopUpStatus.Offered, TopUpStatus.AwaitingCode), (added.Status, another.Status, waitsForACode.Status));
+        Assert.All([added, another, waitsForACode], topUp => Assert.False(CardMoneyWaits.IsOverdue(topUp, later, alerts)));
+        Assert.Equal((SendBackStatus.Offered, SendBackStatus.Returned), (offer.Status, arrived.Status));
+        Assert.All([.. offer.Parts, .. arrived.Parts], part => Assert.False(CardMoneyWaits.IsOverdue(part, later, alerts)));
+    }
+
     [Theory]
     [InlineData("Gateway:Alerts:StuckPaymentAfterMinutes", 10, "wallet-card:not-taken")]
     [InlineData("Gateway:Alerts:RefundPendingAfterMinutes", 10, "wallet-card:return", "wallet-card:send-back")]

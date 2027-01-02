@@ -53,6 +53,31 @@ public sealed class WalletCardMoneyApiTests(GatewayOfWallets gateway) : IClassFi
     }
 
     [Fact]
+    public async Task MoneyThatArrives_WhileTheWalletIsRead_IsNotMissing()
+    {
+        using var host = gateway.With(services: services =>
+        {
+            services.InterceptTheCardNetwork();
+            services.Intercept<ITopUpStore>();
+        });
+        using var app = await OpenAsync(host);
+        host.CardNetworkOf().Fail(nameof(IPaymentRail.CaptureAsync));
+        Assert.Equal("UnderWay", (await GiveCardAsync(app, British, "GBP", "3000")).Status);
+        host.CardNetworkOf().Mend(nameof(IPaymentRail.CaptureAsync));
+
+        // It arrives just before it is looked for among what has not arrived. By then the balance must not have been read.
+        var store = FaultyStores.ControlOf(host.Services.GetRequiredService<ITopUpStore>());
+        store.FailWhen(nameof(ITopUpStore.ListLatestAsync), _ =>
+        {
+            store.Mend(nameof(ITopUpStore.ListLatestAsync));
+            SweepNow(host);
+            return false;
+        });
+
+        await AssertToldAsync(app, "3000.00", [], []);
+    }
+
+    [Fact]
     public async Task ACardThatCameToNothing_IsToldForADay()
     {
         var email = NewEmail();
@@ -62,7 +87,7 @@ public sealed class WalletCardMoneyApiTests(GatewayOfWallets gateway) : IClassFi
         await AssertToldAsync(app, "0.00", [refused], []);
 
         // Whoever comes back later is told as they sign in.
-        gateway.Time.Advance(WalletCardMoney.ToldFor - TimeSpan.FromSeconds(1));
+        gateway.Time.Advance(TimeSpan.FromDays(1) - TimeSpan.FromSeconds(1));
         Assert.Equal([refused], (await gateway.Host.SignInToTheWalletAsync(email)).Wallet.CardMoney.TopUps);
         gateway.Time.Advance(TimeSpan.FromSeconds(1));
         Assert.Empty((await gateway.Host.SignInToTheWalletAsync(email)).Wallet.CardMoney.TopUps);
@@ -128,7 +153,7 @@ public sealed class WalletCardMoneyApiTests(GatewayOfWallets gateway) : IClassFi
 
         var told = Assert.Single((await host.SignInToTheWalletAsync(email)).Wallet.CardMoney.TopUps);
         Assert.Equal((sent.TopUpId, "Returned", "WALLET_FROZEN"), (told.TopUpId, told.Status, told.Reason!.Code));
-        gateway.Time.Advance(WalletCardMoney.ToldFor);
+        gateway.Time.Advance(TimeSpan.FromDays(1));
         Assert.Empty((await host.SignInToTheWalletAsync(email)).Wallet.CardMoney.TopUps);
     }
 
@@ -173,6 +198,8 @@ public sealed class WalletCardMoneyApiTests(GatewayOfWallets gateway) : IClassFi
         Assert.Equal(sendBacks, wallet.CardMoney.SendBacks);
         Assert.Equal([new AmountResponse("INR", balance)], wallet.Balances);
     }
+
+    private void SweepNow(WebApplicationFactory<Program> host) => SweepAsync(host).GetAwaiter().GetResult();
 
     /// <summary>The gateway tries again what it could not do, once that has waited long enough.</summary>
     private async Task SweepAsync(WebApplicationFactory<Program> host)

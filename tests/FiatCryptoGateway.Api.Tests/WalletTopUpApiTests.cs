@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using FiatCryptoGateway.Api.Contracts;
+using FiatCryptoGateway.Application.Configuration;
 using FiatCryptoGateway.Application.Ports;
 using FiatCryptoGateway.Application.Wallets;
 using FiatCryptoGateway.Domain.Assets;
@@ -9,6 +10,7 @@ using FiatCryptoGateway.Domain.Payments;
 using FiatCryptoGateway.Domain.Wallets;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace FiatCryptoGateway.Api.Tests;
 
@@ -47,14 +49,17 @@ public sealed class WalletTopUpApiTests(GatewayOfWallets gateway) : IClassFixtur
         Assert.Equal([Inr("0.00")], (await WalletAsync(app)).Balances);
     }
 
+    /// <summary>The gateway does not start outside a sandbox today. On the day it can, nobody may be told to type a test number.</summary>
     [Fact]
     public async Task TheListOfTestCards_IsForTheSandboxOnly()
     {
-        var signedIn = await gateway.Host.SignUpAndBeApprovedAsync(WalletFlows.NewEmail());
-        var rules = await gateway.Host.Services.GetRequiredService<TopUpService>().GetRulesAsync(signedIn.Wallet.WalletId, CancellationToken.None);
+        using var host = gateway.With();
+        using var app = await OpenAsync(host);
+        host.Services.GetRequiredService<IOptions<GatewaySafetyOptions>>().Value.Mode = GatewayMode.Production;
 
-        Assert.NotNull(WalletTopUpTermsResponse.From(rules, sandbox: true).Test);
-        Assert.Null(WalletTopUpTermsResponse.From(rules, sandbox: false).Test);
+        var terms = (await app.GetFromJsonAsync<WalletTopUpTermsResponse>(Terms))!;
+
+        Assert.Equal((null, 5), (terms.Test, terms.Currencies.Count));
     }
 
     [Fact]
@@ -153,6 +158,21 @@ public sealed class WalletTopUpApiTests(GatewayOfWallets gateway) : IClassFixtur
         Assert.DoesNotContain("4539148803436467", await refused.Content.ReadAsStringAsync(), StringComparison.Ordinal);
         Assert.Equal(offer, await ReadAsync(app, offer.TopUpId));
         Assert.Equal("Added", (await StepAsync(app, offer.TopUpId, "card", Card(British))).Status);
+    }
+
+    [Theory]
+    [InlineData("""{ "code": "123456", "name": "Maya" }""")]
+    [InlineData("")]
+    public async Task ACodeThatCannotBeRead_IsNotTried(string body)
+    {
+        using var app = await OpenAsync();
+        var offer = await OfferAsync(app);
+        var waiting = await StepAsync(app, offer.TopUpId, "card", Card(German));
+
+        await AssertRefusedAsync(
+            "INVALID_REQUEST", app.PostAsync(At($"{TopUps}/{offer.TopUpId}/code"), new StringContent(body, Encoding.UTF8, "application/json")));
+
+        Assert.Equal(waiting, await ReadAsync(app, offer.TopUpId));
     }
 
     [Fact]

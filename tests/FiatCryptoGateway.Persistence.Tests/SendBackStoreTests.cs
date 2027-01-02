@@ -313,6 +313,19 @@ public sealed class SendBackStoreTests(PostgresFixture fixture)
     }
 
     [Fact]
+    public async Task OfTwoCopiesThatOfferAtTheSameMoment_OneIsToldThatTheOtherWasFirst()
+    {
+        await using var stores = Of(InPostgres);
+        var maya = await OpenAsync(stores);
+        await AddAsync(stores, maya, At);
+        await OfferAsync(stores, maya);
+
+        var outcomes = await stores.OfferTwiceAtOnceAsync("wallet.send_back", maya, () => OfferAsync(stores, maya));
+
+        Assert.Equal(["another was first", "offered"], outcomes);
+    }
+
+    [Fact]
     public async Task WhetherMoneyMayGoBack_IsTheSameInTheDatabaseAsInTheRules()
     {
         await using var stores = Of(InPostgres);
