@@ -47,6 +47,7 @@ public static class GatewayServiceCollectionExtensions
         services.AddOptions<Secrets.SecretsOptions>().Bind(configuration.GetSection(Secrets.SecretsOptions.SectionName)).ValidateOnStart();
         services.AddSingleton<Secrets.SecretProtector>();
         services.AddSingleton<Secrets.ISecretStore>(provider => provider.GetRequiredService<Merchants.IMerchantStore>());
+        services.AddSingleton<Secrets.ISecretStore>(provider => provider.GetRequiredService<Wallets.IWalletHolderStore>());
         services.AddSingleton<Secrets.SecretRenewal>();
 
         // Who the merchants are. Any ID is a merchant on the standard rules unless the host registers something that knows better
@@ -83,6 +84,7 @@ public static class GatewayServiceCollectionExtensions
             .ValidateOnStart();
         services.AddSingleton<Wallets.WalletAccessService>();
         services.AddSingleton<Wallets.WalletPeople>();
+        services.AddSingleton<Wallets.WalletPins>();
 
         services.AddSingleton<Ports.ICustomerVolumeSource>(provider => provider.GetRequiredService<Ports.IOrderStore>());
         services.AddSingleton<ComplianceScreeningService>();

@@ -120,7 +120,7 @@ public sealed class PostgresMerchantSettingsTests(PostgresFixture fixture)
             var listed = Assert.Single(await SecretsAsync(changing), kept => kept.Purpose == MerchantSecrets.Webhook(id));
             Assert.Equal((await StoredAsync(changing, id)).Webhook!.WebhookId, listed.RecordId);
             Assert.True((await changing.GetRequiredService<SecretRenewal>().RunAsync(None)).Renewed >= 1);
-            Assert.False(await changing.GetRequiredService<ISecretStore>().ReplaceSecretAsync(listed, listed.Text, None)); // it holds other text now
+            Assert.False(await changing.GetRequiredService<IMerchantStore>().ReplaceSecretAsync(listed, listed.Text, None)); // it holds other text now
             Assert.Equal(secret, (await TargetAsync(changing, id))!.Secret);
         }
 
@@ -154,7 +154,7 @@ public sealed class PostgresMerchantSettingsTests(PostgresFixture fixture)
 
     private static MerchantOwnSettings Settings(ServiceProvider services) => services.GetRequiredService<MerchantOwnSettings>();
 
-    private static Task<IReadOnlyList<KeptSecret>> SecretsAsync(ServiceProvider services) => services.GetRequiredService<ISecretStore>().ListSecretsAsync(None);
+    private static Task<IReadOnlyList<KeptSecret>> SecretsAsync(ServiceProvider services) => services.GetRequiredService<IMerchantStore>().ListSecretsAsync(None);
 
     private static Task<MerchantWebhookTarget?> TargetAsync(ServiceProvider services, string id) =>
         services.GetRequiredService<IMerchantWebhookTargets>().FindAsync(id, None);

@@ -1,4 +1,5 @@
 using FiatCryptoGateway.Application.Access;
+using FiatCryptoGateway.Application.Secrets;
 using FiatCryptoGateway.Domain.Wallets;
 
 namespace FiatCryptoGateway.Application.Wallets;
@@ -12,8 +13,8 @@ namespace FiatCryptoGateway.Application.Wallets;
 public sealed record WalletHolderOverview(
     Guid WalletId, string Address, DateTimeOffset SignedUpAt, WalletStanding Standing, PersonCheck? Papers);
 
-/// <summary>Where the people with a wallet are kept.</summary>
-public interface IWalletHolderStore
+/// <summary>Where the people with a wallet are kept. The secrets in it are their PINs; each record is the wallet.</summary>
+public interface IWalletHolderStore : ISecretStore
 {
     /// <summary>Whose wallet this is, with their papers and their history; null when nobody signed up for it, or there is none.</summary>
     Task<WalletHolder?> FindAsync(Guid walletId, CancellationToken cancellationToken);
@@ -23,6 +24,12 @@ public interface IWalletHolderStore
 
     /// <summary>Who signs in with this address (as <see cref="MailAddresses"/> writes it); null when nobody does.</summary>
     Task<WalletSignIn?> FindSignInAsync(string address, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Whose wallet opens with the PIN alone on the phone that has the secret with this SHA-256, in lowercase hex; null when no phone that is
+    /// remembered has it.
+    /// </summary>
+    Task<WalletSignIn?> FindSignInByPhoneAsync(string secretSha256, CancellationToken cancellationToken);
 
     /// <summary>What decides whether the money in this wallet may move; null when nobody signed up for it.</summary>
     Task<WalletStanding?> FindStandingAsync(Guid walletId, CancellationToken cancellationToken);

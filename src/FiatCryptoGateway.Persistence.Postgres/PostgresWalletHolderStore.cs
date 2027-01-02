@@ -1,4 +1,5 @@
 using System.Data;
+using FiatCryptoGateway.Application.Secrets;
 using FiatCryptoGateway.Application.Wallets;
 using FiatCryptoGateway.Domain.Wallets;
 using Npgsql;
@@ -8,7 +9,8 @@ namespace FiatCryptoGateway.Persistence.Postgres;
 /// <summary>
 /// The people with a wallet, in PostgreSQL. Someone who signs up is kept in one transaction with their wallet and its balances. So is a
 /// change: the person's row is changed unless somebody else changed it since it was read, new papers are added, those that staff decided
-/// about are moved on, and what is new in the history is appended. The database itself refuses to move money that may not be moved.
+/// about are moved on, phones are added and forgotten, and what is new in the history is appended. The database itself refuses to move money
+/// that may not be moved.
 /// </summary>
 public sealed class PostgresWalletHolderStore(NpgsqlDataSource dataSource) : IWalletHolderStore
 {
@@ -35,9 +37,13 @@ public sealed class PostgresWalletHolderStore(NpgsqlDataSource dataSource) : IWa
         WalletSignIn signIn;
         DateTimeOffset signedUpAt;
         DateTimeOffset? frozenByHolderAt, frozenByStaffAt;
+        WalletPin? pin;
         int version;
         await using (var command = new NpgsqlCommand(
-            $"SELECT {SignInColumns}, signed_up_at, frozen_by_holder_at, frozen_by_staff_at, row_version FROM wallet.holder WHERE wallet_id = @wallet",
+            $"""
+            SELECT {SignInColumns}, signed_up_at, frozen_by_holder_at, frozen_by_staff_at, row_version, pin, pin_chosen_at, wrong_pins, pin_blocked_at
+              FROM wallet.holder WHERE wallet_id = @wallet
+            """,
             connection))
         {
             await using var reader = await command.With("wallet", walletId).ExecuteReaderAsync(cancellationToken);
@@ -50,6 +56,22 @@ public sealed class PostgresWalletHolderStore(NpgsqlDataSource dataSource) : IWa
             signedUpAt = reader.GetFieldValue<DateTimeOffset>(4);
             (frozenByHolderAt, frozenByStaffAt) = (reader.GetFieldValue<DateTimeOffset?>(5), reader.GetFieldValue<DateTimeOffset?>(6));
             version = reader.GetInt32(7);
+            pin = await reader.IsDBNullAsync(8, cancellationToken)
+                ? null
+                : new WalletPin(
+                    reader.GetString(8), reader.GetFieldValue<DateTimeOffset>(9), reader.GetInt32(10), reader.GetFieldValue<DateTimeOffset?>(11));
+        }
+
+        var phones = new List<RememberedPhone>();
+        await using (var command = new NpgsqlCommand(
+            "SELECT phone_id, secret_sha256, remembered_at FROM wallet.phone WHERE wallet_id = @wallet ORDER BY phone_number", connection))
+        {
+            await using var reader = await command.With("wallet", walletId).ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                phones.Add(new RememberedPhone(
+                    reader.GetGuid(0), Convert.ToHexStringLower(reader.GetFieldValue<byte[]>(1)), reader.GetFieldValue<DateTimeOffset>(2)));
+            }
         }
 
         var papers = new List<PersonCheck>();
@@ -81,7 +103,7 @@ public sealed class PostgresWalletHolderStore(NpgsqlDataSource dataSource) : IWa
             }
         }
 
-        return WalletHolder.Restore(signIn, signedUpAt, frozenByHolderAt, frozenByStaffAt, papers, history, version);
+        return WalletHolder.Restore(signIn, signedUpAt, frozenByHolderAt, frozenByStaffAt, pin, phones, papers, history, version);
     }
 
     public Task<WalletSignIn?> FindSignInAsync(Guid walletId, CancellationToken cancellationToken) =>
@@ -89,6 +111,32 @@ public sealed class PostgresWalletHolderStore(NpgsqlDataSource dataSource) : IWa
 
     public Task<WalletSignIn?> FindSignInAsync(string address, CancellationToken cancellationToken) =>
         FindSignInAsync("address = @value", address, cancellationToken);
+
+    public Task<WalletSignIn?> FindSignInByPhoneAsync(string secretSha256, CancellationToken cancellationToken) =>
+        FindSignInAsync(
+            "wallet_id = (SELECT wallet_id FROM wallet.phone WHERE secret_sha256 = @value)", Convert.FromHexString(secretSha256), cancellationToken);
+
+    public async Task<IReadOnlyList<KeptSecret>> ListSecretsAsync(CancellationToken cancellationToken)
+    {
+        await using var command = dataSource.CreateCommand("SELECT wallet_id, pin FROM wallet.holder WHERE pin IS NOT NULL ORDER BY wallet_id");
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var secrets = new List<KeptSecret>();
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            secrets.Add(new KeptSecret(WalletSecrets.Pin(reader.GetGuid(0)), reader.GetGuid(0), reader.GetString(1)));
+        }
+
+        return secrets.AsReadOnly();
+    }
+
+    public async Task<bool> ReplaceSecretAsync(KeptSecret secret, string text, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(secret);
+        await using var command = dataSource.CreateCommand(
+            "UPDATE wallet.holder SET pin = @text, row_version = row_version + 1 WHERE wallet_id = @wallet AND pin = @listed");
+        command.With("text", text).With("wallet", secret.RecordId).With("listed", secret.Text);
+        return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
+    }
 
     public async Task<WalletStanding?> FindStandingAsync(Guid walletId, CancellationToken cancellationToken)
     {
@@ -142,13 +190,15 @@ public sealed class PostgresWalletHolderStore(NpgsqlDataSource dataSource) : IWa
         await WalletRows.InsertAsync(connection, transaction, wallet, balances, cancellationToken);
         await using (var insert = new NpgsqlCommand(
             """
-            INSERT INTO wallet.holder (wallet_id, address, password_hash, signed_up_at, frozen_by_holder_at, frozen_by_staff_at, sign_outs, row_version)
-            VALUES (@wallet, @address, @password, @at, @by_holder, @by_staff, @sign_outs, 1)
+            INSERT INTO wallet.holder (
+                wallet_id, address, password_hash, signed_up_at, frozen_by_holder_at, frozen_by_staff_at, sign_outs, pin, pin_chosen_at, wrong_pins,
+                pin_blocked_at, row_version)
+            VALUES (@wallet, @address, @password, @at, @by_holder, @by_staff, @sign_outs, @pin, @pin_chosen, @wrong_pins, @pin_blocked, 1)
             """,
             connection,
             transaction))
         {
-            BindStanding(insert, holder)
+            BindWhatChanges(insert, holder)
                 .With("address", holder.SignIn.Address)
                 .With("password", holder.SignIn.PasswordHash)
                 .With("at", holder.SignedUpAt.Utc());
@@ -162,7 +212,7 @@ public sealed class PostgresWalletHolderStore(NpgsqlDataSource dataSource) : IWa
             }
         }
 
-        await WritePapersAndHistoryAsync(connection, transaction, holder, cancellationToken);
+        await WriteTheRestAsync(connection, transaction, holder, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         holder.Version = 1;
         foreach (var balance in balances)
@@ -183,13 +233,14 @@ public sealed class PostgresWalletHolderStore(NpgsqlDataSource dataSource) : IWa
             await using (var update = new NpgsqlCommand(
                 """
                 UPDATE wallet.holder
-                   SET frozen_by_holder_at = @by_holder, frozen_by_staff_at = @by_staff, sign_outs = @sign_outs, row_version = row_version + 1
+                   SET frozen_by_holder_at = @by_holder, frozen_by_staff_at = @by_staff, sign_outs = @sign_outs, pin = @pin,
+                       pin_chosen_at = @pin_chosen, wrong_pins = @wrong_pins, pin_blocked_at = @pin_blocked, row_version = row_version + 1
                  WHERE wallet_id = @wallet AND row_version = @version
                 """,
                 connection,
                 transaction))
             {
-                BindStanding(update, holder).With("version", holder.Version);
+                BindWhatChanges(update, holder).With("version", holder.Version);
                 if (await update.ExecuteNonQueryAsync(cancellationToken) == 0)
                 {
                     throw new WalletConcurrencyException();
@@ -198,7 +249,7 @@ public sealed class PostgresWalletHolderStore(NpgsqlDataSource dataSource) : IWa
 
             try
             {
-                await WritePapersAndHistoryAsync(connection, transaction, holder, cancellationToken);
+                await WriteTheRestAsync(connection, transaction, holder, cancellationToken);
                 await transaction.CommitAsync(cancellationToken);
                 holder.Version++;
                 return null;
@@ -215,19 +266,50 @@ public sealed class PostgresWalletHolderStore(NpgsqlDataSource dataSource) : IWa
         return (Guid?)await find.ExecuteScalarAsync(cancellationToken) ?? throw new WalletConcurrencyException(); // it was taken back since
     }
 
-    private static NpgsqlCommand BindStanding(NpgsqlCommand command, WalletHolder holder) =>
+    private static NpgsqlCommand BindWhatChanges(NpgsqlCommand command, WalletHolder holder) =>
         command
             .With("wallet", holder.WalletId)
             .With("by_holder", holder.FrozenByHolderAt?.Utc())
             .With("by_staff", holder.FrozenByStaffAt?.Utc())
-            .With("sign_outs", holder.SignIn.SignOuts);
+            .With("sign_outs", holder.SignIn.SignOuts)
+            .With("pin", holder.Pin?.Kept)
+            .With("pin_chosen", holder.Pin?.ChosenAt.Utc())
+            .With("wrong_pins", holder.Pin?.WrongTries ?? 0)
+            .With("pin_blocked", holder.Pin?.BlockedAt?.Utc());
 
     /// <summary>
-    /// Oldest papers first: those whose visa has ended have to make way before others can wait. Nothing of the history is ever written again.
+    /// The phones, the papers and the history. Oldest papers first: those whose visa has ended have to make way before others can wait. Nothing of
+    /// the history is ever written again.
     /// </summary>
-    private static async Task WritePapersAndHistoryAsync(
+    private static async Task WriteTheRestAsync(
         NpgsqlConnection connection, NpgsqlTransaction transaction, WalletHolder holder, CancellationToken cancellationToken)
     {
+        await using (var forget = new NpgsqlCommand(
+            "DELETE FROM wallet.phone WHERE wallet_id = @wallet AND phone_id <> ALL (@remembered)", connection, transaction))
+        {
+            await forget
+                .With("wallet", holder.WalletId)
+                .With("remembered", holder.Phones.Select(phone => phone.PhoneId).ToArray())
+                .ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        foreach (var phone in holder.Phones)
+        {
+            await using var remember = new NpgsqlCommand(
+                """
+                INSERT INTO wallet.phone (phone_id, wallet_id, secret_sha256, remembered_at)
+                SELECT @phone, @wallet, @secret, @at WHERE NOT EXISTS (SELECT 1 FROM wallet.phone WHERE phone_id = @phone)
+                """,
+                connection,
+                transaction);
+            await remember
+                .With("phone", phone.PhoneId)
+                .With("wallet", holder.WalletId)
+                .With("secret", Convert.FromHexString(phone.SecretSha256))
+                .With("at", phone.RememberedAt.Utc())
+                .ExecuteNonQueryAsync(cancellationToken);
+        }
+
         foreach (var papers in holder.Papers)
         {
             await using var write = new NpgsqlCommand(

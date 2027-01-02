@@ -1,3 +1,4 @@
+using FiatCryptoGateway.Application.Secrets;
 using FiatCryptoGateway.Application.Wallets;
 using FiatCryptoGateway.Domain.Wallets;
 
@@ -34,6 +35,49 @@ public sealed class InMemoryWalletHolderStore(InMemoryWalletStore wallets) : IWa
         lock (_gate)
         {
             return Task.FromResult(_holders.Values.FirstOrDefault(holder => holder.SignIn.Address == address)?.SignIn);
+        }
+    }
+
+    public Task<WalletSignIn?> FindSignInByPhoneAsync(string secretSha256, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            return Task.FromResult(
+                _holders.Values.FirstOrDefault(holder => holder.Phones.Any(phone => phone.SecretSha256 == secretSha256))?.SignIn);
+        }
+    }
+
+    public Task<IReadOnlyList<KeptSecret>> ListSecretsAsync(CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            return Task.FromResult<IReadOnlyList<KeptSecret>>([.. _holders.Values
+                .Where(holder => holder.Pin is not null)
+                .Select(holder => new KeptSecret(WalletSecrets.Pin(holder.WalletId), holder.WalletId, holder.Pin!.Kept))]);
+        }
+    }
+
+    public Task<bool> ReplaceSecretAsync(KeptSecret secret, string text, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(secret);
+        lock (_gate)
+        {
+            if (_holders.GetValueOrDefault(secret.RecordId) is not { Pin: { } pin } holder || pin.Kept != secret.Text)
+            {
+                return Task.FromResult(false);
+            }
+
+            _holders[holder.WalletId] = WalletHolder.Restore(
+                holder.SignIn,
+                holder.SignedUpAt,
+                holder.FrozenByHolderAt,
+                holder.FrozenByStaffAt,
+                pin with { Kept = text },
+                holder.Phones,
+                holder.Papers,
+                holder.History,
+                holder.Version + 1);
+            return Task.FromResult(true);
         }
     }
 

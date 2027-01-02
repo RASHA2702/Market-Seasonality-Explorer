@@ -257,7 +257,7 @@ public sealed class PostgresMerchantAccessTests(PostgresFixture fixture)
             var listed = Assert.Single(await ListedAsync(changing), secret => secret.Purpose == MerchantSecrets.Authenticator(id));
             var (renewed, _) = await changing.GetRequiredService<SecretRenewal>().RunAsync(None);
             Assert.True(renewed >= 1);
-            Assert.False(await changing.GetRequiredService<ISecretStore>().ReplaceSecretAsync(listed, listed.Text, None)); // it holds other text now
+            Assert.False(await changing.GetRequiredService<IMerchantStore>().ReplaceSecretAsync(listed, listed.Text, None)); // it holds other text now
             Assert.Equal(0, (await changing.GetRequiredService<SecretRenewal>().RunAsync(None)).Renewed);
         }
 
@@ -266,7 +266,7 @@ public sealed class PostgresMerchantAccessTests(PostgresFixture fixture)
         await using var withTheOldKeyOnly = Instance(time);
         Assert.Null(await withTheOldKeyOnly.GetRequiredService<MerchantAccessService>().AuthenticateAsync(token, None));
 
-        static Task<IReadOnlyList<KeptSecret>> ListedAsync(ServiceProvider services) => services.GetRequiredService<ISecretStore>().ListSecretsAsync(None);
+        static Task<IReadOnlyList<KeptSecret>> ListedAsync(ServiceProvider services) => services.GetRequiredService<IMerchantStore>().ListSecretsAsync(None);
     }
 
     private static string SomeKey(int start) => Convert.ToBase64String([.. Enumerable.Range(start, 32).Select(value => (byte)value)]);

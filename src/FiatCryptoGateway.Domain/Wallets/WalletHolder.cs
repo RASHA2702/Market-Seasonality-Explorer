@@ -53,8 +53,22 @@ public enum WalletHolderActionKind
     PapersApproved,
     PapersRejected,
     ApprovalRevoked,
+
+    /// <summary>The wallet was frozen. Everybody was signed out with it, and every phone forgotten.</summary>
     Frozen,
+
     FreezeLifted,
+
+    /// <summary>The person chose a PIN, the first one or another.</summary>
+    PinChosen,
+
+    /// <summary>Too many wrong PINs were entered in a row.</summary>
+    PinBlocked,
+
+    /// <summary>A phone was remembered, which opens the wallet with the PIN alone from then on.</summary>
+    PhoneRemembered,
+
+    PhoneForgotten,
 }
 
 /// <summary>
@@ -78,6 +92,9 @@ public sealed record WalletHolderAction(
 /// that is; staff see both papers and approve them. Money moves from then until the visa ends, except while the wallet is frozen. The person
 /// can freeze it, because their phone is gone or somebody knows their password, and so can staff, for a reason. Whoever froze it lifts it.
 /// </para>
+/// <para>
+/// They choose a PIN, which every payment asks for. A phone they signed in on can be remembered, and opens the wallet with the PIN alone.
+/// </para>
 /// </summary>
 public sealed class WalletHolder
 {
@@ -89,7 +106,11 @@ public sealed class WalletHolder
     /// </summary>
     public const int MaxPapersInADay = 5;
 
+    /// <summary>How many phones one wallet can be opened on with the PIN alone. The next one takes the place of the one remembered longest ago.</summary>
+    public const int MaxPhones = 5;
+
     private readonly List<PersonCheck> _papers;
+    private readonly List<RememberedPhone> _phones;
     private readonly List<WalletHolderAction> _history;
 
     private WalletHolder(
@@ -97,6 +118,8 @@ public sealed class WalletHolder
         DateTimeOffset signedUpAt,
         DateTimeOffset? frozenByHolderAt,
         DateTimeOffset? frozenByStaffAt,
+        WalletPin? pin,
+        IEnumerable<RememberedPhone> phones,
         IEnumerable<PersonCheck> papers,
         IEnumerable<WalletHolderAction> history,
         int version)
@@ -105,6 +128,8 @@ public sealed class WalletHolder
         SignedUpAt = signedUpAt;
         FrozenByHolderAt = frozenByHolderAt;
         FrozenByStaffAt = frozenByStaffAt;
+        Pin = pin;
+        _phones = [.. phones];
         _papers = [.. papers];
         _history = [.. history.OrderBy(action => action.Sequence)];
         Version = version;
@@ -120,6 +145,12 @@ public sealed class WalletHolder
     public DateTimeOffset? FrozenByHolderAt { get; private set; }
 
     public DateTimeOffset? FrozenByStaffAt { get; private set; }
+
+    /// <summary>What they pay with; null until they have chosen one.</summary>
+    public WalletPin? Pin { get; private set; }
+
+    /// <summary>The phones that open the wallet with the PIN alone, in the order they were remembered.</summary>
+    public IReadOnlyList<RememberedPhone> Phones => _phones.AsReadOnly();
 
     /// <summary>All the papers they sent that staff had to look at, oldest first.</summary>
     public IReadOnlyList<PersonCheck> Papers => _papers.AsReadOnly();
@@ -144,7 +175,7 @@ public sealed class WalletHolder
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(address);
         ArgumentException.ThrowIfNullOrWhiteSpace(passwordHash);
-        var holder = new WalletHolder(new WalletSignIn(walletId, address, passwordHash, SignOuts: 0), now, null, null, [], [], version: 0);
+        var holder = new WalletHolder(new WalletSignIn(walletId, address, passwordHash, SignOuts: 0), now, null, null, null, [], [], [], version: 0);
         holder.Record(WalletHolderActionKind.SignedUp, checkId: null, now);
         return holder;
     }
@@ -252,9 +283,83 @@ public sealed class WalletHolder
         Decide(approved, PersonCheckStatus.Revoked, WalletHolderActionKind.ApprovalRevoked, reviewer, reason!, now);
     }
 
+    /// <summary>They choose a PIN, the first one or another. The wrong ones that were entered before count no more.</summary>
+    /// <param name="kept">What is kept of it (<see cref="WalletPin.Kept"/>).</param>
+    /// <param name="now">When.</param>
+    public void ChoosePin(string kept, DateTimeOffset now)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(kept);
+        Pin = new WalletPin(kept, now, WrongTries: 0, BlockedAt: null);
+        Record(WalletHolderActionKind.PinChosen, checkId: null, now);
+    }
+
+    /// <summary>
+    /// A PIN was entered. Null when it is the right one. Otherwise what to tell whoever entered it: this has to be saved first, because a wrong one is
+    /// counted. Number <paramref name="mostWrong"/> in a row blocks the PIN, and then the right one is refused as well.
+    /// </summary>
+    /// <param name="isRight">Whether what was entered is the PIN that this is kept of. Not asked when there is none, or it is blocked.</param>
+    /// <param name="mostWrong">How many wrong ones in a row are too many.</param>
+    /// <param name="now">When.</param>
+    public GatewayRuleException? TryPin(Func<string, bool> isRight, int mostWrong, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(isRight);
+        if (Pin is not { BlockedAt: null } pin)
+        {
+            return WhyNoPinWorks();
+        }
+
+        if (isRight(pin.Kept))
+        {
+            Pin = pin with { WrongTries = 0 };
+            return null;
+        }
+
+        var wrong = pin.WrongTries + 1;
+        if (wrong < mostWrong)
+        {
+            Pin = pin with { WrongTries = wrong };
+            return new GatewayRuleException(
+                "WRONG_PIN", $"That is not your PIN. You can try {(mostWrong - wrong == 1 ? "once" : $"{mostWrong - wrong} times")} more.");
+        }
+
+        Pin = pin with { WrongTries = wrong, BlockedAt = now };
+        Record(WalletHolderActionKind.PinBlocked, checkId: null, now);
+        return WhyNoPinWorks();
+    }
+
+    /// <summary>
+    /// From now on this phone opens the wallet with the PIN alone. Refuses while there is no PIN that works. With too many phones already, the one that
+    /// was remembered longest ago is forgotten: it is likely the one that is gone.
+    /// </summary>
+    public void RememberPhone(RememberedPhone phone)
+    {
+        ArgumentNullException.ThrowIfNull(phone);
+        if (WhyNoPinWorks() is { } refusal)
+        {
+            throw refusal;
+        }
+
+        if (_phones.Count >= MaxPhones)
+        {
+            ForgetPhone(_phones[0].PhoneId, phone.RememberedAt);
+        }
+
+        _phones.Add(phone);
+        Record(WalletHolderActionKind.PhoneRemembered, checkId: null, phone.RememberedAt);
+    }
+
+    /// <summary>This phone opens the wallet no more with the PIN alone. Nothing happens when it does not anyway.</summary>
+    public void ForgetPhone(Guid phoneId, DateTimeOffset now)
+    {
+        if (_phones.RemoveAll(phone => phone.PhoneId == phoneId) > 0)
+        {
+            Record(WalletHolderActionKind.PhoneForgotten, checkId: null, now);
+        }
+    }
+
     /// <summary>
     /// The person freezes their wallet: no money moves, and whoever is signed in is signed out. That goes for a wallet they froze before, too:
-    /// somebody may have signed in since.
+    /// somebody may have signed in since. Every phone is forgotten, so that one that is gone opens nothing, whoever knows the PIN.
     /// </summary>
     public void Freeze(DateTimeOffset now)
     {
@@ -276,7 +381,9 @@ public sealed class WalletHolder
         }
     }
 
-    /// <summary>Staff freeze the wallet. Whoever is signed in is signed out; they can sign in again and see that it is frozen.</summary>
+    /// <summary>
+    /// Staff freeze the wallet. Whoever is signed in is signed out, and every phone forgotten; the person can sign in again and see that it is frozen.
+    /// </summary>
     public void FreezeByStaff(string reviewer, string? reason, DateTimeOffset now)
     {
         EnsureSaidWhy(reviewer, reason);
@@ -305,17 +412,19 @@ public sealed class WalletHolder
     }
 
     /// <summary>An independent copy, for stores that keep people in memory.</summary>
-    public WalletHolder Copy() => new(SignIn, SignedUpAt, FrozenByHolderAt, FrozenByStaffAt, _papers, _history, Version);
+    public WalletHolder Copy() => new(SignIn, SignedUpAt, FrozenByHolderAt, FrozenByStaffAt, Pin, _phones, _papers, _history, Version);
 
     internal static WalletHolder Restore(
         WalletSignIn signIn,
         DateTimeOffset signedUpAt,
         DateTimeOffset? frozenByHolderAt,
         DateTimeOffset? frozenByStaffAt,
+        WalletPin? pin,
+        IEnumerable<RememberedPhone> phones,
         IEnumerable<PersonCheck> papers,
         IEnumerable<WalletHolderAction> history,
         int version) =>
-        new(signIn, signedUpAt, frozenByHolderAt, frozenByStaffAt, papers, history, version);
+        new(signIn, signedUpAt, frozenByHolderAt, frozenByStaffAt, pin, phones, papers, history, version);
 
     private static void EnsureSaidWhy(string reviewer, string? reason)
     {
@@ -340,7 +449,21 @@ public sealed class WalletHolder
         Record(kind, papers.CheckId, now, reviewer, reason);
     }
 
-    private void SignEverybodyOut() => SignIn = SignIn with { SignOuts = SignIn.SignOuts + 1 };
+    /// <summary>Ends every session, and forgets every phone: what opens the wallet after this is the password and a mailed code.</summary>
+    private void SignEverybodyOut()
+    {
+        SignIn = SignIn with { SignOuts = SignIn.SignOuts + 1 };
+        _phones.Clear();
+    }
+
+    /// <summary>Why no PIN is right at this moment; null when one is.</summary>
+    private GatewayRuleException? WhyNoPinWorks() => Pin switch
+    {
+        null => new GatewayRuleException("PIN_NOT_CHOSEN", "You have no PIN yet. Choose one first."),
+        { BlockedAt: not null } => new GatewayRuleException(
+            "PIN_BLOCKED", "Too many wrong PINs were entered, so your PIN no longer works. Choose another one with your password."),
+        _ => null,
+    };
 
     /// <summary>With a <paramref name="reviewer"/> it was staff, who say why; without one it was the person.</summary>
     private void Record(WalletHolderActionKind kind, Guid? checkId, DateTimeOffset now, string? reviewer = null, string? reason = null) =>

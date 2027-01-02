@@ -1,5 +1,6 @@
 using FiatCryptoGateway.Application;
 using FiatCryptoGateway.Application.OnRamp;
+using FiatCryptoGateway.Application.Secrets;
 using FiatCryptoGateway.Application.Wallets;
 using FiatCryptoGateway.Domain;
 using FiatCryptoGateway.Domain.Wallets;
@@ -366,6 +367,14 @@ public sealed class WalletPeopleTests
         public Task<WalletSignIn?> FindSignInAsync(Guid walletId, CancellationToken cancellationToken) => inner.FindSignInAsync(walletId, cancellationToken);
 
         public Task<WalletSignIn?> FindSignInAsync(string address, CancellationToken cancellationToken) => inner.FindSignInAsync(address, cancellationToken);
+
+        public Task<WalletSignIn?> FindSignInByPhoneAsync(string secretSha256, CancellationToken cancellationToken) =>
+            inner.FindSignInByPhoneAsync(secretSha256, cancellationToken);
+
+        public Task<IReadOnlyList<KeptSecret>> ListSecretsAsync(CancellationToken cancellationToken) => inner.ListSecretsAsync(cancellationToken);
+
+        public Task<bool> ReplaceSecretAsync(KeptSecret secret, string text, CancellationToken cancellationToken) =>
+            inner.ReplaceSecretAsync(secret, text, cancellationToken);
 
         public Task<WalletStanding?> FindStandingAsync(Guid walletId, CancellationToken cancellationToken) =>
             inner.FindStandingAsync(walletId, cancellationToken);

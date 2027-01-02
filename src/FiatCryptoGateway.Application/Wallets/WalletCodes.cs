@@ -65,7 +65,8 @@ public static class WalletCodes
 
     public static string NewCode() => RandomNumberGenerator.GetInt32(1_000_000).ToString("D6", CultureInfo.InvariantCulture);
 
-    public static string HashTicket(string ticket) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(ticket)));
+    /// <summary>What is kept of a ticket, or of the secret on a phone that is remembered. Nobody can guess either, so a plain hash is enough.</summary>
+    public static string HashSecret(string secret) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(secret)));
 
     /// <summary>Made of the ticket and the code: without the ticket, which only the app has, the code cannot be worked out.</summary>
     public static string Hash(string ticket, string code) =>

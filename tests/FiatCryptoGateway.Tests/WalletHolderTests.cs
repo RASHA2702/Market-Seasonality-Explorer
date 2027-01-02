@@ -450,7 +450,7 @@ public sealed class WalletHolderTests
         maya.FreezeByStaff("asha", Why, At.AddHours(1));
 
         var restored = WalletHolder.Restore(
-            maya.SignIn, maya.SignedUpAt, maya.FrozenByHolderAt, maya.FrozenByStaffAt, maya.Papers, maya.History.Reverse(), version: 7);
+            maya.SignIn, maya.SignedUpAt, maya.FrozenByHolderAt, maya.FrozenByStaffAt, maya.Pin, maya.Phones, maya.Papers, maya.History.Reverse(), version: 7);
 
         Assert.Equal((maya.SignIn, maya.SignedUpAt, maya.Standing, 7), (restored.SignIn, restored.SignedUpAt, restored.Standing, restored.Version));
         Assert.Equal(maya.Papers, restored.Papers);

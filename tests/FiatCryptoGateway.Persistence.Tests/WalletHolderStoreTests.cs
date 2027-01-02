@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using FiatCryptoGateway.Application.Access;
+using FiatCryptoGateway.Application.Secrets;
 using FiatCryptoGateway.Application.Wallets;
 using FiatCryptoGateway.Domain;
 using FiatCryptoGateway.Domain.Assets;
@@ -113,6 +114,104 @@ public sealed partial class WalletHolderStoreTests(PostgresFixture fixture)
 
         Assert.Equal([PersonCheckStatus.Rejected, PersonCheckStatus.Replaced, PersonCheckStatus.Revoked], maya.Papers.Select(papers => papers.Status));
         Assert.Equal((13, 14, 3), (maya.History.Count, maya.Version, maya.SignIn.SignOuts));
+    }
+
+    [Theory]
+    [InlineData(Memory)]
+    [InlineData(Postgres)]
+    public async Task ThePinAndThePhones_AreKept_WithTheirHistory(string kind)
+    {
+        await using var stores = Of(kind);
+        var (maya, wallet, balances) = NewHolder();
+        var at = At.ToOffset(TimeSpan.FromHours(5.5));
+        var phones = Enumerable.Range(0, 4).Select(_ => new RememberedPhone(Guid.NewGuid(), NewHash(), at)).ToArray(); // all at the same instant
+        maya.ChoosePin(Kept('a'), at);
+        maya.RememberPhone(phones[0]);
+        Assert.True(await stores.Holders.AddAsync(maya, wallet, balances, None));
+        await AssertKeptAsync(stores, maya);
+
+        // Saves each change, and compares what is read back to the last detail.
+        async Task ChangeAsync(Action<WalletHolder> change)
+        {
+            at += TimeSpan.FromMicroseconds(1_000_001);
+            change(maya);
+            Assert.Null(await stores.Holders.SaveAsync(maya, None));
+            await AssertKeptAsync(stores, maya);
+        }
+
+        await ChangeAsync(holder => holder.TryPin(_ => false, 3, at));
+        await ChangeAsync(holder => holder.TryPin(_ => true, 3, at));
+        await ChangeAsync(holder =>
+        {
+            holder.RememberPhone(phones[2]);
+            holder.RememberPhone(phones[1]);
+        });
+        Assert.Equal([phones[0], phones[2], phones[1]], (await stores.Holders.FindAsync(maya.WalletId, None))!.Phones);
+        await ChangeAsync(holder => holder.ForgetPhone(phones[2].PhoneId, at));
+        for (var wrong = 1; wrong <= 3; wrong++)
+        {
+            await ChangeAsync(holder => holder.TryPin(_ => false, 3, at));
+        }
+
+        Assert.NotNull(maya.Pin!.BlockedAt);
+        await ChangeAsync(holder => holder.ChoosePin(Kept('b'), at));
+        await ChangeAsync(holder => holder.Freeze(at));
+        await ChangeAsync(holder => holder.RememberPhone(phones[3]));
+        await ChangeAsync(holder => holder.FreezeByStaff("asha", "Called us", at));
+        Assert.Equal((0, Kept('b'), 12), (maya.Phones.Count, maya.Pin.Kept, maya.Version));
+    }
+
+    [Theory]
+    [InlineData(Memory)]
+    [InlineData(Postgres)]
+    public async Task APhone_LeadsToTheWalletItOpens(string kind)
+    {
+        await using var stores = Of(kind);
+        var (maya, ravi) = (await SignUpAsync(stores), await SignUpAsync(stores));
+        var (hers, his) = (new RememberedPhone(Guid.NewGuid(), NewHash(), At), new RememberedPhone(Guid.NewGuid(), NewHash(), At));
+        foreach (var (holder, phone) in new[] { (maya, hers), (ravi, his) })
+        {
+            Assert.Null(await stores.Holders.FindSignInByPhoneAsync(phone.SecretSha256, None));
+            holder.ChoosePin(Kept('a'), At);
+            holder.RememberPhone(phone);
+            Assert.Null(await stores.Holders.SaveAsync(holder, None));
+        }
+
+        Assert.Equal(maya.SignIn, await stores.Holders.FindSignInByPhoneAsync(hers.SecretSha256, None));
+        Assert.Equal(ravi.SignIn, await stores.Holders.FindSignInByPhoneAsync(his.SecretSha256, None));
+        maya.ForgetPhone(hers.PhoneId, At);
+        Assert.Null(await stores.Holders.SaveAsync(maya, None));
+        Assert.Null(await stores.Holders.FindSignInByPhoneAsync(hers.SecretSha256, None));
+        Assert.Equal(ravi.SignIn, await stores.Holders.FindSignInByPhoneAsync(his.SecretSha256, None));
+    }
+
+    [Theory]
+    [InlineData(Memory)]
+    [InlineData(Postgres)]
+    public async Task ThePins_AreListed_AndReplacedOnlyWhileNobodyChoseAnother(string kind)
+    {
+        await using var stores = Of(kind);
+        var (maya, ravi) = (await SignUpAsync(stores), await SignUpAsync(stores));
+        maya.ChoosePin(Kept('a'), At);
+        maya.TryPin(_ => false, 5, At);
+        Assert.Null(await stores.Holders.SaveAsync(maya, None));
+        var before = (await stores.Holders.FindAsync(maya.WalletId, None))!;
+
+        var listed = await stores.Holders.ListSecretsAsync(None);
+        var hers = Assert.Single(listed, secret => secret.RecordId == maya.WalletId);
+        Assert.Equal(new KeptSecret($"wallet-pin:{maya.WalletId}", maya.WalletId, Kept('a')), hers);
+        Assert.DoesNotContain(listed, secret => secret.RecordId == ravi.WalletId); // who has none
+
+        Assert.True(await stores.Holders.ReplaceSecretAsync(hers, Kept('b'), None));
+        var after = (await stores.Holders.FindAsync(maya.WalletId, None))!;
+        Assert.Equal((before.Pin! with { Kept = Kept('b') }, before.Version + 1), (after.Pin!, after.Version)); // the wrong try still counts
+        Assert.False(await stores.Holders.ReplaceSecretAsync(hers, Kept('c'), None)); // it holds other text now
+        Assert.False(await stores.Holders.ReplaceSecretAsync(hers with { RecordId = ravi.WalletId }, Kept('c'), None));
+        Assert.Equal(Everything(after), Everything((await stores.Holders.FindAsync(maya.WalletId, None))!));
+
+        // Whoever read the person before that cannot put the old text back.
+        before.ForgetPhone(Guid.NewGuid(), At);
+        await Assert.ThrowsAsync<WalletConcurrencyException>(() => stores.Holders.SaveAsync(before, None));
     }
 
     [Theory]
@@ -462,6 +561,35 @@ public sealed partial class WalletHolderStoreTests(PostgresFixture fixture)
     }
 
     [Fact]
+    public async Task AFreeze_WaitsForThePhoneThatIsBeingRemembered_AndDoesNotLeaveIt()
+    {
+        await using var stores = Of(Postgres);
+        var maya = await SignUpAsync(stores);
+        maya.ChoosePin(Kept('a'), At);
+        Assert.Null(await stores.Holders.SaveAsync(maya, None));
+        await using var connection = new NpgsqlConnection(fixture.ConnectionString);
+        await connection.OpenAsync(None);
+        await using var transaction = await connection.BeginTransactionAsync(None);
+        await RunAsync(connection, maya.WalletId, """
+            INSERT INTO wallet.phone (phone_id, wallet_id, secret_sha256, remembered_at)
+            VALUES (gen_random_uuid(), @wallet, sha256(gen_random_uuid()::TEXT::BYTEA), '2060-03-01T09:30:00Z')
+            """);
+
+        // Somebody at the database, who freezes the wallet and does not know of the phone.
+        var freezing = Task.Run(async () =>
+        {
+            await using var other = new NpgsqlConnection(fixture.ConnectionString);
+            await other.OpenAsync(None);
+            await RunAsync(other, maya.WalletId, "UPDATE wallet.holder SET row_version = row_version + 1, sign_outs = sign_outs + 1 WHERE wallet_id = @wallet");
+        });
+
+        await Task.WhenAny(freezing, Task.Delay(TimeSpan.FromMilliseconds(500), None));
+        Assert.False(freezing.IsCompleted);
+        await transaction.CommitAsync(None);
+        Assert.Equal("WA013", (await Assert.ThrowsAsync<PostgresException>(() => freezing)).SqlState);
+    }
+
+    [Fact]
     public async Task APersonIsRead_AsTheyWereAtOneMoment_WhateverIsSavedMeanwhile()
     {
         await using var stores = Of(Postgres);
@@ -577,9 +705,67 @@ public sealed partial class WalletHolderStoreTests(PostgresFixture fixture)
     }
 
     [Fact]
+    public async Task APinIsTheSameOnEveryCopyOfTheGateway_AndSoAreThePhones()
+    {
+        var time = new ManualTimeProvider(At);
+        await using var first = WithKeys(time, SomeKey(1));
+        await using var second = WithKeys(time, SomeKey(1));
+        var (here, there) = (first.GetRequiredService<WalletAccessService>(), second.GetRequiredService<WalletAccessService>());
+        var address = NewAddress();
+        var sent = await here.SignUpAsync(address, Password, None);
+        var walletId = Guid.Parse((await here.EnterCodeAsync(sent.Ticket, CodeIn(sent), None)).Identity.Account);
+
+        await here.ChoosePinAsync(walletId, Password, "908172", None);
+        var phone = await there.RememberPhoneAsync(walletId, None);
+        Assert.Equal(walletId.ToString(), (await here.OpenOnPhoneAsync(phone.Secret, "908172", None))!.Identity.Account);
+
+        // Twelve wrong ones at the same moment, here and there: each is a try, and the fifth is the last.
+        var answers = await Task.WhenAll(Enumerable.Range(0, 12).Select(n => Task.Run(async () =>
+            (await Assert.ThrowsAsync<GatewayRuleException>(() => (n % 2 == 0 ? here : there).OpenOnPhoneAsync(phone.Secret, $"{200_000 + n}", None))).Code)));
+        Assert.Equal((4, 8), (answers.Count(code => code == "WRONG_PIN"), answers.Count(code => code == "PIN_BLOCKED")));
+
+        time.Advance(TimeSpan.FromMinutes(1));
+        await there.ChoosePinAsync(walletId, Password, "314628", None);
+        Assert.NotNull(await here.OpenOnPhoneAsync(phone.Secret, "314628", None));
+        Assert.True(await here.FreezeAsync(address, Password, None));
+        Assert.Null(await there.OpenOnPhoneAsync(phone.Secret, "314628", None));
+    }
+
+    [Fact]
+    public async Task WithAnotherKey_APinGoesOnWorking_AndWithoutItsKeyItCannotBeChecked()
+    {
+        var time = new ManualTimeProvider(At);
+        Guid walletId;
+        await using (var before = WithKeys(time, SomeKey(1)))
+        {
+            var access = before.GetRequiredService<WalletAccessService>();
+            var sent = await access.SignUpAsync(NewAddress(), Password, None);
+            walletId = Guid.Parse((await access.EnterCodeAsync(sent.Ticket, CodeIn(sent), None)).Identity.Account);
+            await access.ChoosePinAsync(walletId, Password, "908172", None);
+        }
+
+        await using (var changing = WithKeys(time, SomeKey(51), SomeKey(1)))
+        {
+            Assert.True((await changing.GetRequiredService<SecretRenewal>().RunAsync(None)).Renewed >= 1);
+        }
+
+        await using (var after = WithKeys(time, SomeKey(51)))
+        {
+            await after.GetRequiredService<WalletPins>().CheckAsync(walletId, "908172");
+        }
+
+        foreach (var key in new[] { SomeKey(1), null })
+        {
+            await using var without = WithKeys(time, key);
+            var refusal = await Assert.ThrowsAsync<GatewayRuleException>(() => without.GetRequiredService<WalletPins>().CheckAsync(walletId, "908172"));
+            Assert.Equal("PIN_UNAVAILABLE", refusal.Code);
+        }
+    }
+
+    [Fact]
     public async Task WhoAPersonIs_StandsOnlyWhereItIsNeeded_AndTheirPapersNowhere()
     {
-        await using var services = fixture.BuildServices(new ManualTimeProvider(At));
+        await using var services = WithKeys(new ManualTimeProvider(At), SomeKey(1));
         var access = services.GetRequiredService<WalletAccessService>();
         var people = services.GetRequiredService<WalletPeople>();
         var address = NewAddress();
@@ -588,6 +774,8 @@ public sealed partial class WalletHolderStoreTests(PostgresFixture fixture)
         var papers = (await people.SendPapersAsync(walletId, "TEST80081", "VISA00077", None)).LatestPapers!;
         await people.ApproveAsync(walletId, papers.CheckId, "asha", "Saw both papers", None);
         await people.FreezeByStaffAsync(walletId, "asha", "Called us", None);
+        await access.ChoosePinAsync(walletId, Password, "908172", None);
+        var phone = await access.RememberPhoneAsync(walletId, None);
 
         await using var connection = new NpgsqlConnection(fixture.ConnectionString);
         await connection.OpenAsync(None);
@@ -625,11 +813,19 @@ public sealed partial class WalletHolderStoreTests(PostgresFixture fixture)
         Assert.Equal(["wallet.person_check"], await WhereIsAsync("XXXX0077"));
         Assert.Empty(await WhereIsAsync("TEST80081"));
         Assert.Empty(await WhereIsAsync("VISA00077"));
+        Assert.Equal(["wallet.phone"], await WhereIsAsync(phone.PhoneId.ToString()));
+        Assert.Empty(await WhereIsAsync(phone.Secret));
+        Assert.Empty(await WhereIsAsync("pbkdf2-sha256:20000")); // the hash of a PIN, which is there only encrypted
     }
 
     private static string NewAddress() => $"pg-{Guid.NewGuid():N}@example.com";
 
     private static string NewHash() => Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
+
+    private static string SomeKey(int start) => Convert.ToBase64String([.. Enumerable.Range(start, 32).Select(value => (byte)value)]);
+
+    /// <summary>What could be kept of a PIN, as far as the store can tell.</summary>
+    private static string Kept(char letter) => "v1.0123abcd." + new string(letter, 38);
 
     private static WalletCode NewCode(string? address = null, DateTimeOffset? sentAt = null) =>
         new(NewHash(), WalletCodePurpose.SignUp, address ?? NewAddress(), WalletId: null, AHash, NewHash(), sentAt ?? At, (sentAt ?? At).AddMinutes(10));
@@ -713,6 +909,14 @@ public sealed partial class WalletHolderStoreTests(PostgresFixture fixture)
 
     [GeneratedRegex("[0-9]{6}")]
     private static partial Regex SixDigits();
+
+    /// <summary>A copy of the gateway with this key for secrets, if any, and perhaps one from before.</summary>
+    private ServiceProvider WithKeys(TimeProvider time, string? key, string? previousKey = null) =>
+        fixture.BuildServices(time, settings: new Dictionary<string, string?>
+        {
+            ["Gateway:Secrets:Key"] = key,
+            ["Gateway:Secrets:PreviousKeys:0"] = previousKey,
+        });
 
     private Stores Of(string kind)
     {

@@ -12,7 +12,8 @@ public sealed record WalletPeopleList(IReadOnlyList<WalletHolderOverview> Waitin
 
 /// <summary>
 /// The people with a wallet: the passport and visa they send, what staff decide about those, and freezing. The two numbers go to the
-/// verification company and nowhere else. One change to a person runs at a time, on every instance.
+/// verification company and nowhere else. One change to a person runs at a time, on every instance, and that goes for their PIN
+/// (<see cref="WalletPins"/>) and their phones (<see cref="WalletAccessService"/>) too.
 /// </summary>
 public sealed partial class WalletPeople(
     IWalletHolderStore store, IPersonVerifier verifier, IOrderLocks locks, TimeProvider time, ILogger<WalletPeople> logger)
@@ -96,15 +97,15 @@ public sealed partial class WalletPeople(
         ChangeAsync(walletId, (holder, now) => holder.LiftFreezeByStaff(reviewer, reason, now), cancellationToken);
 
     /// <summary>Reads the person, changes them and saves that, if anything changed.</summary>
-    private async Task<WalletHolder> ChangeAsync(
+    internal async Task<WalletHolder> ChangeAsync(
         Guid walletId, Action<WalletHolder, DateTimeOffset> change, CancellationToken cancellationToken)
     {
         await using (await locks.AcquireAsync(walletId, cancellationToken))
         {
             var holder = await GetAsync(walletId, cancellationToken);
-            var (recorded, signIn) = (holder.History.Count, holder.SignIn);
+            var (recorded, signIn, pin) = (holder.History.Count, holder.SignIn, holder.Pin);
             change(holder, time.GetUtcNow());
-            if (holder.History.Count == recorded && holder.SignIn == signIn)
+            if (holder.History.Count == recorded && holder.SignIn == signIn && holder.Pin == pin)
             {
                 return holder;
             }

@@ -1,4 +1,5 @@
 using System.Buffers.Text;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Security.Cryptography;
 using FiatCryptoGateway.Application.Access;
@@ -19,6 +20,11 @@ public sealed record WalletCodeSent(string Ticket, string SentTo, DateTimeOffset
 /// <summary>Which wallet a request is about, and the session that says so.</summary>
 public sealed record WalletIdentity(Guid WalletId, Guid SessionId);
 
+/// <summary>A phone is remembered from now on.</summary>
+/// <param name="PhoneId">What the gateway calls it.</param>
+/// <param name="Secret">What the phone has to keep. With it, the PIN alone opens the wallet. It is shown here once.</param>
+public sealed record WalletPhoneRemembered(Guid PhoneId, string Secret);
+
 /// <summary>
 /// How people sign up for a wallet and sign in to it: with their e-mail address, a password, and then a code that is mailed to them. Not with
 /// a phone number: a visitor's Indian number ends some time after the trip, and their own may not work in India. The sessions are the same as
@@ -32,6 +38,10 @@ public sealed record WalletIdentity(Guid WalletId, Guid SessionId);
 /// <para>
 /// Freezing the wallet signs everybody out, and takes only the address and the password when it has to be done from somewhere else.
 /// </para>
+/// <para>
+/// On a phone that somebody signed in on, the gateway can be asked to remember it. The phone then keeps a secret that stands for the password and
+/// the mailed code, and opens the wallet with the PIN alone, until the wallet is frozen or the phone is forgotten.
+/// </para>
 /// </summary>
 public sealed class WalletAccessService(
     IWalletAccessStore access,
@@ -40,6 +50,7 @@ public sealed class WalletAccessService(
     IWalletMailer mailer,
     WalletService wallets,
     WalletPeople people,
+    WalletPins pins,
     IOptions<WalletAccessOptions> options,
     TimeProvider time,
     ILogger<WalletAccessService> logger)
@@ -47,8 +58,10 @@ public sealed class WalletAccessService(
 {
     public const string TokenPrefix = "whs_";
 
-    private const int TicketBytes = 32;
-    private static readonly int TicketLength = WalletCodes.TicketPrefix.Length + Base64Url.GetEncodedLength(TicketBytes);
+    /// <summary>What the secret that a phone keeps starts with.</summary>
+    public const string PhonePrefix = "whp_";
+
+    private const int SecretBytes = 32;
 
     protected override AccessOptions Rules => options.Value;
 
@@ -114,7 +127,7 @@ public sealed class WalletAccessService(
     /// </summary>
     public async Task<AccessSignIn> EnterCodeAsync(string? ticket, string? code, CancellationToken cancellationToken)
     {
-        if (!HasPrefix(ticket, WalletCodes.TicketPrefix) || ticket!.Length != TicketLength)
+        if (!IsSecret(ticket, WalletCodes.TicketPrefix))
         {
             throw NoLongerWorks();
         }
@@ -127,7 +140,7 @@ public sealed class WalletAccessService(
 
         var now = Time.GetUtcNow();
         var tried = await codes.TryAsync(
-                WalletCodes.HashTicket(ticket), WalletCodes.Hash(ticket, typed), Rules.MaxFailedAttempts, now, cancellationToken)
+                WalletCodes.HashSecret(ticket), WalletCodes.Hash(ticket, typed), Rules.MaxFailedAttempts, now, cancellationToken)
             ?? throw NoLongerWorks();
         if (!tried.WasRight)
         {
@@ -145,6 +158,52 @@ public sealed class WalletAccessService(
         return await OpenSessionAsync(ToAccount(signIn), totpStep: null, now, cancellationToken) ?? throw Paused();
     }
 
+    /// <summary>
+    /// They choose a PIN, the first one or another. That takes the password again: whoever finds the app open on somebody's phone cannot make the PIN
+    /// their own and pay with it.
+    /// </summary>
+    public async Task<WalletHolder> ChoosePinAsync(Guid walletId, string? password, string? pin, CancellationToken cancellationToken)
+    {
+        var chosen = WalletPin.ReadChoice(pin);
+        var signIn = await holders.FindSignInAsync(walletId, cancellationToken);
+        if (!IsPassword(password, signIn?.PasswordHash))
+        {
+            await CountWrongPasswordAsync(AccountOf(walletId), cancellationToken);
+            throw new GatewayRuleException("WRONG_PASSWORD", "That is not your password.");
+        }
+
+        return await pins.ChooseAsync(walletId, chosen, cancellationToken);
+    }
+
+    /// <summary>Remembers the phone that asks, which is signed in. It has to have a PIN to open the wallet with.</summary>
+    public async Task<WalletPhoneRemembered> RememberPhoneAsync(Guid walletId, CancellationToken cancellationToken)
+    {
+        var (phoneId, secret) = (Guid.NewGuid(), NewSecret(PhonePrefix));
+        await people.ChangeAsync(
+            walletId, (holder, now) => holder.RememberPhone(new RememberedPhone(phoneId, WalletCodes.HashSecret(secret), now)), cancellationToken);
+        return new WalletPhoneRemembered(phoneId, secret);
+    }
+
+    /// <summary>Forgets a phone of theirs. Whoever is signed in on it stays so until the session ends.</summary>
+    public Task ForgetPhoneAsync(Guid walletId, Guid phoneId, CancellationToken cancellationToken) =>
+        people.ChangeAsync(walletId, (holder, now) => holder.ForgetPhone(phoneId, now), cancellationToken);
+
+    /// <summary>
+    /// Opens a session on a phone that is remembered, with the PIN. Null when the phone is not, or not any more: then it takes the password and a
+    /// mailed code again. Only a phone that is remembered gets to try a PIN.
+    /// </summary>
+    public async Task<AccessSignIn?> OpenOnPhoneAsync(string? secret, string? pin, CancellationToken cancellationToken)
+    {
+        if (!IsSecret(secret, PhonePrefix) ||
+            await holders.FindSignInByPhoneAsync(WalletCodes.HashSecret(secret), cancellationToken) is not { } signIn)
+        {
+            return null;
+        }
+
+        await pins.CheckAsync(signIn.WalletId, pin);
+        return await OpenSessionAsync(ToAccount(signIn), totpStep: null, Time.GetUtcNow(), cancellationToken) ?? throw Paused();
+    }
+
     /// <summary>Which wallet a session token opens; null when the session has ended for any reason.</summary>
     public async Task<WalletIdentity?> FindWalletAsync(string? token, CancellationToken cancellationToken) =>
         await AuthenticateAsync(token, cancellationToken) is { } person ? new WalletIdentity(Guid.Parse(person.Account), person.SessionId) : null;
@@ -159,6 +218,12 @@ public sealed class WalletAccessService(
 
     protected override async Task<AccessAccount?> FindAccountAsync(string name, CancellationToken cancellationToken) =>
         await holders.FindSignInAsync(Guid.Parse(name), cancellationToken) is { } signIn ? ToAccount(signIn) : null;
+
+    private static string NewSecret(string prefix) => prefix + Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(SecretBytes));
+
+    /// <summary>Whether this can be one that <see cref="NewSecret"/> made.</summary>
+    private static bool IsSecret([NotNullWhen(true)] string? text, string prefix) =>
+        HasPrefix(text, prefix) && text!.Length == prefix.Length + Base64Url.GetEncodedLength(SecretBytes);
 
     /// <summary>What the sign-in state and the log call somebody: their wallet's identifier. Their address is nobody's business there.</summary>
     private static string AccountOf(Guid walletId) => walletId.ToString();
@@ -226,10 +291,10 @@ public sealed class WalletAccessService(
     {
         var settings = options.Value;
         var now = Time.GetUtcNow();
-        var ticket = WalletCodes.TicketPrefix + Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(TicketBytes));
+        var ticket = NewSecret(WalletCodes.TicketPrefix);
         var code = WalletCodes.NewCode();
         var kept = new WalletCode(
-            WalletCodes.HashTicket(ticket),
+            WalletCodes.HashSecret(ticket),
             purpose,
             address,
             walletId,

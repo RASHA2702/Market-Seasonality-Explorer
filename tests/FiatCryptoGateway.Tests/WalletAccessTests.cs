@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.RegularExpressions;
 using FiatCryptoGateway.Application.Access;
 using FiatCryptoGateway.Application.OnRamp;
+using FiatCryptoGateway.Application.Secrets;
 using FiatCryptoGateway.Application.Wallets;
 using FiatCryptoGateway.Domain;
 using FiatCryptoGateway.Domain.Assets;
@@ -43,6 +44,11 @@ public sealed partial class WalletAccessTests
             new SandboxWalletMailer(),
             _wallets,
             _people,
+            new WalletPins(
+                _people,
+                new SecretProtector(Options.Create(new SecretsOptions()), [new TemporarySecretsKey()]),
+                Options.Create(_options),
+                new CapturingLogger<WalletPins>(_log)),
             Options.Create(_options),
             _time,
             new CapturingLogger<WalletAccessService>(_log));
@@ -484,7 +490,7 @@ public sealed partial class WalletAccessTests
         await _access.StartSignInAsync(Ravi, Wrong, None);
 
         var kept = Assert.Single(_codes.Kept);
-        Assert.Equal((WalletCodes.HashTicket(sent.Ticket), WalletCodes.Hash(sent.Ticket, CodeIn(sent))), (kept.TicketSha256, kept.CodeSha256));
+        Assert.Equal((WalletCodes.HashSecret(sent.Ticket), WalletCodes.Hash(sent.Ticket, CodeIn(sent))), (kept.TicketSha256, kept.CodeSha256));
         Assert.True(PasswordHashing.Verify(Password, kept.PasswordHash!));
         var holder = await _holders.FindSignInAsync(Maya, None);
         foreach (var secret in new[] { Password, sent.Ticket, signIn.Token })
@@ -514,7 +520,7 @@ public sealed partial class WalletAccessTests
         Assert.NotEqual(WalletCodes.Hash("wct_a", "123456"), WalletCodes.Hash("wct_b", "123456"));
         Assert.NotEqual(WalletCodes.Hash("wct_a", "123456"), WalletCodes.Hash("wct_a", "123457"));
         Assert.NotEqual(WalletCodes.Hash("wct_a", "123456"), WalletCodes.Hash("wct_a1", "23456")); // where one ends and the other begins counts
-        Assert.Matches("^[0-9a-f]{64}$", WalletCodes.HashTicket("wct_a"));
+        Assert.Matches("^[0-9a-f]{64}$", WalletCodes.HashSecret("wct_a"));
     }
 
     [Theory]
@@ -644,6 +650,14 @@ public sealed partial class WalletAccessTests
 
         public async Task<WalletSignIn?> FindSignInAsync(string address, CancellationToken cancellationToken) =>
             Now(await inner.FindSignInAsync(address, cancellationToken));
+
+        public async Task<WalletSignIn?> FindSignInByPhoneAsync(string secretSha256, CancellationToken cancellationToken) =>
+            Now(await inner.FindSignInByPhoneAsync(secretSha256, cancellationToken));
+
+        public Task<IReadOnlyList<KeptSecret>> ListSecretsAsync(CancellationToken cancellationToken) => inner.ListSecretsAsync(cancellationToken);
+
+        public Task<bool> ReplaceSecretAsync(KeptSecret secret, string text, CancellationToken cancellationToken) =>
+            inner.ReplaceSecretAsync(secret, text, cancellationToken);
 
         public Task<WalletStanding?> FindStandingAsync(Guid walletId, CancellationToken cancellationToken) =>
             inner.FindStandingAsync(walletId, cancellationToken);

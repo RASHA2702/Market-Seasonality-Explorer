@@ -120,7 +120,8 @@ BEGIN
     FROM information_schema.columns
     WHERE table_schema = 'wallet' AND table_name IN ('holder', 'person_check', 'holder_action') AND is_nullable = 'YES';
     IF may_be_missing IS DISTINCT FROM
-        'holder.frozen_by_holder_at, holder.frozen_by_staff_at, holder_action.check_id, holder_action.reason, holder_action.reviewer' THEN
+        'holder.frozen_by_holder_at, holder.frozen_by_staff_at, holder.pin, holder.pin_blocked_at, holder.pin_chosen_at, '
+        'holder_action.check_id, holder_action.reason, holder_action.reviewer' THEN
         RAISE EXCEPTION 'FAILED: these may be missing: %', may_be_missing;
     END IF;
     RAISE NOTICE 'ok: only what is not always there may be left out';

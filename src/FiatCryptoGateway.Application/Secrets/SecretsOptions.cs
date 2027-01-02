@@ -7,10 +7,11 @@ public sealed class SecretsOptions
     public const string SectionName = "Gateway:Secrets";
 
     /// <summary>
-    /// Encrypts the secrets the gateway has to read back, such as the key a merchant's authenticator app shares with it: 32 random bytes in
-    /// base64 (<c>openssl rand -base64 32</c>), from an environment variable or a secret store. Kept in the database only encrypted, those
-    /// secrets are of no use to someone who has just a copy of the database, so keep this key away from the database and its backups.
-    /// Needed once a merchant is invited to sign in, unless everything is kept in memory.
+    /// Encrypts the secrets the gateway has to read back, such as the key a merchant's authenticator app shares with it, and the PINs of
+    /// people with a wallet: 32 random bytes in base64 (<c>openssl rand -base64 32</c>), from an environment variable or a secret store. Kept
+    /// in the database only encrypted, those secrets are of no use to someone who has just a copy of the database, so keep this key away
+    /// from the database and its backups. Needed once a merchant is invited to sign in or somebody chooses a PIN, unless everything is kept
+    /// in memory.
     /// </summary>
     public string Key { get; set; } = string.Empty;
 

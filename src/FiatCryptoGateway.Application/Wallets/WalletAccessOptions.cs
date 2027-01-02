@@ -3,7 +3,7 @@ using Microsoft.Extensions.Options;
 
 namespace FiatCryptoGateway.Application.Wallets;
 
-/// <summary>How people sign in to their wallets.</summary>
+/// <summary>How people sign in to their wallets. <see cref="AccessOptions.MaxFailedAttempts"/> is also how many wrong PINs in a row block a PIN.</summary>
 public sealed class WalletAccessOptions : AccessOptions
 {
     public const string SectionName = "Gateway:Wallet:SignIn";
