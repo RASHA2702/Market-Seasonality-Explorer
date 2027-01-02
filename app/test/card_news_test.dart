@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -109,6 +110,47 @@ void main() {
     expect(find.text('₹5,000.00 was not added'), findsNothing);
     await comeBack(tester);
     expect(find.text('₹5,000.00 was not added'), findsNothing);
+  });
+
+  testWidgets('Whoever comes back with the keyboard does not hide what they have not read', (tester) async {
+    await begin(tester, size: computer);
+    await addWith(tester, poor);
+    await tap(tester, 'Back to my wallet');
+    await tabTo(tester, 'Enter the code');
+    await press(tester, LogicalKeyboardKey.enter);
+    gateway.maya.topUps.single.end('TIMED_OUT', 'No answer came in time. Nothing was taken from your card.');
+    await tabTo(tester, 'Back to my wallet');
+    await press(tester, LogicalKeyboardKey.enter);
+    await comeBack(tester);
+
+    expect([find.text('Enter the code').evaluate().length, find.text('Hide this').evaluate().length], [0, 1]);
+    expect(atTheKeyboard(tester), isNull, reason: 'the button that led to the page is gone');
+    await press(tester, LogicalKeyboardKey.enter);
+    expect(find.text('Hide this'), findsOneWidget);
+  });
+
+  testWidgets('Whoever looks again with the keyboard is still at that button afterwards, and at no other meanwhile', (tester) async {
+    gateway.cards.slow = true;
+    await begin(tester, size: computer);
+    await addWith(tester, british);
+    await tap(tester, 'Back to my wallet');
+    await tabTo(tester, 'Check again');
+
+    var held = gateway.holdNextAnswer = Completer<void>();
+    await press(tester, LogicalKeyboardKey.enter);
+    expect([usable(tester, 'Checking…'), atTheKeyboard(tester)], [false, null]);
+    await press(tester, LogicalKeyboardKey.enter);
+    expect(find.text('Checking…'), findsOneWidget, reason: 'the button before it signs out');
+    held.complete();
+    await tester.pumpAndSettle();
+    expect(atTheKeyboard(tester), 'Check again');
+
+    held = gateway.holdNextAnswer = Completer<void>();
+    await press(tester, LogicalKeyboardKey.enter);
+    await tabTo(tester, 'Add money');
+    held.complete();
+    await tester.pumpAndSettle();
+    expect([find.text('Check again').evaluate().length, atTheKeyboard(tester)], [1, 'Add money'], reason: 'they have gone on');
   });
 
   testWidgets('Money that a card gets back is said, until it is back', (tester) async {

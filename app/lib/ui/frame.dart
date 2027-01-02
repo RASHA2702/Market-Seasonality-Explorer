@@ -53,26 +53,31 @@ class Frame extends StatelessWidget {
     return onRefresh == null ? column : RefreshIndicator(onRefresh: onRefresh!, child: column);
   }
 
+  /// Each is a group of its own, so that the Tab key goes through all of the field and then all of the page, not back and forth by height.
   Widget _twoColumns(BuildContext context) => Row(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      SizedBox(
-        width: 420,
-        child: ColoredBox(
-          color: Look.of(context).field,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(40, 48, 32, 40),
-            child: _OnField(child: field),
+      FocusTraversalGroup(
+        child: SizedBox(
+          width: 420,
+          child: ColoredBox(
+            color: Look.of(context).field,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(40, 48, 32, 40),
+              child: _OnField(child: field),
+            ),
           ),
         ),
       ),
       const Hem.beside(),
       Expanded(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(40, 44, 40, 40),
-          child: Align(
-            alignment: AlignmentDirectional.topStart,
-            child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 620), child: page),
+        child: FocusTraversalGroup(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(40, 44, 40, 40),
+            child: Align(
+              alignment: AlignmentDirectional.topStart,
+              child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 620), child: page),
+            ),
           ),
         ),
       ),

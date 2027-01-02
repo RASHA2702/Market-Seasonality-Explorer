@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'on_screen.dart';
@@ -194,6 +195,27 @@ void main() {
     handle.dispose();
   });
 
+  testWidgets('Whoever uses the keyboard is at no button for an offer they have not seen', (tester) async {
+    await show(tester, size: computer);
+    await open(tester);
+    await pay(tester, british);
+    gateway.offline = true;
+    await tap(tester, 'Send back what is left');
+    gateway.offline = false;
+    await tabTo(tester, 'Try again');
+    await press(tester, LogicalKeyboardKey.enter);
+    expect([find.text('Send ₹5,000.00 back').evaluate().length, atTheKeyboard(tester)], [1, null]);
+
+    gateway
+      ..now = gateway.now.add(const Duration(minutes: 11))
+      ..cards.rates['USD'] = (inward: 850000, back: 867000);
+    await tabTo(tester, 'Send ₹5,000.00 back');
+    await press(tester, LogicalKeyboardKey.enter);
+    expect([find.text('USD 57.67').evaluate().length, atTheKeyboard(tester)], [1, null]);
+    await press(tester, LogicalKeyboardKey.enter);
+    expect(gateway.maya.balance.toGateway(), '5000.00');
+  });
+
   testWidgets('If somebody paid with the wallet elsewhere meanwhile, what is left by now is shown', (tester) async {
     await goThere(tester);
     gateway.moveElsewhere(-100000, description: 'Meera’s Thali House', kind: 'Payment');
@@ -241,6 +263,27 @@ void main() {
     expect(find.text('Sent ₹5,000.00 back.'), findsOneWidget);
     expect(find.text('Your visa has ended. Enter your new one to go on.'), findsOneWidget);
   });
+
+  for (final (status, next) in [('Approved', 'Freeze this wallet'), ('VisaOver', 'Enter passport and visa')]) {
+    testWidgets('Whoever sent it with the keyboard is not at “$next” afterwards', (tester) async {
+      await show(tester, size: computer);
+      await open(tester);
+      await pay(tester, british);
+      gateway.maya.status = status;
+      await comeBack(tester);
+
+      await tabTo(tester, 'Send back what is left');
+      await press(tester, LogicalKeyboardKey.enter);
+      await tabTo(tester, 'Send ₹5,000.00 back');
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(find.text('Sent ₹5,000.00 back.'), findsOneWidget);
+      expect(atTheKeyboard(tester), isNull, reason: 'the button that led here is gone, and another one does something else');
+
+      gateway.asked.clear();
+      await press(tester, LogicalKeyboardKey.enter);
+      expect([find.text(next).evaluate().length, gateway.asked.length], [1, 0], reason: 'pressed once more, Enter does nothing');
+    });
+  }
 
   testWidgets('Whoever goes back before the answer sees their wallet once it is known', (tester) async {
     await goThere(tester);

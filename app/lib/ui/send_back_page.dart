@@ -140,6 +140,7 @@ class _SendBackPageState extends State<SendBackPage> {
             if (_problem case final problem?) ...[Wrong(sayProblem(problem)), const SizedBox(height: 16)],
             if (offer != null)
               FilledButton(
+                key: ValueKey(offer.id), // another offer has another button: whoever presses Enter twice has not seen it yet
                 onPressed: _sending ? null : () => _send(offer),
                 child: Text(
                   _sending

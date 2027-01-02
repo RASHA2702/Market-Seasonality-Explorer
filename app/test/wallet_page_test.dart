@@ -189,6 +189,22 @@ void main() {
       expect(find.text('No answer came. Check your connection, then try again.'), findsNothing);
       expect(gateway.maya.frozenByYouAt, isNull);
     });
+
+    for (final (status, next) in [('UnderReview', 'Check again'), ('NotAccepted', 'Enter passport and visa')]) {
+      testWidgets('and whoever unfreezes it with the keyboard is not at “$next” afterwards', (tester) async {
+        await stand(tester, goesBack: false, (maya) {
+          maya
+            ..status = status
+            ..frozenByYouAt = DateTime(2026, 12, 28, 0, 1);
+        });
+
+        await tabTo(tester, 'Unfreeze it');
+        await press(tester, LogicalKeyboardKey.enter);
+
+        expect(find.text(next), findsOneWidget);
+        expect(atTheKeyboard(tester), isNull);
+      });
+    }
   });
 
   testWidgets('A wallet is frozen only by somebody who means it', (tester) async {
@@ -484,16 +500,27 @@ void main() {
     expect(mark('−₹20.00'), isNull);
   });
 
+  testWidgets('The Tab key goes through one half of a wide page after the other', (tester) async {
+    await show(tester, size: computer);
+    await open(tester);
+    await add(tester, 100);
+    const field = ['Pay a test shop', 'Add money', 'Send back what is left', 'Freeze this wallet', 'Sign out'];
+    final isHigher = tester.getTopLeft(find.text('Licences')).dy < tester.getTopLeft(find.text(field.last)).dy;
+    expect(isHigher, isTrue, reason: 'by height alone it would come before the last of them');
+
+    final reached = <String?>[];
+    for (final _ in [...field, 'Licences']) {
+      await press(tester, LogicalKeyboardKey.tab);
+      reached.add(atTheKeyboard(tester));
+    }
+    expect(reached, [...field, 'Licences']);
+  });
+
   testWidgets('Only whoever uses the keyboard is shown where it is', (tester) async {
     bool ringed(String label) {
       final button = tester.widget<ButtonStyleButton>(find.ancestor(of: find.text(label), matching: find.bySubtype<ButtonStyleButton>()));
       final drawn = tester.widget<Material>(find.descendant(of: find.byWidget(button), matching: find.byType(Material)).first);
       return (drawn.shape! as OutlinedBorder).side.width == 3;
-    }
-
-    Future<void> press(LogicalKeyboardKey key) async {
-      await tester.sendKeyEvent(key);
-      await tester.pumpAndSettle();
     }
 
     const buttons = ['Pay a test shop', 'Add money', 'Send back what is left', 'Freeze this wallet', 'Sign out', 'Licences'];
@@ -504,7 +531,7 @@ void main() {
 
     final seen = <String>[];
     for (final _ in buttons) {
-      await press(LogicalKeyboardKey.tab);
+      await press(tester, LogicalKeyboardKey.tab);
       seen.addAll(buttons.where(ringed));
     }
     expect(seen, unorderedEquals(buttons), reason: 'each in its turn');
@@ -512,9 +539,9 @@ void main() {
 
     for (final (button, back) in [('Pay a test shop', 'Close'), ('Add money', 'Back'), ('Send back what is left', 'Back')]) {
       while (!ringed(button)) {
-        await press(LogicalKeyboardKey.tab);
+        await press(tester, LogicalKeyboardKey.tab);
       }
-      await press(LogicalKeyboardKey.enter);
+      await press(tester, LogicalKeyboardKey.enter);
       await tester.tap(find.text(back), kind: PointerDeviceKind.mouse);
       await tester.pumpAndSettle();
       expect(buttons.where(ringed), isEmpty, reason: 'the keyboard is back at the button, and somebody uses the mouse now');

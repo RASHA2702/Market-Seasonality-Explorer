@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -216,6 +217,20 @@ void main() {
     expect(find.text('₹5,000.00'), findsOneWidget);
     expect(cardsAsked(), hasLength(2));
     handle.dispose();
+  });
+
+  testWidgets('Whoever uses the keyboard is at no button for a price they have not seen', (tester) async {
+    await goThere(tester, size: computer);
+    await enterCard(tester, american);
+    gateway
+      ..now = gateway.now.add(const Duration(minutes: 11))
+      ..cards.rates['USD'] = (inward: 850000, back: 867000);
+    await tabTo(tester, 'Pay USD 61.01');
+    await press(tester, LogicalKeyboardKey.enter);
+
+    expect([find.text('Pay USD 60.22').evaluate().length, atTheKeyboard(tester)], [1, null]);
+    await press(tester, LogicalKeyboardKey.enter);
+    expect(cardsAsked(), hasLength(1));
   });
 
   testWidgets('If the new price cannot be had either, that is said and it can be tried again', (tester) async {

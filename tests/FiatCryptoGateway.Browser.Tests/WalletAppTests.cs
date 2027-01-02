@@ -119,6 +119,36 @@ public sealed class WalletAppTests(GatewayInChrome chrome) : IClassFixture<Gatew
         Assert.All(offers, offer => Assert.Equal("off", offer));
     });
 
+    /// <summary>
+    /// A browser has a mind of its own about where the keyboard goes when a button turns grey or goes away. The app must have the last word:
+    /// whoever presses Enter once too often must not sign out, or freeze the wallet.
+    /// </summary>
+    [Fact]
+    public Task WhoeverUsesTheKeyboard_NeverPressesAButtonTheyDidNotGoTo() => VisitAsync(webAssembly: true, async it =>
+    {
+        var email = await ApprovedAsync();
+        await it.SignInAsync(email);
+        await it.SeeWhatItCostsAsync("5000");
+        await it.PayByCardAsync(FromTheUnitedStates, "USD 61.01");
+        await it.ReadsAsync("₹5,000.00");
+
+        await it.TabToAsync("Send back what is left");
+        await it.Page.Keyboard.PressAsync("Enter");
+        await it.ShowsAsync("Send ₹5,000.00 back");
+        await it.TabToAsync("Send ₹5,000.00 back");
+        await it.Page.Keyboard.PressAsync("Enter");
+        await it.ReadsAsync("Sent ₹5,000.00 back.");
+        await it.WaitAsync(600); // the button that led there is gone for good after a moment
+        await it.Page.Keyboard.PressAsync("Enter");
+        await it.Page.Keyboard.PressAsync("Enter");
+        await it.WaitAsync(600);
+
+        Assert.Equal("", await it.AtTheKeyboardAsync());
+        await it.ShowsAsync("Add money");
+        await it.ReadsAsync($"You are signed in as {email}.");
+        await it.HasAsync("0.00", "5000.00", "5000.00");
+    });
+
     [Fact]
     public Task WhoeverSignsOut_IsSignedOutAtTheGatewayToo() => VisitAsync(webAssembly: true, async it =>
     {
@@ -332,6 +362,23 @@ public sealed class WalletAppTests(GatewayInChrome chrome) : IClassFixture<Gatew
             await Expect(box).ToBeFocusedAsync();
             await Page.Keyboard.TypeAsync(text);
         }
+
+        /// <summary>Goes to a button with the Tab key.</summary>
+        public async Task TabToAsync(string button)
+        {
+            var way = new List<string>();
+            while (way.LastOrDefault() != button)
+            {
+                Assert.True(way.Count < 30, $"Never came to “{button}”, but to {string.Join(", ", way)}.");
+                await Page.Keyboard.PressAsync("Tab");
+                await WaitAsync(100);
+                way.Add(await AtTheKeyboardAsync());
+            }
+        }
+
+        /// <summary>What is written on the button that Enter would press. Nothing if it would press none.</summary>
+        public Task<string> AtTheKeyboardAsync() =>
+            Page.EvaluateAsync<string>("() => { const at = document.activeElement; return at?.getAttribute('role') === 'button' ? at.innerText.trim() : ''; }");
 
         public new Task ShowsAsync(string button) => Expect(Page.GetByRole(AriaRole.Button, new() { Name = button, Exact = true })).ToBeVisibleAsync();
 

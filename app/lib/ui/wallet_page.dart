@@ -140,10 +140,9 @@ class _InTheWallet extends StatelessWidget {
             spacing: 8,
             children: [
               if (!wallet.balance.isZero && hurdle != Hurdle.visaOver && !(hurdle?.isFrozen ?? false))
-                TextButton(onPressed: _unsure ? null : () => onOpen(SendBackPage.open), child: const Text(_sendBack)),
-              if (hurdle != Hurdle.frozen)
-                TextButton(onPressed: () => askToFreeze(context, model), child: const Text('Freeze this wallet')),
-              TextButton(onPressed: model.signOut, child: const Text('Sign out')),
+                _link(_sendBack, _unsure ? null : () => onOpen(SendBackPage.open)),
+              if (hurdle != Hurdle.frozen) _link('Freeze this wallet', () => askToFreeze(context, model)),
+              _link('Sign out', model.signOut),
             ],
           ),
         ),
@@ -160,7 +159,12 @@ class _InTheWallet extends StatelessWidget {
     if (hurdle.needsPapers) {
       return [
         if (leaves) ...[_button(_sendBack, SendBackPage.open), const SizedBox(height: 12)],
-        FieldButton(label: 'Enter passport and visa', onPressed: () => PapersPage.open(context, model), second: leaves),
+        FieldButton(
+          key: const ValueKey('papers'),
+          label: 'Enter passport and visa',
+          onPressed: () => PapersPage.open(context, model),
+          second: leaves,
+        ),
       ];
     }
     return [
@@ -184,7 +188,13 @@ class _InTheWallet extends StatelessWidget {
     ];
   }
 
+  // The buttons have keys. Without one, a button that comes in the place of another takes over where the keyboard is, and whoever presses Enter once
+  // more does something else than before.
+
+  Widget _link(String label, VoidCallback? onPressed) => TextButton(key: ValueKey(label), onPressed: onPressed, child: Text(label));
+
   Widget _button(String label, Future<void> Function(BuildContext context, WalletModel model)? open, {bool second = false}) => FieldButton(
+    key: ValueKey(label),
     label: _unsure && model.busy && !second ? 'Checking your wallet…' : label,
     second: second,
     onPressed: _unsure || open == null ? null : () => onOpen(open),

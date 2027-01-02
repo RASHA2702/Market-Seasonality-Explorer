@@ -42,7 +42,9 @@ class _CardPageState extends State<CardPage> {
   final _number = TextEditingController();
   final _expiry = TextEditingController();
   final _code = TextEditingController();
-  final _button = GlobalKey();
+
+  /// Another price has another button: whoever presses Enter twice has not seen it yet.
+  var _button = GlobalKey();
   bool _paying = false;
 
   /// What was sent and got no answer. The card may have paid, so nothing else can be entered here until that is known.
@@ -145,6 +147,7 @@ class _CardPageState extends State<CardPage> {
       if (offer != null) {
         _notice = 'That price was held until ${sayTime(context, _offer.heldUntil)}. Here is the new one.';
         _offer = offer;
+        _button = GlobalKey();
       }
     });
   }

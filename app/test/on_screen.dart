@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/semantics.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
@@ -58,6 +59,28 @@ Future<void> pressEnter(WidgetTester tester) async {
   final does = tester.testTextInput.setClientArgs!['inputAction'];
   await tester.testTextInput.receiveAction(TextInputAction.values.firstWhere((action) => '$action' == does));
   await tester.pumpAndSettle();
+}
+
+Future<void> press(WidgetTester tester, LogicalKeyboardKey key) async {
+  await tester.sendKeyEvent(key);
+  await tester.pumpAndSettle();
+}
+
+/// What is written on the button that Enter would press. Null if the keyboard is at none.
+String? atTheKeyboard(WidgetTester tester) {
+  final at = primaryFocus!;
+  if (at is FocusScopeNode) {
+    return null; // somewhere on the page
+  }
+  final words = find.descendant(of: find.byElementPredicate((element) => element == at.context), matching: find.byType(Text));
+  return tester.widgetList<Text>(words).singleOrNull?.data; // none in a field
+}
+
+/// Goes on with the Tab key until the keyboard is at this button.
+Future<void> tabTo(WidgetTester tester, String label) async {
+  do {
+    await press(tester, LogicalKeyboardKey.tab);
+  } while (atTheKeyboard(tester) != label);
 }
 
 /// Enters an amount where one is asked for, and presses the key for done.

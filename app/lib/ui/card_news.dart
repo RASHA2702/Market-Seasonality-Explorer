@@ -47,12 +47,17 @@ class CardNews extends StatelessWidget {
       line: said.line,
       more: said.more,
       button: topUp.status == TopUpStatus.awaitingCode
-          ? OutlinedButton(onPressed: () => BankCodePage.open(context, model, topUp), child: const Text('Enter the code'))
+          ? _button('Enter the code', () => BankCodePage.open(context, model, topUp))
           : topUp.status.cameToNothing
-          ? OutlinedButton(onPressed: () => model.hasRead(topUp), child: const Text('Hide this'))
+          ? _button('Hide this', () => model.hasRead(topUp))
           : null,
     );
   }
+
+  /// It has a key, so that the keyboard is not at the one that comes in its place: whoever came back from entering the code would hide what became
+  /// of it by pressing Enter once more.
+  static Widget _button(String label, VoidCallback onPressed) =>
+      OutlinedButton(key: ValueKey(label), onPressed: onPressed, child: Text(label));
 }
 
 class _News extends StatelessWidget {
