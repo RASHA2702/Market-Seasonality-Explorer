@@ -6,10 +6,6 @@ using FiatCryptoGateway.Domain.Wallets;
 
 namespace FiatCryptoGateway.Api.Contracts;
 
-/// <summary>Test money to add to the wallet.</summary>
-[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record AddWalletMoneyRequest(decimal? Amount);
-
 /// <summary>A payment to a pretend shop.</summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record WalletPaymentRequest(string? Shop, decimal? Amount);

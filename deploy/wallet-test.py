@@ -4,7 +4,8 @@
 CI runs it on every push. FILE is the one of onboarding-test.py, which has the reviewer's sign-in in it (its step make-reviewer).
 
   wallet-test.py sign-up FILE              A person signs up with the code from their mail, and sends a test passport and a test visa. Staff
-                                           approve them. Then money is added, and a shop is paid. All of it goes through the HTTPS proxy.
+                                           approve them. Then a test card pays for money in the wallet, a shop is paid, and what is left goes
+                                           back to the card. All of it goes through the HTTPS proxy.
   wallet-test.py still-there FILE ADDRESS  Checks that this person can sign in at another gateway, and finds the same money there, such as at
                                            one that runs on a restored backup (deploy/backup/test-backup.sh).
 
@@ -14,12 +15,14 @@ and the gateway never deletes one: use it on a stack that is thrown away afterwa
 import re
 import secrets
 import sys
+import time
 
 sys.dont_write_bytecode = True  # leaves nothing behind in the project
 from stack import Gateway, check, check_logs, load, passed, public_gateway, run, save, sign_in_staff  # noqa: E402
 
 PEOPLE = "/v1/review/wallets/people"
-ADD, PAY = "/v1/sandbox/wallet/money", "/v1/sandbox/wallet/payments"
+TOP_UPS, SEND_BACKS, PAY = "/v1/wallet/top-ups", "/v1/wallet/send-backs", "/v1/sandbox/wallet/payments"
+CARD = {"number": "4000008400000001", "expiryMonth": 12, "expiryYear": time.gmtime().tm_year + 2, "securityCode": "123"}
 
 
 def sign_up(file):
@@ -41,7 +44,7 @@ def sign_up(file):
     # They send a passport and a visa. No money moves before staff have approved both.
     papers = gateway.api("POST", "/v1/wallet/papers", {"passportNumber": passport, "visaNumber": "VISA00030"}, session)
     check(papers["status"] == "UnderReview", f"the passport and the visa are {papers['status']}")
-    too_early = gateway.refusal("POST", ADD, {"amount": 5000}, session)
+    too_early = gateway.refusal("POST", TOP_UPS, {"amount": 5000, "currency": "USD"}, session)
     check(too_early == "PAPERS_NOT_APPROVED", f"money before the approval is refused with {too_early}")
     staff = sign_in_staff(gateway, file, kept)
     seen = gateway.api("POST", f"{PEOPLE}/find", {"email": person["email"]}, staff)
@@ -50,19 +53,25 @@ def sign_up(file):
     check(approved["papers"][-1]["status"] == "Approved", f"the approved papers are {approved['papers'][-1]['status']}")
     passed("they sent a passport and a visa, and money could move only once staff had approved both")
 
-    # Money comes in and goes to a shop, and the books say the same as the wallet.
-    gateway.api("POST", ADD, {"amount": 5000}, session)
+    # A card pays for money in the wallet. It goes to a shop, and what is left back to the card. The books say the same as the wallet.
+    add_by_card(gateway, session, 5000, costs=("100.00", "18.00", "5118.00"))
     gateway.api("POST", PAY, {"shop": "Test Tea Stall", "amount": 480.50}, session)
+    left = gateway.api("POST", SEND_BACKS, token=session)
+    offered = (left["status"], left["total"]["amount"], [(part["card"], part["returned"]["asset"]) for part in left["parts"]])
+    check(offered == ("Offered", "4519.50", [(f"Visa ····{CARD['number'][-4:]}", "USD")]), f"what is left goes back as {offered}")
+    returned = gateway.api("POST", f"{SEND_BACKS}/{left['offerId']}/confirm", token=session)["status"]
+    check(returned == "Returned", f"the money for the card is {returned}")
+    add_by_card(gateway, session, 1000, costs=("20.00", "3.60", "1023.60"))
     see_wallet(gateway, session, person)
     books = gateway.api("GET", "/v1/review/ledger/balances", token=staff)["wallets"]
     check(books["addUp"] and books["count"] >= 1, f"staff see that the wallets do not add up: {books}")
-    passed("they added money and paid a shop, and the books say what the wallet says")
+    passed("their card paid for money in the wallet, they paid a shop, what was left went back to the card, and the books say what the wallet says")
 
     check_logs({
         "address": person["email"], "password": person["password"], "ticket": sent["ticket"], "session": session, "passport's number": passport,
-        "reviewer's password": kept["reviewer"]["password"], "reviewer's session": staff,
-    }, ["/v1/wallet/sign-up", f"{PEOPLE}/find", PAY])
-    passed("no address, password, session or passport is in the containers' logs")
+        "card's number": CARD["number"], "reviewer's password": kept["reviewer"]["password"], "reviewer's session": staff,
+    }, ["/v1/wallet/sign-up", f"{PEOPLE}/find", TOP_UPS, SEND_BACKS, PAY])
+    passed("no address, password, session, passport or card is in the containers' logs")
     kept["person"] = person
     save(file, kept)
 
@@ -86,12 +95,21 @@ def enter(gateway, sent):
     return signed_in["token"], signed_in["wallet"]
 
 
+def add_by_card(gateway, session, amount, costs):
+    """Adds money as the app does: it shows the fee, the tax on it and all of it together before it asks for a card."""
+    offer = gateway.api("POST", TOP_UPS, {"amount": amount, "currency": "USD"}, session)
+    shown = (offer["status"], *(offer[part]["amount"] for part in ("fee", "tax", "total")))
+    check(shown == ("Offered", *costs), f"adding {amount} is offered as {shown}")
+    added = gateway.api("POST", f"{TOP_UPS}/{offer['topUpId']}/card", CARD, session)
+    check((added["status"], added["charged"]) == ("Added", offer["charged"]), f"the card was shown {offer['charged']}, and it became {added}")
+
+
 def see_wallet(gateway, session, person):
     wallet = gateway.api("GET", "/v1/wallet", token=session)
     seen = (wallet["walletId"], wallet["person"]["status"], wallet["balances"])
-    check(seen == (person["walletId"], "Approved", [{"asset": "INR", "amount": "4519.50"}]), f"the app shows the wallet as {seen}")
+    check(seen == (person["walletId"], "Approved", [{"asset": "INR", "amount": "1000.00"}]), f"the app shows the wallet as {seen}")
     moved = [(movement["kind"], movement["amount"]) for movement in gateway.api("GET", "/v1/wallet/movements", token=session)["movements"]]
-    check(moved == [("Payment", "480.50"), ("MoneyAdded", "5000.00")], f"the app shows these movements: {moved}")
+    check(moved == [("MoneyAdded", "1000.00"), ("SentBack", "4519.50"), ("Payment", "480.50"), ("MoneyAdded", "5000.00")], f"the app shows these movements: {moved}")
 
 
 run(__doc__, {("sign-up", 0): sign_up, ("still-there", 1): still_there})

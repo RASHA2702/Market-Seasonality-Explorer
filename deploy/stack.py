@@ -22,7 +22,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 DOMAIN = os.environ.get("GATEWAY_DOMAIN", "localhost")
 PORT = int(os.environ.get("GATEWAY_HTTPS_PORT", "443"))
 COMPOSE = ["docker", "compose", "--profile", "gateway"]
-MADE_ONCE = ("/v1/orders", "/v1/sandbox/wallet/money", "/v1/sandbox/wallet/payments")
+MADE_ONCE = ("/v1/orders", "/v1/sandbox/wallet/payments")
 
 
 def failed(why):

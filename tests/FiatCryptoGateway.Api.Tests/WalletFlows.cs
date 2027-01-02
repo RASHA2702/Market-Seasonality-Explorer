@@ -14,7 +14,7 @@ internal static partial class WalletFlows
     public const string Session = "/v1/wallet/session";
     public const string Wallet = "/v1/wallet";
     public const string Papers = "/v1/wallet/papers";
-    public const string AddMoney = "/v1/sandbox/wallet/money";
+    public const string TopUps = "/v1/wallet/top-ups";
     public const string Pay = "/v1/sandbox/wallet/payments";
     public const string Password = "monsoon in the western ghats";
 
@@ -84,6 +84,9 @@ internal static partial class WalletFlows
     /// <summary>Where staff see this person.</summary>
     public static string Person(Guid walletId) => $"/v1/review/wallets/people/{walletId}";
 
+    /// <summary>Adds so many rupees, 500 at least, with a British card.</summary>
+    public static Task AddByCardAsync(HttpClient app, string amount) => AddByCardAsync(app, "4000008260000000", "GBP", amount);
+
     /// <summary>Adds money with a card whose bank agrees at once.</summary>
     public static async Task AddByCardAsync(HttpClient app, string number, string currency, string amount) =>
         Assert.Equal("Added", (await GiveCardAsync(app, number, currency, amount)).Status);
@@ -92,10 +95,10 @@ internal static partial class WalletFlows
     public static async Task<WalletTopUpResponse> GiveCardAsync(HttpClient app, string number, string currency, string amount)
     {
         ArgumentNullException.ThrowIfNull(app);
-        using var offering = await app.PostAsJsonAsync(At("/v1/wallet/top-ups"), new { amount, currency });
+        using var offering = await app.PostAsJsonAsync(At(TopUps), new { amount, currency });
         offering.EnsureSuccessStatusCode();
         var offer = (await offering.Content.ReadFromJsonAsync<WalletTopUpResponse>())!;
-        using var paying = await app.PostAsJsonAsync(At($"/v1/wallet/top-ups/{offer.TopUpId}/card"), new WalletCardRequest(number, 12, 2029, "123"));
+        using var paying = await app.PostAsJsonAsync(At($"{TopUps}/{offer.TopUpId}/card"), new WalletCardRequest(number, 12, 2029, "123"));
         paying.EnsureSuccessStatusCode();
         return (await paying.Content.ReadFromJsonAsync<WalletTopUpResponse>())!;
     }

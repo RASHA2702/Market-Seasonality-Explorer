@@ -3,6 +3,10 @@
 
 BEGIN;
 
+-- What is checked here came before 046, when money could be added without a card. It is looked at by itself, without the steps of a card's
+-- payment.
+ALTER TABLE wallet.movement DISABLE TRIGGER movement_is_paid_by_a_card;
+
 INSERT INTO gateway.asset (asset_key, kind, code, network, scale, network_fee_asset_key, name) VALUES
     ('INR', 'FIAT', 'INR', NULL, 2, NULL, 'Indian Rupee'),
     ('SGD', 'FIAT', 'SGD', NULL, 2, NULL, 'Singapore Dollar')

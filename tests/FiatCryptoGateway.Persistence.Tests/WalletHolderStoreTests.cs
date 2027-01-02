@@ -204,11 +204,11 @@ public sealed partial class WalletHolderStoreTests(PostgresFixture fixture)
     {
         await using var stores = Of(kind);
         var maya = await SignUpAsync(stores);
-        var added = 0;
+        var paid = 0;
         async Task AssertAsync(bool moves, DateTimeOffset? at = null)
         {
-            Assert.Equal(moves, await AddARupeeAsync(stores, maya.WalletId, at ?? At));
-            added += moves ? 1 : 0;
+            Assert.Equal(moves, await MoveARupeeAsync(stores, maya.WalletId, at ?? At));
+            paid += moves ? 1 : 0;
         }
 
         async Task SaveAsync() => Assert.Null(await stores.Holders.SaveAsync(maya, None));
@@ -219,6 +219,7 @@ public sealed partial class WalletHolderStoreTests(PostgresFixture fixture)
         await AssertAsync(moves: false);
         maya.ApprovePapers(maya.LatestPapers!.CheckId, "asha", "Saw both papers", At);
         await SaveAsync();
+        await CardMoneyStores.GiveAsync(stores.CardMoney, maya.WalletId, new Money(10, Rupee), At);
         await AssertAsync(moves: true);
 
         var visaIsOver = new DateTimeOffset(2060, 4, 1, 0, 0, 0, TimeSpan.FromHours(5.5));
@@ -240,10 +241,10 @@ public sealed partial class WalletHolderStoreTests(PostgresFixture fixture)
         await SaveAsync();
         await AssertAsync(moves: false);
 
-        Assert.Equal(3, added);
+        Assert.Equal(3, paid);
         var balance = Assert.Single(await stores.Wallets.ListBalancesAsync(maya.WalletId, None));
-        Assert.Equal((new Money(added, Rupee), added), (balance.Amount, balance.MovementCount));
-        Assert.Equal(added, (await stores.Wallets.ListMovementsAsync(maya.WalletId, Rupee.Id, before: null, 100, None)).Count);
+        Assert.Equal((new Money(10 - paid, Rupee), 1 + paid), (balance.Amount, balance.MovementCount));
+        Assert.Equal(1 + paid, (await stores.Wallets.ListMovementsAsync(maya.WalletId, Rupee.Id, before: null, 100, None)).Count);
     }
 
     [Theory]
@@ -446,12 +447,13 @@ public sealed partial class WalletHolderStoreTests(PostgresFixture fixture)
         await using var stores = Of(Postgres);
         var maya = await SignUpAsync(stores);
         await ApproveAsync(stores, maya, NewPerson());
+        await CardMoneyStores.GiveAsync(stores.CardMoney, maya.WalletId, new Money(1, Rupee), At);
         await using var connection = new NpgsqlConnection(fixture.ConnectionString);
         await connection.OpenAsync(None);
         await using var transaction = await connection.BeginTransactionAsync(None);
         await RunAsync(connection, maya.WalletId, change);
 
-        var moving = Task.Run(() => AddARupeeAsync(stores, maya.WalletId, At));
+        var moving = Task.Run(() => MoveARupeeAsync(stores, maya.WalletId, At));
 
         await Task.WhenAny(moving, Task.Delay(TimeSpan.FromMilliseconds(500), None));
         Assert.False(moving.IsCompleted);
@@ -519,14 +521,15 @@ public sealed partial class WalletHolderStoreTests(PostgresFixture fixture)
         })));
         Assert.Single(decisions, "approved");
         Assert.Equal(5, decisions.Count(decision => decision == "PAPERS_NOT_UNDER_REVIEW"));
-        await money.AddMoneyAsync(walletId, 100, "Test money", "once", None);
+        await CardMoneyStores.GiveAsync(new CardMoneyStores(first), walletId, new Money(200, Rupee), At);
+        await money.PayAsync(walletId, 100, "Asha's Tea", "once", None);
 
         // Frozen there, it is frozen here, and whoever was signed in is not.
         await there.FreezeAsync(walletId, None);
         Assert.Null(await access.FindWalletAsync(signIn.Token, None));
-        Assert.Equal("WALLET_FROZEN", (await Assert.ThrowsAsync<GatewayRuleException>(() => money.AddMoneyAsync(walletId, 100, "Test money", "twice", None))).Code);
+        Assert.Equal("WALLET_FROZEN", (await Assert.ThrowsAsync<GatewayRuleException>(() => money.PayAsync(walletId, 100, "Asha's Tea", "twice", None))).Code);
         await here.LiftFreezeAsync(walletId, None);
-        Assert.Equal(200, (await money.AddMoneyAsync(walletId, 100, "Test money", "twice", None)).Movement.BalanceAfter.Amount);
+        Assert.Equal(0, (await money.PayAsync(walletId, 100, "Asha's Tea", "twice", None)).Movement.BalanceAfter.Amount);
     }
 
     [Fact]
@@ -667,11 +670,14 @@ public sealed partial class WalletHolderStoreTests(PostgresFixture fixture)
         Assert.Null(await stores.Holders.SaveAsync(holder, None));
     }
 
-    /// <summary>Whether a movement that somebody made from what they read can still be saved.</summary>
-    private static async Task<bool> AddARupeeAsync(Stores stores, Guid walletId, DateTimeOffset at)
+    /// <summary>
+    /// Whether a movement that somebody made from what they read can still be saved: a payment, or money coming in while there is none to pay with.
+    /// </summary>
+    private static async Task<bool> MoveARupeeAsync(Stores stores, Guid walletId, DateTimeOffset at)
     {
         var balance = Assert.Single(await stores.Wallets.ListBalancesAsync(walletId, None));
-        var movement = balance.Add(new Money(1, Rupee), new Money(100, Rupee), "Test money", Guid.NewGuid().ToString(), at);
+        var (rupee, request) = (new Money(1, Rupee), Guid.NewGuid().ToString());
+        var movement = balance.Amount.IsPositive ? balance.Pay(rupee, "Asha's Tea", request, at) : balance.Add(rupee, rupee, "Visa ····0000", request, at);
         try
         {
             await stores.Wallets.SaveMovementAsync(balance, movement, WalletPostings.For(balance, movement), None);
@@ -712,13 +718,11 @@ public sealed partial class WalletHolderStoreTests(PostgresFixture fixture)
     {
         if (kind == Memory)
         {
-            var wallets = new InMemoryWalletStore(new InMemoryLedgerStore());
-            return new Stores(new InMemoryWalletHolderStore(wallets), new InMemoryWalletCodeStore(), wallets, services: null);
+            return new Stores(CardMoneyStores.Of(CardMoneyStores.InMemory, fixture), new InMemoryWalletCodeStore());
         }
 
         var services = fixture.BuildServices(TimeProvider.System);
-        return new Stores(
-            services.GetRequiredService<IWalletHolderStore>(), services.GetRequiredService<IWalletCodeStore>(), services.GetRequiredService<IWalletStore>(), services);
+        return new Stores(new CardMoneyStores(services), services.GetRequiredService<IWalletCodeStore>());
     }
 
     private sealed class UtcTimes : JsonConverter<DateTimeOffset>
@@ -728,20 +732,17 @@ public sealed partial class WalletHolderStoreTests(PostgresFixture fixture)
         public override void Write(Utf8JsonWriter writer, DateTimeOffset value, JsonSerializerOptions options) => writer.WriteStringValue(value.UtcDateTime);
     }
 
-    private sealed class Stores(IWalletHolderStore holders, IWalletCodeStore codes, IWalletStore wallets, ServiceProvider? services) : IAsyncDisposable
+    private sealed class Stores(CardMoneyStores cardMoney, IWalletCodeStore codes) : IAsyncDisposable
     {
-        public IWalletHolderStore Holders { get; } = holders;
+        /// <summary>What a card needs to put money into a wallet, which are the same people and wallets.</summary>
+        public CardMoneyStores CardMoney { get; } = cardMoney;
+
+        public IWalletHolderStore Holders => CardMoney.Holders;
+
+        public IWalletStore Wallets => CardMoney.Wallets;
 
         public IWalletCodeStore Codes { get; } = codes;
 
-        public IWalletStore Wallets { get; } = wallets;
-
-        public async ValueTask DisposeAsync()
-        {
-            if (services is not null)
-            {
-                await services.DisposeAsync();
-            }
-        }
+        public ValueTask DisposeAsync() => CardMoney.DisposeAsync();
     }
 }

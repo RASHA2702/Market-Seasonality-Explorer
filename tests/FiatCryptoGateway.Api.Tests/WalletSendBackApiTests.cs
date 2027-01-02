@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http.Json;
 using FiatCryptoGateway.Api.Contracts;
 using FiatCryptoGateway.Application.Wallets;
+using FiatCryptoGateway.Domain.Assets;
+using FiatCryptoGateway.Domain.Wallets;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using static FiatCryptoGateway.Api.Tests.WalletFlows;
@@ -22,7 +24,7 @@ public sealed class WalletSendBackApiTests(GatewayOfWallets gateway) : IClassFix
         await AddByCardAsync(app, British, "GBP", "5000");
         gateway.Time.Advance(TimeSpan.FromMinutes(1));
         await AddByCardAsync(app, American, "USD", "1000");
-        (await MoveMoneyAsync(app, AddMoney, new { amount = "300" })).Dispose(); // no card paid this
+        await AddFromNowhereAsync(app, 300m);
         gateway.Time.Advance(TimeSpan.FromMinutes(1));
         var now = gateway.Time.GetUtcNow();
 
@@ -183,6 +185,16 @@ public sealed class WalletSendBackApiTests(GatewayOfWallets gateway) : IClassFix
     }
 
     private static AmountResponse Inr(string amount) => new("INR", amount);
+
+    /// <summary>Money that no card paid for: a wallet can still have some from before cards could be used.</summary>
+    private async Task AddFromNowhereAsync(HttpClient app, decimal amount)
+    {
+        var store = gateway.Host.Services.GetRequiredService<IWalletStore>();
+        var balance = (await store.ListBalancesAsync((await WalletAsync(app)).WalletId, CancellationToken.None)).Single();
+        var more = new Money(amount, balance.Amount.Asset);
+        var added = balance.Add(more, balance.Amount.Add(more), "Test money", "before-cards", gateway.Time.GetUtcNow());
+        await store.SaveMovementAsync(balance, added, WalletPostings.For(balance, added), CancellationToken.None);
+    }
 
     private static async Task<WalletSendBackResponse> OfferAsync(HttpClient app)
     {

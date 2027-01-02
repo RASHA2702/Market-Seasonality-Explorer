@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using FiatCryptoGateway.Api.Tests;
@@ -31,7 +32,7 @@ public sealed class WalletPeopleTests(GatewayInChrome chrome) : IClassFixture<Ga
         await it.SaysAsync(Person, new Regex("The app tells them To send a passport and a visa"));
 
         await WalletFlows.SendPapersAsync(mei.App, "TEST20011");
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, await mei.AddMoneyAsync());
+        await mei.CannotAddMoneyAsync();
         await it.RefreshAsync(); // whoever is shown is read again too
 
         var row = $"{Waiting} tr:has-text('{mei.Email}')";
@@ -53,14 +54,14 @@ public sealed class WalletPeopleTests(GatewayInChrome chrome) : IClassFixture<Ga
         await it.SaysAsync($"{Latest} tr:has-text('{mei.Email}')", new Regex($"Approved Nothing {Day(30)}"));
         await it.SaysAsync(Person, new Regex($"The app tells them That the papers are approved .* Approved {Day()}, "));
         await HistoryIsAsync(it, "1 Signed up the person", "2 Papers sent the person", $"3 Papers approved compliance-officer {Why}");
-        Assert.Equal(HttpStatusCode.Created, await mei.AddMoneyAsync());
+        await WalletFlows.AddByCardAsync(mei.App, "500.00");
         await it.RefreshAsync();
-        await it.SaysAsync(Person, new Regex("In the wallet ₹250.00"));
+        await it.SaysAsync(Person, new Regex("In the wallet ₹500.00"));
 
         await it.DecideAboutPersonAsync("Take the approval back", "The passport was not theirs.");
         await it.SaysAsync(Person, new Regex($"The app tells them That the papers were not accepted, and not why .* Approval taken back {Day()}, "));
         await it.CountsAsync($"{Person} .decisions button:has-text('approv')", 0);
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, await mei.AddMoneyAsync());
+        await mei.CannotAddMoneyAsync();
     });
 
     [Fact]
@@ -329,10 +330,11 @@ public sealed class WalletPeopleTests(GatewayInChrome chrome) : IClassFixture<Ga
         public async Task<Somebody> SignInAgainAsync() =>
             this with { App = Gateway.Host.ClientWith((await Gateway.Host.SignInToTheWalletAsync(Email)).Token) };
 
-        public async Task<HttpStatusCode> AddMoneyAsync()
+        /// <summary>They are not told what adding money costs, which is where that begins.</summary>
+        public async Task CannotAddMoneyAsync()
         {
-            using var answer = await WalletFlows.MoveMoneyAsync(App, WalletFlows.AddMoney, new { amount = "250.00" });
-            return answer.StatusCode;
+            using var answer = await App.PostAsJsonAsync(WalletFlows.At(WalletFlows.TopUps), new { amount = "500.00", currency = "GBP" });
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, answer.StatusCode);
         }
 
         public Task FreezeAsync() => DoAsync("/v1/wallet/freeze");

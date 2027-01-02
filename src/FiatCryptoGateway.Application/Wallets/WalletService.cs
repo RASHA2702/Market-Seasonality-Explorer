@@ -28,9 +28,10 @@ public sealed record WalletBooksCheck(int Wallets, IReadOnlyList<Money> Held, IR
 }
 
 /// <summary>
-/// People's wallets: showing one, and moving money in it. A wallet is opened when somebody signs up (<see cref="WalletAccessService"/>). Money
-/// comes and goes by request for now, because cards and shops come later. The rules of the balance (<see cref="WalletBalance"/>), of whose
-/// money may move (<see cref="WalletStanding"/>) and the books are the real ones.
+/// People's wallets: showing one, and paying a shop out of it. A wallet is opened when somebody signs up (<see cref="WalletAccessService"/>).
+/// Money gets into it only with a card (<see cref="TopUpService"/>), and what is left goes back to one (<see cref="SendBackService"/>). The
+/// shops do not exist yet, so a payment is asked for and made. The rules of the balance (<see cref="WalletBalance"/>), of whose money may move
+/// (<see cref="WalletStanding"/>) and the books are the real ones.
 /// </summary>
 public sealed class WalletService(
     IWalletStore store, IWalletHolderStore holders, AssetCatalog catalog, IOptions<WalletOptions> options, TimeProvider time)
@@ -85,29 +86,45 @@ public sealed class WalletService(
         return found.Count > size ? new WalletMovementPage([.. found.Take(size)], found[size - 1].Number) : new WalletMovementPage(found, Next: null);
     }
 
-    /// <summary>Adds money to the wallet, once for each <paramref name="requestId"/>.</summary>
-    public Task<WalletMovementMade> AddMoneyAsync(
-        Guid walletId, decimal amount, string description, string requestId, CancellationToken cancellationToken) =>
-        MoveAsync(
-            walletId,
-            WalletMovementKind.MoneyAdded,
-            amount,
-            description,
-            requestId,
-            (balance, money) => balance.Add(money, MostItMayHold, description, requestId, time.GetUtcNow()),
-            cancellationToken);
-
     /// <summary>Pays a shop out of the wallet, once for each <paramref name="requestId"/>.</summary>
-    public Task<WalletMovementMade> PayAsync(
-        Guid walletId, decimal amount, string shop, string requestId, CancellationToken cancellationToken) =>
-        MoveAsync(
-            walletId,
-            WalletMovementKind.Payment,
-            amount,
-            shop,
-            requestId,
-            (balance, money) => balance.Pay(money, shop, requestId, time.GetUtcNow()),
-            cancellationToken);
+    public async Task<WalletMovementMade> PayAsync(
+        Guid walletId, decimal amount, string shop, string requestId, CancellationToken cancellationToken)
+    {
+        var money = new Money(amount, Currency);
+        for (var tries = 1; ; tries++)
+        {
+            // The balance is read before the request is looked up. If the same request is being answered at this very moment, then either its
+            // movement is found, or the balance read here is no longer the latest and nothing is saved.
+            var balance = BalanceIn(await store.ListBalancesAsync(walletId, cancellationToken));
+            if (await store.FindMovementAsync(walletId, requestId, cancellationToken) is { } made)
+            {
+                return made.IsWhatWasAsked(WalletMovementKind.Payment, money, shop)
+                    ? new WalletMovementMade(made, MadeBefore: true)
+                    : throw new GatewayRuleException("IDEMPOTENCY_KEY_REUSED", "This Idempotency-Key was used with a different request.");
+            }
+
+            var standing = await holders.FindStandingAsync(walletId, cancellationToken) ?? throw NotFound();
+            if (standing.WhyMoneyStands(time.GetUtcNow()) is { } refusal)
+            {
+                throw refusal;
+            }
+
+            var payment = balance.Pay(money, shop, requestId, time.GetUtcNow());
+            try
+            {
+                await store.SaveMovementAsync(balance, payment, WalletPostings.For(balance, payment), cancellationToken);
+                return new WalletMovementMade(payment, MadeBefore: false);
+            }
+            catch (WalletConcurrencyException)
+            {
+                // Another movement was first, or a freeze. It may have left too little, or have been this same request: look again.
+                if (tries == MaxTries)
+                {
+                    throw new GatewayRuleException("WALLET_BUSY", "This wallet has too many payments at the same moment. Try again.");
+                }
+            }
+        }
+    }
 
     /// <summary>Compares every balance with the books.</summary>
     public async Task<WalletBooksCheck> CheckBooksAsync(CancellationToken cancellationToken)
@@ -127,49 +144,4 @@ public sealed class WalletService(
 
     private WalletBalance BalanceIn(IReadOnlyList<WalletBalance> balances) =>
         balances.FirstOrDefault(held => held.Amount.Asset == Currency) ?? throw NotFound();
-
-    private async Task<WalletMovementMade> MoveAsync(
-        Guid walletId,
-        WalletMovementKind kind,
-        decimal amount,
-        string description,
-        string requestId,
-        Func<WalletBalance, Money, WalletMovement> move,
-        CancellationToken cancellationToken)
-    {
-        var money = new Money(amount, Currency);
-        for (var tries = 1; ; tries++)
-        {
-            // The balance is read before the request is looked up. If the same request is being answered at this very moment, then either its
-            // movement is found, or the balance read here is no longer the latest and nothing is saved.
-            var balance = BalanceIn(await store.ListBalancesAsync(walletId, cancellationToken));
-            if (await store.FindMovementAsync(walletId, requestId, cancellationToken) is { } made)
-            {
-                return made.IsWhatWasAsked(kind, money, description)
-                    ? new WalletMovementMade(made, MadeBefore: true)
-                    : throw new GatewayRuleException("IDEMPOTENCY_KEY_REUSED", "This Idempotency-Key was used with a different request.");
-            }
-
-            var standing = await holders.FindStandingAsync(walletId, cancellationToken) ?? throw NotFound();
-            if (standing.WhyMoneyStands(time.GetUtcNow()) is { } refusal)
-            {
-                throw refusal;
-            }
-
-            var movement = move(balance, money);
-            try
-            {
-                await store.SaveMovementAsync(balance, movement, WalletPostings.For(balance, movement), cancellationToken);
-                return new WalletMovementMade(movement, MadeBefore: false);
-            }
-            catch (WalletConcurrencyException)
-            {
-                // Another movement was first, or a freeze. It may have left too little, or have been this same request: look again.
-                if (tries == MaxTries)
-                {
-                    throw new GatewayRuleException("WALLET_BUSY", "This wallet has too many payments at the same moment. Try again.");
-                }
-            }
-        }
-    }
 }

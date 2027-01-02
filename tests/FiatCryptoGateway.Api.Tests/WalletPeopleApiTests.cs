@@ -182,7 +182,7 @@ public sealed class WalletPeopleApiTests(GatewayOfWallets gateway) : IClassFixtu
         var again = await gateway.Host.SignInToTheWalletAsync(email);
         using var app = gateway.Host.ClientWith(again.Token);
         Assert.Equal(("Approved", Now, null), (again.Wallet.Person.Status, again.Wallet.Person.FrozenByYouAt, again.Wallet.Person.FrozenByUsAt));
-        Assert.Equal([new AmountResponse("INR", "90.00")], again.Wallet.Balances); // the money stays
+        Assert.Equal([new AmountResponse("INR", "490.00")], again.Wallet.Balances); // the money stays
         await AssertNoMoneyMovesAsync(app, "WALLET_FROZEN");
 
         using var lifting = await app.PostAsync(At(Unfreeze), content: null);
@@ -300,7 +300,7 @@ public sealed class WalletPeopleApiTests(GatewayOfWallets gateway) : IClassFixtu
         Assert.Equal(new WalletPersonActionResponse(3, "PapersApproved", TestReviewer.Username, "Seen at the counter.", papers.CheckId, Now), approved.History[^1]);
         Assert.Empty((await PeopleAsync(staff)).Waiting);
 
-        using var adding = await MoveMoneyAsync(app, AddMoney, new { amount = "750.00" });
+        await AddByCardAsync(app, "750.00");
         var revoked = await DoAsync(staff, $"{decisions}/revoke", "It was reported as copied.");
         Assert.Equal(("NotAccepted", "Revoked", new AmountResponse("INR", "750.00")), (revoked.PersonSees, revoked.Papers.Single().Status, revoked.Balances.Single()));
         Assert.Equal("ApprovalRevoked", revoked.History[^1].Action);
@@ -434,17 +434,18 @@ public sealed class WalletPeopleApiTests(GatewayOfWallets gateway) : IClassFixtu
         Assert.Equal((HttpStatusCode.UnprocessableEntity, code), (response.StatusCode, await DisputeFlows.CodeAsync(response)));
     }
 
-    /// <summary>Adds 100 and pays 10 of it.</summary>
+    /// <summary>Adds 500 with a card and pays 10 of it.</summary>
     private static async Task AssertMoneyMovesAsync(HttpClient app)
     {
-        using var adding = await MoveMoneyAsync(app, AddMoney, new { amount = "100.00" });
+        await AddByCardAsync(app, "500.00");
         using var paying = await MoveMoneyAsync(app, Pay, new { shop = "Asha's Tea", amount = "10.00" });
-        Assert.Equal((HttpStatusCode.Created, HttpStatusCode.Created), (adding.StatusCode, paying.StatusCode));
+        Assert.Equal(HttpStatusCode.Created, paying.StatusCode);
     }
 
+    /// <summary>Nobody is told what adding money costs, which is where that begins, and no shop is paid.</summary>
     private static async Task AssertNoMoneyMovesAsync(HttpClient app, string code)
     {
-        using var adding = await MoveMoneyAsync(app, AddMoney, new { amount = "100.00" });
+        using var adding = await app.PostAsJsonAsync(At(TopUps), new { amount = "500.00", currency = "GBP" });
         using var paying = await MoveMoneyAsync(app, Pay, new { shop = "Asha's Tea", amount = "10.00" });
         foreach (var refused in new[] { adding, paying })
         {

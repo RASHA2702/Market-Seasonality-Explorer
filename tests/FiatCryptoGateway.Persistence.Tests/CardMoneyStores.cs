@@ -25,6 +25,7 @@ internal sealed class CardMoneyStores(
     public static readonly AssetCatalog Catalog = SandboxAssets.CreateCatalog();
     public static readonly Asset Rupee = Catalog.Get(AssetId.Fiat("INR"));
     public static readonly Asset Dollar = Catalog.Get(AssetId.Fiat("USD"));
+    public static readonly Asset Euro = Catalog.Get(AssetId.Fiat("EUR"));
     public static readonly Asset Yen = Catalog.Get(AssetId.Fiat("JPY"));
 
     // As fine as the database keeps a time.
@@ -95,26 +96,47 @@ internal sealed class CardMoneyStores(
     public static async Task<TopUp> TakeAsync(CardMoneyStores stores, Guid walletId) =>
         await TakeAsync(stores, await stores.TopUps.OfferAsync(NewOffer(walletId), None));
 
-    public static async Task<TopUp> TakeAsync(CardMoneyStores stores, TopUp topUp)
+    public static async Task<TopUp> TakeAsync(CardMoneyStores stores, TopUp topUp, string issuer = Issuer)
     {
         var approved = topUp.Status == TopUpStatus.Approved ? topUp : await ApproveAsync(stores, topUp);
         var taken = approved.Take(approved.Since, approved.Since);
-        return await stores.TopUps.SaveAsync(taken, WalletPostings.CardCharged(Issuer, taken, taken.Since), None);
+        return await stores.TopUps.SaveAsync(taken, WalletPostings.CardCharged(issuer, taken, taken.Since), None);
     }
 
     public static async Task<TopUp> PutInAsync(CardMoneyStores stores, TopUp taken)
     {
-        var balance = await BalanceAsync(stores, taken.WalletId);
+        var balance = await BalanceAsync(stores, taken.WalletId, taken.Cost.Amount.Asset);
         var movement = Move(balance, taken);
         return await stores.TopUps.SaveAddedAsync(
             taken.PutIn(movement.MovementId, taken.Since), balance, movement, WalletPostings.For(balance, movement, taken), None);
     }
 
     public static WalletMovement Move(WalletBalance balance, TopUp topUp) =>
-        balance.Add(topUp.Cost.Amount, Rupees(200_000m), topUp.Card!.Instrument.Label, Guid.NewGuid().ToString("N"), topUp.Since.ToUniversalTime());
+        balance.Add(
+            topUp.Cost.Amount,
+            new Money(200_000m, balance.Amount.Asset),
+            topUp.Card!.Instrument.Label,
+            Guid.NewGuid().ToString("N"),
+            topUp.Since.ToUniversalTime());
+
+    /// <summary>
+    /// Puts money into a wallet the only way there is: with a card. It pays as much in another currency, and no fee, so that a test has exactly this
+    /// to spend.
+    /// </summary>
+    public static async Task<WalletMovement> GiveAsync(CardMoneyStores stores, Guid walletId, Money amount, DateTimeOffset at)
+    {
+        var (nothing, charged) = (Money.Zero(amount.Asset), new Money(amount.Amount, amount.Asset == Dollar ? Euro : Dollar));
+        var offer = await stores.TopUps.OfferAsync(
+            TopUp.Offer(walletId, new TopUpCost(amount, nothing, nothing, MarketRate: 1, Rate: 1, charged), at, TimeSpan.FromMinutes(10)), None);
+        await PutInAsync(stores, await TakeAsync(stores, offer, (await BalanceAsync(stores, walletId, amount.Asset)).Issuer));
+        return Assert.Single(await stores.Wallets.ListMovementsAsync(walletId, amount.Asset.Id, before: null, limit: 1, None));
+    }
 
     public static async Task<WalletBalance> BalanceAsync(CardMoneyStores stores, Guid walletId) =>
         Assert.Single(await stores.Wallets.ListBalancesAsync(walletId, None));
+
+    public static async Task<WalletBalance> BalanceAsync(CardMoneyStores stores, Guid walletId, Asset currency) =>
+        Assert.Single(await stores.Wallets.ListBalancesAsync(walletId, None), balance => balance.Amount.Asset == currency);
 
     /// <summary>The wallet of somebody whose papers were approved until long after every test. It is another person each time.</summary>
     public static async Task<Guid> OpenAsync(CardMoneyStores stores, DateTimeOffset? at = null)

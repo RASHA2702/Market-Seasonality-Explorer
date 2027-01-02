@@ -33,6 +33,7 @@ public sealed class TopUpServiceTests
     private readonly PricingOptions _pricing = new();
     private readonly ProcessorOptions _processor = new();
     private readonly LockWatch _locks = new(new InMemoryOrderLocks());
+    private readonly InMemoryWalletStore _money;
     private readonly InMemoryWalletHolderStore _holders;
     private readonly WatchedTopUpStore _store;
     private readonly ScriptedCardNetwork _network;
@@ -41,11 +42,11 @@ public sealed class TopUpServiceTests
 
     public TopUpServiceTests()
     {
-        var wallets = new InMemoryWalletStore(_ledger);
-        _holders = new InMemoryWalletHolderStore(wallets);
-        _store = new WatchedTopUpStore(new InMemoryTopUpStore(wallets, _ledger));
+        _money = new InMemoryWalletStore(_ledger);
+        _holders = new InMemoryWalletHolderStore(_money);
+        _store = new WatchedTopUpStore(new InMemoryTopUpStore(_money, _ledger));
         _network = new ScriptedCardNetwork(_time);
-        _wallets = new WalletService(wallets, _holders, Fixtures.Catalog, Options.Create(_options), _time);
+        _wallets = new WalletService(_money, _holders, Fixtures.Catalog, Options.Create(_options), _time);
         _topUps = new TopUpService(
             _wallets,
             _store,
@@ -75,7 +76,7 @@ public sealed class TopUpServiceTests
         rules = await _topUps.GetRulesAsync(wallet, None);
         Assert.Equal((Inr(140_000m), Inr(60_000m)), (rules.MostNow, rules.AddedThisMonth)); // spending makes no new room in the month
 
-        await _wallets.AddMoneyAsync(wallet, 100_000m, "Test money", "request-2", None);
+        await _money.GiveAsync(wallet, Inr(100_000m), _time.GetUtcNow());
         Assert.Equal(Inr(50_000m), (await _topUps.GetRulesAsync(wallet, None)).MostNow); // and a full wallet has none at all
         _options.MostAddedInAMonth = 50_000m;
         Assert.Equal(Inr(0), (await _topUps.GetRulesAsync(wallet, None)).MostNow);
@@ -297,9 +298,9 @@ public sealed class TopUpServiceTests
         await ChangeAsync(wallet, holder => holder.Freeze(_time.GetUtcNow()));
         await AssertRefusedAsync("WALLET_FROZEN", () => PayAsync(offer, British));
         await ChangeAsync(wallet, holder => holder.LiftFreeze(_time.GetUtcNow()));
-        await _wallets.AddMoneyAsync(wallet, 195_000.01m, "Test money", "request-1", None);
+        await _money.GiveAsync(wallet, Inr(195_000.01m), _time.GetUtcNow());
         await AssertRefusedAsync("WALLET_FULL", () => PayAsync(offer, British));
-        await _wallets.PayAsync(wallet, 100_000m, "Asha's Tea", "request-2", None);
+        await _wallets.PayAsync(wallet, 100_000m, "Asha's Tea", "request-1", None);
         _options.MostAddedInAMonth = 4_999.99m;
         await AssertRefusedAsync("MONTHLY_LIMIT", () => PayAsync(offer, British));
         _options.MostAddedInAMonth = 5_000m;
@@ -383,7 +384,7 @@ public sealed class TopUpServiceTests
     public async Task MoneyForWhichTheWalletHasNoRoomAnyMore_GoesBackToo()
     {
         var wallet = await OpenAsync();
-        _network.WhileCapturing = () => _wallets.AddMoneyAsync(wallet, 195_000.01m, "Test money", "request-1", None);
+        _network.WhileCapturing = () => _money.GiveAsync(wallet, Inr(195_000.01m), _time.GetUtcNow());
 
         var returned = await PayAsync(await _topUps.OfferAsync(wallet, 5_000m, "GBP", None), British);
 
@@ -400,8 +401,8 @@ public sealed class TopUpServiceTests
         Assert.Equal((TopUpStatus.Returned, "WALLET_FROZEN"), (returned.Status, returned.Reason));
 
         var busy = await OpenAsync();
-        await _wallets.AddMoneyAsync(busy, 100m, "Test money", "request-1", None);
-        _store.BeforeAdding = () => _wallets.PayAsync(busy, 40m, "Asha's Tea", "request-2", None);
+        await _money.GiveAsync(busy, Inr(100m), _time.GetUtcNow());
+        _store.BeforeAdding = () => _wallets.PayAsync(busy, 40m, "Asha's Tea", "request-1", None);
         Assert.Equal(TopUpStatus.Added, (await PayAsync(await _topUps.OfferAsync(busy, 5_000m, "GBP", None), British)).Status);
         Assert.Equal(Inr(5_060m), await BalanceAsync(busy));
         Assert.True((await _wallets.CheckBooksAsync(None)).AddUp);

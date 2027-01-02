@@ -15,8 +15,8 @@ namespace FiatCryptoGateway.Api.Tests;
 /// <summary>Adding money to a wallet with a card, over HTTP, as the app does it.</summary>
 public sealed class WalletTopUpApiTests(GatewayOfWallets gateway) : IClassFixture<GatewayOfWallets>
 {
-    private const string TopUps = "/v1/wallet/top-ups";
-    private const string Terms = "/v1/wallet/top-ups/terms";
+    private const string TopUps = WalletFlows.TopUps;
+    private const string Terms = $"{TopUps}/terms";
     private const string British = "4000008260000000";
     private const string German = "4000002760003184"; // its bank wants a code
     private const string BritishWithTooLittle = "4000008260003178"; // so does this one, and then it says no

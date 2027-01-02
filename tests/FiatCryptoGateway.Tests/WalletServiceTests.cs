@@ -9,22 +9,23 @@ using Microsoft.Extensions.Options;
 
 namespace FiatCryptoGateway.Tests;
 
-/// <summary>Showing a wallet, moving money once for each request and only while it may move, the statement, and what staff check.</summary>
+/// <summary>Showing a wallet, paying once for each request and only while money may move, the statement, and what staff check.</summary>
 public sealed class WalletServiceTests
 {
     private static readonly CancellationToken None = CancellationToken.None;
     private readonly InMemoryLedgerStore _ledger = new();
     private readonly ManualTimeProvider _time = new(Fixtures.Start);
     private readonly WalletOptions _options = new();
+    private readonly InMemoryWalletStore _kept;
     private readonly BusyWalletStore _store;
     private readonly InMemoryWalletHolderStore _holders;
     private readonly WalletService _wallets;
 
     public WalletServiceTests()
     {
-        var store = new InMemoryWalletStore(_ledger);
-        _holders = new InMemoryWalletHolderStore(store);
-        _store = new BusyWalletStore(store);
+        _kept = new InMemoryWalletStore(_ledger);
+        _holders = new InMemoryWalletHolderStore(_kept);
+        _store = new BusyWalletStore(_kept);
         _wallets = new WalletService(_store, _holders, Fixtures.Catalog, Options.Create(_options), _time);
     }
 
@@ -48,13 +49,12 @@ public sealed class WalletServiceTests
     public async Task AWalletFromBeforePeopleSignedUp_OpensForNobody_ButStaffStillCountIt()
     {
         var wallet = await OpenAsync();
-        await _wallets.AddMoneyAsync(wallet, 100m, "Test money", "request-1", None);
+        await GiveAsync(wallet, 100m);
         var nobody = new InMemoryWalletHolderStore(new InMemoryWalletStore(_ledger));
         var wallets = new WalletService(_store, nobody, Fixtures.Catalog, Options.Create(_options), _time);
 
         await Assert.ThrowsAsync<ResourceNotFoundException>(() => wallets.GetAsync(wallet, None));
-        await Assert.ThrowsAsync<ResourceNotFoundException>(() => wallets.AddMoneyAsync(wallet, 1m, "Test money", "request-2", None));
-        await Assert.ThrowsAsync<ResourceNotFoundException>(() => wallets.PayAsync(wallet, 1m, "Asha's Tea", "request-3", None));
+        await Assert.ThrowsAsync<ResourceNotFoundException>(() => wallets.PayAsync(wallet, 1m, "Asha's Tea", "request-1", None));
 
         var check = await wallets.CheckBooksAsync(None);
         Assert.Equal((1, true), (check.Wallets, check.AddUp));
@@ -62,17 +62,14 @@ public sealed class WalletServiceTests
     }
 
     [Fact]
-    public async Task Money_IsAddedAndSpent_AndIsInTheBooks()
+    public async Task AShop_IsPaid_AndThatIsInTheBooks()
     {
         var wallet = await OpenAsync();
-
-        var added = await _wallets.AddMoneyAsync(wallet, 15_000m, "Test money", "request-1", None);
+        await GiveAsync(wallet, 15_000m);
         _time.Advance(TimeSpan.FromMinutes(3));
+
         var paid = await _wallets.PayAsync(wallet, 480.50m, "Asha's Tea", "request-2", None);
 
-        Assert.Equal(
-            (false, 1, WalletMovementKind.MoneyAdded, Inr(15_000m), Inr(15_000m), "Test money", "request-1", Fixtures.Start),
-            (added.MadeBefore, added.Movement.Number, added.Movement.Kind, added.Movement.Amount, added.Movement.BalanceAfter, added.Movement.Description, added.Movement.RequestId, added.Movement.At));
         Assert.Equal(
             (false, 2, WalletMovementKind.Payment, Inr(480.50m), Inr(14_519.50m), "Asha's Tea", "request-2", Fixtures.Start.AddMinutes(3)),
             (paid.MadeBefore, paid.Movement.Number, paid.Movement.Kind, paid.Movement.Amount, paid.Movement.BalanceAfter, paid.Movement.Description, paid.Movement.RequestId, paid.Movement.At));
@@ -86,53 +83,52 @@ public sealed class WalletServiceTests
     public async Task WhatTheRulesRefuse_ChangesNothing()
     {
         var wallet = await OpenAsync();
-        _options.MostItMayHold = 1_000m;
-        await _wallets.AddMoneyAsync(wallet, 900m, "Test money", "request-1", None);
+        await GiveAsync(wallet, 900m);
 
-        await AssertRefusedAsync("WALLET_FULL", () => _wallets.AddMoneyAsync(wallet, 100.01m, "Test money", "request-2", None));
-        await AssertRefusedAsync("NOT_ENOUGH_MONEY", () => _wallets.PayAsync(wallet, 900.01m, "Asha's Tea", "request-3", None));
-        await AssertRefusedAsync("INVALID_AMOUNT", () => _wallets.PayAsync(wallet, 0m, "Asha's Tea", "request-4", None));
-        await AssertRefusedAsync("AMOUNT_PRECISION", () => _wallets.PayAsync(wallet, 0.001m, "Asha's Tea", "request-5", None));
-        await Assert.ThrowsAsync<ResourceNotFoundException>(() => _wallets.PayAsync(Guid.NewGuid(), 1m, "Asha's Tea", "request-6", None));
+        await AssertRefusedAsync("NOT_ENOUGH_MONEY", () => _wallets.PayAsync(wallet, 900.01m, "Asha's Tea", "request-1", None));
+        await AssertRefusedAsync("INVALID_AMOUNT", () => _wallets.PayAsync(wallet, 0m, "Asha's Tea", "request-2", None));
+        await AssertRefusedAsync("AMOUNT_PRECISION", () => _wallets.PayAsync(wallet, 0.001m, "Asha's Tea", "request-3", None));
+        await Assert.ThrowsAsync<ResourceNotFoundException>(() => _wallets.PayAsync(Guid.NewGuid(), 1m, "Asha's Tea", "request-4", None));
 
         Assert.Equal(Inr(900m), await BalanceAsync(wallet));
         Assert.Single(await _ledger.ListAsync(null, None));
-        Assert.Equal(2, (await _wallets.AddMoneyAsync(wallet, 100m, "Test money", "request-2", None)).Movement.Number); // what was refused may be asked for again
+        Assert.Equal(2, (await _wallets.PayAsync(wallet, 900m, "Asha's Tea", "request-1", None)).Movement.Number); // what was refused may be asked for again
     }
 
     [Fact]
     public async Task TheSameRequest_IsDoneOnce_AndAnsweredTheSameAgain()
     {
         var wallet = await OpenAsync();
-        var added = await _wallets.AddMoneyAsync(wallet, 100m, "Test money", "request-1", None);
-        var paid = await _wallets.PayAsync(wallet, 100m, "Asha's Tea", "request-2", None);
+        var given = await GiveAsync(wallet, 100m);
+        var paid = await _wallets.PayAsync(wallet, 100m, "Asha's Tea", "request-1", None);
         _time.Advance(TimeSpan.FromHours(1));
 
-        Assert.Equal(new WalletMovementMade(added.Movement, MadeBefore: true), await _wallets.AddMoneyAsync(wallet, 100.00m, "Test money", "request-1", None));
-        Assert.Equal(new WalletMovementMade(paid.Movement, MadeBefore: true), await _wallets.PayAsync(wallet, 100m, "Asha's Tea", "request-2", None)); // though nothing is left
+        Assert.False(paid.MadeBefore);
+        Assert.Equal(new WalletMovementMade(paid.Movement, MadeBefore: true), await _wallets.PayAsync(wallet, 100.00m, "Asha's Tea", "request-1", None)); // though nothing is left
 
-        await AssertRefusedAsync("IDEMPOTENCY_KEY_REUSED", () => _wallets.AddMoneyAsync(wallet, 101m, "Test money", "request-1", None));
-        await AssertRefusedAsync("IDEMPOTENCY_KEY_REUSED", () => _wallets.AddMoneyAsync(wallet, 100m, "Other money", "request-1", None));
-        await AssertRefusedAsync("IDEMPOTENCY_KEY_REUSED", () => _wallets.PayAsync(wallet, 100m, "Test money", "request-1", None));
+        await AssertRefusedAsync("IDEMPOTENCY_KEY_REUSED", () => _wallets.PayAsync(wallet, 101m, "Asha's Tea", "request-1", None));
+        await AssertRefusedAsync("IDEMPOTENCY_KEY_REUSED", () => _wallets.PayAsync(wallet, 100m, "Bazaar Books", "request-1", None));
+        await AssertRefusedAsync("IDEMPOTENCY_KEY_REUSED", () => _wallets.PayAsync(wallet, 100m, "Test money", given.RequestId, None)); // that was money coming in
         Assert.Equal(2, (await _wallets.ListMovementsAsync(wallet, null, null, None)).Movements.Count);
 
         var another = await OpenAsync(); // somebody else's request is another one
-        Assert.False((await _wallets.AddMoneyAsync(another, 100m, "Test money", "request-1", None)).MadeBefore);
+        await GiveAsync(another, 100m);
+        Assert.False((await _wallets.PayAsync(another, 100m, "Asha's Tea", "request-1", None)).MadeBefore);
     }
 
     [Fact]
     public async Task WhenAnotherPaymentIsFirst_ThisOneIsMadeFromWhatIsLeft()
     {
         var wallet = await OpenAsync();
-        await _wallets.AddMoneyAsync(wallet, 100m, "Test money", "request-1", None);
+        await GiveAsync(wallet, 100m);
 
-        _store.BeforeNextSave = () => _wallets.PayAsync(wallet, 30m, "Bazaar Books", "request-2", None);
-        var paid = await _wallets.PayAsync(wallet, 70m, "Asha's Tea", "request-3", None);
+        _store.BeforeNextSave = () => _wallets.PayAsync(wallet, 30m, "Bazaar Books", "request-1", None);
+        var paid = await _wallets.PayAsync(wallet, 70m, "Asha's Tea", "request-2", None);
         Assert.Equal((3, Inr(0)), (paid.Movement.Number, paid.Movement.BalanceAfter));
 
-        await _wallets.AddMoneyAsync(wallet, 100m, "Test money", "request-4", None);
-        _store.BeforeNextSave = () => _wallets.PayAsync(wallet, 30.01m, "Bazaar Books", "request-5", None);
-        await AssertRefusedAsync("NOT_ENOUGH_MONEY", () => _wallets.PayAsync(wallet, 70m, "Asha's Tea", "request-6", None));
+        await GiveAsync(wallet, 100m);
+        _store.BeforeNextSave = () => _wallets.PayAsync(wallet, 30.01m, "Bazaar Books", "request-3", None);
+        await AssertRefusedAsync("NOT_ENOUGH_MONEY", () => _wallets.PayAsync(wallet, 70m, "Asha's Tea", "request-4", None));
         Assert.Equal(Inr(69.99m), await BalanceAsync(wallet));
         Assert.True((await _wallets.CheckBooksAsync(None)).AddUp);
     }
@@ -141,7 +137,7 @@ public sealed class WalletServiceTests
     public async Task WhenTheSameRequestIsFirst_ItIsNotDoneAgain()
     {
         var wallet = await OpenAsync();
-        await _wallets.AddMoneyAsync(wallet, 100m, "Test money", "request-1", None);
+        await GiveAsync(wallet, 100m);
 
         WalletMovementMade? first = null;
         _store.BeforeNextSave = async () => first = await _wallets.PayAsync(wallet, 30m, "Asha's Tea", "request-2", None);
@@ -159,7 +155,7 @@ public sealed class WalletServiceTests
         await AssertNothingMovesAsync(maya.WalletId, "PAPERS_NOT_APPROVED");
 
         await ChangeAsync(maya, holder => holder.Approve(_time.GetUtcNow(), ReportFor(days: 3)));
-        await _wallets.AddMoneyAsync(maya.WalletId, 100m, "Test money", "request-1", None);
+        await GiveAsync(maya.WalletId, 100m);
         await _wallets.PayAsync(maya.WalletId, 40m, "Asha's Tea", "request-2", None);
 
         await ChangeAsync(maya, holder => holder.Freeze(_time.GetUtcNow()));
@@ -185,12 +181,12 @@ public sealed class WalletServiceTests
     {
         var maya = await SignUpAsync();
         await ChangeAsync(maya, holder => holder.Approve(_time.GetUtcNow(), ReportFor(days: 3)));
-        var added = await _wallets.AddMoneyAsync(maya.WalletId, 100m, "Test money", "request-1", None);
+        await GiveAsync(maya.WalletId, 100m);
+        var paid = await _wallets.PayAsync(maya.WalletId, 30m, "Asha's Tea", "request-1", None);
         await ChangeAsync(maya, holder => holder.Freeze(_time.GetUtcNow()));
 
-        Assert.Equal(
-            new WalletMovementMade(added.Movement, MadeBefore: true), await _wallets.AddMoneyAsync(maya.WalletId, 100m, "Test money", "request-1", None));
-        await AssertRefusedAsync("IDEMPOTENCY_KEY_REUSED", () => _wallets.PayAsync(maya.WalletId, 100m, "Asha's Tea", "request-1", None));
+        Assert.Equal(new WalletMovementMade(paid.Movement, MadeBefore: true), await _wallets.PayAsync(maya.WalletId, 30m, "Asha's Tea", "request-1", None));
+        await AssertRefusedAsync("IDEMPOTENCY_KEY_REUSED", () => _wallets.PayAsync(maya.WalletId, 31m, "Asha's Tea", "request-1", None));
     }
 
     [Fact]
@@ -198,33 +194,34 @@ public sealed class WalletServiceTests
     {
         var maya = await SignUpAsync();
         await ChangeAsync(maya, holder => holder.Approve(_time.GetUtcNow(), ReportFor(days: 3)));
-        await _wallets.AddMoneyAsync(maya.WalletId, 100m, "Test money", "request-1", None);
+        await GiveAsync(maya.WalletId, 100m);
 
         _store.BeforeNextSave = () => ChangeAsync(maya, holder => holder.Freeze(_time.GetUtcNow()));
-        await AssertRefusedAsync("WALLET_FROZEN", () => _wallets.PayAsync(maya.WalletId, 70m, "Asha's Tea", "request-2", None));
+        await AssertRefusedAsync("WALLET_FROZEN", () => _wallets.PayAsync(maya.WalletId, 70m, "Asha's Tea", "request-1", None));
 
         Assert.Equal(Inr(100m), await BalanceAsync(maya.WalletId));
-        Assert.Equal(2, _store.Saves);
+        Assert.Equal(1, _store.Saves);
     }
 
     [Fact]
     public async Task AWalletThatNeverStandsStill_IsGivenUp()
     {
         var wallet = await OpenAsync();
+        await GiveAsync(wallet, 100m);
         _store.AlwaysBusy = true;
-        await AssertRefusedAsync("WALLET_BUSY", () => _wallets.AddMoneyAsync(wallet, 1m, "Test money", "request-1", None));
+        await AssertRefusedAsync("WALLET_BUSY", () => _wallets.PayAsync(wallet, 1m, "Asha's Tea", "request-1", None));
         Assert.Equal(20, _store.Saves);
         _store.AlwaysBusy = false;
-        Assert.False((await _wallets.AddMoneyAsync(wallet, 1m, "Test money", "request-1", None)).MadeBefore); // nothing had been done
+        Assert.False((await _wallets.PayAsync(wallet, 1m, "Asha's Tea", "request-1", None)).MadeBefore); // nothing had been done
     }
 
     [Fact]
     public async Task TheStatement_ComesInPages_TheLatestFirst()
     {
         var wallet = await OpenAsync();
-        for (var request = 1; request <= 45; request++)
+        for (var number = 1; number <= 45; number++)
         {
-            await _wallets.AddMoneyAsync(wallet, request, "Test money", $"request-{request}", None);
+            await GiveAsync(wallet, number);
         }
 
         var first = await _wallets.ListMovementsAsync(wallet, before: null, limit: null, None);
@@ -254,8 +251,8 @@ public sealed class WalletServiceTests
         var wallet = await OpenAsync();
         var another = await OpenAsync();
         await OpenAsync();
-        await _wallets.AddMoneyAsync(wallet, 100m, "Test money", "request-1", None);
-        await _wallets.AddMoneyAsync(another, 50m, "Test money", "request-1", None);
+        await GiveAsync(wallet, 100m);
+        var given = await GiveAsync(another, 50m);
         var check = await _wallets.CheckBooksAsync(None);
         Assert.Equal((3, true), (check.Wallets, check.AddUp));
         Assert.Equal([Inr(150m)], check.Held);
@@ -276,7 +273,7 @@ public sealed class WalletServiceTests
             new JournalEntryBuilder()
                 .Debit(LedgerAccount.WalletFunds("test-issuer", Fixtures.Inr.Id), Inr(7m))
                 .Credit(LedgerAccount.WalletBalances(Fixtures.Inr.Id), Inr(7m))
-                .Build("TEST", (await _store.FindMovementAsync(another, "request-1", None))!.MovementId, _time.GetUtcNow()),
+                .Build("TEST", given.MovementId, _time.GetUtcNow()),
             None);
         check = await _wallets.CheckBooksAsync(None);
         Assert.Equal([Inr(150m)], check.Held);
@@ -394,11 +391,10 @@ public sealed class WalletServiceTests
         Assert.Null(await _holders.SaveAsync(holder, None));
     }
 
-    private async Task AssertNothingMovesAsync(Guid wallet, string code)
-    {
-        await AssertRefusedAsync(code, () => _wallets.AddMoneyAsync(wallet, 1m, "Test money", "request-8", None));
-        await AssertRefusedAsync(code, () => _wallets.PayAsync(wallet, 1m, "Asha's Tea", "request-9", None));
-    }
+    private Task<WalletMovement> GiveAsync(Guid wallet, decimal amount) => _kept.GiveAsync(wallet, Inr(amount), _time.GetUtcNow());
+
+    private Task AssertNothingMovesAsync(Guid wallet, string code) =>
+        AssertRefusedAsync(code, () => _wallets.PayAsync(wallet, 1m, "Asha's Tea", "request-9", None));
 
     private async Task<Money> BalanceAsync(Guid wallet) => Assert.Single((await _wallets.GetAsync(wallet, None)).Balances).Amount;
 

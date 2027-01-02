@@ -522,8 +522,8 @@ own storage, where a reviewer opens and changes its account while the gateway ru
 What a person keeps in the app and spends in shops ([wallet.md](wallet.md) has the rules, the settings and what comes next). It is a part of
 its own beside the merchants' gateway and shares the ledger, the clock and the way errors and repeated requests are answered.
 
-- **One owner of the rules.** `WalletBalance` (in the domain, with no I/O) changes a balance only by a `WalletMovement`, and `WalletService` is the only
-  thing that asks it to. Money goes in and out of a wallet nowhere else.
+- **One owner of the rules.** `WalletBalance` (in the domain, with no I/O) changes a balance only by a `WalletMovement`. Three services ask it to: `TopUpService` when a card
+  has paid, `WalletService` when a shop is paid, and `SendBackService` when what is left goes back. Money goes in and out of a wallet nowhere else.
 - **Saved together or not at all.** A movement, the balance it leaves and its journal entry are one transaction, made over the balance that was
   read (a version check) and once for a request (`Idempotency-Key`). Whoever comes second looks again.
 - **Checked against the ledger.** `liabilities:wallet_balances` is what people are owed. The database lets nothing but a movement touch it and
@@ -711,8 +711,11 @@ The schema enforces in the database what the domain enforces in code:
   ticket and a session token only hashes fit in the columns, and of a passport and a visa only the masked form. A code works once and a session ends once.
   Papers move forward only, and ones with a lost passport or somebody on a sanctions list in them can never be approved. The same person has one approved wallet.
   Money moves only while the papers are approved, the visa runs in India's time, and nobody froze the wallet. The history is append-only;
-- a journal entry belongs to an order, a crypto payment, a bank credit or a movement of a wallet: the foreign key to orders was replaced by a
-  check at commit that the entry's subject exists in one of these tables, so an entry for none is refused (and its payment's change with it).
+- money between a card and a wallet (migrations 044 to 046): the card pays, and gets back, exactly what the rate that was shown makes of it. What was agreed to never
+  changes, and its state only moves forward. Nothing but a card puts money into a wallet, and only once for each time it pays; no card gets back more than it paid. A wallet has
+  one card under way at a time. The books say about each exactly what happened to it, and what is neither in the wallet nor on the card is owed to its owner;
+- a journal entry belongs to an order, a crypto payment, a bank credit, a movement of a wallet, or money that a card adds to one or gets back: the foreign key
+  to orders was replaced by a check at commit that the entry's subject exists in one of these tables, so an entry for none is refused (and its payment's change with it).
 
 
 ## Alerts
@@ -803,8 +806,8 @@ The container setup (`Dockerfile`, `docker-compose.yml`, `deploy/`) puts the API
 - **Checks.** On every push CI builds the images, starts the whole stack with throwaway settings and uses it from outside.
   `onboarding-test.py` makes a reviewer with the setup command and takes on a merchant through the proxy, up to its first payment,
   while the API keeps running, and then looks for every password, key, link and session of it in the containers' logs.
-  `wallet-test.py` signs a made-up person up for a wallet, has staff approve their papers, adds test money and pays a test shop, and looks for their address, password,
-  passport number, ticket and session in the logs in the same way.
+  `wallet-test.py` signs a made-up person up for a wallet, has staff approve their papers, adds money with a test card, pays a test shop and sends back what is left, and
+  looks for their address, password, passport number, card, ticket and session in the logs in the same way.
   `smoke-test.sh` checks the proxy: certificates, headers, who may reach what, and what it logs. `test-backup.sh` pays with every
   method, backs up, restores and compares, and starts a second gateway on the restored copy with the same settings, where that
   merchant must be able to sign in, see its payment and use its key, and that person to sign in and find their money. All that a recovery needs beside the backup is

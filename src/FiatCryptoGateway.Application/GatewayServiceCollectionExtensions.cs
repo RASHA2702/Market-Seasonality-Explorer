@@ -70,7 +70,7 @@ public static class GatewayServiceCollectionExtensions
         services.AddSingleton<Merchants.MerchantOwnSettings>();
         services.AddSingleton<Merchants.BusinessVerification>();
 
-        // People's wallets, first step: test money only, and no licensed issuer is connected.
+        // People's wallets: test cards and test shops only, and no licensed issuer is connected.
         services.AddSingleton<IValidateOptions<Wallets.WalletOptions>, Wallets.WalletOptionsValidator>();
         services.AddOptions<Wallets.WalletOptions>().Bind(configuration.GetSection(Wallets.WalletOptions.SectionName)).ValidateOnStart();
         services.AddSingleton<Wallets.WalletService>();

@@ -44,6 +44,17 @@ internal static class TestPeople
         return wallet;
     }
 
+    /// <summary>
+    /// Puts money into a wallet that no card paid for, so that a test has some to spend. The gateway never does that, and its database refuses it.
+    /// </summary>
+    public static async Task<WalletMovement> GiveAsync(this IWalletStore store, Guid walletId, Money amount, DateTimeOffset at)
+    {
+        var balance = (await store.ListBalancesAsync(walletId, CancellationToken.None)).Single(held => held.Amount.Asset == amount.Asset);
+        var given = balance.Add(amount, balance.Amount.Add(amount), "Test money", $"given-{Guid.NewGuid():N}", at);
+        await store.SaveMovementAsync(balance, given, WalletPostings.For(balance, given), CancellationToken.None);
+        return given;
+    }
+
     /// <summary>What the company says: Maya, whose visa ends in 30 days, unless told otherwise.</summary>
     public static PersonReport Report(
         string person = "person-maya", int visaDays = 30, bool isAdult = true, params PersonFinding[] findings) =>

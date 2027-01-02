@@ -24,7 +24,7 @@ Sandbox only:** the wallets hold made-up money of made-up people, and nothing he
 
 | Part | What it does |
 |---|---|
-| The app | On Linux and in a browser, which gets it from the gateway: signing up and signing in, sending a passport and a visa, what is in the wallet, the latest movements, adding test money, paying a test shop, and freezing the wallet. Every screen says that nothing here is real. |
+| The app | On Linux and in a browser, which gets it from the gateway: signing up and signing in, sending a passport and a visa, what is in the wallet, the latest movements, adding money with a test card, sending back what is left, paying a test shop, and freezing the wallet. Every screen says that nothing here is real. |
 | Signing up | With an email address and a password of 12 characters or more. A code is mailed to the address, and the wallet is opened with it, so nobody gets one with an address that is not theirs. |
 | Signing in | With the password, and then a new code from the mail. It lasts until the app is closed, or was not used for 30 minutes, and 12 hours at most. |
 | Passport and visa | The person sends both numbers. A verification company (simulated) says whose they are. Staff see the person and both papers, compare them with what the company said, and approve or reject them. Money moves from then until the visa's last day has ended in India. |
@@ -91,14 +91,8 @@ curl -s -X POST http://127.0.0.1:5080/v1/wallet/top-ups/<the topUpId>/card -H "A
   -d '{"number": "4000008260000000", "expiryMonth": 12, "expiryYear": 2030, "securityCode": "123"}'
 ```
 
-Or add test money from nowhere, which only the API does, and pay a test shop. Each needs an `Idempotency-Key`, a text of your own that stands for this one
-request: asked again with the same key, nothing happens twice, and the answer is the movement that was made the first time.
-
-```bash
-curl -s -X POST http://127.0.0.1:5080/v1/sandbox/wallet/money \
-  -H "Authorization: Bearer $token" -H "Idempotency-Key: my first money" -H "Content-Type: application/json" \
-  -d '{"amount": 5000}'
-```
+Pay a test shop. That needs an `Idempotency-Key`, a text of your own that stands for this one request: asked again with the same key, nothing happens
+twice, and the answer is the movement that was made the first time.
 
 ```bash
 curl -s -X POST http://127.0.0.1:5080/v1/sandbox/wallet/payments \
@@ -191,7 +185,7 @@ The answer says why, with a code, and nothing happened.
 | `Gateway__Wallet__Currency` | `INR` | The currency a wallet holds, one the gateway supports. |
 | `Gateway__Wallet__MostItMayHold` | `200000` | The most a wallet may hold at any time, in that currency. |
 | `Gateway__Wallet__AppFolder` | empty | Where the app for browsers was built (`app/build/web`), for a gateway that is not in a container. Empty means the folder `wallet-app` beside the gateway's own files, where the container image has it. Without the app, `/wallet/` answers 404 and everything else works. |
-| `Gateway__Wallet__SandboxRequestsPerMinute` | `30` | How often a minute one network address may add money, take a step of adding it by card or of sending it back, or pay a test shop, 1 to 1,000. |
+| `Gateway__Wallet__SandboxRequestsPerMinute` | `30` | How often a minute one network address may take a step of adding money by card or of sending it back, or pay a test shop, 1 to 1,000. |
 | `Gateway__Wallet__CardCurrencies` | `USD,GBP,EUR,AUD,CAD` | The currencies a card can add money in, out of those the gateway has a price for. |
 | `Gateway__Wallet__RefusedCardCountries` | `IN` | The countries whose cards add no money, as two-letter codes. A card whose country nobody knows adds none either. |
 | `Gateway__Wallet__ExchangeMarginBasisPoints` | `100` | How much worse than the market rate a person's rate is, in hundredths of a percent, 0 to 2,000: when money is added, and again when it goes back. It is in the rate they are shown. |
@@ -208,7 +202,7 @@ The answer says why, with a code, and nothing happened.
 | `Gateway__Wallet__SignIn__LockoutMinutes` | `15` | For how long, 1 to 1,440. |
 | `Gateway__Wallet__SignIn__SignInAttemptsPerMinute` | `20` | How often a minute one network address may sign up, sign in, enter a code or freeze a wallet without signing in, 1 to 1,000. |
 
-The gateway does not start with a setting that makes no sense. The ₹2,00,000 is my reading of today's monthly limit for visitors' wallets,
+The gateway does not start with a setting that makes no sense. The ₹2,00,000 is how we read today's monthly limit for visitors' wallets,
 used here also as the most one may hold; the lawyer and the issuer decide the real limits. The fee, the margin and the countries are placeholders.
 
 ## How it is built
@@ -264,12 +258,12 @@ used here also as the most one may hold; the lawyer and the issuer decide the re
   only one at a time about each person, and at most five in 24 hours, not counting those it did not answer.
 - **Staff always decide.** Only somebody who sees the papers and whoever holds them knows that they belong together. Every decision and every freeze by staff needs a reason,
   and is kept with who made it and when. Somebody on a sanctions list, or with a passport that was reported lost, cannot be approved by anybody.
-- **The database holds the same rules** (migrations 040 to 045, in a schema of its own, `wallet`). A balance starts empty and is, when a transaction
+- **The database holds the same rules** (migrations 040 to 046, in a schema of its own, `wallet`). A balance starts empty and is, when a transaction
   ends, what its last movement left. Movements continue one from another, are made once for a request, and are never changed or deleted. A
   movement cannot be saved without its entry in the ledger, nor may anything but a movement touch what is owed to people. A wallet is somebody's from the start. Money
   moves only while its owner's papers are approved, their visa runs and nobody froze it, also when a freeze comes at the same moment; only what goes back to a card may leave after
-  the visa. Money that was taken from a card is in the wallet, on its way back or in the books as owed, and what was agreed to never changes. No card gets more than it paid,
-  whatever is asked for at the same moment, and what was offered together goes back together.
+  the visa. Nothing but a card puts money into a wallet, and only once for each time it pays. What was taken from one is in the wallet, on its way back or in the books as owed, and
+  what was agreed to never changes. No card gets more than it paid, whatever is asked for at the same moment, and what was offered together goes back together.
 - **The app decides nothing.** It shows what the gateway says and reads the wallet again after every movement. If no answer comes to a payment, it
   says that it does not know, and lets a person only try the same one again, with the same key. It keeps the token in memory only, the password no longer
   than signing in takes and a card's details no longer than paying takes, and asks nobody but the gateway: no font, no script and no report goes anywhere else. More is in [app/README.md](../app/README.md).
@@ -294,7 +288,7 @@ used here also as the most one may hold; the lawyer and the issuer decide the re
 - Nothing that is known about a person can be erased yet. That needs the lawyer's answer on how long it has to be kept.
 - The app is there for Linux and for browsers. It has no name of its own yet and speaks only English. Every push is tried in Chrome; Safari and Firefox have not
   been tried yet.
-- Money comes from test cards, and from nowhere when the API is asked for test money. It goes to no real shop.
+- Money comes from test cards, and goes to no real shop.
 - The wallet has one currency. The exchange rate is made up in the sandbox, and nothing is exchanged. Who exchanges the money, and who keeps the margin, is for the issuer to say;
   the margin is not in our books.
 - The name on the card is not asked for, so nobody notices when somebody uses another person's card.
@@ -303,7 +297,8 @@ used here also as the most one may hold; the lawyer and the issuer decide the re
   bank's code has to begin again. A real network forgets nothing.
 - **Adding money and sending it straight back costs about 4%:** ₹5,000 costs USD 61.01, and the card gets USD 58.41 of it back when the market has not moved. That is the fee, the tax on
   it, and the margin both ways.
-- What no card paid stays in the wallet when its visa has ended: test money, and what the rupee has gained so much that a card would get more than it paid.
+- What no card paid stays in the wallet when its visa has ended: what the rupee has gained so much that a card would get more than it paid, and test money from before
+  cards could be used.
 - A shop cannot give money back yet.
 - A real card network takes money back for some months only, and somebody's card may be gone by then. The simulated one always takes it. When one does not, staff are told, and have
   to help. They cannot record yet that somebody got their money in another way, so it stays on their list, and the gateway goes on asking.
@@ -315,8 +310,8 @@ used here also as the most one may hold; the lawyer and the issuer decide the re
 
 1. **Done:** the balance and its books, and the app's first screen on Linux and the web.
 2. **Done:** signing up, the passport and visa, a check by staff, signing in, and freezing the wallet.
-3. **Nearly done:** adding money with a foreign test card, with the rate and the fee shown first, and sending back what is left. What is missing: that no money comes from
-   nowhere any more, and one last check of all of it together.
+3. **Nearly done:** adding money with a foreign test card, with the rate and the fee shown first, and sending back what is left. What is missing:
+   one last check of all of it together.
 4. Paying a shop by its code, with a PIN, a receipt and refunds by the shop. The app for Android comes here.
 5. Limits by the month, holds for review, disputes, alerts and the daily check; then iPhone, Windows and Mac.
 

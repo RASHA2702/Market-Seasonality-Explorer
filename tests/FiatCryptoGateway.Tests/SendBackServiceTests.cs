@@ -29,6 +29,7 @@ public sealed class SendBackServiceTests
     private readonly PricingOptions _pricing = new();
     private readonly ProcessorOptions _processor = new();
     private readonly LockWatch _locks = new(new InMemoryOrderLocks());
+    private readonly InMemoryWalletStore _money;
     private readonly InMemoryWalletHolderStore _holders;
     private readonly WatchedSendBackStore _store;
     private readonly ScriptedCardNetwork _network;
@@ -38,12 +39,12 @@ public sealed class SendBackServiceTests
 
     public SendBackServiceTests()
     {
-        var wallets = new InMemoryWalletStore(_ledger);
-        var topUps = new InMemoryTopUpStore(wallets, _ledger);
-        _holders = new InMemoryWalletHolderStore(wallets);
-        _store = new WatchedSendBackStore(new InMemorySendBackStore(wallets, topUps, _ledger));
+        _money = new InMemoryWalletStore(_ledger);
+        var topUps = new InMemoryTopUpStore(_money, _ledger);
+        _holders = new InMemoryWalletHolderStore(_money);
+        _store = new WatchedSendBackStore(new InMemorySendBackStore(_money, topUps, _ledger));
         _network = new ScriptedCardNetwork(_time);
-        _wallets = new WalletService(wallets, _holders, Fixtures.Catalog, Options.Create(_options), _time);
+        _wallets = new WalletService(_money, _holders, Fixtures.Catalog, Options.Create(_options), _time);
         var (rails, prices) = (new PaymentRailSet([_network]), new SandboxPriceFeed(_time));
         _topUps = new TopUpService(
             _wallets, topUps, prices, rails, _locks, Fixtures.Catalog, Options.Create(_options), Options.Create(_pricing), Options.Create(_processor), _time, NullLogger<TopUpService>.Instance);
@@ -131,7 +132,7 @@ public sealed class SendBackServiceTests
     {
         var wallet = await OpenAsync();
         await AssertRefusedAsync("NOTHING_TO_SEND_BACK", () => _sendBacks.OfferAsync(wallet, None));
-        await _wallets.AddMoneyAsync(wallet, 300m, "Test money", "request-1", None);
+        await _money.GiveAsync(wallet, Inr(300m), _time.GetUtcNow()); // as the gateway did before cards came
         await AssertRefusedAsync("NOTHING_TO_SEND_BACK", () => _sendBacks.OfferAsync(wallet, None));
         await AddAsync(wallet, 5_000m, "GBP", British);
 
@@ -153,7 +154,7 @@ public sealed class SendBackServiceTests
         await _wallets.PayAsync(wallet, 4_000m, "Asha's Tea", "request-1", None);
         await _sendBacks.ConfirmAsync(wallet, (await _sendBacks.OfferAsync(wallet, None)).OfferId, None); // 1,000 of its 5,000
         await AssertRefusedAsync("NOTHING_TO_SEND_BACK", () => _sendBacks.OfferAsync(wallet, None)); // the wallet is empty now
-        await _wallets.AddMoneyAsync(wallet, 10_000m, "Test money", "request-2", None);
+        await _money.GiveAsync(wallet, Inr(10_000m), _time.GetUtcNow());
 
         var offer = await _sendBacks.OfferAsync(wallet, None);
 
@@ -221,7 +222,7 @@ public sealed class SendBackServiceTests
         Assert.Equal((Inr(4_900m), SendBackStatus.Offered), (await BalanceAsync(wallet), (await _sendBacks.GetAsync(wallet, offer.OfferId, None)).Status));
         offer = await _sendBacks.OfferAsync(wallet, None);
         Assert.Equal([Inr(2_000m), Inr(2_900m)], offer.Parts.Select(part => part.Cost.Amount));
-        await _wallets.AddMoneyAsync(wallet, 50m, "Test money", "request-2", None); // more in it is no reason to refuse
+        await _money.GiveAsync(wallet, Inr(50m), _time.GetUtcNow()); // more in it is no reason to refuse
         Assert.Equal(SendBackStatus.Returned, (await _sendBacks.ConfirmAsync(wallet, offer.OfferId, None)).Status);
         Assert.Equal(Inr(50m), await BalanceAsync(wallet));
     }
@@ -259,7 +260,7 @@ public sealed class SendBackServiceTests
     {
         var wallet = await OpenAsync();
         await AddAsync(wallet, 5_000m, "GBP", British);
-        await _wallets.AddMoneyAsync(wallet, 100m, "Test money", "request-1", None);
+        await _money.GiveAsync(wallet, Inr(100m), _time.GetUtcNow());
         var offer = await _sendBacks.OfferAsync(wallet, None);
 
         _store.BeforeTakingOut = () => ChangeAsync(wallet, holder => holder.Freeze(_time.GetUtcNow()));

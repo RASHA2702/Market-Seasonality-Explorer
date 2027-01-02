@@ -13,10 +13,12 @@
 - **The app has pages for both.** "Add money" shows what the card pays, the fee, the tax and the rate before it asks for a card, and lets another card pay when a bank says no.
   "Send back what is left" shows what each card gets. The wallet's page says what is still on its way, also when the app was closed in between: `GET /v1/wallet` has it as `cardMoney`.
   When no answer comes, the app says that it does not know, and asks about the same payment again, never for a second one. The button that added test money is gone.
+- **Only a card puts money into a wallet.** `POST /v1/sandbox/wallet/money`, which added test money from nowhere, is gone, and the database refuses such money whoever asks for it. What
+  a wallet has from before stays, can be spent, and goes back to no card.
 - **Staff see card money, and are told when it is stuck.** The reviewer console shows what a person did with cards: the rate, the fee, where it stands, and what the app told them. A
   new list has the money that has left one side and not arrived at the other. An email reports what has waited 30 minutes to go in, or 60 to go back, and the page marks it.
-- **Migrations 044 and 045.** The database holds the same rules: one top-up at a time for each wallet, what was agreed to never changes, nothing counts as added or sent back without
-  its movement and its books, and what was offered together goes back together.
+- **Migrations 044, 045 and 046.** The database holds the same rules: one top-up at a time for each wallet, what was agreed to never changes, nothing counts as added or sent back without
+  its movement and its books, what was offered together goes back together, and money is added only with a card that paid for it.
 - **Fixed: the console's list of alert emails** called payments in crypto, payout accounts, merchants' businesses and passports only "other problems". Every kind has a name now.
 - **A restart no longer leaves card money stuck in the sandbox.** The simulated card network keeps its payments in memory only. For one from before the API started again it now takes the
   gateway's word, so a refund to a card goes through, and money that was half way into a wallet gets there or goes back.
